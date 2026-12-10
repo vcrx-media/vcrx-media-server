@@ -88,8 +88,18 @@ class LiveViewModel(private val graph: AppGraph) : ViewModel() {
     var recent by mutableStateOf<List<Long>>(emptyList())
         private set
 
-    /** Counts channel lists received, equal or not, so the guide's next refresh is planned after each. */
+    /** Counts channel lists received, equal or not, so the guide's next reload is planned after each. */
     var received by mutableIntStateOf(0)
+        private set
+
+    /** Counts quiet reloads that failed, so a failure plans a retry too. */
+    var failedReloads by mutableIntStateOf(0)
+        private set
+
+    /** When the newest load began (wall clock, ms) and whether it failed: for [LiveRows.reloadDelay]. */
+    var lastLoadAt = 0L
+        private set
+    var lastLoadFailed = false
         private set
 
     /** The channel the hero shows: whichever card has focus. */
@@ -118,6 +128,7 @@ class LiveViewModel(private val graph: AppGraph) : ViewModel() {
     fun load(quiet: Boolean = false) {
         if (!quiet) state = LoadState.Loading
         val load = ++loads
+        lastLoadAt = System.currentTimeMillis()
         val mark = writes.mark()
         viewModelScope.launch {
             launch {
@@ -131,10 +142,14 @@ class LiveViewModel(private val graph: AppGraph) : ViewModel() {
                 val channels = graph.api.liveChannels()
                 if (load == loads) {
                     state = LoadState.Ready(channels)
+                    lastLoadFailed = false
                     received++
                 }
             } catch (e: ApiException) {
-                if (load == loads && !(quiet && state is LoadState.Ready)) state = LoadState.Failed(e)
+                if (load == loads) {
+                    lastLoadFailed = true
+                    if (quiet && state is LoadState.Ready) failedReloads++ else state = LoadState.Failed(e)
+                }
             }
         }
     }
@@ -193,10 +208,13 @@ fun LiveSection(focus: BrowseFocus) {
                 value = System.currentTimeMillis()
             }
         }
-        // What is on now changes at the earliest programme end: ask again then,
-        // and never on a timer when the guide shows nothing ending.
-        LaunchedEffect(vm.received) {
-            val wait = LiveRows.refreshDelay(channels, System.currentTimeMillis()) ?: return@LaunchedEffect
+        // Ask again when the focused channel's programme ends, only while this
+        // screen is in front (not under the player), at most once a minute,
+        // and after a failed reload too ([LiveRows.reloadDelay]).
+        val inFront = browseInFront()
+        LaunchedEffect(inFront, hero?.id, vm.received, vm.failedReloads) {
+            if (!inFront) return@LaunchedEffect
+            val wait = LiveRows.reloadDelay(hero, System.currentTimeMillis(), vm.lastLoadAt, vm.lastLoadFailed) ?: return@LaunchedEffect
             delay(wait)
             vm.load(quiet = true)
         }

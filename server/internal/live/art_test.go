@@ -190,8 +190,27 @@ func TestArtFetchesAStalePictureAgain(t *testing.T) {
 	}
 }
 
-// The sweep runs on a lookup that writes nothing, at most hourly: old
-// pictures go, then the oldest until the folder is under its cap.
+// waitSwept waits for a background sweep to finish.
+func waitSwept(t *testing.T, a *Art) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		a.mu.Lock()
+		busy := a.sweeping
+		a.mu.Unlock()
+		if !busy {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the sweep did not finish")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// The sweep runs in the background on a lookup that writes nothing, at most
+// hourly: old pictures go, then the oldest until the folder is under its cap.
+// A temp file of a fetch still writing is neither counted nor evicted.
 func TestArtPrunesOldPicturesAndKeepsUnderTheCap(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -209,6 +228,7 @@ func TestArtPrunesOldPicturesAndKeepsUnderTheCap(t *testing.T) {
 	write("stale.jpg", 10, artKeep+time.Hour)
 	write(".logo-123", 10, artKeep+time.Hour)
 	write("notes.txt", 10, artKeep+time.Hour)
+	write(".logo-writing", 5000, 4*time.Hour)
 	write("oldest.png", 400, 3*time.Hour)
 	write("older.png", 400, 2*time.Hour)
 	write("newest.png", 400, time.Hour)
@@ -220,17 +240,107 @@ func TestArtPrunesOldPicturesAndKeepsUnderTheCap(t *testing.T) {
 	if _, err := a.File(context.Background(), loc); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("failed link: %v", err)
 	}
-	for n, want := range map[string]bool{"stale.jpg": false, ".logo-123": false, "notes.txt": true,
+	waitSwept(t, a)
+	for n, want := range map[string]bool{"stale.jpg": false, ".logo-123": false, "notes.txt": true, ".logo-writing": true,
 		"oldest.png": false, "older.png": true, "newest.png": true} {
 		if _, err := os.Stat(filepath.Join(dir, n)); (err == nil) != want {
 			t.Errorf("%s: present %v, want %v", n, err == nil, want)
 		}
 	}
+	if a.bytes != 800 {
+		t.Errorf("%d bytes counted after the sweep, want 800 (temp files left out)", a.bytes)
+	}
 	// Within the hour a lookup does not sweep again.
 	write("later.jpg", 10, artKeep+time.Hour)
 	_, _ = a.File(context.Background(), loc)
+	waitSwept(t, a)
 	if _, err := os.Stat(filepath.Join(dir, "later.jpg")); err != nil {
 		t.Errorf("swept again within the hour: %v", err)
+	}
+}
+
+// A write that takes the folder over its cap sweeps at once, oldest first,
+// without waiting for the hourly sweep.
+func TestArtAWriteOverTheCapSweeps(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "image/jpeg")
+		_, _ = w.Write(make([]byte, 10))
+	}))
+	t.Cleanup(srv.Close)
+	a := newArt(t.TempDir(), srv.Client())
+	a.maxBytes = 15
+	a.pruned = time.Now() // the hourly sweep is not due
+	first, err := a.File(context.Background(), srv.URL+"/first.jpg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hourAgo := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(filepath.Join(a.Dir, first), hourAgo, hourAgo); err != nil {
+		t.Fatal(err)
+	}
+	second, err := a.File(context.Background(), srv.URL+"/second.jpg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitSwept(t, a)
+	if _, err := os.Stat(filepath.Join(a.Dir, first)); err == nil {
+		t.Error("the older picture is still there with the folder over its cap")
+	}
+	if _, err := os.Stat(filepath.Join(a.Dir, second)); err != nil {
+		t.Errorf("the newer picture: %v", err)
+	}
+}
+
+// A request that queues behind a fetch of the same link shares its failure:
+// one upstream request, and the link is not asked again within the hour.
+func TestArtAQueuedRequestSharesAFailedFetch(t *testing.T) {
+	t.Parallel()
+	var hits atomic.Int32
+	holdOther, failNow := make(chan struct{}), make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/other.jpg" {
+			<-holdOther
+			w.Header().Set("Content-Type", "image/jpeg")
+			_, _ = w.Write([]byte("other"))
+			return
+		}
+		hits.Add(1)
+		<-failNow
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	a := newArt(t.TempDir(), srv.Client())
+	a.slots = make(chan struct{}, 1)
+	ctx := context.Background()
+	// Another link holds the one slot.
+	go func() { _, _ = a.File(ctx, srv.URL+"/other.jpg") }()
+	deadline := time.Now().Add(5 * time.Second)
+	for len(a.slots) == 0 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	loc := srv.URL + "/broken.jpg"
+	errs := make(chan error, 2)
+	for range 2 {
+		go func() { _, err := a.File(ctx, loc); errs <- err }()
+	}
+	time.Sleep(100 * time.Millisecond) // both ask while the slot is taken
+	close(holdOther)
+	for hits.Load() == 0 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	time.Sleep(100 * time.Millisecond)
+	close(failNow)
+	for range 2 {
+		if err := <-errs; !errors.Is(err, ErrNotFound) {
+			t.Errorf("a request for the broken link: %v, want ErrNotFound", err)
+		}
+	}
+	if _, err := a.File(ctx, loc); !errors.Is(err, ErrNotFound) {
+		t.Errorf("asked again: %v", err)
+	}
+	if n := hits.Load(); n != 1 {
+		t.Errorf("%d upstream requests for the broken link, want one", n)
 	}
 }
 

@@ -94,19 +94,35 @@ class LiveRowsTest {
     }
 
     @Test
-    fun theGuideIsAskedAgainAtTheEarliestBoundaryAhead() {
+    fun theGuideIsAskedAgainWhenTheFocusedProgrammeEnds() {
         val now = 10_000_000L
-        fun on(id: Long, stop: Long) = LiveChannel(id = id, name = "C$id", now = LiveProgram(start = now - 60_000, stop = stop, title = "On"))
-        fun upNext(id: Long, start: Long) = LiveChannel(id = id, name = "C$id", next = LiveProgram(start = start, stop = start + 60_000, title = "Next"))
+        val longAgo = now - 600_000 // the last load: well past the minimum interval
+        fun on(stop: Long) = LiveChannel(id = 1, name = "C1", now = LiveProgram(start = now - 60_000, stop = stop, title = "On"))
+        fun upNext(start: Long) = LiveChannel(id = 1, name = "C1", next = LiveProgram(start = start, stop = start + 60_000, title = "Next"))
         val slack = LiveRows.BOUNDARY_SLACK_MS
-        assertEquals(300_000L + slack, LiveRows.refreshDelay(listOf(on(1, now + 900_000), on(2, now + 300_000), upNext(3, now + 600_000)), now))
-        // Nothing on now: the next programme's start is the boundary.
-        assertEquals(120_000L + slack, LiveRows.refreshDelay(listOf(on(1, now + 900_000), upNext(2, now + 120_000)), now))
-        // A boundary already past (the server's clock behind the TV's) is not asked about again and again.
-        assertEquals(900_000L + slack, LiveRows.refreshDelay(listOf(on(1, now - 5_000), on(2, now + 900_000)), now))
-        // No guide at all: no timer.
-        assertNull(LiveRows.refreshDelay(listOf(LiveChannel(id = 1, name = "C1")), now))
-        assertNull(LiveRows.refreshDelay(listOf(on(1, now - 5_000)), now))
+        assertEquals(300_000L + slack, LiveRows.reloadDelay(on(now + 300_000), now, longAgo, lastFailed = false))
+        // Nothing on now: the next programme's start.
+        assertEquals(120_000L + slack, LiveRows.reloadDelay(upNext(now + 120_000), now, longAgo, lastFailed = false))
+        // Focus moved to a channel whose programme has ended: at once.
+        assertEquals(0L, LiveRows.reloadDelay(on(now - 5_000), now, longAgo, lastFailed = false))
+        // No guide, or no channel: no timer.
+        assertNull(LiveRows.reloadDelay(LiveChannel(id = 1, name = "C1"), now, longAgo, lastFailed = false))
+        assertNull(LiveRows.reloadDelay(null, now, longAgo, lastFailed = false))
+    }
+
+    @Test
+    fun reloadsAreAtLeastAMinuteApartAndAFailureRetries() {
+        val now = 10_000_000L
+        val ended = LiveChannel(id = 1, name = "C1", now = LiveProgram(start = now - 60_000, stop = now - 1_000, title = "On"))
+        val soon = LiveChannel(id = 1, name = "C1", now = LiveProgram(start = now - 60_000, stop = now + 5_000, title = "On"))
+        // The last load began 20 s ago: the next waits out the minute.
+        assertEquals(40_000L, LiveRows.reloadDelay(ended, now, now - 20_000, lastFailed = false))
+        assertEquals(40_000L, LiveRows.reloadDelay(soon, now, now - 20_000, lastFailed = false))
+        // A failed reload tries again even with the programme already past, and with no guide at all.
+        assertEquals(LiveRows.RETRY_MS, LiveRows.reloadDelay(ended, now, now - 600_000, lastFailed = true))
+        assertEquals(LiveRows.RETRY_MS, LiveRows.reloadDelay(LiveChannel(id = 1, name = "C1"), now, now - 600_000, lastFailed = true))
+        // ... but still not within the minute.
+        assertEquals(LiveRows.MIN_RELOAD_MS, LiveRows.reloadDelay(ended, now, now, lastFailed = true))
     }
 
     @Test

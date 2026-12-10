@@ -69,24 +69,34 @@ object LiveRows {
         return if (beside != null) FAVOURITES to beside.id else groupRowId(favourites[i]) to channelId
     }
 
-    /** How long after a boundary the guide is asked again, so the server has moved on too. */
+    /** How long after a programme ends the guide is asked again, so the server has moved on too. */
     const val BOUNDARY_SLACK_MS = 2_000L
 
+    /** The least time between two reloads of the guide. */
+    const val MIN_RELOAD_MS = 60_000L
+
+    /** How long after a failed reload the next is tried. */
+    const val RETRY_MS = 30_000L
+
     /**
-     * How long until what is on changes on some channel, plus [BOUNDARY_SLACK_MS]:
-     * the earliest end of a programme on now (or start of the next, where
-     * nothing is on) still ahead of [nowMs]. Null when the guide shows nothing
-     * ahead, so a screen with no guide is never asked again on a timer.
+     * How long until the screen asks the server again, or null for not until
+     * something else changes. It follows the channel with focus, the one the
+     * hero shows: when its programme on now ends (or its next one starts,
+     * where nothing is on), plus [BOUNDARY_SLACK_MS]; at once if that has
+     * passed already (focus moved to a channel whose programme ended); and
+     * [RETRY_MS] after a reload that failed. Never sooner than
+     * [MIN_RELOAD_MS] after the last load began ([lastLoadMs]). A channel
+     * without a guide sets no timer.
      */
-    fun refreshDelay(channels: List<LiveChannel>, nowMs: Long): Long? =
-        channels.mapNotNull { c -> (c.now?.stop ?: c.next?.start)?.takeIf { it > nowMs } }.minOrNull()
-            ?.let { it - nowMs + BOUNDARY_SLACK_MS }
-
-    /** The group's lowest channel number, or null when none of them has one. */
-    private fun lowest(channels: List<LiveChannel>): Double? = channels.mapNotNull { number(it) }.minOrNull()
-
-    /** A channel's number as a number ("4.1" is 4.1); null for none or text. */
-    fun number(c: LiveChannel): Double? = c.number?.trim()?.toDoubleOrNull()
+    fun reloadDelay(focused: LiveChannel?, nowMs: Long, lastLoadMs: Long, lastFailed: Boolean): Long? {
+        val wait = if (lastFailed) {
+            RETRY_MS
+        } else {
+            val boundary = focused?.let { it.now?.stop ?: it.next?.start } ?: return null
+            (boundary + BOUNDARY_SLACK_MS - nowMs).coerceAtLeast(0)
+        }
+        return maxOf(wait, lastLoadMs + MIN_RELOAD_MS - nowMs)
+    }
 
     /** The hero's "time left": "1 h 5 min left", "12 min left", or "Ending" in its last minute. */
     fun timeLeft(stop: Long, nowMs: Long): String {

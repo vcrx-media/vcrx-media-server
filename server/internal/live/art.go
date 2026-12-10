@@ -36,7 +36,13 @@ type Art struct {
 	// failedOrder is failed's links oldest first, so a full list drops its
 	// oldest rather than forgetting every failure at once.
 	failedOrder []artFailure
-	pruned      time.Time
+	// pruned is when the last sweep finished; sweeping is one running. bytes
+	// is the folder's size as the last sweep measured it plus what was written
+	// since (near enough: a write during a sweep may be missed until the
+	// next), so a write that takes it over maxBytes sweeps at once.
+	pruned   time.Time
+	sweeping bool
+	bytes    int64
 }
 
 type artCall struct {
@@ -91,7 +97,7 @@ func (a *Art) File(ctx context.Context, loc string) (string, error) {
 	if a.client == nil {
 		return "", errArtOff
 	}
-	a.prune(false)
+	a.sweepIfDue()
 	if name, ok := a.cached(loc); ok {
 		return name, nil
 	}
@@ -117,43 +123,55 @@ func (a *Art) File(ctx context.Context, loc string) (string, error) {
 	}
 }
 
-// fetch runs one link's fetch in a slot and hands the result to its callers.
+// fetch runs one link's fetch in a slot and hands the result to its
+// callers, then sweeps if the write took the folder over its cap: after its
+// callers have their answer, so none of them waits on the sweep.
 func (a *Art) fetch(loc string, call *artCall) {
-	call.name, call.err = a.fetchInSlot(loc)
+	var size int64
+	call.name, size, call.err = a.fetchInSlot(loc)
 	a.mu.Lock()
 	delete(a.inflight, loc)
 	if errors.Is(call.err, ErrNotFound) {
 		a.fail(loc)
 	}
+	a.bytes += size
+	over := a.bytes > a.maxBytes && !a.sweeping
+	if over {
+		a.sweeping = true
+	}
 	a.mu.Unlock()
 	close(call.done)
+	if over {
+		a.sweep()
+	}
 }
 
-func (a *Art) fetchInSlot(loc string) (string, error) {
+// fetchInSlot fetches loc once a slot is free: the picture's name and size.
+// No second check of the failure list is needed here: a link's failure is
+// recorded, and its fetch removed from inflight, under the same lock that
+// File checks both under, so no fetch of a link that just failed can start.
+func (a *Art) fetchInSlot(loc string) (string, int64, error) {
 	a.slots <- struct{}{}
 	defer func() { <-a.slots }()
-	// While this waited for a slot, the link may have failed for another
-	// fetch or been fetched by one.
-	a.mu.Lock()
-	failed := a.failedLately(loc)
-	a.mu.Unlock()
-	if failed {
-		return "", ErrNotFound
-	}
+	// File looked in the folder before taking the lock, so the fetch before
+	// this one may have written the picture in between.
 	if name, ok := a.cached(loc); ok {
-		return name, nil
+		return name, 0, nil
 	}
 	if err := os.MkdirAll(a.Dir, 0o750); err != nil {
-		return "", err
+		return "", 0, err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*artTimeout)
 	defer cancel()
 	name, err := fetchImage(ctx, a.client, a.Dir, loc)
 	if err != nil {
-		return "", ErrNotFound
+		return "", 0, ErrNotFound
 	}
-	a.prune(true)
-	return name, nil
+	var size int64
+	if fi, err := os.Stat(filepath.Join(a.Dir, name)); err == nil {
+		size = fi.Size()
+	}
+	return name, size, nil
 }
 
 // failedLately reports a link that failed within artRetry. a.mu is held.
@@ -199,21 +217,26 @@ func (a *Art) cached(loc string) (string, bool) {
 	return "", false
 }
 
-// prune deletes pictures older than artKeep, then the oldest until the folder
-// is under maxBytes: on any lookup at most once an hour, and after every
-// picture written (now), so the cap holds between sweeps.
-func (a *Art) prune(now bool) {
+// sweepIfDue starts a sweep in the background, at most once an hour, so a
+// lookup never waits on one.
+func (a *Art) sweepIfDue() {
 	a.mu.Lock()
-	if !now && time.Since(a.pruned) < artPruneEvery {
-		a.mu.Unlock()
-		return
+	due := !a.sweeping && time.Since(a.pruned) >= artPruneEvery
+	if due {
+		a.sweeping = true
 	}
-	a.pruned = time.Now()
 	a.mu.Unlock()
-	entries, err := os.ReadDir(a.Dir)
-	if err != nil {
-		return
+	if due {
+		go a.sweep()
 	}
+}
+
+// sweep deletes pictures older than artKeep, then the oldest until the folder
+// is under maxBytes, and records the size left. A temp file (.logo-*) is a
+// fetch still writing: it never counts toward the cap and is never evicted
+// for it, and goes only once artKeep old, which no write lasts. The caller
+// has set sweeping.
+func (a *Art) sweep() {
 	type file struct {
 		name string
 		size int64
@@ -221,9 +244,10 @@ func (a *Art) prune(now bool) {
 	}
 	var files []file
 	var total int64
+	entries, _ := os.ReadDir(a.Dir)
 	for _, e := range entries {
-		// Only what fetchImage writes: its pictures and its unfinished temp files.
-		if !imageExt(filepath.Ext(e.Name())) && !strings.HasPrefix(e.Name(), ".logo-") {
+		temp := strings.HasPrefix(e.Name(), ".logo-")
+		if !imageExt(filepath.Ext(e.Name())) && !temp {
 			continue
 		}
 		fi, err := e.Info()
@@ -234,21 +258,25 @@ func (a *Art) prune(now bool) {
 			_ = os.Remove(filepath.Join(a.Dir, e.Name()))
 			continue
 		}
-		files = append(files, file{e.Name(), fi.Size(), fi.ModTime()})
-		total += fi.Size()
-	}
-	if total <= a.maxBytes {
-		return
-	}
-	sort.Slice(files, func(i, j int) bool { return files[i].mod.Before(files[j].mod) })
-	for _, f := range files {
-		if total <= a.maxBytes {
-			break
-		}
-		if os.Remove(filepath.Join(a.Dir, f.name)) == nil {
-			total -= f.size
+		if !temp {
+			files = append(files, file{e.Name(), fi.Size(), fi.ModTime()})
+			total += fi.Size()
 		}
 	}
+	if total > a.maxBytes {
+		sort.Slice(files, func(i, j int) bool { return files[i].mod.Before(files[j].mod) })
+		for _, f := range files {
+			if total <= a.maxBytes {
+				break
+			}
+			if os.Remove(filepath.Join(a.Dir, f.name)) == nil {
+				total -= f.size
+			}
+		}
+	}
+	a.mu.Lock()
+	a.bytes, a.sweeping, a.pruned = total, false, time.Now()
+	a.mu.Unlock()
 }
 
 // imageExt reports whether ext is one fetchImage saves pictures with.
