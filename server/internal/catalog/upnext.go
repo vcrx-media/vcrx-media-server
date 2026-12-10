@@ -147,47 +147,77 @@ func (c *Catalog) continueWatching(ctx context.Context, pol policy.Policy, userI
 // (updated_at): marking a film watched keeps no other timestamp, and its
 // last_played_at may be when it was paused, long before.
 //
-// A library id other than 0 offers only that library's copies.
+// A library id other than 0 narrows the row to one library after the next
+// film of each series is chosen: that film's copy in the library (the same
+// TMDb id), or nothing for the series when the library has no copy of it, so
+// a library's page never skips ahead to a later film it happens to hold.
 func (q *homeQuery) upNextMovies(lib int64) ([]int64, error) {
 	ccond, cargs := q.pol.ItemCond("c")
 	args := []any{q.user, q.now.Add(-UpNextMoviesWindow).UnixMilli(), q.user}
-	args = append(append(args, cargs...), q.user, q.user, lib, lib)
+	args = append(append(args, cargs...), q.user, q.user)
+	// started holds the caller's films in progress, read once: checking each
+	// candidate's copies against watch_state on its own was slow for a viewer
+	// with thousands of watch rows.
 	rows, err := q.c.DB.QueryContext(q.ctx, `WITH done AS (
 			SELECT f.tmdb_collection_id AS coll, f.tmdb_id AS tmdb, w.updated_at AS at
 			FROM watch_state w JOIN items f ON f.id = w.item_id
-			WHERE w.user_id = ? AND w.played = 1 AND f.kind = 'movie' AND f.tmdb_collection_id IS NOT NULL),
-		series AS (SELECT coll, MAX(at) AS last FROM done GROUP BY coll HAVING MAX(at) >= ?)
-		SELECT series.coll, i.id, (SELECT COUNT(*) FROM watch_state cw JOIN items c ON c.id = cw.item_id
-				WHERE cw.user_id = ? AND cw.played = 0 AND cw.position_ms > 0 AND c.kind = 'movie'
-				AND (c.id = i.id OR c.tmdb_id = i.tmdb_id) AND `+ccond+`) AS started
+			WHERE w.user_id = ? AND w.played = 1 AND f.kind = 'movie'),
+		series AS (SELECT coll, MAX(at) AS last FROM done WHERE coll IS NOT NULL GROUP BY coll HAVING MAX(at) >= ?),
+		started AS MATERIALIZED (SELECT c.id, c.tmdb_id FROM watch_state cw JOIN items c ON c.id = cw.item_id
+			WHERE cw.user_id = ? AND cw.played = 0 AND cw.position_ms > 0 AND c.kind = 'movie' AND `+ccond+`)
+		SELECT series.coll, i.id, COALESCE(i.tmdb_id, 0), i.library_id,
+			(i.id IN (SELECT id FROM started) OR IFNULL(i.tmdb_id IN (SELECT tmdb_id FROM started WHERE tmdb_id IS NOT NULL), 0))
 		FROM series JOIN items i ON i.tmdb_collection_id = series.coll
 		LEFT JOIN watch_state ws ON ws.item_id = i.id AND ws.user_id = ?
 		WHERE i.kind = 'movie' AND i.parent_id IS NULL AND COALESCE(ws.played, 0) = 0
 			AND (i.tmdb_id IS NULL OR i.tmdb_id NOT IN (SELECT tmdb FROM done WHERE tmdb IS NOT NULL))
 			AND NOT EXISTS (SELECT 1 FROM up_next_dismissed d JOIN items di ON di.id = d.show_id
 				WHERE d.user_id = ? AND di.kind = 'movie' AND di.tmdb_collection_id = series.coll AND d.dismissed_at >= series.last)
-			AND (? = 0 OR i.library_id = ?) AND `+q.cond+`
+			AND `+q.cond+`
 		ORDER BY series.last DESC, series.coll, COALESCE(i.year, 9999), COALESCE(i.premiere_date, ''), i.sort_title, i.id`,
 		append(args, q.args...)...)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
-	ids := []int64{}
-	seen := map[int64]bool{}
+	type film struct {
+		coll, id, tmdb, lib int64
+		started             bool
+	}
+	// Each series' films in its order; the first is its next film.
+	var order []int64
+	bySeries := map[int64][]film{}
 	err = each(rows, func() error {
-		var coll, id, started int64
-		if err := rows.Scan(&coll, &id, &started); err != nil {
+		var f film
+		if err := rows.Scan(&f.coll, &f.id, &f.tmdb, &f.lib, &f.started); err != nil {
 			return err
 		}
-		if seen[coll] {
-			return nil
+		if _, ok := bySeries[f.coll]; !ok {
+			order = append(order, f.coll)
 		}
-		seen[coll] = true
-		if started == 0 && len(ids) < q.limit {
-			ids = append(ids, id)
-		}
+		bySeries[f.coll] = append(bySeries[f.coll], f)
 		return nil
 	})
-	return ids, err
+	if err != nil {
+		return nil, err
+	}
+	ids := []int64{}
+	for _, coll := range order {
+		films := bySeries[coll]
+		next := films[0]
+		if next.started || len(ids) >= q.limit {
+			continue
+		}
+		if lib == 0 || next.lib == lib {
+			ids = append(ids, next.id)
+			continue
+		}
+		for _, f := range films[1:] {
+			if next.tmdb != 0 && f.tmdb == next.tmdb && f.lib == lib {
+				ids = append(ids, f.id)
+				break
+			}
+		}
+	}
+	return ids, nil
 }

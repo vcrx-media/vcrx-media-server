@@ -171,6 +171,23 @@ func TestUpNextMoviesRules(t *testing.T) {
 	f.watched(f.friendID, film("Sand One", 90, 0, 2001), 25*day)
 	film("Sand Two", 90, 9002, 2003)
 	inProgress(f.movie("Sand Two UHD", mo{coll: 90, tmdb: 9002, year: 2003, res: "4K"}), 19*day)
+	// Tusk: the next film is in the movie library, a later one only on the
+	// shelf. The shelf's row must not skip ahead to it.
+	f.watched(f.friendID, film("Tusk One", 100, 0, 2001), 26*day)
+	film("Tusk Two", 100, 0, 2003)
+	film("Tusk Three", 100, 0, 2005)
+	onShelf(film("Tusk Four", 100, 0, 2007))
+	// Vale: the next film is in progress in the movie library and a later one
+	// is on the shelf: the series offers nothing anywhere.
+	f.watched(f.friendID, film("Vale One", 110, 0, 2001), 27*day)
+	inProgress(film("Vale Two", 110, 0, 2003), 19*day)
+	onShelf(film("Vale Three", 110, 0, 2005))
+	// Wren: the sequel was finished in a copy whose collection was never
+	// filled in (only its TMDb id matches), so the third film is next.
+	f.watched(f.friendID, film("Wren One", 120, 0, 2001), 28*day)
+	film("Wren Two", 120, 12002, 2003)
+	f.watched(f.friendID, onShelf(film("Wren Two Shelf", 0, 12002, 2003)), 29*day)
+	film("Wren Three", 120, 0, 2005)
 	// Rill: paused 200 days ago, marked watched now (SetWatched keeps the
 	// old last_played_at), so its series is the most recent.
 	rill := film("Rill One", 80, 0, 2001)
@@ -180,14 +197,14 @@ func TestUpNextMoviesRules(t *testing.T) {
 	}
 	film("Rill Two", 80, 0, 2003)
 
-	if got := upNext(""); !slices.Equal(got, []string{"Rill Two", "Oak Three", "Pine Three", "Quay Two", "Sand Two", "Lark Two"}) {
+	if got := upNext(""); !slices.Equal(got, []string{"Rill Two", "Oak Three", "Pine Three", "Quay Two", "Sand Two", "Tusk Two", "Wren Three", "Lark Two"}) {
 		t.Fatalf("Up Next = %v", got)
 	}
 	// A library's own row offers its own copy.
 	if got := upNext("up_next_movies:" + fmt.Sprint(shelf)); !slices.Equal(got, []string{"Quay Two 4K"}) {
 		t.Errorf("the shelf's Up Next = %v", got)
 	}
-	if got := upNext("up_next_movies:" + fmt.Sprint(f.movies)); !slices.Equal(got, []string{"Rill Two", "Oak Three", "Pine Three", "Quay Two", "Sand Two", "Lark Two"}) {
+	if got := upNext("up_next_movies:" + fmt.Sprint(f.movies)); !slices.Equal(got, []string{"Rill Two", "Oak Three", "Pine Three", "Quay Two", "Sand Two", "Tusk Two", "Wren Three", "Lark Two"}) {
 		t.Errorf("the movie library's Up Next = %v", got)
 	}
 
@@ -273,5 +290,28 @@ func TestANewSlotJoinsASavedLayoutAfterItsNeighbour(t *testing.T) {
 		if !slices.Equal(keys[:5], want) || len(keys) != len(HomeSlots) || !l.Rows[3].Enabled {
 			t.Errorf("user %d's layout (%s) = %v", user, l.Source, keys)
 		}
+	}
+	// Two slots side by side, both new to a saved layout (Up Next Movies and
+	// Recently Added Movies here): the second follows the first, not the end.
+	var two []LayoutEntry
+	for _, s := range HomeSlots {
+		if s.Key != "up_next_movies" && s.Key != "recently_added_movies" {
+			two = append(two, LayoutEntry{s.Key, true})
+		}
+	}
+	two[0], two[1] = two[1], two[0]
+	if err := f.c.SetHomeLayout(ctx, f.friendID, two); err != nil {
+		t.Fatal(err)
+	}
+	l, err := f.c.HomeLayout(ctx, f.friendID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var keys []string
+	for _, r := range l.Rows {
+		keys = append(keys, r.Key)
+	}
+	if want := []string{"recently_added_tv", "continue_watching", "up_next_movies", "recently_added_movies", "seasonal"}; !slices.Equal(keys[:5], want) || len(keys) != len(HomeSlots) {
+		t.Errorf("two new slots: %v", keys)
 	}
 }

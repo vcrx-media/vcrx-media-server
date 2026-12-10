@@ -87,9 +87,10 @@ var ErrBadLayout = errors.New("bad layout")
 // first in their order, unknown keys dropped, and the slots the layout does
 // not list (added by a newer server since it was saved, or left out of a
 // partial layout) with their default. Such a slot goes right after the slot
-// before it in HomeSlots when the saved layout lists that one, so a new row
-// lands where it belongs in a layout someone already saved (Up Next Movies
-// after Continue Watching); otherwise at the end, in HomeSlots' order.
+// before it in HomeSlots when the layout has that one, whether saved or placed
+// here just before, so new rows land where they belong in a layout someone
+// already saved (Up Next Movies after Continue Watching, and two new rows side
+// by side in order); otherwise at the end, in HomeSlots' order.
 func normalize(saved []LayoutEntry) []LayoutRow {
 	out := make([]LayoutRow, 0, len(HomeSlots))
 	seen := map[string]bool{}
@@ -116,6 +117,8 @@ func normalize(saved []LayoutEntry) []LayoutRow {
 			continue
 		}
 		out = slices.Insert(out, at+1, row)
+		// So a slot added next to it in the same release follows it.
+		seen[s.Key] = true
 	}
 	return append(out, rest...)
 }
