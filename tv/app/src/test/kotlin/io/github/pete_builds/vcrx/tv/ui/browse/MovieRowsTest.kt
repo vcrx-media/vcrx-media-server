@@ -73,7 +73,10 @@ class MovieRowsTest {
             // Another library's Recently Added is not this one's.
             row("recently_added_movies:$other", movie(11, lib = other), movie(12, lib = other), movie(13, lib = other)),
             // Mixed rows keep this library's films; a row left short vanishes.
-            row("trending", movie(20), movie(21), movie(22), movie(23, lib = other), show(24)),
+            row(
+                "trending", movie(20), movie(21), movie(22), movie(23, lib = other), show(24),
+                Item(id = 25, kind = "show", libraryId = films, title = "A show filed with the films"),
+            ),
             row("top_rated_shows", show(30), show(31), show(32)),
             row("because_you_watched:9", movie(40), movie(41, lib = other), movie(42, lib = other), show(43)),
         )
