@@ -48,7 +48,7 @@ Each item says what was asked, what exists today, and the shape of the work, so 
 
 **Shape of the work:** TV mostly. A `MovieRows` built the way `ShowRows` is: Continue Watching (movies only), Recently Added, Recently Released, Unwatched Gems, collections, then the top genres, with the full grid and its sort one button away ("All movies"). Reuse the show rows' focus restoring so Back lands on the card you left. A test like `ShowRowsTest` pins the order and the minimum row size.
 
-### 6. A better IPTV screen
+### 6. ~~A better IPTV screen~~ (built in #195; the full guide grid, channels by time, remains)
 
 **Asked:** a hero section, 16x9 cards or a logo layout for IPTV instead of the plain list.
 
