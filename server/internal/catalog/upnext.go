@@ -12,6 +12,10 @@ import (
 // offering the next one on Home.
 const UpNextWindow = 60 * 24 * time.Hour
 
+// UpNextMoviesWindow is how long after finishing a film of a series the
+// series keeps offering its next film in Up Next.
+const UpNextMoviesWindow = 365 * 24 * time.Hour
+
 type recent struct {
 	id int64
 	at int64
@@ -19,9 +23,12 @@ type recent struct {
 
 // continueWatching is Home's first row, like Plex's: films and episodes in
 // progress, and for each show whose last episode the user finished recently,
-// the episode after it. Most recent activity first.
-func (c *Catalog) continueWatching(ctx context.Context, pol policy.Policy, userID int64, now time.Time) ([]int64, error) {
+// the episode after it. Most recent activity first. A library id other than
+// 0 narrows it to that library before the row's limit.
+func (c *Catalog) continueWatching(ctx context.Context, pol policy.Policy, userID int64, now time.Time, lib int64) ([]int64, error) {
 	cond, args := pol.ItemCond("i")
+	cond += " AND (? = 0 OR i.library_id = ?)"
+	args = append(append([]any{}, args...), lib, lib)
 	var out []recent
 	inProgressShows := map[int64]bool{}
 	rows, err := c.DB.QueryContext(ctx, `SELECT i.id, w.last_played_at, COALESCE(sh.id, 0) FROM items i
@@ -116,29 +123,52 @@ func (c *Catalog) continueWatching(ctx context.Context, pol policy.Policy, userI
 	return ids, nil
 }
 
-// upNextMovies is Home's Up Next row for films: for each film series (a TMDb
-// collection) the caller has finished at least one film of, the first film
-// of it they have not finished, in the series' own order (release order, as
-// its automatic collection is). One per series, the series finished most
-// recently first. A series whose next film is in progress gives nothing
-// here, since Continue Watching already holds that film. Every candidate
-// passes the caller's policy, so a film they may not open is never offered
-// (the series moves on to the next one they may); a finished film counts
-// even once it has left the disk, so reclaiming watched films does not end a
-// series' row. A film the caller finished in another library (the same TMDb
-// id) counts as finished here too.
-func (q *homeQuery) upNextMovies() ([]int64, error) {
+// upNextMovies is the Up Next row for films: for each film series (a TMDb
+// collection) the caller has finished a film of in the last
+// UpNextMoviesWindow, the first film of it they have not finished, in the
+// series' own order (release order, as its automatic collection is). One per
+// series, the series finished most recently first.
+//
+// A film counts as finished, or as started, in any copy: the same TMDb id in
+// another library or edition. A finished copy counts even once it has left
+// the disk, so reclaiming watched films does not end a series; a started copy
+// counts when the caller may see it, as Continue Watching then holds it, and
+// the series offers nothing here.
+//
+// Every candidate passes the caller's policy, so a film they may not open is
+// never offered (the series moves on to the next one they may), nor is one
+// gone from the disk.
+//
+// Removing a series' film from Continue Watching dismisses the series here
+// too, until the caller finishes another film of it (the dismissal is kept in
+// up_next_dismissed, keyed by that film).
+//
+// When a film was finished is when its watch state was last written as played
+// (updated_at): marking a film watched keeps no other timestamp, and its
+// last_played_at may be when it was paused, long before.
+//
+// A library id other than 0 offers only that library's copies.
+func (q *homeQuery) upNextMovies(lib int64) ([]int64, error) {
+	ccond, cargs := q.pol.ItemCond("c")
+	args := []any{q.user, q.now.Add(-UpNextMoviesWindow).UnixMilli(), q.user}
+	args = append(append(args, cargs...), q.user, q.user, lib, lib)
 	rows, err := q.c.DB.QueryContext(q.ctx, `WITH done AS (
-			SELECT f.tmdb_collection_id AS coll, f.tmdb_id AS tmdb, COALESCE(w.last_played_at, w.updated_at) AS at
+			SELECT f.tmdb_collection_id AS coll, f.tmdb_id AS tmdb, w.updated_at AS at
 			FROM watch_state w JOIN items f ON f.id = w.item_id
 			WHERE w.user_id = ? AND w.played = 1 AND f.kind = 'movie' AND f.tmdb_collection_id IS NOT NULL),
-		series AS (SELECT coll, MAX(at) AS last FROM done GROUP BY coll)
-		SELECT series.coll, i.id, COALESCE(ws.position_ms, 0) FROM series JOIN items i ON i.tmdb_collection_id = series.coll
+		series AS (SELECT coll, MAX(at) AS last FROM done GROUP BY coll HAVING MAX(at) >= ?)
+		SELECT series.coll, i.id, (SELECT COUNT(*) FROM watch_state cw JOIN items c ON c.id = cw.item_id
+				WHERE cw.user_id = ? AND cw.played = 0 AND cw.position_ms > 0 AND c.kind = 'movie'
+				AND (c.id = i.id OR c.tmdb_id = i.tmdb_id) AND `+ccond+`) AS started
+		FROM series JOIN items i ON i.tmdb_collection_id = series.coll
 		LEFT JOIN watch_state ws ON ws.item_id = i.id AND ws.user_id = ?
 		WHERE i.kind = 'movie' AND i.parent_id IS NULL AND COALESCE(ws.played, 0) = 0
-			AND (i.tmdb_id IS NULL OR i.tmdb_id NOT IN (SELECT tmdb FROM done WHERE tmdb IS NOT NULL)) AND `+q.cond+`
+			AND (i.tmdb_id IS NULL OR i.tmdb_id NOT IN (SELECT tmdb FROM done WHERE tmdb IS NOT NULL))
+			AND NOT EXISTS (SELECT 1 FROM up_next_dismissed d JOIN items di ON di.id = d.show_id
+				WHERE d.user_id = ? AND di.kind = 'movie' AND di.tmdb_collection_id = series.coll AND d.dismissed_at >= series.last)
+			AND (? = 0 OR i.library_id = ?) AND `+q.cond+`
 		ORDER BY series.last DESC, series.coll, COALESCE(i.year, 9999), COALESCE(i.premiere_date, ''), i.sort_title, i.id`,
-		append([]any{q.user, q.user}, q.args...)...)
+		append(args, q.args...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -146,15 +176,15 @@ func (q *homeQuery) upNextMovies() ([]int64, error) {
 	ids := []int64{}
 	seen := map[int64]bool{}
 	err = each(rows, func() error {
-		var coll, id, pos int64
-		if err := rows.Scan(&coll, &id, &pos); err != nil {
+		var coll, id, started int64
+		if err := rows.Scan(&coll, &id, &started); err != nil {
 			return err
 		}
 		if seen[coll] {
 			return nil
 		}
 		seen[coll] = true
-		if pos == 0 && len(ids) < q.limit {
+		if started == 0 && len(ids) < q.limit {
 			ids = append(ids, id)
 		}
 		return nil

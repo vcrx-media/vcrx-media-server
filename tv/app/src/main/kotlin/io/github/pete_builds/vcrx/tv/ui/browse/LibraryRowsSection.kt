@@ -19,6 +19,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
@@ -45,9 +47,10 @@ private const val GENRE_ROW_ITEMS = 20
 
 /**
  * A movie or TV library's Recommended rows ([MovieRows], [ShowRows]): one Home
- * request, the library's genre counts, then a request per leading genre (and,
- * for films, per largest collection), all at once. Kept per library so the
- * rows and the chosen mode survive a trip to Details.
+ * request, this library's own Continue Watching (and, for films, Up Next),
+ * the library's genre counts, then a request per leading genre (and, for
+ * films, per chosen collection), all at once. Kept per library so the rows
+ * and the chosen mode survive a trip to Details.
  */
 class LibraryRowsViewModel(private val graph: AppGraph, private val library: Library) : ViewModel() {
     var state by mutableStateOf<LoadState<List<HomeRow>>>(LoadState.Loading)
@@ -57,6 +60,8 @@ class LibraryRowsViewModel(private val graph: AppGraph, private val library: Lib
     var recommended by mutableStateOf(true)
 
     private var loadedAt = 0L
+
+    private val films = library.kind == "movie"
 
     init {
         load()
@@ -68,12 +73,16 @@ class LibraryRowsViewModel(private val graph: AppGraph, private val library: Lib
             state = try {
                 val rows = coroutineScope {
                     val home = async { graph.api.home() }
-                    val collections = async { if (library.kind == "movie") collectionRows() else emptyList() }
+                    val personal = if (films) listOf(ShowRows.CONTINUE, MovieRows.UP_NEXT) else listOf(ShowRows.CONTINUE)
+                    val own = personal.map { id -> async { ownRow(id) } }
+                    val collections = async { if (films) shelf() else Shelf(emptySet(), emptyList()) }
                     val genres = genreRows()
-                    if (library.kind == "movie") {
-                        MovieRows.build(library.id, home.await(), collections.await(), genres)
+                    val homeRows = LibraryRows.withOwnRows(home.await(), own.awaitAll().filterNotNull())
+                    if (films) {
+                        val shelf = collections.await()
+                        MovieRows.build(library.id, homeRows, shelf.rows, shelf.ids, genres)
                     } else {
-                        ShowRows.build(library.id, home.await(), genres)
+                        ShowRows.build(library.id, homeRows, genres)
                     }
                 }
                 loadedAt = SystemClock.elapsedRealtime()
@@ -82,6 +91,13 @@ class LibraryRowsViewModel(private val graph: AppGraph, private val library: Lib
                 if (quiet && state is LoadState.Ready) state else LoadState.Failed(e)
             }
         }
+    }
+
+    /** This library's own version of a personal row; null (Home's is kept) if it fails, as from an older server. */
+    private suspend fun ownRow(id: String): HomeRow? = try {
+        graph.api.homeRow("$id:${library.id}")
+    } catch (_: ApiException) {
+        null
     }
 
     /** Genre rows are extras: if they fail, the Home-derived rows still show. */
@@ -96,17 +112,27 @@ class LibraryRowsViewModel(private val graph: AppGraph, private val library: Lib
         emptyList()
     }
 
-    /** The library's largest collections as rows; extras too, so a failure leaves them out. */
-    private suspend fun collectionRows(): List<HomeRow> = try {
+    /** The library's collections: their ids, and the chosen few as rows. */
+    private class Shelf(val ids: Set<Long>, val rows: List<HomeRow>)
+
+    /**
+     * Collection rows are extras too. If the list fails, no collection row
+     * shows, Home's included, since which of those the library shows is then
+     * unknown.
+     */
+    private suspend fun shelf(): Shelf = try {
         coroutineScope {
-            MovieRows.topCollections(graph.api.libraryCollections(library.id)).map { c ->
+            val all = graph.api.libraryCollections(library.id)
+            val rows = MovieRows.topCollections(all).map { c ->
                 async {
-                    HomeRow(id = "collection:${c.id}", title = c.name, kind = "collection", items = graph.api.collection(c.id).items)
+                    val items = graph.api.collection(c.id, MovieRows.COLLECTION_ROW_ITEMS).items
+                    HomeRow(id = "collection:${c.id}", title = c.name, kind = "collection", items = items)
                 }
             }.awaitAll()
+            Shelf(all.map { it.id }.toSet(), rows)
         }
     } catch (_: ApiException) {
-        emptyList()
+        Shelf(emptySet(), emptyList())
     }
 
     /** Continue Watching moves after playback, which happens in another activity. */
@@ -121,7 +147,8 @@ class LibraryRowsViewModel(private val graph: AppGraph, private val library: Lib
  * shows, the full sortable grid, which is still the only way to reach every
  * title. The two buttons sit in one header that never changes place, so
  * switching keeps focus on the button. Back from the grid returns to the
- * rows, on their first card; Back from the rows goes to the rail.
+ * rows, on their first card (on Recommended when there are none); Back from
+ * the rows goes to the rail.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -132,17 +159,27 @@ fun LibraryRowsSection(library: Library, focus: BrowseFocus) {
         onPauseOrDispose { }
     }
     var hasFocus by remember { mutableStateOf(false) }
+    val recommendedButton = remember { FocusRequester() }
     BackHandler(enabled = hasFocus && !vm.recommended) {
         focus.restoreItemId = null
         focus.restoreRowId = null
-        focus.toContent = true
         vm.recommended = true
+        // With rows to show, their first card takes focus; with none (empty,
+        // failed or still loading), the Recommended button, so focus is never lost.
+        if ((vm.state as? LoadState.Ready)?.value.isNullOrEmpty()) {
+            runCatching { recommendedButton.requestFocus() }
+        } else {
+            focus.toContent = true
+        }
     }
     val films = library.kind == "movie"
     Column(Modifier.padding(top = 24.dp).onFocusChanged { hasFocus = it.hasFocus }) {
         val grid = if (vm.recommended) null else libraryGridModel(library)
         LibraryHeader(library.name) {
-            BrandButton("Recommended", onClick = { vm.recommended = true }, primary = vm.recommended)
+            BrandButton(
+                "Recommended", onClick = { vm.recommended = true }, primary = vm.recommended,
+                modifier = Modifier.focusRequester(recommendedButton),
+            )
             BrandButton(if (films) "All movies" else "All shows", onClick = { vm.recommended = false }, primary = !vm.recommended)
             if (grid != null) SortButtons(grid)
         }

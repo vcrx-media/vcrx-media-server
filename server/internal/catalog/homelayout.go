@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"time"
 )
@@ -83,8 +84,12 @@ func userLayoutKey(userID int64) string { return "home_layout:user:" + strconv.F
 var ErrBadLayout = errors.New("bad layout")
 
 // normalize puts every known slot into the layout exactly once: saved entries
-// first in their order, unknown keys dropped, and slots added since (by a
-// newer server) appended with their default.
+// first in their order, unknown keys dropped, and the slots the layout does
+// not list (added by a newer server since it was saved, or left out of a
+// partial layout) with their default. Such a slot goes right after the slot
+// before it in HomeSlots when the saved layout lists that one, so a new row
+// lands where it belongs in a layout someone already saved (Up Next Movies
+// after Continue Watching); otherwise at the end, in HomeSlots' order.
 func normalize(saved []LayoutEntry) []LayoutRow {
 	out := make([]LayoutRow, 0, len(HomeSlots))
 	seen := map[string]bool{}
@@ -96,12 +101,23 @@ func normalize(saved []LayoutEntry) []LayoutRow {
 		seen[e.Key] = true
 		out = append(out, LayoutRow{RowSlot: s, Enabled: e.Enabled})
 	}
-	for _, s := range HomeSlots {
-		if !seen[s.Key] {
-			out = append(out, LayoutRow{RowSlot: s, Enabled: s.DefaultOn})
+	var rest []LayoutRow
+	for k, s := range HomeSlots {
+		if seen[s.Key] {
+			continue
 		}
+		row := LayoutRow{RowSlot: s, Enabled: s.DefaultOn}
+		at := -1
+		if k > 0 && seen[HomeSlots[k-1].Key] {
+			at = slices.IndexFunc(out, func(r LayoutRow) bool { return r.Key == HomeSlots[k-1].Key })
+		}
+		if at < 0 {
+			rest = append(rest, row)
+			continue
+		}
+		out = slices.Insert(out, at+1, row)
 	}
-	return out
+	return append(out, rest...)
 }
 
 func (c *Catalog) readLayout(ctx context.Context, key string) ([]LayoutEntry, bool, error) {

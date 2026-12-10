@@ -725,13 +725,24 @@ func TestHomeLayoutOrderAndHide(t *testing.T) {
 	if after[0] != "trending" || slices.Contains(after, "recently_added_movies") {
 		t.Errorf("friend's order = %v", after)
 	}
-	// Slots the layout leaves out keep their default, after the listed ones.
-	if !slices.Equal(after[1:3], []string{"continue_watching", "recently_added_tv"}) {
+	// Slots the layout leaves out keep their default: right after the slot
+	// before them in the default order when the layout lists that one
+	// (Recently Released after Trending, Recently Added TV after the hidden
+	// Recently Added Movies), else after the listed ones in the default order.
+	if !slices.Equal(after[1:4], []string{"recently_released", "recently_added_tv", "continue_watching"}) {
 		t.Errorf("unlisted slots: %v", after)
 	}
 	l, err := f.c.HomeLayout(ctx, f.friendID)
-	if err != nil || l.Source != "user" || len(l.Rows) != len(HomeSlots) || l.Rows[0].Key != "trending" || l.Rows[1].Enabled {
-		t.Errorf("layout = %+v, %v", l, err)
+	keys := func(l Layout) []string {
+		var out []string
+		for _, r := range l.Rows {
+			out = append(out, r.Key)
+		}
+		return out
+	}
+	if err != nil || l.Source != "user" || len(l.Rows) != len(HomeSlots) || !slices.Equal(keys(l)[:6],
+		[]string{"trending", "recently_released", "recently_added_movies", "recently_added_tv", "continue_watching", "up_next_movies"}) || l.Rows[2].Enabled {
+		t.Errorf("layout = %v, %v", keys(l), err)
 	}
 	// Nobody else is affected.
 	if got := kinds(f.home(f.kid)); got[0] == "trending" {

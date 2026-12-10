@@ -925,6 +925,14 @@ func (w *walkFixture) videoProbes(sessions []string, adminSession string) []prob
 		// Up Next for films: the friend finished the first film of a series
 		// whose other films are all hidden from them, so the row is not there.
 		at("GET /api/v1/home").after(w.finishedASeriesStart).hides(`"id":"up_next_movies"`, "Zebra Night"),
+		// The personal rows narrowed to one library, for the TV's library
+		// pages: the friend's titles only, and nothing for a library they lose.
+		at("GET /api/v1/rows/{row_id}", fmt.Sprintf("continue_watching:%d", w.movies)).hides("Zebra Night", "Zebra Rated"),
+		at("GET /api/v1/rows/{row_id}", fmt.Sprintf("continue_watching:%d", w.vault)),
+		at("GET /api/v1/rows/{row_id}", fmt.Sprintf("up_next_movies:%d", w.movies)).after(w.finishedASeriesStart).hides("Zebra Night"),
+		at("GET /api/v1/rows/{row_id}", fmt.Sprintf("up_next_movies:%d", w.vault)).after(w.finishedASeriesStart),
+		// A collection's first members only, as the TV's collection rows ask.
+		at("GET /api/v1/collections/{collection_id}", w.mixedCollection).query("limit=20").hides("Zebra Night"),
 	)
 	if w.kind == "peer" {
 		// What a linked server's catalog shares follows its policy too.

@@ -73,26 +73,3 @@ object ShowRows {
     fun topGenres(counts: List<Pair<String, Int>>): List<String> =
         counts.filter { it.second >= MIN_ITEMS }.sortedByDescending { it.second }.take(GENRE_ROWS).map { it.first }
 }
-
-/**
- * A library page's rows as they are collected ([ShowRows], [MovieRows]): each
- * row once, its cards narrowed to this library by [cards], left out when
- * fewer than its minimum remain.
- */
-internal class LibraryRows(private val libraryId: Long, private val cards: (List<Item>) -> List<Item>) {
-    val rows = ArrayList<HomeRow>()
-
-    fun add(row: HomeRow, min: Int = ShowRows.MIN_ITEMS, title: String = row.title) {
-        val items = cards(row.items)
-        if (items.size >= min && rows.none { it.id == row.id }) rows += row.copy(title = title, items = items, libraryId = libraryId)
-    }
-
-    /** A row per genre (name to its newest titles), for the genres no row added so far covers. */
-    fun addGenres(genres: List<Pair<String, List<Item>>>) {
-        val covered = rows.filter { it.id.startsWith("genre:") }.map { it.id.removePrefix("genre:").lowercase() }.toSet()
-        for ((name, items) in genres) {
-            if (name.lowercase() in covered) continue
-            add(HomeRow(id = "genre:$name", title = name, kind = "genre", items = items))
-        }
-    }
-}

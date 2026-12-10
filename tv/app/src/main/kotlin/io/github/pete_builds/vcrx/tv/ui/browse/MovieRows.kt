@@ -15,8 +15,11 @@ object MovieRows {
     /** The server's Up Next row for films: the next film of each series you have started. */
     const val UP_NEXT = "up_next_movies"
 
-    /** How many of the library's own collections the page adds, the largest first. */
+    /** How many of the library's own collections the page adds, film series first, then the largest. */
     const val COLLECTION_ROWS = 4
+
+    /** How many films each collection row asks for. */
+    const val COLLECTION_ROW_ITEMS = 20
 
     /** [items] that are films in this library, each once. */
     fun movies(items: List<Item>, libraryId: Long): List<Item> =
@@ -28,12 +31,16 @@ object MovieRows {
      * Released, Unwatched Gems, then Home's other rows narrowed to this
      * library in Home's own order, then [collections], then [genres] (name to
      * its newest films) for the genres no earlier row covers. Other rows
-     * under [ShowRows.MIN_ITEMS] films are dropped.
+     * under [ShowRows.MIN_ITEMS] films are dropped, and so is a Home
+     * collection row whose collection is not in [shelf], the ids of the
+     * library's own collections (one shown on Home but hidden from the
+     * library's page).
      */
     fun build(
         libraryId: Long,
         home: List<HomeRow>,
         collections: List<HomeRow>,
+        shelf: Set<Long>,
         genres: List<Pair<String, List<Item>>>,
     ): List<HomeRow> {
         val page = LibraryRows(libraryId) { movies(it, libraryId) }
@@ -48,6 +55,7 @@ object MovieRows {
         lead("unwatched_gems")
         for (row in home) {
             if (row.id == ShowRows.CONTINUE || row.id.startsWith("recently_added")) continue
+            if (row.id.startsWith("collection:") && row.id.removePrefix("collection:").toLongOrNull() !in shelf) continue
             page.add(row)
         }
         collections.forEach { page.add(it) }
@@ -55,9 +63,15 @@ object MovieRows {
         return page.rows
     }
 
-    /** The collections worth a row: those with enough films, the largest first, at most [COLLECTION_ROWS]. */
+    /**
+     * The collections worth a row: those with enough films, film series
+     * (TMDb collections) before the rest, which are often large smart lists,
+     * then the largest first, at most [COLLECTION_ROWS].
+     */
     fun topCollections(all: List<CollectionInfo>): List<CollectionInfo> =
         all.filter { it.itemCount >= ShowRows.MIN_ITEMS }
-            .sortedWith(compareByDescending<CollectionInfo> { it.itemCount }.thenBy { it.name.lowercase() })
+            .sortedWith(
+                compareByDescending<CollectionInfo> { it.franchise }.thenByDescending { it.itemCount }.thenBy { it.name.lowercase() },
+            )
             .take(COLLECTION_ROWS)
 }

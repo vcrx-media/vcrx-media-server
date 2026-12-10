@@ -492,7 +492,8 @@ func (c *Catalog) SetWatched(ctx context.Context, pol policy.Policy, userID, ite
 // it leaves Continue Watching, without marking it played or touching the play
 // count. On a show or season it clears every episode. For anything in a show
 // it also dismisses the show's next-episode card until the caller finishes
-// another episode. Only the caller's own watch state changes; an item the
+// another episode; for a film, its series' Up Next card until the caller
+// finishes another film of the series (up_next_dismissed keeps the film's id). Only the caller's own watch state changes; an item the
 // caller cannot see is ErrNotFound.
 func (c *Catalog) ClearProgress(ctx context.Context, pol policy.Policy, userID, itemID int64, now int64) error {
 	ok, err := c.Visible(ctx, pol, itemID)
@@ -516,11 +517,12 @@ func (c *Catalog) ClearProgress(ctx context.Context, pol policy.Policy, userID, 
 		return err
 	}
 	// Without this, a next-episode card (which has no position to clear) would
-	// come straight back, and so would a cleared episode, as its show's next one.
+	// come straight back, and so would a cleared episode, as its show's next
+	// one, and a cleared film as its series' next one in Up Next.
 	if _, err := tx.ExecContext(ctx, `INSERT INTO up_next_dismissed (user_id, show_id, dismissed_at)
-		SELECT ?, CASE i.kind WHEN 'show' THEN i.id WHEN 'season' THEN i.parent_id ELSE se.parent_id END, ?
+		SELECT ?, CASE i.kind WHEN 'show' THEN i.id WHEN 'movie' THEN i.id WHEN 'season' THEN i.parent_id ELSE se.parent_id END, ?
 		FROM items i LEFT JOIN items se ON se.id = i.parent_id
-		WHERE i.id = ? AND i.kind IN ('show', 'season', 'episode')
+		WHERE i.id = ? AND i.kind IN ('show', 'season', 'episode', 'movie')
 		ON CONFLICT (user_id, show_id) DO UPDATE SET dismissed_at = excluded.dismissed_at`, userID, now, itemID); err != nil {
 		return err
 	}

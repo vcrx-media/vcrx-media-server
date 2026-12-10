@@ -124,7 +124,7 @@ func TestSmartHiddenCollections(t *testing.T) {
 	for _, tok := range []string{f.adminTok, f.friendTok} {
 		var list struct{ Collections []catalog.Collection }
 		f.do("GET", "/api/v1/libraries/1/collections", tok, nil).json(t, &list)
-		if len(list.Collections) != 1 || list.Collections[0].ID != shownID {
+		if len(list.Collections) != 1 || list.Collections[0].ID != shownID || list.Collections[0].Franchise {
 			t.Fatalf("library collections: %+v", list.Collections)
 		}
 		var detail struct{ Collections []catalog.CollectionRef }

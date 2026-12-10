@@ -16,6 +16,9 @@ type Collection struct {
 	LibraryID int64  `json:"library_id"`
 	Name      string `json:"name"`
 	ItemCount int    `json:"item_count"`
+	// Franchise is a film series built from a TMDb collection, rather than a
+	// collection defined in YAML.
+	Franchise bool `json:"franchise"`
 	// PosterIDs are up to four member items, for the collection's artwork.
 	PosterIDs []int64 `json:"poster_item_ids"`
 }
@@ -46,7 +49,7 @@ func (c *Catalog) LibraryCollections(ctx context.Context, pol policy.Policy, lib
 		return nil, ErrNotFound
 	}
 	cond, args := pol.ItemCond("i")
-	rows, err := c.DB.QueryContext(ctx, `SELECT col.id, col.name, ci.item_id FROM collections col
+	rows, err := c.DB.QueryContext(ctx, `SELECT col.id, col.name, col.source = 'auto', ci.item_id FROM collections col
 		JOIN collection_items ci ON ci.collection_id = col.id JOIN items i ON i.id = ci.item_id
 		WHERE col.library_id = ? AND col.visible_library = 1 AND `+cond+` ORDER BY col.sort_title COLLATE NOCASE, col.id, ci.position`,
 		append([]any{libraryID}, args...)...)
@@ -58,12 +61,13 @@ func (c *Catalog) LibraryCollections(ctx context.Context, pol policy.Policy, lib
 	err = each(rows, func() error {
 		var id, item int64
 		var name string
-		if err := rows.Scan(&id, &name, &item); err != nil {
+		var franchise bool
+		if err := rows.Scan(&id, &name, &franchise, &item); err != nil {
 			return err
 		}
 		i, ok := idx[id]
 		if !ok {
-			out = append(out, Collection{ID: id, LibraryID: libraryID, Name: name, PosterIDs: []int64{}})
+			out = append(out, Collection{ID: id, LibraryID: libraryID, Name: name, Franchise: franchise, PosterIDs: []int64{}})
 			i = len(out) - 1
 			idx[id] = i
 		}
@@ -76,12 +80,14 @@ func (c *Catalog) LibraryCollections(ctx context.Context, pol policy.Policy, lib
 	return out, err
 }
 
-// CollectionItems returns a collection and its visible members in order. A
-// collection hidden from the library is not found, for admins too: it exists
-// only to stamp a label.
-func (c *Catalog) CollectionItems(ctx context.Context, pol policy.Policy, userID, id int64) (Collection, []ItemSummary, error) {
+// CollectionItems returns a collection and its visible members in order, the
+// first limit of them when limit is above 0 (its item count still counts
+// them all). A collection hidden from the library is not found, for admins
+// too: it exists only to stamp a label.
+func (c *Catalog) CollectionItems(ctx context.Context, pol policy.Policy, userID, id int64, limit int) (Collection, []ItemSummary, error) {
 	var col Collection
-	err := c.DB.QueryRowContext(ctx, `SELECT id, library_id, name FROM collections WHERE id = ? AND visible_library = 1`, id).Scan(&col.ID, &col.LibraryID, &col.Name)
+	err := c.DB.QueryRowContext(ctx, `SELECT id, library_id, name, source = 'auto' FROM collections WHERE id = ? AND visible_library = 1`, id).
+		Scan(&col.ID, &col.LibraryID, &col.Name, &col.Franchise)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && !pol.CanSeeLibrary(col.LibraryID)) {
 		return col, nil, ErrNotFound
 	}
@@ -97,9 +103,12 @@ func (c *Catalog) CollectionItems(ctx context.Context, pol policy.Policy, userID
 	if len(ids) == 0 {
 		return col, nil, ErrNotFound
 	}
-	items, err := c.Summaries(ctx, pol, userID, ids)
-	col.ItemCount = len(items)
+	col.ItemCount = len(ids)
 	col.PosterIDs = ids[:min(4, len(ids))]
+	if limit > 0 && len(ids) > limit {
+		ids = ids[:limit]
+	}
+	items, err := c.Summaries(ctx, pol, userID, ids)
 	return col, items, err
 }
 

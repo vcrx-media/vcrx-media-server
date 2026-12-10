@@ -332,18 +332,17 @@ func (q *homeQuery) build(kind, arg string, forHome bool) (*builtRow, error) {
 		return &builtRow{HomeRow: HomeRow{ID: id, Kind: kind, Title: title, SeeAll: !personal[kind]}, ids: ids}, nil
 	}
 	switch kind {
-	case "continue_watching":
-		if forHome {
-			ids, err := q.c.continueWatching(q.ctx, q.pol, q.user, q.now)
+	case "continue_watching", "up_next_movies":
+		lib, err := q.personalLibrary(arg, forHome)
+		if err != nil {
+			return nil, err
+		}
+		if kind == "continue_watching" {
+			ids, err := q.c.continueWatching(q.ctx, q.pol, q.user, q.now, lib)
 			return row("Continue Watching", ids, err)
 		}
-		return nil, ErrNotFound
-	case "up_next_movies":
-		if forHome {
-			ids, err := q.upNextMovies()
-			return row("Up Next", ids, err)
-		}
-		return nil, ErrNotFound
+		ids, err := q.upNextMovies(lib)
+		return row("Up Next", ids, err)
 	case "recently_added_movies", "recently_added_tv":
 		return q.recentlyAdded(kind, arg)
 	case "seasonal":
@@ -428,6 +427,29 @@ func (q *homeQuery) build(kind, arg string, forHome bool) (*builtRow, error) {
 		return row(title, ids, err)
 	}
 	return nil, ErrNotFound
+}
+
+// personalLibrary is the library a personal row (Continue Watching, Up Next)
+// is narrowed to: none on Home, and one library through the row route
+// ("continue_watching:<library id>"), which a library page asks for so its
+// titles are not crowded out of the row by other libraries' before the row's
+// limit. A personal row has no See all, so the row route without a library is
+// not found, as is a library the caller may not see.
+func (q *homeQuery) personalLibrary(arg string, forHome bool) (int64, error) {
+	if forHome && arg == "" {
+		return 0, nil
+	}
+	lib, err := strconv.ParseInt(arg, 10, 64)
+	if forHome || err != nil || !q.pol.CanSeeLibrary(lib) {
+		return 0, ErrNotFound
+	}
+	var one int
+	if err := q.c.DB.QueryRowContext(q.ctx, `SELECT 1 FROM libraries WHERE id = ?`, lib).Scan(&one); errors.Is(err, sql.ErrNoRows) {
+		return 0, ErrNotFound
+	} else if err != nil {
+		return 0, err
+	}
+	return lib, nil
 }
 
 // ids runs a row query. The query's own arguments come first, then the
