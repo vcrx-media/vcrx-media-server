@@ -6,7 +6,7 @@ Each item says what was asked, what exists today, and the shape of the work, so 
 
 ## TV roadmap (Pete, 2026-12-10)
 
-1. Movies tab opens on rows like the TV tab: Continue Watching, Up Next, holidays, genres (item 5)
+1. ~~Movies tab opens on rows like the TV tab: Continue Watching, Up Next, holidays, genres (item 5)~~ (built in #194)
 2. Podcasts dashboard on the TV, like the phone's and the web's
 3. A better IPTV screen (item 6)
 
@@ -46,7 +46,7 @@ Each item says what was asked, what exists today, and the shape of the work, so 
 
 **Shape of the work:** TV only. Split `webFacts` in two. The credits and ratings stay on the page as now. The file facts go behind a "Technical details" button at the foot of the movie and episode pages that opens them in place, closed by default and closed again on Back. Focus lands on the first fact when it opens and returns to the button when it closes. The hero's chips (4K, HDR, audio) stay where they are, since they are the summary.
 
-### 5. Movies library with rows, like TV shows
+### 5. ~~Movies library with rows, like TV shows~~ (built in #194)
 
 **Asked:** the Movies section to open on rows (Continue Watching, Recently Added and the rest) the way the TV Shows section does.
 
