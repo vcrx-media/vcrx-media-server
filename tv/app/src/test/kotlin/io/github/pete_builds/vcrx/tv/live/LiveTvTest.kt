@@ -63,13 +63,16 @@ class LiveTvTest {
     fun theServersLiveAnswersDecode() {
         val body = """{"channels": [
             {"id": 7, "number": "3", "name": "Walk News", "group": null, "has_logo": true,
-             "now": {"start": 1, "stop": 2, "title": "Bulletin", "sub_title": null, "description": null, "categories": [], "episode": null},
+             "now": {"start": 1, "stop": 2, "title": "Bulletin", "sub_title": null, "description": null, "categories": [], "episode": null, "has_art": true},
              "next": {"start": 2, "stop": 3, "title": "Later", "categories": ["News"]}},
             {"id": 8, "name": "Walk Weather", "has_logo": false, "a_field_from_the_future": 1}]}"""
         val list = ApiJson.decodeFromString(LiveChannelsResponse.serializer(), body).channels
         assertEquals(2, list.size)
         assertEquals("Bulletin", list[0].now?.title)
         assertEquals(listOf("News"), list[0].next?.categories)
+        // Programme art is said by has_art; a server from before it leaves it out.
+        assertTrue(list[0].now!!.hasArt)
+        assertFalse(list[0].next!!.hasArt)
         assertTrue(list[0].hasLogo)
         assertNull(list[1].number)
         assertTrue(ApiJson.decodeFromString(User.serializer(), """{"id": 1, "username": "pete", "live_tv": true}""").liveTv)

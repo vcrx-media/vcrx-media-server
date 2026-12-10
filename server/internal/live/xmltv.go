@@ -30,6 +30,9 @@ type Programme struct {
 	Desc       string
 	Categories []string
 	Episode    string // S01E02, or the guide's own on-screen form
+	// Icon is the first <icon src> that is an http(s) link: the programme's
+	// artwork. It never reaches a client (Art fetches it for them).
+	Icon string
 }
 
 // maxGuideBytes caps what a guide may make the server read once unzipped.
@@ -141,7 +144,15 @@ type xmlProgramme struct {
 	Descs      []string     `xml:"desc"`
 	Categories []string     `xml:"category"`
 	Episodes   []xmlEpisode `xml:"episode-num"`
+	Icons      []xmlIcon    `xml:"icon"`
 }
+
+type xmlIcon struct {
+	Src string `xml:"src,attr"`
+}
+
+// maxIconURL is the longest artwork link kept; a longer one is dropped, not cut.
+const maxIconURL = 2048
 
 func (p xmlProgramme) programme() (Programme, bool) {
 	start, err1 := parseXMLTVTime(p.Start)
@@ -151,13 +162,24 @@ func (p xmlProgramme) programme() (Programme, bool) {
 		return Programme{}, false
 	}
 	out := Programme{Channel: strings.TrimSpace(p.Channel), Start: start, Stop: stop, Title: clip(title),
-		SubTitle: clip(first(p.SubTitles)), Desc: clipTo(first(p.Descs), 4096), Episode: episode(p.Episodes)}
+		SubTitle: clip(first(p.SubTitles)), Desc: clipTo(first(p.Descs), 4096), Episode: episode(p.Episodes), Icon: icon(p.Icons)}
 	for _, c := range p.Categories {
 		if c = strings.TrimSpace(c); c != "" && len(out.Categories) < 8 {
 			out.Categories = append(out.Categories, clip(c))
 		}
 	}
 	return out, true
+}
+
+// icon is the first http(s) <icon src>, or "".
+func icon(icons []xmlIcon) string {
+	for _, i := range icons {
+		src := strings.TrimSpace(i.Src)
+		if len(src) <= maxIconURL && isURL(src) {
+			return src
+		}
+	}
+	return ""
 }
 
 // parseXMLTVTime reads "20261101203000 -0400"; the offset, the seconds and the

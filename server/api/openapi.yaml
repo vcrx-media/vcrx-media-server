@@ -2967,6 +2967,75 @@ paths:
       responses:
         "200": { description: The logo, content: { image/png: {}, image/jpeg: {}, image/webp: {}, image/gif: {} } }
         "404": { $ref: "#/components/responses/Error" }
+  /api/v1/live/channels/{channel_id}/art:
+    get:
+      operationId: liveProgramArt
+      summary: >-
+        The artwork of the programme on a channel that starts at start, when its guide entry says has_art: the XMLTV
+        programme's icon, which the server fetches on the first ask from public addresses only (the rule for channel
+        logos) and keeps a few days. The guide's link is never sent. 404 without the grant, for a channel turned off,
+        for a programme without artwork, or when the picture cannot be fetched (it is not asked for again for an hour).
+      parameters:
+        - { name: channel_id, in: path, required: true, schema: { type: integer } }
+        - { name: start, in: query, required: true, schema: { type: integer }, description: "The programme's start, Unix milliseconds." }
+      responses:
+        "200": { description: The picture, content: { image/png: {}, image/jpeg: {}, image/webp: {}, image/gif: {} } }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/v1/live/channels/{channel_id}/favourite:
+    put:
+      operationId: liveFavourite
+      summary: >-
+        Adds the channel to the caller's favourites: each account, household profile and invited device has its own.
+        Done once however often it is asked. 404 without the IPTV grant, or for a channel turned off or gone from its
+        playlist.
+      parameters:
+        - { name: channel_id, in: path, required: true, schema: { type: integer } }
+      responses:
+        "204": { description: A favourite. }
+        "404": { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: liveUnfavourite
+      summary: Takes the channel off the caller's favourites. 404 as for adding one.
+      parameters:
+        - { name: channel_id, in: path, required: true, schema: { type: integer } }
+      responses:
+        "204": { description: Not a favourite. }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/v1/live/favourites:
+    get:
+      operationId: liveFavourites
+      summary: >-
+        The caller's favourite channels that they may watch now, in channel order, without now and next (take those from
+        GET /live/channels). A channel keeps its favourite across playlist refreshes; one turned off or gone from its
+        playlist is left out, and comes back if it returns. Empty without the IPTV grant.
+      responses:
+        "200":
+          description: The favourites.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [channels]
+                properties:
+                  channels: { type: array, items: { $ref: "#/components/schemas/Channel" } }
+  /api/v1/live/recent:
+    get:
+      operationId: liveRecent
+      summary: >-
+        The channels the caller started watching last, newest first, at most 20, without now and next. The server
+        records a channel each time POST /live/channels/{channel_id}/watch starts or joins its stream for the caller;
+        clients cannot add to it. Channels the caller may no longer watch are left out. Empty without the IPTV grant.
+      responses:
+        "200":
+          description: The channels watched last.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [channels]
+                properties:
+                  channels: { type: array, items: { $ref: "#/components/schemas/Channel" } }
   /api/v1/live/guide:
     get:
       operationId: liveGuide
@@ -3003,8 +3072,8 @@ paths:
       operationId: liveWatch
       summary: >-
         Watch a channel: starts its stream on the server, or joins the one already running (one pull per channel,
-        shared by everyone watching it), and answers with VCRX's own HLS playlist for it. The channel's stream URL is
-        never sent. 404 without the IPTV grant or for a channel turned off; 409 streams_busy when the playlist's
+        shared by everyone watching it), and answers with VCRX's own HLS playlist for it, and records the channel in the
+        caller's recently watched (GET /live/recent). The channel's stream URL is never sent. 404 without the IPTV grant or for a channel turned off; 409 streams_busy when the playlist's
         max_streams or the server's live_tv.max_streams are all in use; 502 stream_refused for a stream on a private
         address named by a playlist from the internet.
       parameters:
@@ -3930,6 +3999,7 @@ components:
         description: { type: [string, "null"] }
         categories: { type: array, items: { type: string } }
         episode: { type: [string, "null"], description: S01E02, or the guide's on-screen form. }
+        has_art: { type: boolean, description: "The guide has artwork for it: GET /live/channels/{channel_id}/art?start={start}." }
     LiveProvider:
       type: object
       required: [name, playlist]

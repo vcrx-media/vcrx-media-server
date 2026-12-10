@@ -114,3 +114,27 @@ func gz(t *testing.T, s string) []byte {
 	}
 	return b.Bytes()
 }
+
+// A programme's artwork is its first http(s) <icon src>; anything else, or a
+// link too long to be real, is not kept.
+func TestProgrammeIcon(t *testing.T) {
+	t.Parallel()
+	long := "https://img.example/" + strings.Repeat("a", maxIconURL)
+	body := `<tv>` +
+		`<programme start="20261102010000" stop="20261102020000" channel="c"><title>Art</title>` +
+		`<icon src="file:///etc/passwd"/><icon src=" https://img.example/art.jpg " width="640"/><icon src="https://img.example/second.jpg"/></programme>` +
+		`<programme start="20261102020000" stop="20261102030000" channel="c"><title>None</title></programme>` +
+		`<programme start="20261102030000" stop="20261102040000" channel="c"><title>Long</title><icon src="` + long + `"/></programme>` +
+		`<programme start="20261102040000" stop="20261102050000" channel="c"><title>Empty</title><icon/></programme>` +
+		`</tv>`
+	_, progs := parseAll(t, []byte(body))
+	if len(progs) != 4 {
+		t.Fatalf("%d programmes", len(progs))
+	}
+	want := []string{"https://img.example/art.jpg", "", "", ""}
+	for i, p := range progs {
+		if p.Icon != want[i] {
+			t.Errorf("%s: icon %.60q, want %q", p.Title, p.Icon, want[i])
+		}
+	}
+}

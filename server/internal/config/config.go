@@ -675,6 +675,9 @@ func (c Config) LiveStreamDir() string { return filepath.Join(c.CacheDir, "live"
 // LogoCacheDir holds IPTV channel logos.
 func (c Config) LogoCacheDir() string { return filepath.Join(c.CacheDir, "channel-logos") }
 
+// ProgrammeArtDir holds the IPTV guide's programme artwork, fetched on demand.
+func (c Config) ProgrammeArtDir() string { return filepath.Join(c.CacheDir, "programme-art") }
+
 // YouTubeTrailers reports whether YouTube trailers are on: asked for, and a
 // TMDb key to look them up with.
 func (c Config) YouTubeTrailers() bool { return c.TrailersYouTube && c.TMDbAPIKey != "" }

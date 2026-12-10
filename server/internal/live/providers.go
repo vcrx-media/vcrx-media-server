@@ -538,10 +538,13 @@ func (r *Refresher) deleteProvider(ctx context.Context, id int64) ([]int64, erro
 	if err != nil {
 		return nil, err
 	}
-	// Programmes and channels go by ON DELETE CASCADE; said here as well, so a
-	// database opened without foreign keys does not keep them.
+	// Programmes, favourites, recents and channels go by ON DELETE CASCADE;
+	// said here as well, so a database opened without foreign keys does not
+	// keep them (a channel id given again later would inherit them).
 	for _, q := range []string{
 		`DELETE FROM programs WHERE channel_id IN (SELECT id FROM channels WHERE source_id = ?)`,
+		`DELETE FROM live_favourites WHERE channel_id IN (SELECT id FROM channels WHERE source_id = ?)`,
+		`DELETE FROM live_recent WHERE channel_id IN (SELECT id FROM channels WHERE source_id = ?)`,
 		`DELETE FROM channels WHERE source_id = ?`,
 	} {
 		if _, err := tx.ExecContext(ctx, q, id); err != nil {

@@ -15,7 +15,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -381,7 +380,7 @@ func (r *Refresher) FetchLogos(ctx context.Context, sourceID int64) {
 		if ctx.Err() != nil {
 			return
 		}
-		file, err := r.fetchLogo(ctx, w.URL)
+		file, err := fetchImage(ctx, r.Logos, r.LogoDir, w.URL)
 		if err != nil {
 			failed++
 			continue
@@ -396,20 +395,28 @@ func (r *Refresher) FetchLogos(ctx context.Context, sourceID int64) {
 	}
 }
 
-// logoTypes are the image types a logo may be, and the extension it is saved with.
+// logoTypes are the image types a logo or programme artwork may be, and the
+// extension it is saved with.
 var logoTypes = map[string]string{"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp", "image/gif": ".gif"}
 
-// fetchLogo downloads one logo into LogoDir under a name made from its URL,
-// so two channels with one logo share the file.
-func (r *Refresher) fetchLogo(ctx context.Context, loc string) (string, error) {
-	if !strings.HasPrefix(loc, "http://") && !strings.HasPrefix(loc, "https://") {
+// imageName is the file an image from loc is kept under, before its extension.
+func imageName(loc string) string {
+	sum := sha256.Sum256([]byte(loc))
+	return hex.EncodeToString(sum[:16])
+}
+
+// fetchImage downloads one logo or programme picture into dir under a name
+// made from its URL (imageName), so two channels with one logo share the
+// file. client decides where it may go (PublicOnlyClient in production).
+func fetchImage(ctx context.Context, client *http.Client, dir, loc string) (string, error) {
+	if !isURL(loc) {
 		return "", errors.New("logo is not http(s)")
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, loc, nil)
 	if err != nil {
 		return "", err
 	}
-	resp, err := r.Logos.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return "", err
 	}
@@ -429,9 +436,8 @@ func (r *Refresher) fetchLogo(ctx context.Context, loc string) (string, error) {
 	if len(body) > maxLogoBytes {
 		return "", errors.New("logo is larger than 1 MB")
 	}
-	sum := sha256.Sum256([]byte(loc))
-	name := hex.EncodeToString(sum[:16]) + ext
-	tmp, err := os.CreateTemp(r.LogoDir, ".logo-*")
+	name := imageName(loc) + ext
+	tmp, err := os.CreateTemp(dir, ".logo-*")
 	if err != nil {
 		return "", err
 	}
@@ -441,7 +447,7 @@ func (r *Refresher) fetchLogo(ctx context.Context, loc string) (string, error) {
 		_ = os.Remove(tmp.Name())
 		return "", errors.Join(werr, cerr)
 	}
-	if err := os.Rename(tmp.Name(), filepath.Join(r.LogoDir, name)); err != nil {
+	if err := os.Rename(tmp.Name(), filepath.Join(dir, name)); err != nil {
 		_ = os.Remove(tmp.Name())
 		return "", err
 	}
