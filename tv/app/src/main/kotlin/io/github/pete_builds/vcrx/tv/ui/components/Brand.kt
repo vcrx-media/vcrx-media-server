@@ -239,12 +239,15 @@ fun FrameCard(
     modifier: Modifier = Modifier,
     /** For text cards (cast, episodes): no fill at rest, a faint one when focused. */
     quiet: Boolean = false,
+    /** Holding OK: IPTV's channel cards favourite the channel. */
+    onLongClick: (() -> Unit)? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val shape = if (quiet) Shapes.Control else Shapes.Card
     val focusedFill = if (quiet) Surfaces.Wash else Color.Transparent
     Surface(
         onClick = onClick,
+        onLongClick = onLongClick,
         modifier = modifier,
         shape = ClickableSurfaceDefaults.shape(shape, shape, shape, shape, shape),
         colors = ClickableSurfaceDefaults.colors(

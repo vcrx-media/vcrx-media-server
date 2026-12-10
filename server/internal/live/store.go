@@ -250,7 +250,7 @@ func (s *Store) Channels(ctx context.Context, allowed bool) ([]Channel, error) {
 	if !allowed {
 		return []Channel{}, nil
 	}
-	return s.list(ctx, `WHERE c.enabled = 1 AND c.gone = 0`, false)
+	return s.list(ctx, false, `WHERE c.enabled = 1 AND c.gone = 0 `+channelOrder)
 }
 
 // HasChannels reports whether any channel is listed for viewers.
@@ -265,15 +265,19 @@ func (s *Store) HasChannels(ctx context.Context) (bool, error) {
 
 // AllChannels lists every channel for the admin page, disabled and gone ones too.
 func (s *Store) AllChannels(ctx context.Context) ([]Channel, error) {
-	return s.list(ctx, ``, true)
+	return s.list(ctx, true, channelOrder)
 }
 
-func (s *Store) list(ctx context.Context, where string, admin bool) ([]Channel, error) {
+// channelOrder is the guide's order: by number, then name.
+const channelOrder = `ORDER BY CAST(COALESCE(c.number, c.playlist_number) AS REAL) IS NULL, CAST(COALESCE(c.number, c.playlist_number) AS REAL),
+	c.name COLLATE NOCASE, c.id`
+
+// list reads channels; tail is what follows FROM channels c (joins, WHERE,
+// ORDER BY) and args its parameters.
+func (s *Store) list(ctx context.Context, admin bool, tail string, args ...any) ([]Channel, error) {
 	rows, err := s.DB.QueryContext(ctx, `SELECT c.id, COALESCE(c.number, c.playlist_number), c.name, c.group_title,
 			c.logo_file IS NOT NULL, c.source_id, c.enabled, c.gone, c.playlist_number
-		FROM channels c `+where+`
-		ORDER BY CAST(COALESCE(c.number, c.playlist_number) AS REAL) IS NULL, CAST(COALESCE(c.number, c.playlist_number) AS REAL),
-			c.name COLLATE NOCASE, c.id`)
+		FROM channels c `+tail, args...)
 	if err != nil {
 		return nil, err
 	}

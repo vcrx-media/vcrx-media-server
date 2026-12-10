@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pete-builds/vcrx-media-server/server/internal/household"
 	"github.com/pete-builds/vcrx-media-server/server/internal/live"
 )
 
@@ -22,7 +23,8 @@ import (
 const liveStreamHost = "streams.example"
 
 // withLive gives the fixture a playlist with two channels, the first with a
-// cached logo, and returns that channel's id.
+// cached logo and a programme on now with artwork (liveArtPath, served on
+// loopback), and returns that channel's id.
 func withLive(t *testing.T, f *fixture) int64 {
 	t.Helper()
 	ctx := context.Background()
@@ -46,13 +48,37 @@ func withLive(t *testing.T, f *fixture) int64 {
 		t.Fatal(err)
 	}
 	// On now, for the guide and the channel list's now.
+	art := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != liveArtPath {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "image/jpeg")
+		_, _ = w.Write([]byte("\xff\xd8\xffbulletin"))
+	}))
+	t.Cleanup(art.Close)
 	now := time.Now()
-	if _, err := f.db.Exec(`INSERT INTO programs (channel_id, start_ms, stop_ms, title) VALUES (?, ?, ?, 'Walk Bulletin')`,
-		id, now.Add(-10*time.Minute).UnixMilli(), now.Add(50*time.Minute).UnixMilli()); err != nil {
+	if _, err := f.db.Exec(`INSERT INTO programs (channel_id, start_ms, stop_ms, title, icon_url) VALUES (?, ?, ?, 'Walk Bulletin', ?)`,
+		id, now.Add(-10*time.Minute).UnixMilli(), now.Add(50*time.Minute).UnixMilli(), art.URL+liveArtPath); err != nil {
 		t.Fatal(err)
 	}
-	f.srv.Live = &Live{Store: store, LogoDir: logos}
+	// The test's client may reach loopback; production's is PublicOnlyClient.
+	f.srv.Live = &Live{Store: store, LogoDir: logos, Art: &live.Art{Dir: t.TempDir(), Client: art.Client()}}
 	return id
+}
+
+// liveArtPath is the Walk Bulletin's artwork on its server; no answer to a
+// client may ever contain it.
+const liveArtPath = "/guide-art/s3cret/bulletin.jpg"
+
+// bulletinStart is when the Walk Bulletin started, for its artwork's URL.
+func bulletinStart(t *testing.T, f *fixture) int64 {
+	t.Helper()
+	var start int64
+	if err := f.db.QueryRow(`SELECT start_ms FROM programs WHERE title = 'Walk Bulletin'`).Scan(&start); err != nil {
+		t.Fatal(err)
+	}
+	return start
 }
 
 // withLiveStream makes a channel watchable: its stream is ffmpeg drawing a
@@ -339,5 +365,161 @@ func TestLiveOffAnswersEmpty(t *testing.T) {
 	}
 	if r := f.do("POST", "/api/v1/admin/live/sources/1/refresh", f.adminTok, nil); r.code != 404 {
 		t.Errorf("refresh: %d", r.code)
+	}
+}
+
+// liveNames are the channel names in a GET /live/favourites or /live/recent answer.
+func liveNames(t *testing.T, r resp) string {
+	t.Helper()
+	var out struct{ Channels []struct{ Name string } }
+	r.json(t, &out)
+	if r.code != 200 {
+		t.Fatalf("%d %s", r.code, r.body)
+	}
+	var names []string
+	for _, c := range out.Channels {
+		names = append(names, c.Name)
+	}
+	return strings.Join(names, ",")
+}
+
+// Favourites and recently watched are each person's own: an account and a
+// household profile never see each other's. Recent comes from the server's
+// own watch path, not from anything the client says.
+func TestLiveFavouritesAndRecentArePerPerson(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	news := withLive(t, f)
+	withLiveStream(t, f, news)
+	friend := f.userID("friend")
+	grant := func(user int64) {
+		t.Helper()
+		if r := f.do("PUT", fmt.Sprintf("/api/v1/admin/users/%d/policy", user), f.adminTok, map[string]any{"allow_transcode": true, "allow_live_tv": true}); r.code != 204 {
+			t.Fatalf("grant: %d %s", r.code, r.body)
+		}
+	}
+	grant(friend)
+	var weather int64
+	if err := f.db.QueryRow(`SELECT id FROM channels WHERE name = 'Walk Weather'`).Scan(&weather); err != nil {
+		t.Fatal(err)
+	}
+	fav := func(tok string, id int64, method string) int {
+		t.Helper()
+		return f.do(method, fmt.Sprintf("/api/v1/live/channels/%d/favourite", id), tok, nil).code
+	}
+
+	// A household profile of the admin's, granted IPTV too.
+	f.srv.Household = &household.Store{DB: f.db, AvatarDir: filepath.Join(t.TempDir(), "avatars")}
+	f.srv.PINs = household.NewLimiter(household.PINWindow)
+	r := f.do("POST", "/api/v1/admin/profiles", f.adminTok, map[string]any{"name": "Kid"})
+	var p struct{ ID int64 }
+	r.json(t, &p)
+	if r.code != 201 {
+		t.Fatalf("create profile: %d %s", r.code, r.body)
+	}
+	grant(p.ID)
+	r = f.do("POST", "/api/v1/auth/switch", f.login("pete", "adminpass1"), map[string]any{"user_id": p.ID})
+	var sw struct{ Token string }
+	r.json(t, &sw)
+	if r.code != 200 || sw.Token == "" {
+		t.Fatalf("switch: %d %s", r.code, r.body)
+	}
+	kid := sw.Token
+
+	if c := fav(f.friendTok, weather, "PUT"); c != 204 {
+		t.Fatalf("favourite: %d", c)
+	}
+	if c := fav(f.friendTok, news, "PUT"); c != 204 {
+		t.Fatalf("favourite: %d", c)
+	}
+	if c := fav(kid, weather, "PUT"); c != 204 {
+		t.Fatalf("kid's favourite: %d", c)
+	}
+	if c := fav(f.friendTok, weather, "DELETE"); c != 204 {
+		t.Fatalf("unfavourite: %d", c)
+	}
+	if got := liveNames(t, f.do("GET", "/api/v1/live/favourites", f.friendTok, nil)); got != "Walk News" {
+		t.Errorf("friend's favourites %q", got)
+	}
+	if got := liveNames(t, f.do("GET", "/api/v1/live/favourites", kid, nil)); got != "Walk Weather" {
+		t.Errorf("kid's favourites %q", got)
+	}
+	if got := liveNames(t, f.do("GET", "/api/v1/live/favourites", f.adminTok, nil)); got != "" {
+		t.Errorf("admin's favourites %q, want none", got)
+	}
+	if c := fav(f.friendTok, 9999, "PUT"); c != 404 {
+		t.Errorf("favourite of no channel: %d", c)
+	}
+
+	// Nothing watched yet; then the friend starts News, and only they have it.
+	if got := liveNames(t, f.do("GET", "/api/v1/live/recent", f.friendTok, nil)); got != "" {
+		t.Errorf("recent before watching: %q", got)
+	}
+	startLiveWatch(t, f, f.friendTok, news)
+	if got := liveNames(t, f.do("GET", "/api/v1/live/recent", f.friendTok, nil)); got != "Walk News" {
+		t.Errorf("friend's recent after watching: %q", got)
+	}
+	for name, tok := range map[string]string{"kid": kid, "admin": f.adminTok} {
+		if got := liveNames(t, f.do("GET", "/api/v1/live/recent", tok, nil)); got != "" {
+			t.Errorf("%s's recent %q, want none: the friend watched", name, got)
+		}
+	}
+	// A watch that is refused is not a watch.
+	if r := f.do("PUT", fmt.Sprintf("/api/v1/admin/live/channels/%d", weather), f.adminTok, map[string]any{"enabled": false}); r.code != 204 {
+		t.Fatalf("disable: %d", r.code)
+	}
+	if r := f.do("POST", fmt.Sprintf("/api/v1/live/channels/%d/watch", weather), kid, nil); r.code != 404 {
+		t.Fatalf("watch a channel turned off: %d %s", r.code, r.body)
+	}
+	if got := liveNames(t, f.do("GET", "/api/v1/live/recent", kid, nil)); got != "" {
+		t.Errorf("kid's recent after a refused watch: %q", got)
+	}
+
+	// The grant taken away: both lists empty, and no changes.
+	if r := f.do("PUT", fmt.Sprintf("/api/v1/admin/users/%d/policy", friend), f.adminTok, map[string]any{"allow_transcode": true}); r.code != 204 {
+		t.Fatalf("revoke: %d", r.code)
+	}
+	for _, path := range []string{"/api/v1/live/favourites", "/api/v1/live/recent"} {
+		if got := liveNames(t, f.do("GET", path, f.friendTok, nil)); got != "" {
+			t.Errorf("%s without the grant: %q", path, got)
+		}
+	}
+	if c := fav(f.friendTok, news, "DELETE"); c != 404 {
+		t.Errorf("unfavourite without the grant: %d", c)
+	}
+}
+
+// Programme artwork comes through the server: the channel list says has_art,
+// the picture is at /art?start=, and the guide's link never reaches a client.
+func TestLiveProgrammeArt(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	news := withLive(t, f)
+	start := bulletinStart(t, f)
+	art := fmt.Sprintf("/api/v1/live/channels/%d/art?start=%d", news, start)
+	r := f.do("GET", "/api/v1/live/channels", f.adminTok, nil)
+	g := f.do("GET", "/api/v1/live/guide", f.adminTok, nil)
+	if !strings.Contains(string(r.body), `"has_art":true`) {
+		t.Errorf("channels: %s", r.body)
+	}
+	if strings.Contains(string(r.body)+string(g.body), liveArtPath) || strings.Contains(string(r.body)+string(g.body), "127.0.0.1") {
+		t.Errorf("the artwork's link reached a client: %s %s", r.body, g.body)
+	}
+	r = f.do("GET", art, f.adminTok, nil)
+	if r.code != 200 || r.hdr.Get("Content-Type") != "image/jpeg" || !strings.HasSuffix(string(r.body), "bulletin") {
+		t.Fatalf("art: %d %q %q", r.code, r.hdr.Get("Content-Type"), r.body)
+	}
+	for path, want := range map[string]int{
+		fmt.Sprintf("/api/v1/live/channels/%d/art", news):                   400,
+		fmt.Sprintf("/api/v1/live/channels/%d/art?start=x", news):           400,
+		fmt.Sprintf("/api/v1/live/channels/%d/art?start=%d", news, start+1): 404,
+	} {
+		if r := f.do("GET", path, f.adminTok, nil); r.code != want {
+			t.Errorf("%s: %d, want %d", path, r.code, want)
+		}
+	}
+	// The friend has no IPTV grant.
+	if r := f.do("GET", art, f.friendTok, nil); r.code != 404 {
+		t.Errorf("art without the grant: %d", r.code)
 	}
 }

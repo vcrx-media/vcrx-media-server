@@ -737,11 +737,18 @@ func (w *walkFixture) musicProbes(listen string) []probe {
 
 // liveProbes cover IPTV: restricting the friend takes away the IPTV
 // grant, so the channel list stops naming the channel and its logo is a 404.
+// The friend's own favourites and recently watched (the walk watched the
+// channel while allowed) empty too, and favouriting is refused.
 func (w *walkFixture) liveProbes() []probe {
 	return []probe{
 		at("GET /api/v1/live/channels").hides("Walk News", "Walk Weather", "Walk Bulletin"),
 		at("GET /api/v1/live/guide").hides("Walk News", "Walk Weather", "Walk Bulletin"),
 		at("GET /api/v1/live/channels/{channel_id}/logo", w.channel),
+		at("GET /api/v1/live/channels/{channel_id}/art", w.channel).query(fmt.Sprintf("start=%d", bulletinStart(w.t, w.fixture))),
+		at("PUT /api/v1/live/channels/{channel_id}/favourite", w.channel),
+		at("DELETE /api/v1/live/channels/{channel_id}/favourite", w.channel),
+		at("GET /api/v1/live/favourites").hides("Walk News").after(w.favourite),
+		at("GET /api/v1/live/recent").hides("Walk News"),
 		at("POST /api/v1/live/channels/{channel_id}/watch", w.channel),
 		at("GET /api/v1/live/channels/{channel_id}/hls/{run}/index.m3u8", w.channel, w.liveRun),
 		at("GET /api/v1/live/channels/{channel_id}/hls/{run}/{segment}", w.channel, w.liveRun, "init.mp4"),
@@ -751,6 +758,21 @@ func (w *walkFixture) liveProbes() []probe {
 		// Leaving the friend's own pull would end it for the probes after, so
 		// this too asks for a run that has ended.
 		at("POST /api/v1/live/channels/{channel_id}/hls/{run}/leave", w.channel, "0000000000000000").past("That stream has ended"),
+	}
+}
+
+// favourite makes the walk's channel one of the friend's favourites, which
+// the restricted friend could no longer do, and takes it off again after.
+func (w *walkFixture) favourite(t *testing.T) func() {
+	t.Helper()
+	if _, err := w.db.Exec(`INSERT INTO live_favourites (user_id, channel_id, added_at) VALUES (?, ?, 0) ON CONFLICT DO NOTHING`, w.friendID, w.channel); err != nil {
+		t.Fatal(err)
+	}
+	return func() {
+		t.Helper()
+		if _, err := w.db.Exec(`DELETE FROM live_favourites WHERE user_id = ? AND channel_id = ?`, w.friendID, w.channel); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 

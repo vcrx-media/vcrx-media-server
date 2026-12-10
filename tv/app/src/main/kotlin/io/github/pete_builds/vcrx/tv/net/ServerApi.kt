@@ -184,6 +184,21 @@ class ServerApi(
 
     fun liveLogoUrl(channelId: Long): String? = absoluteUrl("/api/v1/live/channels/$channelId/logo")
 
+    /** The artwork of the programme starting at [start] on the channel, fetched through the server. */
+    fun liveArtUrl(channelId: Long, start: Long): String? = absoluteUrl("/api/v1/live/channels/$channelId/art?start=$start")
+
+    /** The user's favourite channels, in channel order (no now and next). */
+    suspend fun liveFavourites(): List<LiveChannel> = get("/api/v1/live/favourites", LiveChannelsResponse.serializer()).channels
+
+    /** The channels the user started watching last, newest first; the server records them as they start. */
+    suspend fun liveRecent(): List<LiveChannel> = get("/api/v1/live/recent", LiveChannelsResponse.serializer()).channels
+
+    /** Adds the channel to the user's favourites ([on]) or takes it off. */
+    suspend fun setLiveFavourite(channelId: Long, on: Boolean) {
+        val request = Request.Builder().url(url("/api/v1/live/channels/$channelId/favourite"))
+        send<Unit>((if (on) request.put(EMPTY_BODY) else request.delete()).build(), null)
+    }
+
     suspend fun startPlayback(request: PlaybackRequest): PlaybackSession =
         send(post("/api/v1/playback/sessions", request, PlaybackRequest.serializer()), PlaybackSession.serializer())
 

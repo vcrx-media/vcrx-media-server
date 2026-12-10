@@ -22,6 +22,8 @@ type Live struct {
 	LogoDir string
 	// Streams pulls channels for watching; nil turns watching off.
 	Streams *live.Streams
+	// Art fetches and keeps programme artwork; nil serves none.
+	Art *live.Art
 }
 
 // liveRoutes are IPTV's routes. A viewer's routes list and show only what
@@ -30,6 +32,11 @@ func (s *Server) liveRoutes() []route {
 	return []route{
 		{"GET", "/api/v1/live/channels", signedIn, s.liveChannels},
 		{"GET", "/api/v1/live/channels/{channel_id}/logo", signedIn, s.liveLogo},
+		{"GET", "/api/v1/live/channels/{channel_id}/art", signedIn, s.liveArt},
+		{"PUT", "/api/v1/live/channels/{channel_id}/favourite", signedIn, s.liveFavourite(true)},
+		{"DELETE", "/api/v1/live/channels/{channel_id}/favourite", signedIn, s.liveFavourite(false)},
+		{"GET", "/api/v1/live/favourites", signedIn, s.liveFavourites},
+		{"GET", "/api/v1/live/recent", signedIn, s.liveRecent},
 		{"GET", "/api/v1/live/guide", signedIn, s.liveGuide},
 		{"POST", "/api/v1/live/channels/{channel_id}/watch", signedIn, s.liveWatch},
 		{"GET", "/api/v1/live/channels/{channel_id}/hls/{run}/index.m3u8", signedIn, s.liveWatchPlaylist},
@@ -124,12 +131,17 @@ func (s *Server) liveLogo(w http.ResponseWriter, r *http.Request) {
 		s.internal(w, r, err)
 		return
 	}
+	s.serveImage(w, r, s.Live.LogoDir, name)
+}
+
+// serveImage answers with a logo or programme picture the server saved in dir.
+func (s *Server) serveImage(w http.ResponseWriter, r *http.Request, dir, name string) {
 	ctype, known := logoTypes[filepath.Ext(name)]
 	if !known || filepath.Base(name) != name {
 		writeError(w, http.StatusNotFound, "not_found", "Not found.")
 		return
 	}
-	f, err := os.Open(filepath.Join(s.Live.LogoDir, name)) //nolint:gosec // a name the refresher wrote, checked above
+	f, err := os.Open(filepath.Join(dir, name)) //nolint:gosec // a name the server wrote, checked above
 	if err != nil {
 		writeError(w, http.StatusNotFound, "not_found", "Not found.")
 		return
@@ -143,6 +155,91 @@ func (s *Server) liveLogo(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", ctype)
 	w.Header().Set("Cache-Control", "private, max-age=86400")
 	http.ServeContent(w, r, name, fi.ModTime(), f)
+}
+
+// liveArt is the artwork of the programme on a channel that starts at start
+// (Unix milliseconds), as Program.has_art says there is. The server fetches
+// it from the guide's link on the first ask, public addresses only, and the
+// link never reaches the client.
+func (s *Server) liveArt(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r, "channel_id")
+	if !ok {
+		return
+	}
+	start, err := strconv.ParseInt(r.URL.Query().Get("start"), 10, 64)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", "start is the programme's start, Unix milliseconds.")
+		return
+	}
+	if !s.liveOn() || s.Live.Art == nil {
+		writeError(w, http.StatusNotFound, "not_found", "Not found.")
+		return
+	}
+	loc, err := s.Live.Store.ProgramArt(r.Context(), id, start, info(r).Policy.CanWatchLive())
+	if err == nil {
+		var name string
+		if name, err = s.Live.Art.File(r.Context(), loc); err == nil {
+			s.serveImage(w, r, s.Live.Art.Dir, name)
+			return
+		}
+	}
+	switch {
+	case errors.Is(err, live.ErrNotFound):
+		writeError(w, http.StatusNotFound, "not_found", "Not found.")
+	case r.Context().Err() != nil:
+	default:
+		s.internal(w, r, err)
+	}
+}
+
+// liveFavourite adds the channel to the caller's favourites (on) or takes it
+// off. 404 for a channel the caller may not watch.
+func (s *Server) liveFavourite(on bool) func(http.ResponseWriter, *http.Request) {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, ok := pathID(w, r, "channel_id")
+		if !ok {
+			return
+		}
+		if !s.liveOn() {
+			writeError(w, http.StatusNotFound, "not_found", "No such channel.")
+			return
+		}
+		ri := info(r)
+		err := s.Live.Store.SetFavourite(r.Context(), ri.Session.User.ID, id, on, ri.Policy.CanWatchLive())
+		if errors.Is(err, live.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "not_found", "No such channel.")
+			return
+		}
+		if err != nil {
+			s.internal(w, r, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+// liveFavourites lists the caller's favourite channels they may watch, in channel order.
+func (s *Server) liveFavourites(w http.ResponseWriter, r *http.Request) {
+	s.livePersonal(w, r, (*live.Store).Favourites)
+}
+
+// liveRecent lists the channels the caller started watching last, newest first.
+func (s *Server) liveRecent(w http.ResponseWriter, r *http.Request) {
+	s.livePersonal(w, r, (*live.Store).Recent)
+}
+
+func (s *Server) livePersonal(w http.ResponseWriter, r *http.Request, read func(*live.Store, context.Context, int64, bool) ([]live.Channel, error)) {
+	if !s.liveOn() {
+		writeJSON(w, http.StatusOK, map[string]any{"channels": []live.Channel{}})
+		return
+	}
+	ri := info(r)
+	list, err := read(s.Live.Store, r.Context(), ri.Session.User.ID, ri.Policy.CanWatchLive())
+	if err != nil {
+		s.internal(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"channels": list})
 }
 
 // liveSources lists every source for Settings: vcrx.yaml's (read-only, and
@@ -416,6 +513,10 @@ func (s *Server) liveWatch(w http.ResponseWriter, r *http.Request) {
 		s.Log.Warn("live: could not start a channel", "channel", t.Channel, "err", err)
 		writeError(w, http.StatusBadGateway, "stream_failed", "The channel's stream could not be started.")
 		return
+	}
+	// Recently watched is the server's own record of a start, never the client's say.
+	if err := s.Live.Store.RecordWatched(r.Context(), info(r).Session.User.ID, t.Channel); err != nil {
+		s.Log.Warn("live: could not note a channel as recently watched", "channel", t.Channel, "err", err)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"run": run,
 		"playlist": fmt.Sprintf("/api/v1/live/channels/%d/hls/%s/index.m3u8", t.Channel, run)})

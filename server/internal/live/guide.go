@@ -22,6 +22,9 @@ type Program struct {
 	Description *string  `json:"description"`
 	Categories  []string `json:"categories"`
 	Episode     *string  `json:"episode"`
+	// HasArt is artwork in the guide for it, which
+	// GET /live/channels/{id}/art?start={start} serves; its link stays here.
+	HasArt bool `json:"has_art"`
 }
 
 // ChannelGuide is one channel's programmes in a window.
@@ -100,8 +103,8 @@ func (s *Store) syncGuide(ctx context.Context, sourceID int64, rows []guideRow, 
 	if _, err := tx.ExecContext(ctx, `DELETE FROM programs WHERE channel_id IN (SELECT id FROM channels WHERE source_id = ?)`, sourceID); err != nil {
 		return err
 	}
-	stmt, err := tx.PrepareContext(ctx, `INSERT INTO programs (channel_id, start_ms, stop_ms, title, sub_title, description, categories, episode)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+	stmt, err := tx.PrepareContext(ctx, `INSERT INTO programs (channel_id, start_ms, stop_ms, title, sub_title, description, categories, episode, icon_url)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
 	if err != nil {
 		return err
 	}
@@ -109,7 +112,7 @@ func (s *Store) syncGuide(ctx context.Context, sourceID int64, rows []guideRow, 
 	for _, r := range rows {
 		cats, _ := json.Marshal(nonNilStrings(r.p.Categories))
 		if _, err := stmt.ExecContext(ctx, r.channelID, r.p.Start.UnixMilli(), r.p.Stop.UnixMilli(), r.p.Title, null(r.p.SubTitle),
-			null(r.p.Desc), string(cats), null(r.p.Episode)); err != nil {
+			null(r.p.Desc), string(cats), null(r.p.Episode), null(r.p.Icon)); err != nil {
 			return err
 		}
 	}
@@ -258,7 +261,8 @@ func (s *Store) NowNext(ctx context.Context, channels []Channel) error {
 	for i := range channels {
 		byID[channels[i].ID] = &channels[i]
 	}
-	rows, err := s.DB.QueryContext(ctx, `SELECT channel_id, rn, start_ms, stop_ms, title, sub_title, description, categories, episode FROM (
+	rows, err := s.DB.QueryContext(ctx, `SELECT channel_id, rn, start_ms, stop_ms, title, sub_title, description, categories, episode,
+			icon_url IS NOT NULL FROM (
 			SELECT p.*, ROW_NUMBER() OVER (PARTITION BY p.channel_id ORDER BY p.start_ms) AS rn
 			FROM programs p JOIN channels c ON c.id = p.channel_id
 			WHERE c.enabled = 1 AND c.gone = 0 AND p.stop_ms > ?)
@@ -305,7 +309,8 @@ func (s *Store) Guide(ctx context.Context, allowed bool, from, to time.Time) ([]
 		out[i] = ChannelGuide{Channel: c, Programs: []Program{}}
 		idx[c.ID] = i
 	}
-	rows, err := s.DB.QueryContext(ctx, `SELECT p.channel_id, 0, p.start_ms, p.stop_ms, p.title, p.sub_title, p.description, p.categories, p.episode
+	rows, err := s.DB.QueryContext(ctx, `SELECT p.channel_id, 0, p.start_ms, p.stop_ms, p.title, p.sub_title, p.description, p.categories, p.episode,
+			p.icon_url IS NOT NULL
 		FROM programs p JOIN channels c ON c.id = p.channel_id
 		WHERE c.enabled = 1 AND c.gone = 0 AND p.stop_ms > ? AND p.start_ms < ?
 		ORDER BY p.channel_id, p.start_ms`, from.UnixMilli(), to.UnixMilli())
@@ -327,11 +332,28 @@ func (s *Store) Guide(ctx context.Context, allowed bool, from, to time.Time) ([]
 	return out, rows.Err()
 }
 
+// ProgramArt is the artwork link of the programme on a channel that starts
+// at start (Unix milliseconds), for a viewer who may watch the channel. It is
+// for Art to fetch and never sent to a client. ErrNotFound for anything else.
+func (s *Store) ProgramArt(ctx context.Context, channelID, start int64, allowed bool) (string, error) {
+	if !allowed {
+		return "", ErrNotFound
+	}
+	var loc string
+	err := s.DB.QueryRowContext(ctx, `SELECT p.icon_url FROM programs p JOIN channels c ON c.id = p.channel_id
+		WHERE p.channel_id = ? AND p.start_ms = ? AND p.icon_url IS NOT NULL AND c.enabled = 1 AND c.gone = 0 LIMIT 1`,
+		channelID, start).Scan(&loc)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	return loc, err
+}
+
 func scanProgram(rows *sql.Rows, chID *int64, rn *int) (Program, error) {
 	var p Program
 	var sub, desc, ep sql.NullString
 	var cats string
-	if err := rows.Scan(chID, rn, &p.Start, &p.Stop, &p.Title, &sub, &desc, &cats, &ep); err != nil {
+	if err := rows.Scan(chID, rn, &p.Start, &p.Stop, &p.Title, &sub, &desc, &cats, &ep, &p.HasArt); err != nil {
 		return p, err
 	}
 	p.SubTitle, p.Description, p.Episode = ptr(sub), ptr(desc), ptr(ep)

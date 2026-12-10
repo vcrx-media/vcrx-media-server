@@ -13,6 +13,8 @@ data class LiveProgram(
     val description: String? = null,
     val categories: List<String> = emptyList(),
     val episode: String? = null,
+    /** The guide has a picture for it: [ServerApi.liveArtUrl]. Older servers leave it out. */
+    @SerialName("has_art") val hasArt: Boolean = false,
 )
 
 /** An IPTV channel as GET /live/channels lists it: never its stream URL. */

@@ -287,8 +287,7 @@ func TestLogosComeFromPublicAddressesOnly(t *testing.T) {
 		_, _ = w.Write([]byte("x"))
 	}))
 	t.Cleanup(srv.Close)
-	r := &Refresher{LogoDir: t.TempDir(), Logos: PublicOnlyClient(2e9)}
-	if _, err := r.fetchLogo(context.Background(), srv.URL+"/logo.png"); err == nil || !strings.Contains(err.Error(), "not a public address") {
+	if _, err := fetchImage(context.Background(), PublicOnlyClient(2e9), t.TempDir(), srv.URL+"/logo.png"); err == nil || !strings.Contains(err.Error(), "not a public address") {
 		t.Errorf("loopback logo: %v, want refused as not public", err)
 	}
 }

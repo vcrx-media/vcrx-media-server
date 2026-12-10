@@ -485,7 +485,9 @@ func serve() error {
 		return fmt.Errorf("live stream directory: %w", err)
 	}
 	go streams.Run(ctx)
-	srv.Live = &api.Live{Store: liveStore, Refresher: refresher, LogoDir: cfg.LogoCacheDir(), Streams: streams}
+	// Programme artwork is fetched when first asked for, under the logos' rule.
+	programmeArt := &live.Art{Dir: cfg.ProgrammeArtDir(), Client: live.PublicOnlyClient(10 * time.Second)}
+	srv.Live = &api.Live{Store: liveStore, Refresher: refresher, LogoDir: cfg.LogoCacheDir(), Streams: streams, Art: programmeArt}
 	// Podcasts: off unless podcasts.enabled. Every feed, image and episode is
 	// fetched through a guard that refuses non-public addresses at dial time.
 	if cfg.Podcasts.Enabled {
