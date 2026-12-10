@@ -284,7 +284,7 @@ fun BrowseScreen() {
                     when {
                         library != null && library.kind == "music" -> MusicSection(library, vm.focus)
                         library != null && library.kind == "audiobook" -> AudiobookSection(library, vm.focus)
-                        library != null && library.kind == "show" -> ShowLibrarySection(library, vm.focus)
+                        library != null && (library.kind == "show" || library.kind == "movie") -> LibraryRowsSection(library, vm.focus)
                         library != null -> LibrarySection(library, vm.focus)
                         vm.libraries is LoadState.Loading -> LoadingView()
                         else -> LaunchedEffect(section) { vm.section = HOME }

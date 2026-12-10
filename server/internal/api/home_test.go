@@ -44,7 +44,15 @@ func TestHomeLayoutAPI(t *testing.T) {
 		t.Fatalf("save: %d %s", r.code, r.body)
 	}
 	l = get(f.friendTok, "/api/v1/layout/home")
-	if l.Source != "user" || l.Rows[0].Key != "trending" || l.Rows[1].Key != "continue_watching" || l.Rows[1].Enabled {
+	// The rows the layout leaves out that follow Trending in the default order
+	// follow it here too; Continue Watching, listed, keeps its saved setting.
+	cw := -1
+	for i, r := range l.Rows {
+		if r.Key == "continue_watching" {
+			cw = i
+		}
+	}
+	if l.Source != "user" || l.Rows[0].Key != "trending" || l.Rows[1].Key != "recently_released" || cw < 0 || l.Rows[cw].Enabled {
 		t.Fatalf("saved layout = %+v", l)
 	}
 	if other := get(f.strangerTok, "/api/v1/layout/home"); other.Source != "default" {

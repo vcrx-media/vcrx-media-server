@@ -134,9 +134,17 @@ class ServerApi(
         send<Unit>(post("/api/v1/admin/activity/sessions/$sessionId/terminate", TerminateRequest(message), TerminateRequest.serializer()), null)
     }
 
-    /** A collection, such as a film series, and its titles in order. */
-    suspend fun collection(collectionId: Long): CollectionResponse =
-        get("/api/v1/collections/$collectionId", CollectionResponse.serializer())
+    /** A library's collections, members not included. */
+    suspend fun libraryCollections(libraryId: Long): List<CollectionInfo> =
+        get("/api/v1/libraries/$libraryId/collections", CollectionsResponse.serializer()).collections
+
+    /** A collection, such as a film series, and its titles in order: the first [limit] of them when given. */
+    suspend fun collection(collectionId: Long, limit: Int? = null): CollectionResponse {
+        val url = url("/api/v1/collections/$collectionId").newBuilder()
+            .apply { if (limit != null) addQueryParameter("limit", limit.toString()) }
+            .build()
+        return send(Request.Builder().url(url).build(), CollectionResponse.serializer())
+    }
 
     suspend fun children(itemId: Long): List<Item> = get("/api/v1/items/$itemId/children", ItemsResponse.serializer()).items
 

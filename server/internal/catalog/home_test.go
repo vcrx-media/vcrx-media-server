@@ -725,13 +725,25 @@ func TestHomeLayoutOrderAndHide(t *testing.T) {
 	if after[0] != "trending" || slices.Contains(after, "recently_added_movies") {
 		t.Errorf("friend's order = %v", after)
 	}
-	// Slots the layout leaves out keep their default, after the listed ones.
-	if !slices.Equal(after[1:3], []string{"continue_watching", "recently_added_tv"}) {
+	// Slots the layout leaves out keep their default: right after the slot
+	// before them in the default order when the layout has that one, saved or
+	// placed just before (Trending's followers after Trending, the rows after
+	// the hidden Recently Added Movies after it), else at the end in the
+	// default order. A partial layout like this one is only possible through
+	// the API: Customize Home saves every row.
+	if after[1] != "recently_released" {
 		t.Errorf("unlisted slots: %v", after)
 	}
 	l, err := f.c.HomeLayout(ctx, f.friendID)
-	if err != nil || l.Source != "user" || len(l.Rows) != len(HomeSlots) || l.Rows[0].Key != "trending" || l.Rows[1].Enabled {
-		t.Errorf("layout = %+v, %v", l, err)
+	var keys []string
+	for _, r := range l.Rows {
+		keys = append(keys, r.Key)
+	}
+	want := []string{"trending", "recently_released", "top_rated_movies", "top_rated_shows", "unwatched_gems", "genres", "collections",
+		"most_watched", "most_watched_by_you", "rediscover", "best_of_decade", "tmdb_trending", "tmdb_popular",
+		"recently_added_movies", "recently_added_tv", "seasonal", "new_seasons", "because_you_watched", "continue_watching", "up_next_movies"}
+	if err != nil || l.Source != "user" || !slices.Equal(keys, want) || l.Rows[13].Enabled {
+		t.Errorf("layout = %v, %v", keys, err)
 	}
 	// Nobody else is affected.
 	if got := kinds(f.home(f.kid)); got[0] == "trending" {

@@ -220,7 +220,13 @@ data class CollectionInfo(
     @SerialName("library_id") val libraryId: Long = 0,
     val name: String,
     @SerialName("item_count") val itemCount: Int = 0,
+    /** A film series built from a TMDb collection, rather than one defined in YAML. */
+    val franchise: Boolean = false,
 )
+
+/** A library's collections, from GET /api/v1/libraries/{id}/collections, members not included. */
+@Serializable
+data class CollectionsResponse(val collections: List<CollectionInfo> = emptyList())
 
 @Serializable
 data class CollectionResponse(val collection: CollectionInfo, val items: List<Item> = emptyList())

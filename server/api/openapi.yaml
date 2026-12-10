@@ -432,7 +432,9 @@ paths:
       operationId: getHomeRow
       summary: >-
         A Home row's See all view: the row with up to 100 titles, under the caller's access. row_id is a HomeRow id
-        from /api/v1/home, such as top_rated_movies, genre:Comedy or seasonal:halloween. Continue Watching has none.
+        from /api/v1/home, such as top_rated_movies, genre:Comedy or seasonal:halloween. Continue Watching and Up Next
+        have none, but continue_watching:<library id> and up_next_movies:<library id> give either row for one library,
+        narrowed before the row's limit, for a library's own page; a library the caller may not see is not found.
       parameters:
         - { name: row_id, in: path, required: true, schema: { type: string } }
       responses:
@@ -537,6 +539,10 @@ paths:
       summary: A collection and its members in order (release order for a franchise).
       parameters:
         - { name: collection_id, in: path, required: true, schema: { type: integer } }
+        - name: limit
+          in: query
+          description: Only the first this many members; item_count still counts them all. Absent or 0 for every member.
+          schema: { type: integer, minimum: 0 }
       responses:
         "200":
           description: OK
@@ -4419,12 +4425,13 @@ components:
             the TV app opens vnd.youtube:<key>, else https://www.youtube.com/watch?v=<key>.
     Collection:
       type: object
-      required: [id, library_id, name, item_count, poster_item_ids]
+      required: [id, library_id, name, item_count, franchise, poster_item_ids]
       properties:
         id: { type: integer }
         library_id: { type: integer }
         name: { type: string }
         item_count: { type: integer }
+        franchise: { type: boolean, description: "A film series built from a TMDb collection, rather than one defined in YAML." }
         poster_item_ids: { type: array, items: { type: integer }, description: Up to four members whose posters make the collection's artwork. }
     FilterCount:
       type: object
@@ -4445,7 +4452,9 @@ components:
         id:
           type: string
           description: >-
-            Stable for the row, and the key for its See all view: continue_watching, recently_added_movies:<library id>,
+            Stable for the row, and the key for its See all view: continue_watching, up_next_movies (the next film of each
+            film series the caller has finished a film of in the last year; like continue_watching it has no See all, and
+            both have a one-library form for GET /api/v1/rows/{row_id}), recently_added_movies:<library id>,
             recently_added_tv:<library id>, seasonal:<season id> (seasonal:<season id>:family for the kids' row),
             new_seasons, because_you_watched:<item id>, trending, recently_released, top_rated_movies, top_rated_shows,
             unwatched_gems, genre:<genre>, collection:<collection id>, most_watched, most_watched_by_you, rediscover,

@@ -38,7 +38,7 @@ func (s *Server) collection(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ri := info(r)
-	col, items, err := s.Catalog.CollectionItems(r.Context(), ri.Policy, ri.Session.User.ID, id)
+	col, items, err := s.Catalog.CollectionItems(r.Context(), ri.Policy, ri.Session.User.ID, id, queryInt(r, "limit", 0))
 	if err != nil {
 		s.notFoundOr(w, r, err)
 		return

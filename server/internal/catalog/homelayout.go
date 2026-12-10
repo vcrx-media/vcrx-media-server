@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"time"
 )
@@ -25,6 +26,7 @@ type RowSlot struct {
 // middle of, what is new, then what is popular, then ways in by taste.
 var HomeSlots = []RowSlot{
 	{"continue_watching", "Continue Watching", "Titles in progress and the next episode of shows you are watching.", true},
+	{"up_next_movies", "Up Next Movies", "The next film in each film series you have started.", true},
 	{"recently_added_movies", "Recently Added Movies", "The newest films, one row per movie library.", true},
 	{"recently_added_tv", "Recently Added TV", "Shows with new episodes, one row per TV library.", true},
 	{"seasonal", "Holiday and Seasonal Picks", "Halloween, Thanksgiving, Christmas, Valentine's Day and summer, in their season.", true},
@@ -82,8 +84,13 @@ func userLayoutKey(userID int64) string { return "home_layout:user:" + strconv.F
 var ErrBadLayout = errors.New("bad layout")
 
 // normalize puts every known slot into the layout exactly once: saved entries
-// first in their order, unknown keys dropped, and slots added since (by a
-// newer server) appended with their default.
+// first in their order, unknown keys dropped, and the slots the layout does
+// not list (added by a newer server since it was saved, or left out of a
+// partial layout) with their default. Such a slot goes right after the slot
+// before it in HomeSlots when the layout has that one, whether saved or placed
+// here just before, so new rows land where they belong in a layout someone
+// already saved (Up Next Movies after Continue Watching, and two new rows side
+// by side in order); otherwise at the end, in HomeSlots' order.
 func normalize(saved []LayoutEntry) []LayoutRow {
 	out := make([]LayoutRow, 0, len(HomeSlots))
 	seen := map[string]bool{}
@@ -95,12 +102,25 @@ func normalize(saved []LayoutEntry) []LayoutRow {
 		seen[e.Key] = true
 		out = append(out, LayoutRow{RowSlot: s, Enabled: e.Enabled})
 	}
-	for _, s := range HomeSlots {
-		if !seen[s.Key] {
-			out = append(out, LayoutRow{RowSlot: s, Enabled: s.DefaultOn})
+	var rest []LayoutRow
+	for k, s := range HomeSlots {
+		if seen[s.Key] {
+			continue
 		}
+		row := LayoutRow{RowSlot: s, Enabled: s.DefaultOn}
+		at := -1
+		if k > 0 && seen[HomeSlots[k-1].Key] {
+			at = slices.IndexFunc(out, func(r LayoutRow) bool { return r.Key == HomeSlots[k-1].Key })
+		}
+		if at < 0 {
+			rest = append(rest, row)
+			continue
+		}
+		out = slices.Insert(out, at+1, row)
+		// So a slot added next to it in the same release follows it.
+		seen[s.Key] = true
 	}
-	return out
+	return append(out, rest...)
 }
 
 func (c *Catalog) readLayout(ctx context.Context, key string) ([]LayoutEntry, bool, error) {

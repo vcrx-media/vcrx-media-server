@@ -16,8 +16,8 @@ import (
 	"github.com/pete-builds/vcrx-media-server/server/internal/policy"
 )
 
-// Home's shape. A row with fewer than MinRowItems titles is left out (Continue
-// Watching excepted), so Home never shows a stub of one or two posters.
+// Home's shape. A row with fewer than MinRowItems titles is left out (the
+// personal rows excepted), so Home never shows a stub of one or two posters.
 const (
 	HomeRowSize  = 20
 	SeeAllSize   = 100
@@ -167,6 +167,10 @@ func (c *Catalog) HomeRowItems(ctx context.Context, pol policy.Policy, userID in
 	return rows[0], nil
 }
 
+// personal rows show on Home with even one title: each card is something the
+// caller is in the middle of, worth a line on its own. They have no See all.
+var personal = map[string]bool{"continue_watching": true, "up_next_movies": true}
+
 // load fills every row's items with one batched summary query, so a title in
 // several rows is loaded once.
 func (q *homeQuery) load(built []builtRow, dropShort bool) ([]HomeRow, error) {
@@ -202,7 +206,7 @@ func (q *homeQuery) load(built []builtRow, dropShort bool) ([]HomeRow, error) {
 			}
 			row.Items = append(row.Items, s)
 		}
-		if dropShort && len(row.Items) < MinRowItems && row.ID != "continue_watching" {
+		if dropShort && len(row.Items) < MinRowItems && !personal[row.ID] {
 			continue
 		}
 		// Home leaves out empty rows; See all answers with an empty one.
@@ -325,15 +329,20 @@ func (q *homeQuery) build(kind, arg string, forHome bool) (*builtRow, error) {
 		if arg != "" {
 			id += ":" + arg
 		}
-		return &builtRow{HomeRow: HomeRow{ID: id, Kind: kind, Title: title, SeeAll: kind != "continue_watching"}, ids: ids}, nil
+		return &builtRow{HomeRow: HomeRow{ID: id, Kind: kind, Title: title, SeeAll: !personal[kind]}, ids: ids}, nil
 	}
 	switch kind {
-	case "continue_watching":
-		if forHome {
-			ids, err := q.c.continueWatching(q.ctx, q.pol, q.user, q.now)
+	case "continue_watching", "up_next_movies":
+		lib, err := q.personalLibrary(arg, forHome)
+		if err != nil {
+			return nil, err
+		}
+		if kind == "continue_watching" {
+			ids, err := q.c.continueWatching(q.ctx, q.pol, q.user, q.now, lib)
 			return row("Continue Watching", ids, err)
 		}
-		return nil, ErrNotFound
+		ids, err := q.upNextMovies(lib)
+		return row("Up Next", ids, err)
 	case "recently_added_movies", "recently_added_tv":
 		return q.recentlyAdded(kind, arg)
 	case "seasonal":
@@ -418,6 +427,29 @@ func (q *homeQuery) build(kind, arg string, forHome bool) (*builtRow, error) {
 		return row(title, ids, err)
 	}
 	return nil, ErrNotFound
+}
+
+// personalLibrary is the library a personal row (Continue Watching, Up Next)
+// is narrowed to: none on Home, and one library through the row route
+// ("continue_watching:<library id>"), which a library page asks for so its
+// titles are not crowded out of the row by other libraries' before the row's
+// limit. A personal row has no See all, so the row route without a library is
+// not found, as is a library the caller may not see.
+func (q *homeQuery) personalLibrary(arg string, forHome bool) (int64, error) {
+	if forHome && arg == "" {
+		return 0, nil
+	}
+	lib, err := strconv.ParseInt(arg, 10, 64)
+	if forHome || err != nil || !q.pol.CanSeeLibrary(lib) {
+		return 0, ErrNotFound
+	}
+	var one int
+	if err := q.c.DB.QueryRowContext(q.ctx, `SELECT 1 FROM libraries WHERE id = ?`, lib).Scan(&one); errors.Is(err, sql.ErrNoRows) {
+		return 0, ErrNotFound
+	} else if err != nil {
+		return 0, err
+	}
+	return lib, nil
 }
 
 // ids runs a row query. The query's own arguments come first, then the

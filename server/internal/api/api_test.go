@@ -1072,7 +1072,7 @@ func TestCollectionsAndFilters(t *testing.T) {
 
 	var list struct{ Collections []catalog.Collection }
 	f.do("GET", fmt.Sprintf("/api/v1/libraries/%d/collections", movies), f.adminTok, nil).json(t, &list)
-	if len(list.Collections) != 1 || list.Collections[0].ItemCount != 2 || list.Collections[0].Name != "The Film Collection" {
+	if len(list.Collections) != 1 || list.Collections[0].ItemCount != 2 || list.Collections[0].Name != "The Film Collection" || !list.Collections[0].Franchise {
 		t.Fatalf("collections: %+v", list)
 	}
 	id := list.Collections[0].ID
@@ -1083,6 +1083,11 @@ func TestCollectionsAndFilters(t *testing.T) {
 	f.do("GET", fmt.Sprintf("/api/v1/collections/%d", id), f.adminTok, nil).json(t, &one)
 	if len(one.Items) != 2 || one.Items[0].ID != f.movieID || one.Items[1].ID != sequel {
 		t.Fatalf("members in release order: %+v", one.Items)
+	}
+	// limit gives the first members only, and the count still counts them all.
+	f.do("GET", fmt.Sprintf("/api/v1/collections/%d?limit=1", id), f.adminTok, nil).json(t, &one)
+	if len(one.Items) != 1 || one.Items[0].ID != f.movieID || one.Collection.ItemCount != 2 || !one.Collection.Franchise {
+		t.Fatalf("limit=1: %+v, %+v", one.Collection, one.Items)
 	}
 	var detail struct{ Collections []catalog.CollectionRef }
 	f.do("GET", fmt.Sprintf("/api/v1/items/%d", sequel), f.adminTok, nil).json(t, &detail)

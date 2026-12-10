@@ -58,22 +58,15 @@ object ShowRows {
      * which is worth showing with even one show in it.
      */
     fun build(libraryId: Long, home: List<HomeRow>, genres: List<Pair<String, List<Item>>>): List<HomeRow> {
-        val out = ArrayList<HomeRow>()
-        fun add(row: HomeRow, items: List<Item>, min: Int = MIN_ITEMS) {
-            if (items.size >= min && out.none { it.id == row.id }) out += row.copy(items = items, libraryId = libraryId)
-        }
-        home.firstOrNull { it.id == CONTINUE }?.let { add(it, shows(it.items, libraryId), min = 1) }
-        home.firstOrNull { it.id == "recently_added_tv:$libraryId" }?.let { add(it.copy(title = "Recently Added"), shows(it.items, libraryId)) }
+        val page = LibraryRows(libraryId) { shows(it, libraryId) }
+        home.firstOrNull { it.id == CONTINUE }?.let { page.add(it, min = 1) }
+        home.firstOrNull { it.id == "recently_added_tv:$libraryId" }?.let { page.add(it, title = "Recently Added") }
         for (row in home) {
             if (row.id == CONTINUE || row.id.startsWith("recently_added")) continue
-            add(row, shows(row.items, libraryId))
+            page.add(row)
         }
-        val covered = out.filter { it.id.startsWith("genre:") }.map { it.id.removePrefix("genre:").lowercase() }.toSet()
-        for ((name, items) in genres) {
-            if (name.lowercase() in covered) continue
-            add(HomeRow(id = "genre:$name", title = name, kind = "genre"), shows(items, libraryId))
-        }
-        return out
+        page.addGenres(genres)
+        return page.rows
     }
 
     /** The genres worth a row: the most common first, at most [GENRE_ROWS]. */
