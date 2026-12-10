@@ -45,6 +45,8 @@ class RequestContractTest {
         Body("post", "/api/v1/music/tracks/{track_id}/sessions", MusicListenRequest.serializer()),
         Body("put", "/api/v1/podcasts/episodes/{episode_id}/progress", PodcastProgressRequest.serializer()),
         Body("put", "/api/v1/podcasts/episodes/{episode_id}/played", PodcastPlayedRequest.serializer()),
+        Body("post", "/api/v1/podcasts", PodcastSubscribeRequest.serializer()),
+        Body("put", "/api/v1/podcasts/categories", PodcastCategoriesRequest.serializer()),
         Body("post", "/api/v1/audiobooks/books/{book_id}/queue", AudiobookQueueRequest.serializer()),
         Body("post", "/api/v1/audiobooks/files/{file_id}/sessions", AudiobookListenRequest.serializer()),
         Body("put", "/api/v1/audiobooks/books/{book_id}/progress", AudiobookProgressRequest.serializer()),

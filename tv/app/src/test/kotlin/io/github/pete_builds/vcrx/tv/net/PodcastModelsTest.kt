@@ -25,6 +25,8 @@ class PodcastModelsTest {
         assertEquals(2, p.newCount)
         assertEquals(10, p.unplayedCount)
         assertNull(p.lastError)
+        // The dashboard matches search results and Popular shows to it.
+        assertEquals("https://example.com/feed.xml", p.feedUrl)
     }
 
     @Test
@@ -76,5 +78,37 @@ class PodcastModelsTest {
     fun progressBodyLeavesOutAnUnknownDuration() {
         val body = json.encodeToString(PodcastProgressRequest.serializer(), PodcastProgressRequest(30.5))
         assertEquals("""{"position_seconds":30.5}""", body)
+    }
+
+    @Test
+    fun searchResultsAndChartsCarryTheirFeeds() {
+        val search = json.decodeFromString(
+            PodcastSearchResponse.serializer(),
+            """{"results":[{"title":"Harbor Talk","author":"Mara Quill","feed_url":"https://example.com/feed.xml","genre":"Comedy",
+               "explicit":false,"subscribed":true,"podcast_id":3},{"title":"Bare","feed_url":"https://example.com/bare.xml","subscribed":false}]}""",
+        )
+        assertEquals(listOf("https://example.com/feed.xml", "https://example.com/bare.xml"), search.results.map { it.feedUrl })
+        assertEquals("Comedy", search.results[0].genre)
+        assertEquals("", search.results[1].author)
+        val chart = json.decodeFromString(
+            PodcastChart.serializer(),
+            """{"category":{"id":1303,"name":"Comedy"},"shows":[{"title":"Harbor Talk","feed_url":"https://example.com/feed.xml","explicit":true,"subscribed":false}]}""",
+        )
+        assertEquals(1303, chart.category.id)
+        assertTrue(chart.shows.single().explicit)
+    }
+
+    @Test
+    fun categoriesAndTheirSave() {
+        val c = json.decodeFromString(
+            PodcastCategories.serializer(),
+            """{"categories":[{"id":1303,"name":"Comedy"},{"id":1489,"name":"News"}],"picked":[1489],"chosen":true}""",
+        )
+        assertEquals(listOf(1489), c.picked)
+        assertTrue(c.chosen)
+        // A server that answers without chosen has never been asked: the picker opens.
+        assertFalse(json.decodeFromString(PodcastCategories.serializer(), """{"categories":[],"picked":[]}""").chosen)
+        assertEquals("""{"picked":[]}""", json.encodeToString(PodcastCategoriesRequest.serializer(), PodcastCategoriesRequest(emptyList())))
+        assertEquals("""{"url":"https://example.com/feed.xml"}""", json.encodeToString(PodcastSubscribeRequest.serializer(), PodcastSubscribeRequest("https://example.com/feed.xml")))
     }
 }

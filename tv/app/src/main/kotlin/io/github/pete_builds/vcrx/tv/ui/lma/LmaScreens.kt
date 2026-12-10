@@ -225,7 +225,7 @@ private fun LmaFrontPage(focus: BrowseFocus) {
 
 /** One titled row of cards that scrolls sideways. */
 @Composable
-private fun FrontRow(title: String, content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit) {
+internal fun FrontRow(title: String, content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Label(title, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(start = 24.dp))
         // focusRestorer, as Home's rows have: coming back into a row lands on the card left there.
