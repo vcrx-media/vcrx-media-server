@@ -98,6 +98,12 @@ object LiveRows {
         return maxOf(wait, lastLoadMs + MIN_RELOAD_MS - nowMs)
     }
 
+    /** The group's lowest channel number, or null when none of them has one. */
+    private fun lowest(channels: List<LiveChannel>): Double? = channels.mapNotNull { number(it) }.minOrNull()
+
+    /** A channel's number as a number ("4.1" is 4.1); null for none or text. */
+    fun number(c: LiveChannel): Double? = c.number?.trim()?.toDoubleOrNull()
+
     /** The hero's "time left": "1 h 5 min left", "12 min left", or "Ending" in its last minute. */
     fun timeLeft(stop: Long, nowMs: Long): String {
         val minutes = ((stop - nowMs) / 60_000L).coerceAtLeast(0)
