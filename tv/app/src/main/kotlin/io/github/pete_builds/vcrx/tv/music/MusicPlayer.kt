@@ -51,9 +51,6 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** A podcast episode's place as the server saved it: [played] once it reached the end. */
-data class EpisodeSave(val episodeId: Long, val positionSeconds: Double, val played: Boolean)
-
 /** What the Now Playing screen and the music pages draw. */
 data class MusicState(
     /** The queue in play order. */
@@ -125,10 +122,10 @@ class MusicPlayer private constructor(private val context: Context, private val 
     /** [MusicState.session]. */
     private var session = 0
 
-    private val _episodeSaves = MutableSharedFlow<EpisodeSave>(extraBufferCapacity = 16)
+    private val _episodeSaves = MutableSharedFlow<Long>(extraBufferCapacity = 16)
 
-    /** Each place the server saved for a podcast episode, so a page listing episodes can follow it. */
-    val episodeSaves: SharedFlow<EpisodeSave> = _episodeSaves.asSharedFlow()
+    /** The episode id each time the server saved a place, so a page listing episodes can ask for them again. */
+    val episodeSaves: SharedFlow<Long> = _episodeSaves.asSharedFlow()
 
     /** Songs from another media server on the home network are playing; they open no listens. */
     private var homeNetwork = false
@@ -235,8 +232,8 @@ class MusicPlayer private constructor(private val context: Context, private val 
         val measured = p.duration.takeIf { it > 0 }?.let { it / 1000.0 }
         scope.launch {
             try {
-                val saved = graph.api.podcastSetProgress(e.id, PodcastProgressRequest(positionMs / 1000.0, measured))
-                _episodeSaves.tryEmit(EpisodeSave(e.id, saved.positionSeconds, saved.played))
+                graph.api.podcastSetProgress(e.id, PodcastProgressRequest(positionMs / 1000.0, measured))
+                _episodeSaves.tryEmit(e.id)
             } catch (_: ApiException) {
                 // The next save carries the place; nothing to show for one that missed.
             }

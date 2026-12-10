@@ -1,13 +1,17 @@
 package io.github.pete_builds.vcrx.tv.ui.podcasts
 
-import io.github.pete_builds.vcrx.tv.music.EpisodeSave
 import io.github.pete_builds.vcrx.tv.music.MusicState
 import io.github.pete_builds.vcrx.tv.net.Podcast
 import io.github.pete_builds.vcrx.tv.net.PodcastCategories
 import io.github.pete_builds.vcrx.tv.net.PodcastCategory
 import io.github.pete_builds.vcrx.tv.net.PodcastDirectoryShow
 import io.github.pete_builds.vcrx.tv.net.PodcastEpisode
+import io.github.pete_builds.vcrx.tv.net.ApiException
 import io.github.pete_builds.vcrx.tv.ui.components.LoadState
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * What the TV's Podcasts page draws, kept free of Compose so it has unit tests.
@@ -184,23 +188,45 @@ object PodcastDashboard {
      */
     fun episodeRestore(episodeId: Long): Restore = Restore(episodeKey(episodeId), null)
 
-    /** Every card's focus key on the page. */
-    fun focusKeys(page: Page): Set<Long> = page.rows.flatMapTo(HashSet()) { row ->
+    /** A card on the page, as a restore finds it: by its focus key and row; an episode's in any row ([episodeRestore]). */
+    data class Card(val itemId: Long, val rowId: String, val episode: Boolean)
+
+    fun cards(page: Page): Set<Card> = page.rows.flatMapTo(HashSet()) { row ->
         when (row) {
-            is ContinueRow -> row.episodes.map { episodeKey(it.id) }
-            is NewRow -> row.episodes.map { episodeKey(it.id) }
-            is ShowsRow -> row.shows.map { podcastKey(it.id) }
-            is PopularRow -> row.shows.map { directoryKey(it.feedUrl) }
+            is ContinueRow -> row.episodes.map { Card(episodeKey(it.id), row.key, episode = true) }
+            is NewRow -> row.episodes.map { Card(episodeKey(it.id), row.key, episode = true) }
+            is ShowsRow -> row.shows.map { Card(podcastKey(it.id), row.key, episode = false) }
+            is PopularRow -> row.shows.map { Card(directoryKey(it.feedUrl), row.key, episode = false) }
             is NoShows, is PopularFailed -> emptyList()
         }
     }
 
     /**
-     * A restore that no card on the page can take (the card left with the reload).
-     * It is cleared then: left set on Browse's shared focus memory, it would stop
-     * the rail handing focus to the first card or to Search.
+     * A restore that no card on the page can take: the item in the same row, or for
+     * a restore with no row, an episode with that id in any row. A show or a Popular
+     * card always names its row, since one show can sit in two Popular rows.
      */
-    fun restoreLost(restoreItemId: Long?, keys: Set<Long>): Boolean = restoreItemId != null && restoreItemId !in keys
+    fun restoreLost(itemId: Long?, rowId: String?, cards: Set<Card>): Boolean =
+        itemId != null && cards.none { it.itemId == itemId && (it.rowId == rowId || (rowId == null && it.episode)) }
+
+    enum class RestoreStep { None, Wait, Apply, Lost }
+
+    /**
+     * What to do with the card to return to. While the entry's reload is still out
+     * ([settled] false) it waits: the rows on screen are the old ones, and an episode
+     * may be about to move rows. Then it is applied, or cleared when no card can take
+     * it, since left set on Browse's shared focus memory it would stop the rail
+     * handing focus to the first card or to Search.
+     */
+    fun restoreStep(settled: Boolean, itemId: Long?, rowId: String?, cards: Set<Card>): RestoreStep = when {
+        itemId == null -> RestoreStep.None
+        !settled -> RestoreStep.Wait
+        restoreLost(itemId, rowId, cards) -> RestoreStep.Lost
+        else -> RestoreStep.Apply
+    }
+
+    /** A Try again that worked hands focus to the row only if the button still had it when the answer came. */
+    fun focusAfterRetry(retry: Boolean, focusedRetry: Int?, genreId: Int): Boolean = retry && focusedRetry == genreId
 
     /**
      * Whether a Continue listening press still plays once the server has said where
@@ -224,16 +250,6 @@ object PodcastDashboard {
      */
     fun holds(s: MusicState, episodeId: Long): Boolean = s.episode?.id == episodeId && !atEnd(s)
 
-    /**
-     * Continue listening after the player saved a place: the row with that card's
-     * place moved, or null to load the row again, when the episode finished or is
-     * not in the row (as the web's continueRow does).
-     */
-    fun afterSave(continuing: List<PodcastEpisode>, save: EpisodeSave): List<PodcastEpisode>? {
-        if (save.played || continuing.none { it.id == save.episodeId }) return null
-        return continuing.map { if (it.id == save.episodeId) it.copy(positionSeconds = save.positionSeconds, played = false) else it }
-    }
-
     /** How long a Popular chart is shown before it is asked for again; the server keeps each for 4 hours. */
     const val CHART_MAX_AGE_MS = 60 * 60 * 1000L
 
@@ -250,4 +266,42 @@ object PodcastDashboard {
      * question is asked once, as Skip does); later it closes without saving.
      */
     fun pickerBack(firstOpen: Boolean, picks: List<Int>): PickerBack = if (firstOpen) PickerBack.Save(picks) else PickerBack.Close
+}
+
+/**
+ * Continue listening's truth is the server's list, as on the web since #182: after
+ * the player saves a place, wait [quietMs] for the saves to stop, then ask again and
+ * replace the row with the answer. Each ask takes a number and only the newest ask's
+ * answer is published, so a refetch never lands over a newer answer, whether that
+ * came from another refetch or from the whole page's load, which numbers its own ask
+ * with [ask].
+ */
+class Refetch<T>(
+    private val scope: CoroutineScope,
+    private val quietMs: Long,
+    private val fetch: suspend () -> T,
+    private val publish: (T) -> Unit,
+) {
+    private var job: Job? = null
+    private var asked = 0
+
+    /** A number for an ask about to be made; [isLatest] says whether its answer may be published. */
+    fun ask(): Int = ++asked
+
+    fun isLatest(token: Int): Boolean = token == asked
+
+    /** Something changed: ask again once things are quiet, replacing a wait or an ask still running. */
+    fun poke() {
+        job?.cancel()
+        job = scope.launch {
+            delay(quietMs)
+            val token = ask()
+            val answer = try {
+                fetch()
+            } catch (_: ApiException) {
+                return@launch
+            }
+            if (isLatest(token)) publish(answer)
+        }
+    }
 }

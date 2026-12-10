@@ -1,6 +1,5 @@
 package io.github.pete_builds.vcrx.tv.ui.podcasts
 
-import io.github.pete_builds.vcrx.tv.music.EpisodeSave
 import io.github.pete_builds.vcrx.tv.music.MusicState
 import io.github.pete_builds.vcrx.tv.net.MusicTrack
 import io.github.pete_builds.vcrx.tv.net.Podcast
@@ -17,7 +16,16 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.pete_builds.vcrx.tv.net.ApiException
+import io.github.pete_builds.vcrx.tv.ui.podcasts.PodcastDashboard.Card
+import io.github.pete_builds.vcrx.tv.ui.podcasts.PodcastDashboard.RestoreStep
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 
+@OptIn(ExperimentalCoroutinesApi::class)
 /** The TV's Podcasts page, in the phone's and the web's order (Pete, 2026-12-10: "podcast tab needs some content"). */
 class PodcastDashboardTest {
     private val comedy = PodcastCategory(1303, "Comedy")
@@ -250,32 +258,6 @@ class PodcastDashboardTest {
     }
 
     @Test
-    fun aRestoreNoCardCanTakeIsLost() {
-        val p = page(continuing = listOf(ep(1)), fresh = listOf(ep(2)), shows = listOf(show(3)), categories = cats(comedy.id),
-            charts = mapOf(comedy.id to LoadState.Ready(listOf(dir("a")))))
-        val keys = PodcastDashboard.focusKeys(p)
-        assertEquals(
-            setOf(PodcastDashboard.episodeKey(1), PodcastDashboard.episodeKey(2), PodcastDashboard.podcastKey(3), PodcastDashboard.directoryKey("https://example.com/a.xml")),
-            keys,
-        )
-        assertFalse(PodcastDashboard.restoreLost(PodcastDashboard.episodeKey(2), keys))
-        assertFalse(PodcastDashboard.restoreLost(null, keys))
-        // Played to the end: gone from both rows after the reload.
-        assertTrue(PodcastDashboard.restoreLost(PodcastDashboard.episodeKey(7), keys))
-        // The ids never clash across kinds.
-        assertEquals(4, keys.size)
-    }
-
-    @Test
-    fun continueListeningFollowsSavesAndReloadsWhenOneFinishesOrIsNew() {
-        val row = listOf(ep(1), ep(2))
-        val moved = PodcastDashboard.afterSave(row, EpisodeSave(2, 120.0, played = false))!!
-        assertEquals(listOf(0.0, 120.0), moved.map { it.positionSeconds })
-        assertNull("finished: leaves the row", PodcastDashboard.afterSave(row, EpisodeSave(2, 0.0, played = true)))
-        assertNull("not in the row yet", PodcastDashboard.afterSave(row, EpisodeSave(3, 30.0, played = false)))
-    }
-
-    @Test
     fun aConfirmedSubscribeHoldsUntilTheListReplacesIt() {
         val confirmed = mapOf("https://example.com/a.xml" to 8L)
         // The reload after the subscribe failed: the server's own answer stands.
@@ -284,5 +266,111 @@ class PodcastDashboardTest {
         // The list has it: the list's word.
         assertEquals(3L, PodcastDashboard.subscribedId("https://example.com/a.xml", listOf(show(3, "https://example.com/a.xml")), confirmed))
         assertNull(PodcastDashboard.subscribedId("https://example.com/b.xml", emptyList(), confirmed))
+    }
+
+    @Test
+    fun aRestoreNoCardCanTakeIsLostAndARowNamedMustMatch() {
+        val p = page(continuing = listOf(ep(1)), fresh = listOf(ep(2)), shows = listOf(show(3)), categories = cats(comedy.id, news.id),
+            charts = mapOf(comedy.id to LoadState.Ready(listOf(dir("a"))), news.id to LoadState.Ready(listOf(dir("b")))))
+        val cards = PodcastDashboard.cards(p)
+        val a = PodcastDashboard.directoryKey("https://example.com/a.xml")
+        assertTrue(Card(PodcastDashboard.episodeKey(2), "new", episode = true) in cards)
+        // An episode's restore names no row: found in whichever row it is in.
+        assertFalse(PodcastDashboard.restoreLost(PodcastDashboard.episodeKey(2), null, cards))
+        assertFalse(PodcastDashboard.restoreLost(PodcastDashboard.episodeKey(1), null, cards))
+        // A Popular card's restore names its row: the same show in another row does not take it.
+        assertFalse(PodcastDashboard.restoreLost(a, "chart:1303", cards))
+        assertTrue(PodcastDashboard.restoreLost(a, "chart:1489", cards))
+        // No row is a wildcard for episodes only.
+        assertTrue(PodcastDashboard.restoreLost(a, null, cards))
+        assertTrue(PodcastDashboard.restoreLost(PodcastDashboard.podcastKey(3), null, cards))
+        assertFalse(PodcastDashboard.restoreLost(PodcastDashboard.podcastKey(3), "shows", cards))
+        // Played to the end: gone from both rows after the reload.
+        assertTrue(PodcastDashboard.restoreLost(PodcastDashboard.episodeKey(7), null, cards))
+        assertFalse(PodcastDashboard.restoreLost(null, null, cards))
+    }
+
+    @Test
+    fun theRestoreWaitsForTheEntrysReload() {
+        val cards = setOf(Card(PodcastDashboard.episodeKey(2), "continue", episode = true))
+        assertEquals(RestoreStep.None, PodcastDashboard.restoreStep(settled = false, null, null, cards))
+        // Not yet settled: neither applied to the old rows nor cleared, even if the old rows lack it.
+        assertEquals(RestoreStep.Wait, PodcastDashboard.restoreStep(settled = false, PodcastDashboard.episodeKey(2), null, cards))
+        assertEquals(RestoreStep.Wait, PodcastDashboard.restoreStep(settled = false, PodcastDashboard.episodeKey(9), null, cards))
+        assertEquals(RestoreStep.Apply, PodcastDashboard.restoreStep(settled = true, PodcastDashboard.episodeKey(2), null, cards))
+        assertEquals(RestoreStep.Lost, PodcastDashboard.restoreStep(settled = true, PodcastDashboard.episodeKey(9), null, cards))
+    }
+
+    @Test
+    fun retryHandsFocusOnlyIfItsButtonStillHasIt() {
+        assertTrue(PodcastDashboard.focusAfterRetry(retry = true, focusedRetry = 1303, genreId = 1303))
+        assertFalse("focus moved on", PodcastDashboard.focusAfterRetry(retry = true, focusedRetry = null, genreId = 1303))
+        assertFalse("another row's button", PodcastDashboard.focusAfterRetry(retry = true, focusedRetry = 1489, genreId = 1303))
+        assertFalse("an entry's refresh, not a press", PodcastDashboard.focusAfterRetry(retry = false, focusedRetry = 1303, genreId = 1303))
+    }
+
+    @Test
+    fun continueIsAskedOnceTheSavesStop() = runTest {
+        var asks = 0
+        val published = mutableListOf<Int>()
+        val r = Refetch(backgroundScope, 1_000, fetch = { ++asks }, publish = { published += it })
+        r.poke()
+        advanceTimeBy(600)
+        r.poke()
+        advanceTimeBy(600)
+        r.poke()
+        advanceTimeBy(999)
+        runCurrent()
+        assertEquals("still saving: nothing asked", 0, asks)
+        advanceTimeBy(2)
+        runCurrent()
+        assertEquals(1, asks)
+        assertEquals(listOf(1), published)
+    }
+
+    @Test
+    fun anOlderAnswerNeverLandsOverANewerOne() = runTest {
+        val answer = CompletableDeferred<String>()
+        val published = mutableListOf<String>()
+        val r = Refetch(backgroundScope, 1_000, fetch = { answer.await() }, publish = { published += it })
+        r.poke()
+        advanceTimeBy(1_001)
+        runCurrent()
+        // The whole page's load asks after the refetch did: the refetch's answer is the older one.
+        val pageLoad = r.ask()
+        answer.complete("old row")
+        runCurrent()
+        assertEquals(emptyList<String>(), published)
+        assertTrue(r.isLatest(pageLoad))
+    }
+
+    @Test
+    fun aNewerPokeReplacesARefetchStillRunningAndAFailurePublishesNothing() = runTest {
+        val answers = ArrayDeque(listOf(CompletableDeferred<String>(), CompletableDeferred()))
+        val running = mutableListOf<CompletableDeferred<String>>()
+        val published = mutableListOf<String>()
+        val r = Refetch(backgroundScope, 1_000, fetch = { answers.removeFirst().also { running += it }.await() }, publish = { published += it })
+        r.poke()
+        advanceTimeBy(1_001)
+        runCurrent()
+        r.poke()
+        advanceTimeBy(1_001)
+        runCurrent()
+        running[0].complete("first")
+        running[1].complete("second")
+        runCurrent()
+        assertEquals(listOf("second"), published)
+
+        var fail = true
+        val quiet = Refetch(backgroundScope, 10, fetch = { if (fail) throw ApiException.BadResponse("down") else "row" }, publish = { published += it })
+        quiet.poke()
+        advanceTimeBy(11)
+        runCurrent()
+        assertEquals(listOf("second"), published)
+        fail = false
+        quiet.poke()
+        advanceTimeBy(11)
+        runCurrent()
+        assertEquals(listOf("second", "row"), published)
     }
 }

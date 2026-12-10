@@ -39,6 +39,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
@@ -52,7 +53,6 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import io.github.pete_builds.vcrx.tv.AppGraph
 import io.github.pete_builds.vcrx.tv.graph
-import io.github.pete_builds.vcrx.tv.music.EpisodeSave
 import io.github.pete_builds.vcrx.tv.music.MusicPlayer
 import io.github.pete_builds.vcrx.tv.music.MusicState
 import io.github.pete_builds.vcrx.tv.music.PodcastPlayback
@@ -133,8 +133,18 @@ class PodcastsViewModel(private val graph: AppGraph) : ViewModel() {
     /** When each Ready chart was loaded (elapsed realtime), for [PodcastDashboard.chartStale]. */
     private val chartLoadedAt = HashMap<Int, Long>()
 
-    /** A chart whose Try again just worked: its first card takes focus once. */
+    /** A chart whose Try again just worked while its button had focus: its first card takes focus once. */
     var focusChart by mutableStateOf<Int?>(null)
+
+    /** The chart whose Try again button has focus now, if any. */
+    var retryFocused: Int? = null
+
+    /**
+     * False from an entry until that entry's reload has answered: the rows on screen
+     * are the old ones, so the card to return to waits ([PodcastDashboard.restoreStep]).
+     */
+    var settled by mutableStateOf(false)
+        private set
 
     /** Feeds a subscribe is running for. */
     var adding by mutableStateOf(emptySet<String>())
@@ -175,6 +185,14 @@ class PodcastsViewModel(private val graph: AppGraph) : ViewModel() {
     /** The charts being asked for now, so a second ask (Try again pressed twice, an entry) waits for the first. */
     private val asking = HashSet<Int>()
 
+    /** Continue listening, asked again after the player saves a place ([Refetch]). */
+    private val continueRefetch = Refetch(
+        viewModelScope,
+        CONTINUE_QUIET_MS,
+        fetch = { graph.api.podcastContinue() },
+        publish = { list -> (mine as? LoadState.Ready)?.value?.let { mine = LoadState.Ready(it.copy(continuing = list)) } },
+    )
+
     /**
      * Moves on when a save answers. A categories load that was already under way
      * then may answer with the choice from before the save, after it: such an
@@ -189,7 +207,12 @@ class PodcastsViewModel(private val graph: AppGraph) : ViewModel() {
      * and episodes. What is on screen stays while it asks.
      */
     fun enter() {
+        // The picker only ever shows this entry's choice: it closes, and a first-open one comes back once that has loaded.
+        if (mode == PodcastsMode.Categories) go(PodcastsMode.Dashboard)
+        // Only this entry's categories may count as fresh.
+        categoriesJob?.cancel()
         categoriesFresh = false
+        settled = false
         revalidating = true
         load(quiet = mine is LoadState.Ready)
     }
@@ -211,11 +234,14 @@ class PodcastsViewModel(private val graph: AppGraph) : ViewModel() {
                 } catch (_: ApiException) {
                     // Kept as it was; asked again on the next entry.
                 }
+                // Search was switched off on the server: no search page or picker to stay on.
+                if (!search && mode != PodcastsMode.Dashboard) go(PodcastsMode.Dashboard)
                 if (search) loadCategories()
                 revalidating = false
             }
             // A subscribe confirmed before this load started is in the list this load brings.
             val replacing = confirmed.keys
+            val continueAsk = continueRefetch.ask()
             try {
                 val loaded = coroutineScope {
                     val shows = async { graph.api.podcasts() }
@@ -223,21 +249,21 @@ class PodcastsViewModel(private val graph: AppGraph) : ViewModel() {
                     val continuing = async { graph.api.podcastContinue() }
                     PodcastsMine(shows.await(), fresh.await(), continuing.await())
                 }
-                mine = LoadState.Ready(loaded)
+                // A Continue refetch asked after this load began has the newer row.
+                val shown = (mine as? LoadState.Ready)?.value?.continuing
+                val continuing = if (continueRefetch.isLatest(continueAsk) || shown == null) loaded.continuing else shown
+                mine = LoadState.Ready(loaded.copy(continuing = continuing))
                 confirmed = confirmed - replacing
                 mineVersion++
             } catch (e: ApiException) {
                 if (!(quiet && mine is LoadState.Ready)) mine = LoadState.Failed(e)
             }
+            settled = true
         }
     }
 
-    /** Continue listening follows the places the player saves, and loads again when one finishes or is new to the row. */
-    fun onEpisodeSaved(save: EpisodeSave) {
-        val now = (mine as? LoadState.Ready)?.value ?: return
-        val moved = PodcastDashboard.afterSave(now.continuing, save)
-        if (moved == null) load(quiet = true) else mine = LoadState.Ready(now.copy(continuing = moved))
-    }
+    /** The player saved a place: Continue listening is asked for again once the saves stop for a moment. */
+    fun onEpisodeSaved() = continueRefetch.poke()
 
     private fun loadCategories() {
         categoriesJob?.cancel()
@@ -248,8 +274,6 @@ class PodcastsViewModel(private val graph: AppGraph) : ViewModel() {
                 if (startedAt != categoriesRevision) return@launch
                 categories = answer
                 categoriesFresh = true
-                // The picker shows this entry's choice, not one another device has since replaced.
-                if (mode == PodcastsMode.Categories) picks = answer.picked
                 askIfNeverChosen()
                 loadCharts()
             } catch (_: ApiException) {
@@ -284,7 +308,7 @@ class PodcastsViewModel(private val graph: AppGraph) : ViewModel() {
             try {
                 charts[genreId] = LoadState.Ready(graph.api.podcastChart(genreId).shows)
                 chartLoadedAt[genreId] = SystemClock.elapsedRealtime()
-                if (retry) focusChart = genreId
+                if (PodcastDashboard.focusAfterRetry(retry, retryFocused, genreId)) focusChart = genreId
             } catch (e: ApiException) {
                 if (charts[genreId] !is LoadState.Ready) charts[genreId] = LoadState.Failed(e)
             } finally {
@@ -293,15 +317,18 @@ class PodcastsViewModel(private val graph: AppGraph) : ViewModel() {
         }
     }
 
+    /** Opens the picker on this entry's choice; until that has loaded it does not open. */
     fun openPicker() {
+        if (!categoriesFresh) return
         val c = categories ?: return
         clearNotice()
         picks = c.picked
         pickerError = null
-        mode = PodcastsMode.Categories
+        go(PodcastsMode.Categories)
     }
 
     fun togglePick(id: Int) {
+        if (!categoriesFresh) return
         picks = PodcastDashboard.toggle(picks, id)
     }
 
@@ -315,7 +342,7 @@ class PodcastsViewModel(private val graph: AppGraph) : ViewModel() {
                 val answer = graph.api.podcastSetCategories(ids)
                 categoriesRevision++
                 categories = answer
-                mode = PodcastsMode.Dashboard
+                go(PodcastsMode.Dashboard)
                 loadCharts()
             } catch (e: ApiException) {
                 pickerError = e.message ?: "Could not save the categories."
@@ -327,31 +354,37 @@ class PodcastsViewModel(private val graph: AppGraph) : ViewModel() {
 
     /** Skip on first open saves a choice of none, so the question is asked once, as on the web; later it is Cancel. */
     fun skipPicker() {
-        if (categories?.chosen == false && categoriesFresh) saveCategories(emptyList()) else mode = PodcastsMode.Dashboard
+        if (categories?.chosen == false) saveCategories(emptyList()) else go(PodcastsMode.Dashboard)
     }
 
     /** Back on the picker ([PodcastDashboard.pickerBack]). */
     fun backFromPicker() {
-        // Not yet this entry's choice to save from: close; a first-open picker comes back once it has loaded.
-        if (!categoriesFresh) {
-            mode = PodcastsMode.Dashboard
-            return
-        }
         when (val back = PodcastDashboard.pickerBack(categories?.chosen == false, picks)) {
             is PodcastDashboard.PickerBack.Save -> saveCategories(back.picks)
-            PodcastDashboard.PickerBack.Close -> mode = PodcastsMode.Dashboard
+            PodcastDashboard.PickerBack.Close -> go(PodcastsMode.Dashboard)
         }
     }
 
     fun openSearch() {
         clearNotice()
-        mode = PodcastsMode.Search
+        go(PodcastsMode.Search)
     }
 
     fun leaveSearch() {
         clearNotice()
-        mode = PodcastsMode.Dashboard
+        go(PodcastsMode.Dashboard)
         askIfNeverChosen()
+    }
+
+    /**
+     * Every change of page goes through here: leaving the dashboard forgets a
+     * Continue press still waiting for the server, and any change forgets a Try
+     * again's focus hand-over.
+     */
+    private fun go(to: PodcastsMode) {
+        if (to != PodcastsMode.Dashboard) cancelResume()
+        if (to != mode) focusChart = null
+        mode = to
     }
 
     /**
@@ -456,6 +489,9 @@ class PodcastsViewModel(private val graph: AppGraph) : ViewModel() {
 
     private companion object {
         const val NOTICE_MS = 5_000L
+
+        /** How long the player's saves must stop before Continue listening is asked for again. */
+        const val CONTINUE_QUIET_MS = 1_000L
     }
 }
 
@@ -482,7 +518,7 @@ fun PodcastsSection(focus: BrowseFocus) {
         onDispose { vm.cancelResume() }
     }
     LaunchedEffect(player) {
-        player.episodeSaves.collect { vm.onEpisodeSaved(it) }
+        player.episodeSaves.collect { vm.onEpisodeSaved() }
     }
     val searchButton = remember { FocusRequester() }
     val categoriesButton = remember { FocusRequester() }
@@ -507,6 +543,15 @@ fun PodcastsSection(focus: BrowseFocus) {
         runCatching { (if (was == PodcastsMode.Search) searchButton else categoriesButton).requestFocus() }
     }
 }
+
+/**
+ * A dashboard card's focus: Browse's usual rules ([itemFocus]) once the entry's
+ * reload has answered; until then no card takes focus, so a card to return to is
+ * not used up on a row that is about to change.
+ */
+@Composable
+private fun cardFocus(settled: Boolean, focus: BrowseFocus, key: Long, first: Boolean, rowId: String): Modifier =
+    if (settled) itemFocus(focus, key, first = first, rowId = rowId) else Modifier
 
 /** Sets the card to take focus back on return. */
 private fun BrowseFocus.restoreTo(r: PodcastDashboard.Restore) {
@@ -592,7 +637,7 @@ private fun PodcastDashboardPage(
                                 ContinueCard(
                                     e,
                                     onClick = { resume(e) },
-                                    focusModifier = itemFocus(focus, PodcastDashboard.episodeKey(e.id), first = first && index == 0, rowId = row.key),
+                                    focusModifier = cardFocus(vm.settled, focus, PodcastDashboard.episodeKey(e.id), first = first && index == 0, rowId = row.key),
                                 )
                             }
                         }
@@ -605,7 +650,7 @@ private fun PodcastDashboardPage(
                                         onClick = { play(e) },
                                         selected = playing.episode?.id == e.id,
                                         modifier = Modifier.width(LIST_WIDTH).then(
-                                            itemFocus(focus, PodcastDashboard.episodeKey(e.id), first = first && index == 0, rowId = row.key),
+                                            cardFocus(vm.settled, focus, PodcastDashboard.episodeKey(e.id), first = first && index == 0, rowId = row.key),
                                         ),
                                     ) {
                                         EpisodeRow(e, withShow = true) { dates.format(java.util.Date(it)) }
@@ -626,7 +671,7 @@ private fun PodcastDashboardPage(
                                         focus.restoreTo(PodcastDashboard.Restore(PodcastDashboard.podcastKey(p.id), row.key))
                                         nav.openPodcast(p.id)
                                     },
-                                    focusModifier = itemFocus(focus, PodcastDashboard.podcastKey(p.id), first = first && index == 0, rowId = row.key),
+                                    focusModifier = cardFocus(vm.settled, focus, PodcastDashboard.podcastKey(p.id), first = first && index == 0, rowId = row.key),
                                 )
                             }
                         }
@@ -656,7 +701,7 @@ private fun PodcastDashboardPage(
                                                 PodcastDashboard.Press.Wait -> Unit
                                             }
                                         },
-                                        focusModifier = itemFocus(focus, PodcastDashboard.directoryKey(s.feedUrl), first = false, rowId = row.key)
+                                        focusModifier = cardFocus(vm.settled, focus, PodcastDashboard.directoryKey(s.feedUrl), first = false, rowId = row.key)
                                             .then(if (index == 0) Modifier.focusRequester(firstCard) else Modifier),
                                     )
                                 }
@@ -672,7 +717,14 @@ private fun PodcastDashboardPage(
                         is PodcastDashboard.PopularFailed -> Column(Modifier.padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Label(row.title, style = MaterialTheme.typography.labelLarge)
                             Text(row.message, style = MaterialTheme.typography.bodySmall, color = Gray)
-                            BrandButton("Try again", onClick = { vm.loadChart(row.category.id, retry = true) })
+                            BrandButton(
+                                "Try again",
+                                onClick = { vm.loadChart(row.category.id, retry = true) },
+                                modifier = Modifier.onFocusChanged {
+                                    val id = row.category.id
+                                    if (it.isFocused) vm.retryFocused = id else if (vm.retryFocused == id) vm.retryFocused = null
+                                },
+                            )
                         }
                     }
                 }
@@ -680,16 +732,18 @@ private fun PodcastDashboardPage(
         }
     }
     // The rail handed over: Search takes focus when it is there (the cards take it otherwise, through itemFocus).
-    LaunchedEffect(page.search, focus.toContent) {
+    // Keyed on the restore too: once a lost one is cleared, the hand-over to Search can happen.
+    LaunchedEffect(page.search, focus.toContent, focus.restoreItemId) {
         if (page.search && focus.toContent && focus.restoreItemId == null && lifecycle.inFrontNow()) {
             runCatching { searchButton.requestFocus() }
             focus.toContent = false
         }
     }
-    // Once a reload has landed, a card to return to that is no longer on the page is forgotten.
-    LaunchedEffect(vm.mineVersion) {
+    // Once the entry's reload has answered (and after each later one), a card to return to that no card can take is forgotten.
+    LaunchedEffect(vm.settled, vm.mineVersion) {
         if (vm.mine !is LoadState.Ready) return@LaunchedEffect
-        if (PodcastDashboard.restoreLost(focus.restoreItemId, PodcastDashboard.focusKeys(page))) {
+        val step = PodcastDashboard.restoreStep(vm.settled, focus.restoreItemId, focus.restoreRowId, PodcastDashboard.cards(page))
+        if (step == PodcastDashboard.RestoreStep.Lost) {
             focus.restoreItemId = null
             focus.restoreRowId = null
         }
