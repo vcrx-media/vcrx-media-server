@@ -142,6 +142,7 @@ func (q *homeQuery) upNextMovies() ([]int64, error) {
 	if err != nil {
 		return nil, err
 	}
+	defer func() { _ = rows.Close() }()
 	ids := []int64{}
 	seen := map[int64]bool{}
 	err = each(rows, func() error {
