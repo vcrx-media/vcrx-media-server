@@ -6,13 +6,17 @@ package io.github.pete_builds.vcrx.tv.net
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
-/** A show the user subscribes to (on the web or the phone: the TV never subscribes). */
+/**
+ * A show the user subscribes to. [feedUrl] is the URL they subscribed with: the
+ * dashboard matches search results and Popular shows to it, as the server does.
+ */
 @Serializable
 data class Podcast(
     val id: Long,
     val title: String = "",
     val author: String = "",
     val description: String = "",
+    @SerialName("feed_url") val feedUrl: String = "",
     val explicit: Boolean = false,
     @SerialName("has_artwork") val hasArtwork: Boolean = false,
     @SerialName("artwork_url") val artworkUrl: String? = null,
@@ -72,3 +76,58 @@ data class PodcastProgressRequest(
 /** PUT .../played. */
 @Serializable
 data class PodcastPlayedRequest(val played: Boolean)
+
+@Serializable
+data class PodcastEpisodesResponse(val episodes: List<PodcastEpisode> = emptyList())
+
+/** POST /api/v1/podcasts: subscribe by feed URL. */
+@Serializable
+data class PodcastSubscribeRequest(val url: String)
+
+@Serializable
+data class PodcastResult(val podcast: Podcast)
+
+/**
+ * A show the directory search found, or one in a Popular row: subscribing sends its
+ * [feedUrl]. No artwork, so nothing loads from Apple. Whether the person subscribes
+ * is read from their own list of shows ([io.github.pete_builds.vcrx.tv.ui.podcasts.PodcastDashboard.subscribedId]),
+ * which reloads after every subscribe, so the flags the server sent with the list are
+ * not kept here.
+ */
+@Serializable
+data class PodcastDirectoryShow(
+    val title: String = "",
+    val author: String = "",
+    @SerialName("feed_url") val feedUrl: String = "",
+    val genre: String = "",
+    val explicit: Boolean = false,
+)
+
+@Serializable
+data class PodcastSearchResponse(val results: List<PodcastDirectoryShow> = emptyList())
+
+/** One of Apple's top-level podcast genres, which a person picks for their Popular rows. */
+@Serializable
+data class PodcastCategory(val id: Int, val name: String = "")
+
+/**
+ * GET and PUT /api/v1/podcasts/categories: every category, the person's picks in their
+ * order, and whether they have chosen yet (picking none is a choice; false, the TV asks).
+ */
+@Serializable
+data class PodcastCategories(
+    val categories: List<PodcastCategory> = emptyList(),
+    val picked: List<Int> = emptyList(),
+    val chosen: Boolean = false,
+)
+
+/** PUT /api/v1/podcasts/categories. */
+@Serializable
+data class PodcastCategoriesRequest(val picked: List<Int>)
+
+/** GET /api/v1/podcasts/charts/{genre_id}: one category's Popular row. */
+@Serializable
+data class PodcastChart(
+    val category: PodcastCategory = PodcastCategory(0),
+    val shows: List<PodcastDirectoryShow> = emptyList(),
+)

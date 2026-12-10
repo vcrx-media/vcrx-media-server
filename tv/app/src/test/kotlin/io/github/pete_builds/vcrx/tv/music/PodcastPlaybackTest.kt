@@ -47,6 +47,16 @@ class PodcastPlaybackTest {
     }
 
     @Test
+    fun progressBarOnlyForAStartedUnplayedEpisodeOfKnownLength() {
+        assertEquals(0.25f, PodcastPlayback.progress(PodcastEpisode(id = 1, durationSeconds = 600, positionSeconds = 150.0))!!, 0.0001f)
+        assertEquals(null, PodcastPlayback.progress(PodcastEpisode(id = 1, durationSeconds = 600)))
+        assertEquals(null, PodcastPlayback.progress(PodcastEpisode(id = 1, durationSeconds = 600, positionSeconds = 150.0, played = true)))
+        assertEquals(null, PodcastPlayback.progress(PodcastEpisode(id = 1, positionSeconds = 150.0)))
+        // A place past a short feed length still draws a full bar, never more.
+        assertEquals(1f, PodcastPlayback.progress(PodcastEpisode(id = 1, durationSeconds = 100, positionSeconds = 150.0))!!, 0f)
+    }
+
+    @Test
     fun savesEveryFifteenSecondsWhilePlayingAndAtOnceOnPause() {
         val clock = ProgressClock(intervalMs = 15_000)
         assertTrue("the first tick while playing saves", clock.shouldSend(0, 1_000, playing = true))

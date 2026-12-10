@@ -41,7 +41,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
@@ -66,6 +69,14 @@ data class MusicState(
     val speed: Float = 1f,
     /** Set while a Live Music Archive recording plays: its archive.org id. */
     val liveShow: String? = null,
+    /** The queue played to its end (Media3's STATE_ENDED): pressing play would play nothing new. */
+    val ended: Boolean = false,
+    /**
+     * Moves on each time something new is put in the player (an album, an episode, a
+     * recording) and on a stop, so a screen can tell that what plays now is not what
+     * played when it asked for something.
+     */
+    val session: Int = 0,
 ) {
     val current: MusicTrack? get() = queue.getOrNull(position)
 }
@@ -107,6 +118,14 @@ class MusicPlayer private constructor(private val context: Context, private val 
 
     /** The Live Music Archive recording playing, if it is one; its tracks open no listens. */
     private var liveShow: String? = null
+
+    /** [MusicState.session]. */
+    private var session = 0
+
+    private val _episodeSaves = MutableSharedFlow<Long>(extraBufferCapacity = 16)
+
+    /** The episode id each time the server saved a place, so a page listing episodes can ask for them again. */
+    val episodeSaves: SharedFlow<Long> = _episodeSaves.asSharedFlow()
 
     /** Songs from another media server on the home network are playing; they open no listens. */
     private var homeNetwork = false
@@ -174,6 +193,7 @@ class MusicPlayer private constructor(private val context: Context, private val 
         liveShow = null
         homeNetwork = false
         episode = e
+        session++
         progressClock.reset()
         val track = MusicTrack(
             id = -e.id,
@@ -213,6 +233,7 @@ class MusicPlayer private constructor(private val context: Context, private val 
         scope.launch {
             try {
                 graph.api.podcastSetProgress(e.id, PodcastProgressRequest(positionMs / 1000.0, measured))
+                _episodeSaves.tryEmit(e.id)
             } catch (_: ApiException) {
                 // The next save carries the place; nothing to show for one that missed.
             }
@@ -238,6 +259,7 @@ class MusicPlayer private constructor(private val context: Context, private val 
         closeUnplayed(listens) { id -> graph.playbackEvents.send(id, PlaybackEvent(type = "stop", positionMs = 0)) }
         liveShow = live
         this.homeNetwork = homeNetwork
+        session++
         queue = q
         load(0L)
         publish(message = if (skipped > 0) "$skipped tracks cannot play on this TV and were left out." else null)
@@ -363,7 +385,8 @@ class MusicPlayer private constructor(private val context: Context, private val 
         queue = null
         liveShow = null
         homeNetwork = false
-        _state.value = MusicState()
+        session++
+        _state.value = MusicState(session = session)
     }
 
     fun clearMessage() {
@@ -486,6 +509,8 @@ class MusicPlayer private constructor(private val context: Context, private val 
             episode = episode,
             speed = if (episode != null) speed else 1f,
             liveShow = liveShow,
+            ended = p?.playbackState == Player.STATE_ENDED,
+            session = session,
         )
     }
 
