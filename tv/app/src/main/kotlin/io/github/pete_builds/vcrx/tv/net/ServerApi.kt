@@ -135,6 +135,9 @@ class ServerApi(
     }
 
     /** A collection, such as a film series, and its titles in order. */
+    suspend fun libraryCollections(libraryId: Long): List<CollectionInfo> =
+        get("/api/v1/libraries/$libraryId/collections", CollectionsResponse.serializer()).collections
+
     suspend fun collection(collectionId: Long): CollectionResponse =
         get("/api/v1/collections/$collectionId", CollectionResponse.serializer())
 

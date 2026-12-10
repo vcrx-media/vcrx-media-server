@@ -4375,7 +4375,8 @@ components:
         id:
           type: string
           description: >-
-            Stable for the row, and the key for its See all view: continue_watching, recently_added_movies:<library id>,
+            Stable for the row, and the key for its See all view: continue_watching, up_next_movies (the next film of each
+            film series the caller has started; like continue_watching it has no See all), recently_added_movies:<library id>,
             recently_added_tv:<library id>, seasonal:<season id> (seasonal:<season id>:family for the kids' row),
             new_seasons, because_you_watched:<item id>, trending, recently_released, top_rated_movies, top_rated_shows,
             unwatched_gems, genre:<genre>, collection:<collection id>, most_watched, most_watched_by_you, rediscover,

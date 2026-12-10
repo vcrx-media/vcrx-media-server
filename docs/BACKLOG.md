@@ -4,6 +4,12 @@ A running list of features to build over time, in no fixed order. `docs/PLAN.md`
 
 Each item says what was asked, what exists today, and the shape of the work, so whoever picks it up starts from the real code rather than from scratch.
 
+## TV roadmap (Pete, 2026-12-10)
+
+1. Movies tab opens on rows like the TV tab: Continue Watching, Up Next, holidays, genres (item 5)
+2. Podcasts dashboard on the TV, like the phone's and the web's
+3. A better IPTV screen (item 6)
+
 ## Asked for (Pete, 2026-11-30)
 
 ### 1. A new loading animation on the TV

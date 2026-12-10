@@ -16,8 +16,8 @@ import (
 	"github.com/pete-builds/vcrx-media-server/server/internal/policy"
 )
 
-// Home's shape. A row with fewer than MinRowItems titles is left out (Continue
-// Watching excepted), so Home never shows a stub of one or two posters.
+// Home's shape. A row with fewer than MinRowItems titles is left out (the
+// personal rows excepted), so Home never shows a stub of one or two posters.
 const (
 	HomeRowSize  = 20
 	SeeAllSize   = 100
@@ -167,6 +167,10 @@ func (c *Catalog) HomeRowItems(ctx context.Context, pol policy.Policy, userID in
 	return rows[0], nil
 }
 
+// personal rows show on Home with even one title: each card is something the
+// caller is in the middle of, worth a line on its own. They have no See all.
+var personal = map[string]bool{"continue_watching": true, "up_next_movies": true}
+
 // load fills every row's items with one batched summary query, so a title in
 // several rows is loaded once.
 func (q *homeQuery) load(built []builtRow, dropShort bool) ([]HomeRow, error) {
@@ -202,7 +206,7 @@ func (q *homeQuery) load(built []builtRow, dropShort bool) ([]HomeRow, error) {
 			}
 			row.Items = append(row.Items, s)
 		}
-		if dropShort && len(row.Items) < MinRowItems && row.ID != "continue_watching" {
+		if dropShort && len(row.Items) < MinRowItems && !personal[row.ID] {
 			continue
 		}
 		// Home leaves out empty rows; See all answers with an empty one.
@@ -325,13 +329,19 @@ func (q *homeQuery) build(kind, arg string, forHome bool) (*builtRow, error) {
 		if arg != "" {
 			id += ":" + arg
 		}
-		return &builtRow{HomeRow: HomeRow{ID: id, Kind: kind, Title: title, SeeAll: kind != "continue_watching"}, ids: ids}, nil
+		return &builtRow{HomeRow: HomeRow{ID: id, Kind: kind, Title: title, SeeAll: !personal[kind]}, ids: ids}, nil
 	}
 	switch kind {
 	case "continue_watching":
 		if forHome {
 			ids, err := q.c.continueWatching(q.ctx, q.pol, q.user, q.now)
 			return row("Continue Watching", ids, err)
+		}
+		return nil, ErrNotFound
+	case "up_next_movies":
+		if forHome {
+			ids, err := q.upNextMovies()
+			return row("Up Next", ids, err)
 		}
 		return nil, ErrNotFound
 	case "recently_added_movies", "recently_added_tv":

@@ -222,6 +222,10 @@ data class CollectionInfo(
     @SerialName("item_count") val itemCount: Int = 0,
 )
 
+/** A library's collections, from GET /api/v1/libraries/{id}/collections, members not included. */
+@Serializable
+data class CollectionsResponse(val collections: List<CollectionInfo> = emptyList())
+
 @Serializable
 data class CollectionResponse(val collection: CollectionInfo, val items: List<Item> = emptyList())
 

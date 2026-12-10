@@ -640,6 +640,55 @@ func (w *walkFixture) partWay(t *testing.T) func() {
 	}
 }
 
+// finishedASeriesStart puts the visible film and the hidden films in one
+// film series (a TMDb collection), the visible one first by release, and
+// marks the friend as having finished it and not started the others (the
+// walk's sessions left them part way). What it returns puts all of it back.
+func (w *walkFixture) finishedASeriesStart(t *testing.T) func() {
+	t.Helper()
+	films := []int64{w.movieID, w.vaultMovie, w.horrorMovie, w.ratedMovie}
+	type state struct {
+		had                bool
+		played, count, pos int64
+		last               sql.NullInt64
+	}
+	saved := map[int64]state{}
+	for _, id := range films {
+		var s state
+		err := w.db.QueryRow(`SELECT played, play_count, position_ms, last_played_at FROM watch_state WHERE user_id = ? AND item_id = ?`,
+			w.friendID, id).Scan(&s.played, &s.count, &s.pos, &s.last)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			t.Fatal(err)
+		}
+		s.had = err == nil
+		saved[id] = s
+	}
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := w.db.Exec(q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	now := time.Now().UnixMilli()
+	exec(`UPDATE items SET tmdb_collection_id = 4242 WHERE id IN (?, ?, ?, ?)`, films[0], films[1], films[2], films[3])
+	exec(`INSERT INTO watch_state (user_id, item_id, played, play_count, last_played_at, updated_at) VALUES (?, ?, 1, 1, ?, ?)
+		ON CONFLICT (user_id, item_id) DO UPDATE SET played = 1, position_ms = 0, last_played_at = excluded.last_played_at`,
+		w.friendID, w.movieID, now, now)
+	exec(`UPDATE watch_state SET position_ms = 0 WHERE user_id = ? AND item_id IN (?, ?, ?)`, w.friendID, films[1], films[2], films[3])
+	return func() {
+		t.Helper()
+		exec(`UPDATE items SET tmdb_collection_id = NULL WHERE id IN (?, ?, ?, ?)`, films[0], films[1], films[2], films[3])
+		for id, s := range saved {
+			if s.had {
+				exec(`UPDATE watch_state SET played = ?, play_count = ?, position_ms = ?, last_played_at = ? WHERE user_id = ? AND item_id = ?`,
+					s.played, s.count, s.pos, s.last, w.friendID, id)
+			} else {
+				exec(`DELETE FROM watch_state WHERE user_id = ? AND item_id = ?`, w.friendID, id)
+			}
+		}
+	}
+}
+
 // podcastProbes cover podcasts, for accounts and profiles (invited devices and
 // linked servers are refused every podcast route, checked in the walk). The
 // restricted friend's ceiling is under R, which hides a show marked explicit:
@@ -873,6 +922,9 @@ func (w *walkFixture) videoProbes(sessions []string, adminSession string) []prob
 		at("GET /api/v1/rows/{row_id}", fmt.Sprintf("recently_added_movies:%d", w.movies)).hides("Zebra Night", "Zebra Rated"),
 		at("GET /api/v1/rows/{row_id}", fmt.Sprintf("recently_added_movies:%d", w.vault)),
 		at("GET /api/v1/rows/{row_id}", fmt.Sprintf("because_you_watched:%d", w.horrorMovie)),
+		// Up Next for films: the friend finished the first film of a series
+		// whose other films are all hidden from them, so the row is not there.
+		at("GET /api/v1/home").after(w.finishedASeriesStart).hides(`"id":"up_next_movies"`, "Zebra Night"),
 	)
 	if w.kind == "peer" {
 		// What a linked server's catalog shares follows its policy too.

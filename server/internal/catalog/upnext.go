@@ -115,3 +115,48 @@ func (c *Catalog) continueWatching(ctx context.Context, pol policy.Policy, userI
 	}
 	return ids, nil
 }
+
+// upNextMovies is Home's Up Next row for films: for each film series (a TMDb
+// collection) the caller has finished at least one film of, the first film
+// of it they have not finished, in the series' own order (release order, as
+// its automatic collection is). One per series, the series finished most
+// recently first. A series whose next film is in progress gives nothing
+// here, since Continue Watching already holds that film. Every candidate
+// passes the caller's policy, so a film they may not open is never offered
+// (the series moves on to the next one they may); a finished film counts
+// even once it has left the disk, so reclaiming watched films does not end a
+// series' row. A film the caller finished in another library (the same TMDb
+// id) counts as finished here too.
+func (q *homeQuery) upNextMovies() ([]int64, error) {
+	rows, err := q.c.DB.QueryContext(q.ctx, `WITH done AS (
+			SELECT f.tmdb_collection_id AS coll, f.tmdb_id AS tmdb, COALESCE(w.last_played_at, w.updated_at) AS at
+			FROM watch_state w JOIN items f ON f.id = w.item_id
+			WHERE w.user_id = ? AND w.played = 1 AND f.kind = 'movie' AND f.tmdb_collection_id IS NOT NULL),
+		series AS (SELECT coll, MAX(at) AS last FROM done GROUP BY coll)
+		SELECT series.coll, i.id, COALESCE(ws.position_ms, 0) FROM series JOIN items i ON i.tmdb_collection_id = series.coll
+		LEFT JOIN watch_state ws ON ws.item_id = i.id AND ws.user_id = ?
+		WHERE i.kind = 'movie' AND i.parent_id IS NULL AND COALESCE(ws.played, 0) = 0
+			AND (i.tmdb_id IS NULL OR i.tmdb_id NOT IN (SELECT tmdb FROM done WHERE tmdb IS NOT NULL)) AND `+q.cond+`
+		ORDER BY series.last DESC, series.coll, COALESCE(i.year, 9999), COALESCE(i.premiere_date, ''), i.sort_title, i.id`,
+		append([]any{q.user, q.user}, q.args...)...)
+	if err != nil {
+		return nil, err
+	}
+	ids := []int64{}
+	seen := map[int64]bool{}
+	err = each(rows, func() error {
+		var coll, id, pos int64
+		if err := rows.Scan(&coll, &id, &pos); err != nil {
+			return err
+		}
+		if seen[coll] {
+			return nil
+		}
+		seen[coll] = true
+		if pos == 0 && len(ids) < q.limit {
+			ids = append(ids, id)
+		}
+		return nil
+	})
+	return ids, err
+}
