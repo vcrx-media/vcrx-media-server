@@ -23,8 +23,8 @@ import (
 const liveStreamHost = "streams.example"
 
 // withLive gives the fixture a playlist with two channels, the first with a
-// cached logo and a programme on now with artwork (liveArtPath, served on
-// loopback), and returns that channel's id.
+// cached logo and a programme on now with artwork the server holds already,
+// and returns that channel's id.
 func withLive(t *testing.T, f *fixture) int64 {
 	t.Helper()
 	ctx := context.Background()
@@ -47,28 +47,27 @@ func withLive(t *testing.T, f *fixture) int64 {
 	if err := f.db.QueryRow(`UPDATE channels SET logo_file = 'news.png' WHERE name = 'Walk News' RETURNING id`).Scan(&id); err != nil {
 		t.Fatal(err)
 	}
-	// On now, for the guide and the channel list's now.
-	art := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != liveArtPath {
-			http.NotFound(w, r)
-			return
-		}
-		w.Header().Set("Content-Type", "image/jpeg")
-		_, _ = w.Write([]byte("\xff\xd8\xffbulletin"))
-	}))
-	t.Cleanup(art.Close)
+	// On now, for the guide and the channel list's now, with artwork the
+	// server already holds: the production fetcher reaches public addresses
+	// only, so the test puts the picture where a fetch would have.
+	artLink := "https://" + liveArtHost + liveArtPath
 	now := time.Now()
 	if _, err := f.db.Exec(`INSERT INTO programs (channel_id, start_ms, stop_ms, title, icon_url) VALUES (?, ?, ?, 'Walk Bulletin', ?)`,
-		id, now.Add(-10*time.Minute).UnixMilli(), now.Add(50*time.Minute).UnixMilli(), art.URL+liveArtPath); err != nil {
+		id, now.Add(-10*time.Minute).UnixMilli(), now.Add(50*time.Minute).UnixMilli(), artLink); err != nil {
 		t.Fatal(err)
 	}
-	// The test's client may reach loopback; production's is PublicOnlyClient.
-	f.srv.Live = &Live{Store: store, LogoDir: logos, Art: &live.Art{Dir: t.TempDir(), Client: art.Client()}}
+	art := live.NewArt(t.TempDir())
+	if err := os.WriteFile(filepath.Join(art.Dir, live.ArtName(artLink)+".jpg"), []byte("\xff\xd8\xffbulletin"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.srv.Live = &Live{Store: store, LogoDir: logos, Art: art}
 	return id
 }
 
-// liveArtPath is the Walk Bulletin's artwork on its server; no answer to a
-// client may ever contain it.
+// liveArtHost and liveArtPath are the Walk Bulletin's artwork link; no
+// answer to a client may ever contain them.
+const liveArtHost = "art.example"
+
 const liveArtPath = "/guide-art/s3cret/bulletin.jpg"
 
 // bulletinStart is when the Walk Bulletin started, for its artwork's URL.
@@ -391,6 +390,8 @@ func TestLiveFavouritesAndRecentArePerPerson(t *testing.T) {
 	f := newFixture(t)
 	news := withLive(t, f)
 	withLiveStream(t, f, news)
+	// One pull at a time, so a second channel is refused as busy.
+	f.srv.Live.Streams.MaxStreams = 1
 	friend := f.userID("friend")
 	grant := func(user int64) {
 		t.Helper()
@@ -464,7 +465,15 @@ func TestLiveFavouritesAndRecentArePerPerson(t *testing.T) {
 			t.Errorf("%s's recent %q, want none: the friend watched", name, got)
 		}
 	}
-	// A watch that is refused is not a watch.
+	// A watch that is refused is not a watch: every stream busy (the
+	// friend's pull of News holds the one) ...
+	if r := f.do("POST", fmt.Sprintf("/api/v1/live/channels/%d/watch", weather), kid, nil); r.code != 409 || !strings.Contains(string(r.body), "streams_busy") {
+		t.Fatalf("watch with every stream busy: %d %s", r.code, r.body)
+	}
+	if got := liveNames(t, f.do("GET", "/api/v1/live/recent", kid, nil)); got != "" {
+		t.Errorf("kid's recent after a busy refusal: %q", got)
+	}
+	// ... or the channel turned off.
 	if r := f.do("PUT", fmt.Sprintf("/api/v1/admin/live/channels/%d", weather), f.adminTok, map[string]any{"enabled": false}); r.code != 204 {
 		t.Fatalf("disable: %d", r.code)
 	}
@@ -502,12 +511,15 @@ func TestLiveProgrammeArt(t *testing.T) {
 	if !strings.Contains(string(r.body), `"has_art":true`) {
 		t.Errorf("channels: %s", r.body)
 	}
-	if strings.Contains(string(r.body)+string(g.body), liveArtPath) || strings.Contains(string(r.body)+string(g.body), "127.0.0.1") {
+	if strings.Contains(string(r.body)+string(g.body), liveArtPath) || strings.Contains(string(r.body)+string(g.body), liveArtHost) {
 		t.Errorf("the artwork's link reached a client: %s %s", r.body, g.body)
 	}
 	r = f.do("GET", art, f.adminTok, nil)
 	if r.code != 200 || r.hdr.Get("Content-Type") != "image/jpeg" || !strings.HasSuffix(string(r.body), "bulletin") {
 		t.Fatalf("art: %d %q %q", r.code, r.hdr.Get("Content-Type"), r.body)
+	}
+	if r.hdr.Get("X-Content-Type-Options") != "nosniff" {
+		t.Errorf("art without nosniff: %v", r.hdr)
 	}
 	for path, want := range map[string]int{
 		fmt.Sprintf("/api/v1/live/channels/%d/art", news):                   400,

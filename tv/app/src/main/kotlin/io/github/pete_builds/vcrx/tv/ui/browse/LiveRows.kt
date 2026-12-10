@@ -45,10 +45,42 @@ object LiveRows {
         val ordered = groups.entries.withIndex().sortedWith(
             compareBy({ lowest(it.value.value) ?: Double.MAX_VALUE }, { it.index }),
         )
-        for ((_, group) in ordered) add("group:${group.key}", group.key, group.value)
-        add("group:", NO_GROUP, ungrouped)
+        for ((_, group) in ordered) add(GROUP_PREFIX + group.key, group.key, group.value)
+        add(GROUP_PREFIX, NO_GROUP, ungrouped)
         return out
     }
+
+    private const val GROUP_PREFIX = "group:"
+
+    /** The id of the group row [c] sits in. */
+    fun groupRowId(c: LiveChannel): String = GROUP_PREFIX + c.group?.trim().orEmpty()
+
+    /**
+     * Where focus goes when [channelId]'s card leaves the Favourites row (held
+     * OK there to unfavourite it), as (row id, channel id): the next card in
+     * the row, else the one before, else the same channel in its group row.
+     * Null when the card is not in the Favourites row.
+     */
+    fun focusAfterUnfavourite(rows: List<LiveRow>, channelId: Long): Pair<String, Long>? {
+        val favourites = rows.firstOrNull { it.id == FAVOURITES }?.channels ?: return null
+        val i = favourites.indexOfFirst { it.id == channelId }
+        if (i < 0) return null
+        val beside = favourites.getOrNull(i + 1) ?: favourites.getOrNull(i - 1)
+        return if (beside != null) FAVOURITES to beside.id else groupRowId(favourites[i]) to channelId
+    }
+
+    /** How long after a boundary the guide is asked again, so the server has moved on too. */
+    const val BOUNDARY_SLACK_MS = 2_000L
+
+    /**
+     * How long until what is on changes on some channel, plus [BOUNDARY_SLACK_MS]:
+     * the earliest end of a programme on now (or start of the next, where
+     * nothing is on) still ahead of [nowMs]. Null when the guide shows nothing
+     * ahead, so a screen with no guide is never asked again on a timer.
+     */
+    fun refreshDelay(channels: List<LiveChannel>, nowMs: Long): Long? =
+        channels.mapNotNull { c -> (c.now?.stop ?: c.next?.start)?.takeIf { it > nowMs } }.minOrNull()
+            ?.let { it - nowMs + BOUNDARY_SLACK_MS }
 
     /** The group's lowest channel number, or null when none of them has one. */
     private fun lowest(channels: List<LiveChannel>): Double? = channels.mapNotNull { number(it) }.minOrNull()

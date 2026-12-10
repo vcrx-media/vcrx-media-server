@@ -22,7 +22,7 @@ type Live struct {
 	LogoDir string
 	// Streams pulls channels for watching; nil turns watching off.
 	Streams *live.Streams
-	// Art fetches and keeps programme artwork; nil serves none.
+	// Art fetches and keeps programme artwork (live.NewArt); nil serves none.
 	Art *live.Art
 }
 
@@ -153,6 +153,7 @@ func (s *Server) serveImage(w http.ResponseWriter, r *http.Request, dir, name st
 		return
 	}
 	w.Header().Set("Content-Type", ctype)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "private, max-age=86400")
 	http.ServeContent(w, r, name, fi.ModTime(), f)
 }

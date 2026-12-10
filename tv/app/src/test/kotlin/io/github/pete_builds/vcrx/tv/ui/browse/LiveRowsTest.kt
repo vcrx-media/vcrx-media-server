@@ -1,7 +1,10 @@
 package io.github.pete_builds.vcrx.tv.ui.browse
 
 import io.github.pete_builds.vcrx.tv.net.LiveChannel
+import io.github.pete_builds.vcrx.tv.net.LiveProgram
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** The IPTV screen's rows: Favourites, Recently Watched, then groups in the lineup's order. */
@@ -68,6 +71,42 @@ class LiveRowsTest {
     fun rowIdsAreUnique() {
         val rows = LiveRows.build(lineup, setOf(1), listOf(1))
         assertEquals(rows.size, rows.map { it.id }.toSet().size)
+    }
+
+    @Test
+    fun groupRowIdsMatchTheRows() {
+        val rows = LiveRows.build(lineup, emptySet(), emptyList())
+        for (c in lineup) {
+            val row = rows.first { it.id == LiveRows.groupRowId(c) }
+            assertTrue("C${c.id} in ${row.id}", row.channels.any { it.id == c.id })
+        }
+    }
+
+    @Test
+    fun focusAfterUnfavouriteGoesNextThenBackThenToTheGroup() {
+        val rows = LiveRows.build(lineup, favourites = setOf(1, 4, 6), recent = emptyList())
+        assertEquals(LiveRows.FAVOURITES to 4L, LiveRows.focusAfterUnfavourite(rows, 1))
+        assertEquals(LiveRows.FAVOURITES to 6L, LiveRows.focusAfterUnfavourite(rows, 4))
+        assertEquals(LiveRows.FAVOURITES to 4L, LiveRows.focusAfterUnfavourite(rows, 6))
+        val last = LiveRows.build(lineup, favourites = setOf(3), recent = emptyList())
+        assertEquals("group:News" to 3L, LiveRows.focusAfterUnfavourite(last, 3))
+        assertNull(LiveRows.focusAfterUnfavourite(rows, 2))
+    }
+
+    @Test
+    fun theGuideIsAskedAgainAtTheEarliestBoundaryAhead() {
+        val now = 10_000_000L
+        fun on(id: Long, stop: Long) = LiveChannel(id = id, name = "C$id", now = LiveProgram(start = now - 60_000, stop = stop, title = "On"))
+        fun upNext(id: Long, start: Long) = LiveChannel(id = id, name = "C$id", next = LiveProgram(start = start, stop = start + 60_000, title = "Next"))
+        val slack = LiveRows.BOUNDARY_SLACK_MS
+        assertEquals(300_000L + slack, LiveRows.refreshDelay(listOf(on(1, now + 900_000), on(2, now + 300_000), upNext(3, now + 600_000)), now))
+        // Nothing on now: the next programme's start is the boundary.
+        assertEquals(120_000L + slack, LiveRows.refreshDelay(listOf(on(1, now + 900_000), upNext(2, now + 120_000)), now))
+        // A boundary already past (the server's clock behind the TV's) is not asked about again and again.
+        assertEquals(900_000L + slack, LiveRows.refreshDelay(listOf(on(1, now - 5_000), on(2, now + 900_000)), now))
+        // No guide at all: no timer.
+        assertNull(LiveRows.refreshDelay(listOf(LiveChannel(id = 1, name = "C1")), now))
+        assertNull(LiveRows.refreshDelay(listOf(on(1, now - 5_000)), now))
     }
 
     @Test

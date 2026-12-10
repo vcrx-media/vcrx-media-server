@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -27,6 +28,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -71,8 +73,6 @@ import io.github.pete_builds.vcrx.tv.ui.theme.CornerRadius
 import io.github.pete_builds.vcrx.tv.ui.theme.Gray
 import io.github.pete_builds.vcrx.tv.ui.theme.Shapes
 import io.github.pete_builds.vcrx.tv.ui.theme.White
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -88,29 +88,53 @@ class LiveViewModel(private val graph: AppGraph) : ViewModel() {
     var recent by mutableStateOf<List<Long>>(emptyList())
         private set
 
+    /** Counts channel lists received, equal or not, so the guide's next refresh is planned after each. */
+    var received by mutableIntStateOf(0)
+        private set
+
     /** The channel the hero shows: whichever card has focus. */
     var heroId by mutableStateOf<Long?>(null)
+
+    /** Favourite changes on their way to the server, one write per channel at a time. */
+    private val writes = FavouriteWrites(
+        viewModelScope,
+        send = { id, on -> graph.api.setLiveFavourite(id, on) },
+        failed = { id, on -> favourites = if (on) favourites - id else favourites + id },
+    )
+
+    /** Counts loads, so an older load's answer never replaces a newer one's. */
+    private var loads = 0
 
     init {
         load()
     }
 
-    /** [quiet] keeps the rows on screen and on failure, for the refresh when Live comes back. */
+    /**
+     * [quiet] keeps the rows on screen and on failure, for the refresh when Live
+     * comes back. The channels show as soon as they arrive; Favourites and
+     * Recently Watched join as their own answers come, so a slow one never
+     * holds the page, and a server without them still lists its channels.
+     */
     fun load(quiet: Boolean = false) {
         if (!quiet) state = LoadState.Loading
+        val load = ++loads
+        val mark = writes.mark()
         viewModelScope.launch {
+            launch {
+                // Not if a change was made or on its way since: the answer may predate it.
+                extra { graph.api.liveFavourites() }?.let { list ->
+                    if (load == loads && writes.current(mark)) favourites = list.map { it.id }.toSet()
+                }
+            }
+            launch { extra { graph.api.liveRecent() }?.let { list -> if (load == loads) recent = list.map { it.id } } }
             try {
-                coroutineScope {
-                    // Favourites and recents are extras: a server without them still lists its channels.
-                    val fav = async { extra { graph.api.liveFavourites() } }
-                    val rec = async { extra { graph.api.liveRecent() } }
-                    val channels = graph.api.liveChannels()
-                    fav.await()?.let { list -> favourites = list.map { it.id }.toSet() }
-                    rec.await()?.let { list -> recent = list.map { it.id } }
+                val channels = graph.api.liveChannels()
+                if (load == loads) {
                     state = LoadState.Ready(channels)
+                    received++
                 }
             } catch (e: ApiException) {
-                if (!(quiet && state is LoadState.Ready)) state = LoadState.Failed(e)
+                if (load == loads && !(quiet && state is LoadState.Ready)) state = LoadState.Failed(e)
             }
         }
     }
@@ -122,17 +146,11 @@ class LiveViewModel(private val graph: AppGraph) : ViewModel() {
             null
         }
 
-    /** Adds the channel to Favourites or takes it off at once, and puts it back if the server refuses. */
+    /** Adds the channel to Favourites or takes it off at once; it goes back if the server refuses. */
     fun toggleFavourite(id: Long) {
         val on = id !in favourites
         favourites = if (on) favourites + id else favourites - id
-        viewModelScope.launch {
-            try {
-                graph.api.setLiveFavourite(id, on)
-            } catch (_: ApiException) {
-                favourites = if (on) favourites - id else favourites + id
-            }
-        }
+        writes.set(id, on)
     }
 }
 
@@ -175,9 +193,45 @@ fun LiveSection(focus: BrowseFocus) {
                 value = System.currentTimeMillis()
             }
         }
+        // What is on now changes at the earliest programme end: ask again then,
+        // and never on a timer when the guide shows nothing ending.
+        LaunchedEffect(vm.received) {
+            val wait = LiveRows.refreshDelay(channels, System.currentTimeMillis()) ?: return@LaunchedEffect
+            delay(wait)
+            vm.load(quiet = true)
+        }
         val list = rememberLazyListState()
+        // Each row's scroll, by row id, so a card can be brought into view from outside its row.
+        val rowStates = remember { HashMap<String, LazyListState>() }
+        val focused = remember { FocusedCard() }
+        // A reload can move the focused card (Back from the player puts its
+        // channel first in Recently Watched): bring it back into view.
+        LaunchedEffect(rows) {
+            val row = rows.firstOrNull { it.id == focused.rowId } ?: return@LaunchedEffect
+            val at = row.channels.indexOfFirst { it.id == focused.channelId }
+            val state = rowStates[row.id]
+            if (at >= 0 && state != null && state.layoutInfo.visibleItemsInfo.none { it.key == focused.channelId }) state.requestScrollToItem(at)
+        }
         val scope = rememberCoroutineScope()
         val rowScroll = LocalBringIntoViewSpec.current
+        val toggle = { row: LiveRow, c: LiveChannel ->
+            // Unfavouriting from the Favourites row takes the card away: focus
+            // moves to its neighbour there, or to the channel in its group row.
+            if (row.id == LiveRows.FAVOURITES && c.id in vm.favourites) {
+                LiveRows.focusAfterUnfavourite(rows, c.id)?.let { (rowId, channelId) ->
+                    focus.restoreItemId = channelId
+                    focus.restoreRowId = rowId
+                    if (rowId != LiveRows.FAVOURITES) {
+                        // The Favourites row goes with its last card, one place above.
+                        val target = rows.indexOfFirst { it.id == rowId }
+                        val at = rows.getOrNull(target)?.channels?.indexOfFirst { it.id == channelId } ?: -1
+                        if (target > 0) list.requestScrollToItem(target - 1)
+                        if (at >= 0) rowStates.getOrPut(rowId) { LazyListState() }.requestScrollToItem(at)
+                    }
+                }
+            }
+            vm.toggleFavourite(c.id)
+        }
         Column(Modifier.fillMaxSize()) {
             if (hero != null) LiveHero(hero, favourite = hero.id in vm.favourites, now = now)
             // As on Home: the row with focus sits right under the hero.
@@ -196,6 +250,7 @@ fun LiveSection(focus: BrowseFocus) {
                             SectionTitle(row.title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = 24.dp))
                             CompositionLocalProvider(LocalBringIntoViewSpec provides rowScroll) {
                                 LazyRow(
+                                    state = rowStates.getOrPut(row.id) { LazyListState() },
                                     modifier = Modifier.focusRestorer(),
                                     contentPadding = PaddingValues(horizontal = 24.dp),
                                     horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -205,8 +260,12 @@ fun LiveSection(focus: BrowseFocus) {
                                             c,
                                             now = now,
                                             favourite = c.id in vm.favourites,
-                                            onFocused = { vm.heroId = c.id },
-                                            onLongClick = { vm.toggleFavourite(c.id) },
+                                            onFocused = {
+                                                vm.heroId = c.id
+                                                focused.rowId = row.id
+                                                focused.channelId = c.id
+                                            },
+                                            onLongClick = { toggle(row, c) },
                                             onClick = {
                                                 // Back from the player lands on this card.
                                                 focus.restoreItemId = c.id
@@ -225,6 +284,9 @@ fun LiveSection(focus: BrowseFocus) {
         }
     }
 }
+
+/** The card with focus, for bringing it back into view after a reload; not state, so it draws nothing. */
+private class FocusedCard(var rowId: String? = null, var channelId: Long = 0)
 
 /** A channel's tile colour: a dark tint of its own, so a row of logos is not one grey band. */
 private fun tint(c: LiveChannel): Color = Color.hsv(Math.floorMod(c.name.hashCode(), 360).toFloat(), 0.35f, 0.22f)
