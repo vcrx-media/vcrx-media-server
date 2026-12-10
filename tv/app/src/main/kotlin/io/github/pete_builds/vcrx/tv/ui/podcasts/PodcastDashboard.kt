@@ -1,5 +1,7 @@
 package io.github.pete_builds.vcrx.tv.ui.podcasts
 
+import io.github.pete_builds.vcrx.tv.music.EpisodeSave
+import io.github.pete_builds.vcrx.tv.music.MusicState
 import io.github.pete_builds.vcrx.tv.net.Podcast
 import io.github.pete_builds.vcrx.tv.net.PodcastCategories
 import io.github.pete_builds.vcrx.tv.net.PodcastCategory
@@ -129,11 +131,13 @@ object PodcastDashboard {
     /**
      * The person's show for a search result or Popular show, by its feed URL in
      * their own list of shows, as the server marks them. That list loads again
-     * after every subscribe, so this is always the server's word: the page keeps
-     * no marks of its own (the phone's marks raced; the web's way did not).
+     * after every subscribe, so this is the server's word: the phone's marks of its
+     * own raced; the web's way did not. The one thing kept besides is [confirmed]:
+     * the server's own answer to a subscribe (feed to show id), until a list loaded
+     * after it replaces it, so a failed reload does not read Subscribe and post again.
      */
-    fun subscribedId(feedUrl: String, shows: List<Podcast>): Long? =
-        if (feedUrl.isBlank()) null else shows.firstOrNull { it.feedUrl == feedUrl }?.id
+    fun subscribedId(feedUrl: String, shows: List<Podcast>, confirmed: Map<String, Long> = emptyMap()): Long? =
+        if (feedUrl.isBlank()) null else shows.firstOrNull { it.feedUrl == feedUrl }?.id ?: confirmed[feedUrl]
 
     /** What a press on a search result or Popular show does. */
     sealed interface Press {
@@ -163,4 +167,87 @@ object PodcastDashboard {
         show.genre.takeIf { withGenre && it.isNotBlank() },
         "Explicit".takeIf { show.explicit },
     ).joinToString(" · ")
+
+    // Podcast cards share Browse's focus memory with the other sections, under ids
+    // that cannot clash with an item's, an album's, an artist's, a band's or a book's.
+    fun podcastKey(id: Long): Long = -(id + (2L shl 40))
+    fun episodeKey(id: Long): Long = -(id + (5L shl 40))
+    fun directoryKey(feedUrl: String): Long = -((feedUrl.hashCode().toLong() and 0xffffffffL) + (6L shl 40))
+
+    /** Which card takes focus back on return: BrowseFocus.restoreItemId and restoreRowId. */
+    data class Restore(val itemId: Long, val rowId: String?)
+
+    /**
+     * An episode is found again by its id in whichever row it is in now, not the row
+     * it was pressed in: the server moves an episode that was listened to from New
+     * episodes (not started) to Continue listening.
+     */
+    fun episodeRestore(episodeId: Long): Restore = Restore(episodeKey(episodeId), null)
+
+    /** Every card's focus key on the page. */
+    fun focusKeys(page: Page): Set<Long> = page.rows.flatMapTo(HashSet()) { row ->
+        when (row) {
+            is ContinueRow -> row.episodes.map { episodeKey(it.id) }
+            is NewRow -> row.episodes.map { episodeKey(it.id) }
+            is ShowsRow -> row.shows.map { podcastKey(it.id) }
+            is PopularRow -> row.shows.map { directoryKey(it.feedUrl) }
+            is NoShows, is PopularFailed -> emptyList()
+        }
+    }
+
+    /**
+     * A restore that no card on the page can take (the card left with the reload).
+     * It is cleared then: left set on Browse's shared focus memory, it would stop
+     * the rail handing focus to the first card or to Search.
+     */
+    fun restoreLost(restoreItemId: Long?, keys: Set<Long>): Boolean = restoreItemId != null && restoreItemId !in keys
+
+    /**
+     * Whether a Continue listening press still plays once the server has said where
+     * the episode stands: not if something else was put in the player while it asked
+     * ([MusicState.session] moved on, or another episode or track is current). The web
+     * checks the same (views/podcasts.js, continueCard).
+     */
+    fun resumeStillApplies(pressed: MusicState, now: MusicState): Boolean =
+        pressed.session == now.session && pressed.episode?.id == now.episode?.id && pressed.current?.id == now.current?.id
+
+    /** How near the end a paused episode counts as finished: a skip forward stops half a second short of it. */
+    const val END_SLACK_MS = 1_000L
+
+    /** The player played its episode to the end, or stopped within [END_SLACK_MS] of it. */
+    fun atEnd(s: MusicState): Boolean = s.ended || (!s.playing && s.durationMs > 0 && s.positionMs >= s.durationMs - END_SLACK_MS)
+
+    /**
+     * Whether the player holds [episodeId] so a Continue press carries on from the
+     * player's own place. One at its end does not count: play would play nothing,
+     * so the press asks the server and starts it again from its place there.
+     */
+    fun holds(s: MusicState, episodeId: Long): Boolean = s.episode?.id == episodeId && !atEnd(s)
+
+    /**
+     * Continue listening after the player saved a place: the row with that card's
+     * place moved, or null to load the row again, when the episode finished or is
+     * not in the row (as the web's continueRow does).
+     */
+    fun afterSave(continuing: List<PodcastEpisode>, save: EpisodeSave): List<PodcastEpisode>? {
+        if (save.played || continuing.none { it.id == save.episodeId }) return null
+        return continuing.map { if (it.id == save.episodeId) it.copy(positionSeconds = save.positionSeconds, played = false) else it }
+    }
+
+    /** How long a Popular chart is shown before it is asked for again; the server keeps each for 4 hours. */
+    const val CHART_MAX_AGE_MS = 60 * 60 * 1000L
+
+    fun chartStale(loadedAtMs: Long?, nowMs: Long): Boolean = loadedAtMs == null || nowMs - loadedAtMs >= CHART_MAX_AGE_MS
+
+    /** What Back does on the category picker. */
+    sealed interface PickerBack {
+        data class Save(val picks: List<Int>) : PickerBack
+        data object Close : PickerBack
+    }
+
+    /**
+     * On first open Back saves the chips toggled so far (none when none are, so the
+     * question is asked once, as Skip does); later it closes without saving.
+     */
+    fun pickerBack(firstOpen: Boolean, picks: List<Int>): PickerBack = if (firstOpen) PickerBack.Save(picks) else PickerBack.Close
 }

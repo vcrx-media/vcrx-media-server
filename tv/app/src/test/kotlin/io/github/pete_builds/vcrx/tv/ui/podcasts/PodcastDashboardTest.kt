@@ -1,11 +1,16 @@
 package io.github.pete_builds.vcrx.tv.ui.podcasts
 
+import io.github.pete_builds.vcrx.tv.music.EpisodeSave
+import io.github.pete_builds.vcrx.tv.music.MusicState
+import io.github.pete_builds.vcrx.tv.net.MusicTrack
 import io.github.pete_builds.vcrx.tv.net.Podcast
 import io.github.pete_builds.vcrx.tv.net.PodcastCategories
 import io.github.pete_builds.vcrx.tv.net.PodcastCategory
 import io.github.pete_builds.vcrx.tv.net.PodcastDirectoryShow
 import io.github.pete_builds.vcrx.tv.net.PodcastEpisode
+import io.github.pete_builds.vcrx.tv.ui.browse.HomeRows
 import io.github.pete_builds.vcrx.tv.ui.components.LoadState
+import io.github.pete_builds.vcrx.tv.ui.podcasts.PodcastDashboard.PickerBack
 import io.github.pete_builds.vcrx.tv.ui.podcasts.PodcastDashboard.Press
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -176,5 +181,108 @@ class PodcastDashboardTest {
         assertEquals("Mara Quill · Explicit", PodcastDashboard.note(s))
         assertEquals("Mara Quill · Comedy · Explicit", PodcastDashboard.note(s, withGenre = true))
         assertEquals("", PodcastDashboard.note(PodcastDirectoryShow(title = "T", feedUrl = "x")))
+    }
+
+    // The player as a Continue press sees it: an episode is its one track, under the id -episodeId.
+    private fun holding(episodeId: Long, session: Int = 4, playing: Boolean = false, positionMs: Long = 60_000, durationMs: Long = 600_000, ended: Boolean = false) =
+        MusicState(
+            queue = listOf(MusicTrack(id = -episodeId, title = "Episode $episodeId")),
+            position = 0,
+            playing = playing,
+            positionMs = positionMs,
+            durationMs = durationMs,
+            episode = ep(episodeId),
+            ended = ended,
+            session = session,
+        )
+
+    @Test
+    fun aResumeAnswerPlaysOnlyIfNothingElseStartedMeanwhile() {
+        val pressed = holding(1)
+        assertTrue(PodcastDashboard.resumeStillApplies(pressed, pressed.copy(positionMs = 90_000, playing = true)))
+        assertTrue(PodcastDashboard.resumeStillApplies(MusicState(), MusicState()))
+        // Something new was put in the player while the server answered: an album, another episode, a stop.
+        assertFalse(PodcastDashboard.resumeStillApplies(pressed, pressed.copy(session = 5)))
+        assertFalse(PodcastDashboard.resumeStillApplies(pressed, holding(2)))
+        assertFalse(PodcastDashboard.resumeStillApplies(MusicState(), holding(2, session = 0)))
+        assertFalse(PodcastDashboard.resumeStillApplies(pressed, pressed.copy(queue = listOf(MusicTrack(id = 77, title = "Song")))))
+    }
+
+    @Test
+    fun anEpisodeAtItsEndIsNotHeld() {
+        assertTrue("paused part way: carry on from the player", PodcastDashboard.holds(holding(1), 1))
+        assertTrue("playing near the end still plays", PodcastDashboard.holds(holding(1, playing = true, positionMs = 599_800), 1))
+        assertFalse("another episode", PodcastDashboard.holds(holding(1), 2))
+        assertFalse("played to the end", PodcastDashboard.holds(holding(1, positionMs = 600_000, ended = true), 1))
+        // Skipped forward to the end and paused: the skip stops half a second short.
+        assertFalse(PodcastDashboard.holds(holding(1, positionMs = 599_500), 1))
+        // An unknown length is never at its end by position.
+        assertTrue(PodcastDashboard.holds(holding(1, positionMs = 599_500, durationMs = 0), 1))
+        assertFalse(PodcastDashboard.holds(MusicState(), 1))
+    }
+
+    @Test
+    fun aChartIsAskedForAgainAfterAnHour() {
+        val hour = PodcastDashboard.CHART_MAX_AGE_MS
+        assertTrue("never loaded", PodcastDashboard.chartStale(null, 5_000))
+        assertFalse(PodcastDashboard.chartStale(1_000, 1_000 + hour - 1))
+        assertTrue(PodcastDashboard.chartStale(1_000, 1_000 + hour))
+    }
+
+    @Test
+    fun backOnTheFirstOpenPickerSavesWhatWasToggled() {
+        assertEquals(PickerBack.Save(listOf(1489, 1303)), PodcastDashboard.pickerBack(firstOpen = true, listOf(1489, 1303)))
+        // Nothing toggled: a choice of none, as Skip, so it is asked once.
+        assertEquals(PickerBack.Save(emptyList()), PodcastDashboard.pickerBack(firstOpen = true, emptyList()))
+        // Opened from Categories: Back is Cancel, nothing saved.
+        assertEquals(PickerBack.Close, PodcastDashboard.pickerBack(firstOpen = false, listOf(1303)))
+    }
+
+    @Test
+    fun anEpisodeIsFoundAgainInWhicheverRowItMovedTo() {
+        val r = PodcastDashboard.episodeRestore(9)
+        assertEquals(PodcastDashboard.episodeKey(9), r.itemId)
+        assertNull(r.rowId)
+        // Pressed in New episodes, back in Continue listening once it was started.
+        assertTrue(HomeRows.restores(r.itemId, r.rowId, PodcastDashboard.episodeKey(9), "continue"))
+        assertTrue(HomeRows.restores(r.itemId, r.rowId, PodcastDashboard.episodeKey(9), "new"))
+        assertFalse(HomeRows.restores(r.itemId, r.rowId, PodcastDashboard.episodeKey(10), "continue"))
+    }
+
+    @Test
+    fun aRestoreNoCardCanTakeIsLost() {
+        val p = page(continuing = listOf(ep(1)), fresh = listOf(ep(2)), shows = listOf(show(3)), categories = cats(comedy.id),
+            charts = mapOf(comedy.id to LoadState.Ready(listOf(dir("a")))))
+        val keys = PodcastDashboard.focusKeys(p)
+        assertEquals(
+            setOf(PodcastDashboard.episodeKey(1), PodcastDashboard.episodeKey(2), PodcastDashboard.podcastKey(3), PodcastDashboard.directoryKey("https://example.com/a.xml")),
+            keys,
+        )
+        assertFalse(PodcastDashboard.restoreLost(PodcastDashboard.episodeKey(2), keys))
+        assertFalse(PodcastDashboard.restoreLost(null, keys))
+        // Played to the end: gone from both rows after the reload.
+        assertTrue(PodcastDashboard.restoreLost(PodcastDashboard.episodeKey(7), keys))
+        // The ids never clash across kinds.
+        assertEquals(4, keys.size)
+    }
+
+    @Test
+    fun continueListeningFollowsSavesAndReloadsWhenOneFinishesOrIsNew() {
+        val row = listOf(ep(1), ep(2))
+        val moved = PodcastDashboard.afterSave(row, EpisodeSave(2, 120.0, played = false))!!
+        assertEquals(listOf(0.0, 120.0), moved.map { it.positionSeconds })
+        assertNull("finished: leaves the row", PodcastDashboard.afterSave(row, EpisodeSave(2, 0.0, played = true)))
+        assertNull("not in the row yet", PodcastDashboard.afterSave(row, EpisodeSave(3, 30.0, played = false)))
+    }
+
+    @Test
+    fun aConfirmedSubscribeHoldsUntilTheListReplacesIt() {
+        val confirmed = mapOf("https://example.com/a.xml" to 8L)
+        // The reload after the subscribe failed: the server's own answer stands.
+        assertEquals(8L, PodcastDashboard.subscribedId("https://example.com/a.xml", emptyList(), confirmed))
+        assertEquals(Press.Open(8), PodcastDashboard.press("https://example.com/a.xml", 8, adding = false))
+        // The list has it: the list's word.
+        assertEquals(3L, PodcastDashboard.subscribedId("https://example.com/a.xml", listOf(show(3, "https://example.com/a.xml")), confirmed))
+        assertNull(PodcastDashboard.subscribedId("https://example.com/b.xml", emptyList(), confirmed))
     }
 }
