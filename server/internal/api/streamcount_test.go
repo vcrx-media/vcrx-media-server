@@ -177,7 +177,8 @@ func TestStreamCountHasAFriendsServer(t *testing.T) {
 	if code, n, _ := countWhileSending(t, p.b, "GET", s.Stream.URL, p.b.adminTok); code != 200 || n != 1 {
 		t.Fatalf("first session: %d, %d streams", code, n)
 	}
-	again, r := p.start(p.b.adminTok, map[string]any{"item_id": p.a.movieID, "version_id": p.a.v1080, "capabilities": tclCaps()})
+	// In another version, too.
+	again, r := p.start(p.b.adminTok, map[string]any{"item_id": p.a.movieID, "version_id": p.a.v4k, "capabilities": tclCaps()})
 	if r.code != 201 || again.SessionID == s.SessionID {
 		t.Fatalf("second start: %d %s", r.code, r.body)
 	}
@@ -218,4 +219,11 @@ func TestStreamCountHasAudioDownloads(t *testing.T) {
 	checkUnlisted(t, f, "a track download", fmt.Sprintf("/api/v1/music/tracks/%d/file", m.flac), f.adminTok)
 	checkUnlisted(t, f, "an audiobook download", fmt.Sprintf("/api/v1/audiobooks/files/%d/file", b.m4bFile), f.adminTok)
 	checkUnlisted(t, f, "a track converted outside a listen", fmt.Sprintf("/api/v1/music/tracks/%d/stream", m.alac), f.adminTok)
+	// A track downloaded, then played converted: one stream, not two.
+	if code, n, _ := countWhileSending(t, f, "GET", fmt.Sprintf("/api/v1/music/tracks/%d/file", m.alac), f.adminTok); code != 200 || n != 1 {
+		t.Fatalf("download: %d, %d streams", code, n)
+	}
+	if code, n, _ := countWhileSending(t, f, "GET", fmt.Sprintf("/api/v1/music/tracks/%d/stream", m.alac), f.adminTok); code != 200 || n != 1 {
+		t.Errorf("the same track converted after its download: %d, %d streams; want one", code, n)
+	}
 }

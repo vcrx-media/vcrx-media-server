@@ -53,6 +53,7 @@ func peerKey(id int64) string { return "peer:" + strconv.FormatInt(id, 10) }
 type peerSession struct {
 	PeerID, UserID int64
 	ID             string // the peer's own session id
+	ItemID         int64  // the peer's item, for counting one stream per title
 	VersionID      int64
 	Protocol       string
 	Subtitles      map[int64]bool
@@ -644,7 +645,7 @@ func (s *Server) peerStartPlayback(w http.ResponseWriter, r *http.Request) {
 		s.peerError(w, r, p, fmt.Errorf("playback session: %w", federation.ErrTooLarge))
 		return
 	}
-	ps := &peerSession{PeerID: p.ID, UserID: info(r).Session.User.ID, ID: out.SessionID, VersionID: out.Version.ID,
+	ps := &peerSession{PeerID: p.ID, UserID: info(r).Session.User.ID, ID: out.SessionID, ItemID: req.ItemID, VersionID: out.Version.ID,
 		Protocol: out.Stream.Protocol, Subtitles: map[int64]bool{}}
 	base := fmt.Sprintf("/api/v1/peers/%d/playback/sessions/%s", p.ID, out.SessionID)
 	stream := peerStreamJSON{Protocol: out.Stream.Protocol}
@@ -1059,8 +1060,9 @@ func (s *Server) relay(w http.ResponseWriter, r *http.Request, p federation.Peer
 		return
 	}
 	// One count per title: an HLS title is many segment requests, and a
-	// stop and a replay within the grace period is still one stream.
-	defer s.streaming(r, fmt.Sprintf("peer %d version %d", p.ID, ps.VersionID))()
+	// stop and a replay (in any version) within the grace period is still
+	// one stream.
+	defer s.streaming(r, fmt.Sprintf("peer %d item %d", p.ID, ps.ItemID))()
 	var upstream error
 	err = streamUntilCancelled(ctx, w, func() error {
 		buf := make([]byte, 64<<10)

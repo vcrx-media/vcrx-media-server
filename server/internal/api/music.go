@@ -345,7 +345,8 @@ func (s *Server) streamAudioFile(w http.ResponseWriter, r *http.Request, root, r
 		s.streams.add(session, &cancel)
 		defer s.streams.remove(session, &cancel)
 	} else {
-		defer s.streaming(r, fmt.Sprintf("converted %s %d", what, id))()
+		// The same key as the file's own: one stream whichever way it plays.
+		defer s.streaming(r, fmt.Sprintf("%s %d", what, id))()
 	}
 	opts := remux.AudioOptions{Path: abs, Codec: codec, StartMs: max(0, int64(queryInt(r, "start_ms", 0))), Wait: 3 * time.Second}
 	err = streamUntilCancelled(ctx, w, func() error { return s.Remux.StreamAudio(ctx, &flushWriter{w: w}, opts) })
