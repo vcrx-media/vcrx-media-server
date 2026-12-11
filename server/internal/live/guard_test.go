@@ -17,7 +17,7 @@ func TestLiveRefusesWhatThePodcastGuardRefuses(t *testing.T) {
 		"198.18.0.1",       // benchmarking
 		"192.0.0.1",        // IETF protocol assignments
 		"fec0::1",          // site-local
-		"100.64.0.1", "10.0.0.1", "127.0.0.1", "169.254.169.254", "::1", "fe80::1",
+		"100.64.0.1", "10.0.0.5", "127.0.0.1", "169.254.169.254", "::1", "fe80::1",
 	} {
 		a := netip.MustParseAddr(s)
 		if err := checkPublic(netip.AddrPortFrom(a, 80).String()); err == nil {
@@ -43,7 +43,7 @@ func TestLanPlaylistIsAPositiveTest(t *testing.T) {
 	s := &Streams{}
 	for host, want := range map[string]bool{
 		"[64:ff9b::808:808]": false, "[2002:808:808::1]": false, "198.18.0.5": false, "8.8.8.8": false,
-		"192.168.1.20": true, "127.0.0.1": true, "[fe80::1]": true, "100.100.1.1": true, "10.0.0.5": true,
+		"192.168.1.20": true, "127.0.0.1": true, "[fe80::1]": true, "100.101.102.103": true, "10.0.0.5": true,
 	} {
 		if got := s.lanPlaylist(context.Background(), "http://"+host+"/x.m3u"); got != want {
 			t.Errorf("playlist from %s counts as LAN: %v, want %v", host, got, want)
