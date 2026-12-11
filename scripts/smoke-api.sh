@@ -39,12 +39,17 @@ echo "ok"
 step "readiness"
 # /readyz is 503 when a library root or the database is not ok; a deploy
 # that serves while a library is unreachable has not passed.
-ready=$(curl -sS -w '\n%{http_code}' "$url/readyz") || fail "readiness: no answer"
-ready_code=${ready##*$'\n'}
-ready_body=${ready%$'\n'*}
-echo "$ready_body" | jq -c .
+# Asked for up to 30 s: right after a restart a slow share can time a check out.
+for _ in $(seq 1 15); do
+  ready=$(curl -sS -w '\n%{http_code}' "$url/readyz") || ready=$'{}\n000'
+  ready_code=${ready##*$'\n'}
+  ready_body=${ready%$'\n'*}
+  [ "$ready_code" = 200 ] && break
+  sleep 2
+done
+echo "$ready_body" | jq -c . 2> /dev/null || echo "$ready_body"
 [ "$ready_code" = 200 ] && [ "$(echo "$ready_body" | jq -r .status)" = ok ] ||
-  fail "readiness answered $ready_code: a library root or the database is not ok"
+  fail "readiness answered $ready_code for 30 s: a library root or the database is not ok"
 
 step "login"
 token=$(jq -n --arg u "$user" --arg p "$pass" \
@@ -54,6 +59,25 @@ token=$(jq -n --arg u "$user" --arg p "$pass" \
 echo "ok"
 auth=(-H "Authorization: Bearer $token")
 api() { curl -fsS "${auth[@]}" "$@"; }
+# read_start PATH: the first 64 KiB of a stream (or all of a smaller file)
+# must come back as a 206 with bytes in it.
+read_start() {
+  local got
+  got=$(curl -sS -o /dev/null -w '%{http_code} %{size_download}' "${auth[@]}" -r 0-65535 "$url$1")
+  [ "${got% *}" = 206 ] && [ "${got#* }" -gt 0 ] || fail "range read of $1 answered $got"
+}
+# listen KIND ID: opens a listen to a track or an audiobook file, reads it and
+# stops it, as an app does, so nothing is left counting as playing.
+audio_caps='{"containers":["flac","mp3","m4a","mp4","m4b","ogg"],
+  "audio_codecs":[{"codec":"flac"},{"codec":"mp3"},{"codec":"aac"},{"codec":"alac"},{"codec":"opus"}]}'
+listen() {
+  local out
+  out=$(api -H 'Content-Type: application/json' -d "{\"capabilities\":$audio_caps}" "$url/api/v1/$1/$2/sessions") ||
+    fail "could not open a listen to $1 $2"
+  read_start "$(echo "$out" | jq -r .stream.url)"
+  api -H 'Content-Type: application/json' -d '{"type":"stop","position_ms":0}' \
+    "$url/api/v1/playback/sessions/$(echo "$out" | jq -r .session_id)/events" > /dev/null
+}
 
 step "libraries"
 libs=$(api "$url/api/v1/libraries")
@@ -176,10 +200,9 @@ else
     ep_session=""
   done
   [ -n "$ep_session" ] || fail "no episode of the 10 newest shows direct plays with these capabilities"
-  code=$(curl -sS -o /dev/null -w '%{http_code}' "${auth[@]}" -r 0-65535 "$url$(echo "$ep_session" | jq -r .stream.url)")
+  read_start "$(echo "$ep_session" | jq -r .stream.url)"
   api -H 'Content-Type: application/json' -d '{"type":"stop","position_ms":0}' \
     "$url/api/v1/playback/sessions/$(echo "$ep_session" | jq -r .session_id)/events" > /dev/null
-  [ "$code" = 206 ] || fail "episode range read answered $code"
   echo "ok (item $(echo "$ep_session" | jq -r .item_id))"
 fi
 
@@ -190,9 +213,9 @@ album=""
 if [ -z "$album" ]; then
   echo "skipped (no music)"
 else
-  track=$(api "$url/api/v1/music/albums/$album" | jq -r '.tracks[0].id')
-  code=$(curl -sS -o /dev/null -w '%{http_code}' "${auth[@]}" -r 0-65535 "$url/api/v1/music/tracks/$track/file")
-  [ "$code" = 206 ] || fail "track $track range read answered $code"
+  track=$(api "$url/api/v1/music/albums/$album" | jq -r '.tracks[0].id // empty')
+  [ -n "$track" ] || fail "album $album lists no track"
+  listen music/tracks "$track"
   echo "ok (track $track)"
 fi
 
@@ -203,23 +226,33 @@ book=""
 if [ -z "$book" ]; then
   echo "skipped (no audiobooks)"
 else
-  part=$(api "$url/api/v1/audiobooks/books/$book" | jq -r '.files[0].id')
-  code=$(curl -sS -o /dev/null -w '%{http_code}' "${auth[@]}" -r 0-65535 "$url/api/v1/audiobooks/files/$part/file")
-  [ "$code" = 206 ] || fail "audiobook file $part range read answered $code"
+  part=$(api "$url/api/v1/audiobooks/books/$book" | jq -r '.files[0].id // empty')
+  [ -n "$part" ] || fail "book $book lists no file"
+  listen audiobooks/files "$part"
   echo "ok (book $book)"
 fi
 
 step "IPTV channels"
-if [ "$(api "$url/api/v1/me" | jq -r '.live_tv // false')" != true ]; then
-  echo "skipped (IPTV off for this user)"
+# Sources come from the admin list: /me says IPTV is on only when channels
+# are listed, so it cannot tell "no IPTV" from "every channel gone".
+if sources=$(api "$url/api/v1/admin/live/sources" 2> /dev/null); then
+  ns=$(echo "$sources" | jq '.sources | length')
+  if [ "$ns" = 0 ]; then
+    echo "skipped (no IPTV source)"
+  else
+    n=$(api "$url/api/v1/live/channels" | jq '.channels | length')
+    [ "$n" -gt 0 ] || fail "$ns IPTV source(s) but no channel listed: $(echo "$sources" | jq -c '[.sources[] | {name, last_error}]')"
+    echo "ok ($n channels from $ns sources)"
+  fi
 else
-  n=$(api "$url/api/v1/live/channels" | jq '.channels | length')
-  [ "$n" -gt 0 ] || fail "IPTV is on but lists no channel"
-  echo "ok ($n channels)"
+  admin_skipped
 fi
 
 step "DLNA"
-if dlna=$(api "$url/api/v1/admin/dlna" 2>/dev/null); then
+dlna_code=$(curl -sS -o /dev/null -w '%{http_code}' "${auth[@]}" "$url/api/v1/admin/dlna")
+if [ "$dlna_code" = 404 ]; then
+  echo "skipped (not in this version)"
+elif dlna=$(api "$url/api/v1/admin/dlna" 2>/dev/null); then
   if [ "$(echo "$dlna" | jq -r .enabled)" = true ]; then
     [ "$(echo "$dlna" | jq -r .running)" = true ] || fail "DLNA is on in Settings but not running: $(echo "$dlna" | jq -c .)"
     echo "ok (running on port $(echo "$dlna" | jq -r .port))"
