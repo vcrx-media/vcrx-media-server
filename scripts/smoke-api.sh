@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
-# Exercise a running VCRX server the way the TV app does: sign in, browse, start
-# playback of a movie, read the stream with Range requests, report progress and
-# stop, then confirm the next session resumes from the saved position. Then the
-# browser side: the web app and its host check, a sidecar subtitle as WebVTT, a
-# converted stream for a file whose audio a browser cannot decode, collections,
+# Exercise a running VCRX server the way the TV app does: check it is ready (every
+# library root and the database ok), sign in, browse, start playback of a movie,
+# read the stream with Range requests, report progress and stop, then confirm the
+# next session resumes from the saved position. Then a TV episode, a music track
+# and an audiobook read, IPTV lists channels and DLNA runs where they are on, and
+# the browser side: the web app and its host check, a sidecar subtitle as WebVTT,
+# a converted stream for a file whose audio a browser cannot decode, collections,
 # filters and (as an admin on the LAN) Activity.
 #
 #   VCRX_URL=http://192.168.1.20:3750 VCRX_USER=pete VCRX_PASSWORD=... scripts/smoke-api.sh
@@ -35,7 +37,20 @@ product=$(curl -fsS "$url/api/v1/server" | jq -r .product)
 echo "ok"
 
 step "readiness"
-curl -sS "$url/readyz" | jq -c .
+# /readyz is 503 when a library root or the database is not ok; a deploy
+# that serves while a library is unreachable has not passed.
+# Asked 15 times, 2 s apart (about a minute with the server's own 3 s limit):
+# right after a restart a slow share can time a check out.
+for _ in $(seq 1 15); do
+  ready=$(curl -sS -w '\n%{http_code}' "$url/readyz") || ready=$'{}\n000'
+  ready_code=${ready##*$'\n'}
+  ready_body=${ready%$'\n'*}
+  [ "$ready_code" = 200 ] && break
+  sleep 2
+done
+echo "$ready_body" | jq -c . 2> /dev/null || echo "$ready_body"
+[ "$ready_code" = 200 ] && [ "$(echo "$ready_body" | jq -r .status)" = ok ] ||
+  fail "readiness answered $ready_code for about a minute: a library root or the database is not ok"
 
 step "login"
 token=$(jq -n --arg u "$user" --arg p "$pass" \
@@ -45,6 +60,33 @@ token=$(jq -n --arg u "$user" --arg p "$pass" \
 echo "ok"
 auth=(-H "Authorization: Bearer $token")
 api() { curl -fsS "${auth[@]}" "$@"; }
+# read_start PATH: the first 64 KiB of a stream (or all of a smaller file)
+# must come back as a 206 with bytes in it.
+read_start() {
+  local got
+  got=$(curl -sS -o /dev/null -w '%{http_code} %{size_download}' "${auth[@]}" -r 0-65535 "$url$1")
+  [ "${got% *}" = 206 ] && [ "${got#* }" -gt 0 ] || fail "range read of $1 answered $got"
+}
+# listen KIND ID: opens a listen to a track or an audiobook file, reads the
+# start of the file when the server hands over the file itself, and stops the
+# listen, as an app does, so nothing is left counting as playing. A file these
+# capabilities do not cover gets a converted stream, which has no ranges and
+# runs ffmpeg; that one is opened and stopped, not read. Sets listened to
+# "read" or "opened".
+audio_caps='{"containers":["flac","mp3","m4a","mp4","m4b","ogg","oga","opus","wav","aiff","webm"],
+  "audio_codecs":[{"codec":"flac"},{"codec":"mp3"},{"codec":"aac"},{"codec":"alac"},{"codec":"opus"},{"codec":"vorbis"}]}'
+listen() {
+  local out
+  out=$(api -H 'Content-Type: application/json' -d "{\"capabilities\":$audio_caps}" "$url/api/v1/$1/$2/sessions") ||
+    fail "could not open a listen to $1 $2"
+  listened="opened"
+  if [ "$(echo "$out" | jq -r .stream.protocol)" = progressive ]; then
+    read_start "$(echo "$out" | jq -r .stream.url)"
+    listened="read"
+  fi
+  api -H 'Content-Type: application/json' -d '{"type":"stop","position_ms":0}' \
+    "$url/api/v1/playback/sessions/$(echo "$out" | jq -r .session_id)/events" > /dev/null
+}
 
 step "libraries"
 libs=$(api "$url/api/v1/libraries")
@@ -82,9 +124,10 @@ len=$(curl -fsSI "${auth[@]}" "$url$stream" | tr -d '\r' | awk -F': ' 'tolower($
 [ "$len" = "$size" ] || fail "Content-Length $len, version size $size"
 echo "ok ($len bytes)"
 
-step "range: first 1 MiB"
-got=$(api -r 0-1048575 "$url$stream" | wc -c | tr -d ' ')
-[ "$got" = "1048576" ] || fail "got $got bytes"
+step "range: first MiB"
+want=$((size < 1048576 ? size : 1048576))
+got=$(api -r "0-$((want - 1))" "$url$stream" | wc -c | tr -d ' ')
+[ "$got" = "$want" ] || fail "got $got bytes, want $want"
 echo "ok"
 
 step "range: seek to the middle"
@@ -111,19 +154,28 @@ ev progress "$seek_to"
 ev stop "$stop_at"
 echo "ok"
 
-step "resume position"
-body=$(jq -n --argjson id "$item" --argjson caps "$caps" '{item_id:$id, capabilities:$caps}')
-second=$(api -H 'Content-Type: application/json' -d "$body" "$url/api/v1/playback/sessions")
-resume=$(echo "$second" | jq -r .resume_position_ms)
-[ "$resume" = "$stop_at" ] || fail "resume_position_ms $resume, want $stop_at"
-sid=$(echo "$second" | jq -r .session_id)
-ev stop "$resume"
-echo "ok ($stop_at ms)"
+# A resume point needs 10 s played (playback.MinResumeMs); a clip shorter than
+# 30 s (the dev server's samples) cannot show one, so those two steps say so.
+if [ "$stop_at" -lt 10000 ]; then
+  step "resume position"
+  echo "skipped (the movie is too short to resume: $dur ms)"
+  step "continue watching"
+  echo "skipped (as above)"
+else
+  step "resume position"
+  body=$(jq -n --argjson id "$item" --argjson caps "$caps" '{item_id:$id, capabilities:$caps}')
+  second=$(api -H 'Content-Type: application/json' -d "$body" "$url/api/v1/playback/sessions")
+  resume=$(echo "$second" | jq -r .resume_position_ms)
+  [ "$resume" = "$stop_at" ] || fail "resume_position_ms $resume, want $stop_at"
+  sid=$(echo "$second" | jq -r .session_id)
+  ev stop "$resume"
+  echo "ok ($stop_at ms)"
 
-step "continue watching"
-api "$url/api/v1/home" | jq -e --argjson id "$item" '.rows[] | select(.id == "continue_watching") | .items[] | select(.id == $id)' >/dev/null ||
-  fail "item $item not in Continue Watching"
-echo "ok"
+  step "continue watching"
+  api "$url/api/v1/home" | jq -e --argjson id "$item" '.rows[] | select(.id == "continue_watching") | .items[] | select(.id == $id)' >/dev/null ||
+    fail "item $item not in Continue Watching"
+  echo "ok"
+fi
 
 if [ "$keep" = "0" ]; then
   api -X PUT -H 'Content-Type: application/json' -d '{"played":false}' "$url/api/v1/items/$item/watched"
@@ -132,6 +184,90 @@ fi
 step "activity log"
 if hist=$(api "$url/api/v1/admin/activity/sessions?limit=2" 2>/dev/null); then
   echo "$hist" | jq -c '[.sessions[] | {decision, state, device_name, last_position_ms}]'
+else
+  admin_skipped
+fi
+
+# The other kinds of media, read-only. Each is skipped where the server has
+# none; podcasts and the Live Music Archive are not checked, since that would
+# make a deploy call Apple and archive.org.
+step "a TV episode streams"
+show_lib=$(echo "$libs" | jq -r '[.libraries[] | select(.kind == "show")][0].id // empty')
+if [ -z "$show_lib" ]; then
+  echo "skipped (no TV library)"
+else
+  ep_session=""
+  for show in $(api "$url/api/v1/libraries/$show_lib/items?sort=added&limit=10" | jq -r '.items[].id'); do
+    season=$(api "$url/api/v1/items/$show/children" | jq -r '.items[0].id // empty')
+    [ -n "$season" ] || continue
+    episode=$(api "$url/api/v1/items/$season/children" | jq -r '.items[0].id // empty')
+    [ -n "$episode" ] || continue
+    body=$(jq -n --argjson id "$episode" --argjson caps "$caps" '{item_id:$id, start_position_ms:0, capabilities:$caps}')
+    if ep_session=$(api -H 'Content-Type: application/json' -d "$body" "$url/api/v1/playback/sessions" 2>/dev/null); then
+      break
+    fi
+    ep_session=""
+  done
+  [ -n "$ep_session" ] || fail "no episode of the 10 newest shows direct plays with these capabilities"
+  read_start "$(echo "$ep_session" | jq -r .stream.url)"
+  api -H 'Content-Type: application/json' -d '{"type":"stop","position_ms":0}' \
+    "$url/api/v1/playback/sessions/$(echo "$ep_session" | jq -r .session_id)/events" > /dev/null
+  echo "ok (item $(echo "$ep_session" | jq -r .item_id))"
+fi
+
+step "a music track reads"
+music_lib=$(echo "$libs" | jq -r '[.libraries[] | select(.kind == "music")][0].id // empty')
+album=""
+[ -z "$music_lib" ] || album=$(api "$url/api/v1/music/libraries/$music_lib/albums?limit=1" | jq -r '.albums[0].id // empty')
+if [ -z "$album" ]; then
+  echo "skipped (no music)"
+else
+  track=$(api "$url/api/v1/music/albums/$album" | jq -r '.tracks[0].id // empty')
+  [ -n "$track" ] || fail "album $album lists no track"
+  listen music/tracks "$track"
+  echo "ok (track $track, $listened)"
+fi
+
+step "an audiobook reads"
+book_lib=$(echo "$libs" | jq -r '[.libraries[] | select(.kind == "audiobook")][0].id // empty')
+book=""
+[ -z "$book_lib" ] || book=$(api "$url/api/v1/audiobooks/libraries/$book_lib/books?limit=1" | jq -r '.books[0].id // empty')
+if [ -z "$book" ]; then
+  echo "skipped (no audiobooks)"
+else
+  part=$(api "$url/api/v1/audiobooks/books/$book" | jq -r '.files[0].id // empty')
+  [ -n "$part" ] || fail "book $book lists no file"
+  listen audiobooks/files "$part"
+  echo "ok (book $book, $listened)"
+fi
+
+step "IPTV channels"
+# Sources come from the admin list: /me says IPTV is on only when channels
+# are listed, so it cannot tell "no IPTV" from "every channel gone".
+if sources=$(api "$url/api/v1/admin/live/sources" 2> /dev/null); then
+  ns=$(echo "$sources" | jq '[.sources[] | select(.retired | not)] | length')
+  if [ "$ns" = 0 ]; then
+    echo "skipped (no IPTV source)"
+  else
+    n=$(api "$url/api/v1/live/channels" | jq '.channels | length')
+    [ "$n" -gt 0 ] || fail "$ns IPTV source(s) but no channel listed: $(echo "$sources" | jq -c '[.sources[] | {name, last_error}]')"
+    echo "ok ($n channels from $ns sources)"
+  fi
+else
+  admin_skipped
+fi
+
+step "DLNA"
+dlna_code=$(curl -sS -o /dev/null -w '%{http_code}' "${auth[@]}" "$url/api/v1/admin/dlna")
+if [ "$dlna_code" = 404 ]; then
+  echo "skipped (not in this version)"
+elif dlna=$(api "$url/api/v1/admin/dlna" 2>/dev/null); then
+  if [ "$(echo "$dlna" | jq -r .enabled)" = true ]; then
+    [ "$(echo "$dlna" | jq -r .running)" = true ] || fail "DLNA is on in Settings but not running: $(echo "$dlna" | jq -c .)"
+    echo "ok (running on port $(echo "$dlna" | jq -r .port))"
+  else
+    echo "off"
+  fi
 else
   admin_skipped
 fi
@@ -148,7 +284,7 @@ code=$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: rebind.example' "$url/ap
 echo "ok (421)"
 
 step "sidecar subtitle as WebVTT"
-vtt_url=$(echo "$second" | jq -r '[.webvtt_subtitles[]? | select(.embedded | not)][0].url // empty')
+vtt_url=$(echo "$session" | jq -r '[.webvtt_subtitles[]? | select(.embedded | not)][0].url // empty')
 if [ -n "$vtt_url" ]; then
   head=$(api "$url$vtt_url" | head -c 6)
   [ "$head" = "WEBVTT" ] || fail "subtitle did not convert: $head"
