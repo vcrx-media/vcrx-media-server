@@ -727,7 +727,7 @@ func TestPlaybackRecordsThePrincipal(t *testing.T) {
 }
 
 // The design constraint (PLAN.md milestone 9): stream to invited devices,
-// never hand them a whole file to keep. This walks every GET and HEAD route
+// never hand them a file outside their own playback session. This walks every GET and HEAD route
 // as an invited device, outside any playback session, with and without a
 // Range covering the whole file, and fails if any of them serves a media file
 // whole or offers it as a download. A route added later is walked too.
