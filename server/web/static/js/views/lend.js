@@ -73,7 +73,7 @@ export async function lendView({ match }) {
   root.replaceChildren(
     h("h1", {}, "Lend a tape"),
     h("p", { class: "muted" }, `Lend ${item.title} to a friend for a few days. You print a card with a QR code; `,
-      "it streams this one movie on whatever scans it, never a download, and comes back on its own when it is due. ",
+      "it streams this one movie on whatever scans it, with no download button, and comes back on its own when it is due. ",
       "While it is out, nobody else can play your copy."),
     h("div", { class: "panel lend-item" },
       h("div", { class: "lend-poster" }, item.has_poster ? fadeImg(artUrl(item.id, "poster", 240) + "&overlays=0", { lazy: false }) : placeholderArt(item.title)),
