@@ -84,6 +84,37 @@ type Run struct {
 	// Unplayable lists titles the walk found but cannot index: disc images,
 	// disc folders, archives and unfinished downloads (unplayable.go).
 	Unplayable []Unplayable
+
+	// removed is what this run deleted after MissingRetention, for its note:
+	// how many, of what (singular), and the first one's title when known.
+	removed      int
+	removedNoun  string
+	removedFirst string
+}
+
+// scanNote is what a scan says beyond its counts, stored as the run's error
+// text and shown beside it: folders and files it could not read, which also
+// count as failed (their files were left as they were, so they stay hidden
+// from every later scan until they read again), and what it removed after
+// MissingRetention, with the watch state that went with it.
+func scanNote(run *Run, unread []string) string {
+	run.Failed += len(unread)
+	var notes []string
+	if len(unread) > 0 {
+		notes = append(notes, fmt.Sprintf("completed with warnings: %d folders or files could not be read (first: %s); their files were left as they were", len(unread), unread[0]))
+	}
+	if run.removed > 0 {
+		noun := run.removedNoun
+		if run.removed != 1 {
+			noun += "s"
+		}
+		note := fmt.Sprintf("removed %d %s missing for over %d days", run.removed, noun, int(MissingRetention.Hours()/24))
+		if run.removedFirst != "" {
+			note += " (first: " + run.removedFirst + ")"
+		}
+		notes = append(notes, note)
+	}
+	return strings.Join(notes, "; ")
 }
 
 // Scanner indexes libraries into the database. Callers must not run two scans
@@ -498,10 +529,7 @@ func (s *Scanner) scan(ctx context.Context, lib Library, opt Options, run *Run) 
 		log.Warn("merging copies with the same TMDb id", "err", err)
 	}
 	rep.Log(log)
-	if len(w.failed) > 0 {
-		warning = fmt.Sprintf("completed with warnings: %d folders or files could not be read (first: %s); their files were left as they were", len(w.failed), w.failed[0])
-	}
-	return warning, nil
+	return scanNote(run, w.failed), nil
 }
 
 func parentRel(rel string) string {

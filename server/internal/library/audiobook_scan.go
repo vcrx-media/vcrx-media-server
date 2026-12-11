@@ -125,10 +125,7 @@ func (s *Scanner) scanAudiobooks(ctx context.Context, lib Library, opt Options, 
 	if err := s.writeBooks(ctx, lib, books, run, nowMs); err != nil {
 		return "", err
 	}
-	if len(w.failed) > 0 {
-		warning = fmt.Sprintf("completed with warnings: %d folders or files could not be read (first: %s); their files were left as they were", len(w.failed), w.failed[0])
-	}
-	return warning, nil
+	return scanNote(run, w.failed), nil
 }
 
 // walkBooks lists every folder under the root, keeping the audio files and
@@ -349,9 +346,13 @@ func (s *Scanner) writeBooks(ctx context.Context, lib Library, books []*bookPlan
 		}
 	}
 	cutoff := nowMs - MissingRetention.Milliseconds()
-	if _, err := tx.ExecContext(ctx, `DELETE FROM audiobook_files WHERE library_id = ? AND missing_since IS NOT NULL AND missing_since < ?`,
-		lib.ID, cutoff); err != nil {
+	res, err := tx.ExecContext(ctx, `DELETE FROM audiobook_files WHERE library_id = ? AND missing_since IS NOT NULL AND missing_since < ?`,
+		lib.ID, cutoff)
+	if err != nil {
 		return err
+	}
+	if n, err := res.RowsAffected(); err == nil && n > 0 {
+		run.removed, run.removedNoun = int(n), "audiobook file"
 	}
 	// A regroup can leave a book with no files; it goes.
 	if _, err := tx.ExecContext(ctx, `DELETE FROM audiobook_books WHERE library_id = ?
