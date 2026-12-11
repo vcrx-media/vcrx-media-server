@@ -1058,8 +1058,9 @@ func (s *Server) relay(w http.ResponseWriter, r *http.Request, p federation.Peer
 	if r.Method == http.MethodHead {
 		return
 	}
-	// One count for the whole session: an HLS title is many segment requests.
-	defer s.streaming(r, fmt.Sprintf("peer %d %s", p.ID, ps.ID))()
+	// One count per title: an HLS title is many segment requests, and a
+	// stop and a replay within the grace period is still one stream.
+	defer s.streaming(r, fmt.Sprintf("peer %d version %d", p.ID, ps.VersionID))()
 	var upstream error
 	err = streamUntilCancelled(ctx, w, func() error {
 		buf := make([]byte, 64<<10)

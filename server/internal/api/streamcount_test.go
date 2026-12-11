@@ -172,6 +172,19 @@ func TestStreamCountHasAFriendsServer(t *testing.T) {
 		t.Fatalf("start: %d %s", r.code, r.body)
 	}
 	checkUnlisted(t, p.b, "friend's title", s.Stream.URL, p.b.adminTok)
+	// Played again as a new session within the grace period: still one.
+	clock := withStreamClock(p.b)
+	if code, n, _ := countWhileSending(t, p.b, "GET", s.Stream.URL, p.b.adminTok); code != 200 || n != 1 {
+		t.Fatalf("first session: %d, %d streams", code, n)
+	}
+	again, r := p.start(p.b.adminTok, map[string]any{"item_id": p.a.movieID, "version_id": p.a.v1080, "capabilities": tclCaps()})
+	if r.code != 201 || again.SessionID == s.SessionID {
+		t.Fatalf("second start: %d %s", r.code, r.body)
+	}
+	clock.advance(time.Minute)
+	if code, n, _ := countWhileSending(t, p.b, "GET", again.Stream.URL, p.b.adminTok); code != 200 || n != 1 {
+		t.Errorf("the same title played again as a new session: %d, %d streams; want one", code, n)
+	}
 }
 
 // Files sent outside a playback session: a download, a trailer, a pre-roll.
@@ -193,4 +206,16 @@ func TestStreamCountHasFilesOutsideASession(t *testing.T) {
 	if n, _ := nowCount(t, f.fixture); n != 0 {
 		t.Errorf("after a HEAD: %d streams", n)
 	}
+}
+
+// The phone's offline copies of tracks and audiobooks are files sent outside
+// a listen.
+func TestStreamCountHasAudioDownloads(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	m := withMusic(t, f)
+	b := withAudiobooks(t, f)
+	checkUnlisted(t, f, "a track download", fmt.Sprintf("/api/v1/music/tracks/%d/file", m.flac), f.adminTok)
+	checkUnlisted(t, f, "an audiobook download", fmt.Sprintf("/api/v1/audiobooks/files/%d/file", b.m4bFile), f.adminTok)
+	checkUnlisted(t, f, "a track converted outside a listen", fmt.Sprintf("/api/v1/music/tracks/%d/stream", m.alac), f.adminTok)
 }

@@ -77,7 +77,7 @@ if [ "$force" = 0 ]; then
   playing=$(curl -fsS -H "Authorization: Bearer $token" "$url/api/v1/admin/activity/now" 2> /dev/null | jq -r '.stream_count // empty') || playing=""
   curl -fsS -X POST -H "Authorization: Bearer $token" "$url/api/v1/auth/logout" > /dev/null 2>&1 || true
   case "$playing" in '' | *[!0-9]*) cant "the activity check failed" ;; esac
-  [ "$playing" = 0 ] || die "$playing stream(s) playing now; run again later, or with --force"
+  [ "$playing" = 0 ] || die "$playing stream(s) playing now or within the last five minutes; run again later, or with --force"
 fi
 
 git merge -q --ff-only origin/main
