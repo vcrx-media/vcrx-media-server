@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/pete-builds/vcrx-media-server/server/internal/probe"
 )
@@ -233,6 +234,21 @@ func TestScanAudiobooks(t *testing.T) {
 	}
 	if pr.total() != before {
 		t.Errorf("a rescan of unchanged files probed %d of them again", pr.total()-before)
+	}
+	// A file gone longer than MissingRetention is removed, and the run says so.
+	gone := filepath.Join(root, "B. Writer", "Second Steps", "02 Departure.mp3")
+	if err := os.Rename(gone, gone+".away"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sc.Scan(context.Background(), lib, Options{Trigger: "cli"}); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-MissingRetention - time.Hour).UnixMilli()
+	if _, err := conn.Exec(`UPDATE audiobook_files SET missing_since = ? WHERE missing_since IS NOT NULL`, old); err != nil {
+		t.Fatal(err)
+	}
+	if run, err := sc.Scan(context.Background(), lib, Options{Trigger: "cli"}); err != nil || !strings.Contains(run.Error, "removed 1 audiobook file missing") {
+		t.Errorf("retention scan: %v, error %q; want a note of the file removed", err, run.Error)
 	}
 	// An emptied root changes nothing.
 	if err := os.RemoveAll(filepath.Join(root, "A. Author")); err != nil {

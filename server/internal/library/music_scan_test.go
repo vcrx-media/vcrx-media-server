@@ -355,12 +355,43 @@ func TestMusicUnreadableAlbumKeepsItsRows(t *testing.T) {
 		t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
 	}
 	run := f.scan(t, Options{Trigger: "schedule"})
-	if !strings.Contains(run.Error, "could not be read") || run.Missing != 0 {
-		t.Fatalf("run = %+v; want a warning and nothing missing", run)
+	if !strings.Contains(run.Error, "could not be read") || run.Missing != 0 || run.Failed != 2 {
+		t.Fatalf("run = %+v; want a warning, 2 failed and nothing missing", run)
 	}
 	if after := albums(); after != before {
 		t.Fatalf("unreadable albums were rewritten:\nbefore %s\nafter  %s", before, after)
 	}
+}
+
+// An album whose folder is gone (moved off the share) is left as it was, its
+// show details and checksums kept, and the run does not call the folder
+// unreadable.
+func TestMusicGoneAlbumFolderKeepsItsRow(t *testing.T) {
+	f := newMusicFixture(t)
+	f.scan(t, Options{Trigger: "cli"})
+	album := func() string {
+		return f.str(t, `SELECT title || '|' || live || '|' || IFNULL(venue, '') || '|' || IFNULL(info_path, '') || '|' ||
+			(SELECT COUNT(*) FROM music_checksums c WHERE c.album_id = a.id) FROM music_albums a WHERE IFNULL(venue, '') != ''`)
+	}
+	before := album()
+	if !strings.Contains(before, "The Lantern Room") {
+		t.Fatalf("fixture show: %q", before)
+	}
+	show := filepath.Join(f.root, "Glass Harbor", "gh2024-06-14.sbd.miller.flac16")
+	if err := os.Rename(show, filepath.Join(t.TempDir(), "elsewhere")); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 2 {
+		run := f.scan(t, Options{Trigger: "schedule"})
+		if run.Failed != 0 || strings.Contains(run.Error, "could not be read") {
+			t.Errorf("scan %d: failed %d, error %q; a gone folder is not unreadable", i, run.Failed, run.Error)
+		}
+		if after := album(); after != before {
+			t.Errorf("scan %d rewrote the album:\nbefore %s\nafter  %s", i, before, after)
+		}
+	}
+	// Its tracks are not stored as missing either (the album is skipped
+	// before its tracks are written): a known gap, issue filed, unchanged here.
 }
 
 func TestMusicScanIncrementalAndMissing(t *testing.T) {
@@ -456,7 +487,10 @@ func TestMusicScanRetention(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The folder is still away under another name, which the scan indexes anew.
-	f.scan(t, Options{Trigger: "cli"})
+	if run := f.scan(t, Options{Trigger: "cli"}); !strings.Contains(run.Error, "removed 1 track missing") || run.Failed != 0 ||
+		strings.Contains(run.Error, "could not be read") {
+		t.Errorf("retention run: failed %d, error %q; want a note of the track removed and nothing unreadable (the folder is gone, not unreadable)", run.Failed, run.Error)
+	}
 	if n := f.n(t, `SELECT COUNT(*) FROM music_tracks WHERE rel_path LIKE 'Cedar Static/%'`); n != 0 {
 		t.Errorf("%d expired tracks kept", n)
 	}
