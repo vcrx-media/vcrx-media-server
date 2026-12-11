@@ -39,7 +39,8 @@ echo "ok"
 step "readiness"
 # /readyz is 503 when a library root or the database is not ok; a deploy
 # that serves while a library is unreachable has not passed.
-# Asked for up to 30 s: right after a restart a slow share can time a check out.
+# Asked 15 times, 2 s apart (about a minute with the server's own 3 s limit):
+# right after a restart a slow share can time a check out.
 for _ in $(seq 1 15); do
   ready=$(curl -sS -w '\n%{http_code}' "$url/readyz") || ready=$'{}\n000'
   ready_code=${ready##*$'\n'}
@@ -49,7 +50,7 @@ for _ in $(seq 1 15); do
 done
 echo "$ready_body" | jq -c . 2> /dev/null || echo "$ready_body"
 [ "$ready_code" = 200 ] && [ "$(echo "$ready_body" | jq -r .status)" = ok ] ||
-  fail "readiness answered $ready_code for 30 s: a library root or the database is not ok"
+  fail "readiness answered $ready_code for about a minute: a library root or the database is not ok"
 
 step "login"
 token=$(jq -n --arg u "$user" --arg p "$pass" \
@@ -66,15 +67,23 @@ read_start() {
   got=$(curl -sS -o /dev/null -w '%{http_code} %{size_download}' "${auth[@]}" -r 0-65535 "$url$1")
   [ "${got% *}" = 206 ] && [ "${got#* }" -gt 0 ] || fail "range read of $1 answered $got"
 }
-# listen KIND ID: opens a listen to a track or an audiobook file, reads it and
-# stops it, as an app does, so nothing is left counting as playing.
-audio_caps='{"containers":["flac","mp3","m4a","mp4","m4b","ogg"],
-  "audio_codecs":[{"codec":"flac"},{"codec":"mp3"},{"codec":"aac"},{"codec":"alac"},{"codec":"opus"}]}'
+# listen KIND ID: opens a listen to a track or an audiobook file, reads the
+# start of the file when the server hands over the file itself, and stops the
+# listen, as an app does, so nothing is left counting as playing. A file these
+# capabilities do not cover gets a converted stream, which has no ranges and
+# runs ffmpeg; that one is opened and stopped, not read. Sets listened to
+# "read" or "opened".
+audio_caps='{"containers":["flac","mp3","m4a","mp4","m4b","ogg","oga","opus","wav","aiff","webm"],
+  "audio_codecs":[{"codec":"flac"},{"codec":"mp3"},{"codec":"aac"},{"codec":"alac"},{"codec":"opus"},{"codec":"vorbis"}]}'
 listen() {
   local out
   out=$(api -H 'Content-Type: application/json' -d "{\"capabilities\":$audio_caps}" "$url/api/v1/$1/$2/sessions") ||
     fail "could not open a listen to $1 $2"
-  read_start "$(echo "$out" | jq -r .stream.url)"
+  listened="opened"
+  if [ "$(echo "$out" | jq -r .stream.protocol)" = progressive ]; then
+    read_start "$(echo "$out" | jq -r .stream.url)"
+    listened="read"
+  fi
   api -H 'Content-Type: application/json' -d '{"type":"stop","position_ms":0}' \
     "$url/api/v1/playback/sessions/$(echo "$out" | jq -r .session_id)/events" > /dev/null
 }
@@ -216,7 +225,7 @@ else
   track=$(api "$url/api/v1/music/albums/$album" | jq -r '.tracks[0].id // empty')
   [ -n "$track" ] || fail "album $album lists no track"
   listen music/tracks "$track"
-  echo "ok (track $track)"
+  echo "ok (track $track, $listened)"
 fi
 
 step "an audiobook reads"
@@ -229,14 +238,14 @@ else
   part=$(api "$url/api/v1/audiobooks/books/$book" | jq -r '.files[0].id // empty')
   [ -n "$part" ] || fail "book $book lists no file"
   listen audiobooks/files "$part"
-  echo "ok (book $book)"
+  echo "ok (book $book, $listened)"
 fi
 
 step "IPTV channels"
 # Sources come from the admin list: /me says IPTV is on only when channels
 # are listed, so it cannot tell "no IPTV" from "every channel gone".
 if sources=$(api "$url/api/v1/admin/live/sources" 2> /dev/null); then
-  ns=$(echo "$sources" | jq '.sources | length')
+  ns=$(echo "$sources" | jq '[.sources[] | select(.retired | not)] | length')
   if [ "$ns" = 0 ]; then
     echo "skipped (no IPTV source)"
   else
