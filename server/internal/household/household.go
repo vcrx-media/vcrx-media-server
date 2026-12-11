@@ -159,8 +159,13 @@ type Update struct {
 	MaxContentRating *string `json:"max_content_rating"`
 }
 
+// audioKinds are the library kinds a kid's profile gets only when an admin
+// ticks them: music and audiobooks carry no rating its ceiling could check.
+const audioKinds = `('music', 'audiobook')`
+
 // Apply changes a user's household settings. Admins cannot be kids. Turning a
-// profile into a kid's gives it the default rating ceiling unless one is set.
+// profile into a kid's gives it the default rating ceiling unless one is set,
+// and takes away its audio libraries.
 func (s *Store) Apply(ctx context.Context, id int64, u Update) error {
 	p, err := s.Get(ctx, id)
 	if err != nil {
@@ -187,6 +192,13 @@ func (s *Store) Apply(ctx context.Context, id int64, u Update) error {
 	}
 	if u.Kid != nil {
 		if _, err := tx.ExecContext(ctx, `UPDATE users SET kid = ?, updated_at = ? WHERE id = ?`, *u.Kid, now, id); err != nil {
+			return err
+		}
+	}
+	if u.Kid != nil && *u.Kid && !p.Kid {
+		// As a new kid's profile: no audio until an admin ticks it.
+		if _, err := tx.ExecContext(ctx, `DELETE FROM library_grants WHERE user_id = ?
+			AND library_id IN (SELECT id FROM libraries WHERE kind IN `+audioKinds+`)`, id); err != nil {
 			return err
 		}
 	}
@@ -237,8 +249,9 @@ type NewProfile struct {
 	// MaxContentRating defaults to KidRating for a kid.
 	MaxContentRating string `json:"max_content_rating"`
 	PIN              string `json:"pin"`
-	// LibraryIDs are the libraries it may see; nil means every library, since
-	// the rating ceiling is what limits a kid.
+	// LibraryIDs are the libraries it may see; nil means every library, and
+	// for a kid every library but music and audiobooks, which carry no
+	// rating its ceiling could check.
 	LibraryIDs []int64 `json:"library_ids"`
 }
 
@@ -292,6 +305,9 @@ func (s *Store) Create(ctx context.Context, n NewProfile) (Profile, error) {
 	}
 	grant := `INSERT INTO library_grants (user_id, library_id) SELECT ?, id FROM libraries`
 	args := []any{id}
+	if n.LibraryIDs == nil && n.Kid {
+		grant += ` WHERE kind NOT IN ` + audioKinds
+	}
 	if n.LibraryIDs != nil {
 		if len(n.LibraryIDs) == 0 {
 			grant = ""
