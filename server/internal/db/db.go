@@ -272,30 +272,67 @@ func Backup(ctx context.Context, conn *sql.DB, dir, tag string) (string, error) 
 	if err := checkBackup(ctx, part); err != nil {
 		return "", fmt.Errorf("the copy failed its integrity check, so it was removed: %w", err)
 	}
-	// A link, not a rename, so a backup already under that name is never
-	// replaced.
-	if err := os.Link(part, dest); err != nil {
+	if err := publish(part, dest); err != nil {
+		return "", fmt.Errorf("keep the backup as %s: %w", filepath.Base(dest), err)
+	}
+	// The new name must survive a power cut: a migration goes ahead on it.
+	if err := syncDir(dir); err != nil {
 		return "", fmt.Errorf("keep the backup as %s: %w", filepath.Base(dest), err)
 	}
 	return dest, nil
+}
+
+// publish gives a checked copy its real name without ever replacing a backup
+// already there: a hard link, or on a filesystem without them (exFAT, some
+// network shares) a rename after checking the name is free.
+func publish(part, dest string) error {
+	err := linkFile(part, dest)
+	if err == nil || errors.Is(err, fs.ErrExist) {
+		return err
+	}
+	if _, serr := os.Lstat(dest); serr == nil {
+		return fs.ErrExist
+	}
+	return os.Rename(part, dest)
+}
+
+// linkFile is os.Link; tests make it fail as a filesystem without hard links.
+var linkFile = os.Link
+
+func syncDir(dir string) error {
+	d, err := os.Open(dir) //nolint:gosec // the backup folder the caller chose
+	if err != nil {
+		return err
+	}
+	defer func() { _ = d.Close() }()
+	return d.Sync()
 }
 
 // partialSuffix ends the name a backup is written under until it is checked.
 const partialSuffix = ".partial"
 
 // partialAge is how old a partial copy must be before a later backup removes
-// it: one that old belongs to a process that died, not one still writing.
-const partialAge = time.Hour
+// it: one that old belongs to a process that died, not one still writing. A
+// partial blocks nothing (no backup glob matches it), so this errs long.
+const partialAge = 24 * time.Hour
 
 // backupClock names backups; tests fix it.
 var backupClock = time.Now
 
-// sweepPartials removes partial copies a killed process left in dir.
+// sweepPartials removes partial copies a killed process left in dir. It
+// lists dir itself, so a folder name with glob characters is read as it is.
 func sweepPartials(dir string) {
-	matches, _ := filepath.Glob(filepath.Join(dir, ".vcrx-*"+partialSuffix))
-	for _, p := range matches {
-		if fi, err := os.Stat(p); err == nil && time.Since(fi.ModTime()) > partialAge {
-			removeCopy(p)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		name := e.Name()
+		if !strings.HasPrefix(name, ".vcrx-") || !strings.HasSuffix(name, partialSuffix) {
+			continue
+		}
+		if fi, err := e.Info(); err == nil && time.Since(fi.ModTime()) > partialAge {
+			removeCopy(filepath.Join(dir, name))
 		}
 	}
 }

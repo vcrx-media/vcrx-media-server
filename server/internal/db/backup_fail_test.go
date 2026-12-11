@@ -210,3 +210,60 @@ func TestPartialCopiesNeverPassForBackups(t *testing.T) {
 		t.Errorf("a fresh partial copy, maybe still being written, was removed: %v", err)
 	}
 }
+
+// A filesystem without hard links still keeps backups, and still never
+// replaces one already under the name.
+func TestBackupWithoutHardLinks(t *testing.T) {
+	dir := t.TempDir()
+	conn, err := Open(filepath.Join(dir, "vcrx.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	if _, err := Migrate(context.Background(), conn, "", quiet()); err != nil {
+		t.Fatal(err)
+	}
+	defer func(f func(string, string) error) { linkFile = f }(linkFile)
+	linkFile = func(string, string) error { return &os.LinkError{Op: "link", Err: syscall.EPERM} }
+	defer func(f func() time.Time) { backupClock = f }(backupClock)
+	at := time.Date(2026, 12, 10, 4, 0, 0, 0, time.UTC)
+	backupClock = func() time.Time { return at }
+	backups := filepath.Join(dir, "backups")
+	first, err := Backup(context.Background(), conn, backups, "nightly")
+	if err != nil {
+		t.Fatalf("no hard links: %v", err)
+	}
+	if err := integrityCheck(context.Background(), first); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := os.ReadFile(first)
+	if _, err := Backup(context.Background(), conn, backups, "nightly"); err == nil {
+		t.Fatal("no hard links: a second backup under the same name succeeded")
+	}
+	if after, _ := os.ReadFile(first); string(after) != string(before) {
+		t.Error("no hard links: the first backup was replaced")
+	}
+	if left, _ := filepath.Glob(filepath.Join(backups, ".vcrx-*")); len(left) != 0 {
+		t.Errorf("partial copies left: %v", left)
+	}
+}
+
+// A backup folder whose name holds glob characters is swept as it is named.
+func TestSweepReadsTheFolderLiterally(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "config[1]")
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	old := filepath.Join(dir, ".vcrx-nightly-111"+partialSuffix)
+	if err := os.WriteFile(old, []byte("half"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	long := time.Now().Add(-2 * partialAge)
+	if err := os.Chtimes(old, long, long); err != nil {
+		t.Fatal(err)
+	}
+	sweepPartials(dir)
+	if _, err := os.Stat(old); err == nil {
+		t.Error("an old partial copy in config[1] was not removed")
+	}
+}
