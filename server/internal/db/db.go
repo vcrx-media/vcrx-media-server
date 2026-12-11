@@ -246,21 +246,103 @@ func apply(ctx context.Context, conn *sql.DB, m migration) error {
 }
 
 // Backup writes a consistent copy of the live database into dir with VACUUM INTO,
-// checks the copy with PRAGMA integrity_check, and returns its path. A copy
-// that fails the check is removed, so it never takes the place of good ones.
+// checks the copy with PRAGMA integrity_check, and returns its path. The copy
+// is written under a name of its own that no backup glob matches, and given
+// its real name only once checked: a copy cut short (a full disk, a crash, a
+// kill) never passes for a backup, never stops the day's nightly backup being
+// retried and never takes a good copy's place when old ones are pruned, and
+// two backups at once never touch each other's files.
 func Backup(ctx context.Context, conn *sql.DB, dir, tag string) (string, error) {
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return "", err
 	}
-	dest := filepath.Join(dir, fmt.Sprintf("vcrx-%s-%s.db", tag, time.Now().UTC().Format("20060102T150405Z")))
-	if _, err := conn.ExecContext(ctx, `VACUUM INTO ?`, dest); err != nil {
+	sweepPartials(dir)
+	dest := filepath.Join(dir, fmt.Sprintf("vcrx-%s-%s.db", tag, backupClock().UTC().Format("20060102T150405Z")))
+	tmp, err := os.CreateTemp(dir, ".vcrx-"+tag+"-*"+partialSuffix)
+	if err != nil {
 		return "", err
 	}
-	if err := checkBackup(ctx, dest); err != nil {
-		_ = os.Remove(dest)
+	part := tmp.Name()
+	_ = tmp.Close()
+	defer removeCopy(part)
+	// VACUUM INTO writes into an empty file as into a new one.
+	if _, err := conn.ExecContext(ctx, `VACUUM INTO ?`, part); err != nil {
+		return "", err
+	}
+	if err := checkBackup(ctx, part); err != nil {
 		return "", fmt.Errorf("the copy failed its integrity check, so it was removed: %w", err)
 	}
+	if err := publish(part, dest); err != nil {
+		return "", fmt.Errorf("keep the backup as %s: %w", filepath.Base(dest), err)
+	}
+	// The new name must survive a power cut: a migration goes ahead on it.
+	if err := syncDir(dir); err != nil {
+		return "", fmt.Errorf("keep the backup as %s: %w", filepath.Base(dest), err)
+	}
 	return dest, nil
+}
+
+// publish gives a checked copy its real name without ever replacing a backup
+// already there: a hard link, or on a filesystem without them (exFAT, some
+// network shares) a rename after checking the name is free.
+func publish(part, dest string) error {
+	err := linkFile(part, dest)
+	if err == nil || errors.Is(err, fs.ErrExist) {
+		return err
+	}
+	if _, serr := os.Lstat(dest); serr == nil {
+		return fs.ErrExist
+	}
+	return os.Rename(part, dest)
+}
+
+// linkFile is os.Link; tests make it fail as a filesystem without hard links.
+var linkFile = os.Link
+
+func syncDir(dir string) error {
+	d, err := os.Open(dir) //nolint:gosec // the backup folder the caller chose
+	if err != nil {
+		return err
+	}
+	defer func() { _ = d.Close() }()
+	return d.Sync()
+}
+
+// partialSuffix ends the name a backup is written under until it is checked.
+const partialSuffix = ".partial"
+
+// partialAge is how old a partial copy must be before a later backup removes
+// it: one that old belongs to a process that died, not one still writing. A
+// partial blocks nothing (no backup glob matches it), so this errs long.
+const partialAge = 24 * time.Hour
+
+// backupClock names backups; tests fix it.
+var backupClock = time.Now
+
+// sweepPartials removes partial copies a killed process left in dir. It
+// lists dir itself, so a folder name with glob characters is read as it is.
+func sweepPartials(dir string) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		name := e.Name()
+		if !strings.HasPrefix(name, ".vcrx-") || !strings.HasSuffix(name, partialSuffix) {
+			continue
+		}
+		if fi, err := e.Info(); err == nil && time.Since(fi.ModTime()) > partialAge {
+			removeCopy(filepath.Join(dir, name))
+		}
+	}
+}
+
+// removeCopy deletes a backup copy and the journal SQLite keeps beside it
+// while writing one.
+func removeCopy(path string) {
+	for _, p := range []string{path, path + "-journal"} {
+		_ = os.Remove(p)
+	}
 }
 
 // checkBackup is integrityCheck; tests replace it to simulate a damaged copy.
