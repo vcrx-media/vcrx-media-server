@@ -146,7 +146,7 @@ export async function devicesTab(body) {
     h("section", { class: "section devices" },
       h("h2", {}, "Invite a device"),
       h("p", { class: "muted" }, "An invite is the account: the device that opens it signs in with no username or password, ",
-        "sees only what you choose here, never the household's profiles, and can be revoked on its own. It streams; it cannot download."),
+        "sees only what you choose here, never the household's profiles, and can be revoked on its own. It has no download button: it gets a file only while it plays it."),
       h("div", { class: "panel" }, form),
       minted),
     h("section", { class: "section" },

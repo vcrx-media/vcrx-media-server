@@ -201,7 +201,7 @@ func TestLoanTokenSeesOneTitle(t *testing.T) {
 	}
 }
 
-// Streaming only: the borrower never gets a whole file, by any route.
+// Streaming only: the borrower gets the file by no route outside its own session.
 func TestLoanIsStreamOnly(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)

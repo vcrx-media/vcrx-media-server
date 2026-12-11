@@ -343,7 +343,9 @@ func (s *Server) CutExpiredDevices(ctx context.Context) int {
 
 // streamOnly keeps invited devices to streaming (milestone 9's no-copy line):
 // they reach a file only inside one of their own open playback sessions for
-// it, never as a whole file to keep. plays says whether a session plays the
+// it, never outside one. Inside a session the file is served as the player
+// asks (ranges or whole), so this bounds files to scope, playback and
+// revocation; it is not copy protection. plays says whether a session plays the
 // file asked for (a version, an extra such as a trailer, a music track or an
 // audiobook's file). Accounts and
 // profiles are the household's own devices, which may download.

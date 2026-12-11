@@ -221,7 +221,7 @@ It loads the verified record for that hash, rechecks it live for bases 1 and 2, 
 
 ### 4.3 The route test
 
-Milestone 9 already requires a test over the registered routes that fails if any peer-facing route serves a whole file for storage. This design extends it; it does not replace it. The route struct gains two fields: a `peer` access level and a `delivery` value of `none`, `playback` or `trade`.
+Milestone 9 already requires a test over the registered routes that fails if any peer-facing route serves a whole file outside a playback session. This design extends it; it does not replace it. The route struct gains two fields: a `peer` access level and a `delivery` value of `none`, `playback` or `trade`.
 
 The test fails if any of these hold:
 

@@ -163,7 +163,7 @@ export async function friendsTab(body) {
     h("section", { class: "section" }, h("h2", {}, "Servers you watch"), watching),
     h("section", { class: "section" },
       h("h2", {}, "Share with a friend's server"),
-      h("p", { class: "muted" }, "A server invite is like a device's: their server sees only what you choose here, streams and never downloads, ",
+      h("p", { class: "muted" }, "A server invite is like a device's: their server sees only what you choose here, gets a file only while it plays it, ",
         "and you can revoke it on its own. The bandwidth cap covers everything it streams at once."),
       h("div", { class: "panel" }, form),
       minted),
