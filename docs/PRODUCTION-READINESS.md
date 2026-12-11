@@ -1,57 +1,62 @@
 # Production readiness
 
 Can VCRX replace Plex for 30 consecutive days of household use, with no critical playback failure, no unauthorized
-data exposure and no unrecoverable data loss? This is the honest answer as of 2026-11-01, and what is still needed.
+data exposure and no unrecoverable data loss? This is the answer as of 2026-12-11, and what is still needed. The
+score below is an independent reassessment: an engineer who had not seen the code or this pass scored main
+(24e2bb6) from the code, its tests and these docs alone. It replaces the 2026-11-01 score of 6, which predated
+podcasts, audiobooks, IPTV with paid sources, the Live Music Archive, the phone app, invites, internet access and
+DLNA.
 
-## Readiness score: 6 / 10
+## Readiness score: 5 / 10
 
 | Area | Score | Why |
 |---|---|---|
-| Security | 7 | Authentication, the route gate, path containment and the web app hold up under review. A few deployment-hardening items are still open; they are tracked outside this repository until they are fixed. |
-| Data integrity | 7 | The library-wipe path (S1) and three partial-outage bugs are fixed. Backups are verified when taken (#87), and the restore procedure (#107) was drilled on copies of real backups. A copy of every nightly backup reaches the NAS each night (checked 2026-11-02). |
-| Playback | 7 | 17 file shapes decided correctly for three browser profiles; TS playback and seeking fixed. Open: no real-browser rendering run over the corpus, Safari HLS never fetched, Dolby Vision untested, TV checked by hand only. |
-| Operations | 4 | The deploy refuses when it cannot tell whether anyone is watching and checks the server came back on the new version. Releases are tagged images on ghcr.io with a drilled rollback, and the container has resource limits (2026-11-02). Still no versioned APK. |
-| Tests and CI | 7 | Race-enabled Go tests with real ffmpeg, an access walk over every route, a headless Chrome smoke, gitleaks, govulncheck, shellcheck, a check that shipped migrations never change. Missing: dependency update bot, image scan, TV instrumented tests, the playback corpus in CI. |
+| Security | 6 | The route gate, an access walk that fails on any route without probes, path containment with symlink tests, CSRF with SameSite=Strict, and proxy headers that fail closed hold up. Fixed 2026-12-11: concurrent wrong passwords passed the sign-in limit (#204), kids' profiles reached every audiobook and album (#206), live TV's address check was weaker than the podcast guard (#213). Open: an admin can be the `auto_sign_in_user` (see Open risks); a provider's IPTV stream can make ffmpeg fetch internal addresses through redirects (the code checks only the first host); "LAN" is decided by address, so a forwarder that adds no proxy headers passes as local. |
+| Data integrity | 6 | Backups are checked before they are named and never leave a partial copy (#203); migrations are dry-run on a copy before a deploy and refused when they would edit a shipped one (#211); an empty IPTV read no longer empties Live TV (#200); a scan reports unreadable folders and what its 30-day purge removed (#207). Open: a rollback across a schema change loses every write since the deploy; tracks of a music album whose folder is gone are never marked missing, so they never expire (#208). |
+| Playback | 5 | The decision table covers 17 file shapes for three browser profiles, and the deploy smoke now streams a movie, a TV episode, a music track and an audiobook part on the live server. Not covered: rendering in real browsers over a corpus, Safari HLS, Dolby Vision, the TV and phone apps except by hand; ffmpeg in the image is Debian's, unpinned. One account can hold every conversion slot through several sessions. |
+| Operations | 4 | The deploy refuses while anything plays (every kind of stream now counts, #199), dry-runs migrations, checks the served version and runs a smoke test that fails when a library root is down (#209). A rollback across a migration was drilled on a copy (2026-12-11), not on the host; v0.3.0 is the first release since v0.2.0, so until it the host ran local builds with nothing to roll back to but a release eleven migrations old. |
+| Tests and CI | 7 | Race-enabled Go tests with real ffmpeg, golangci-lint, govulncheck (it caught Go 1.26.12's fixes, #201), the append-only migration check against the base branch, gitleaks and the private-address check, shellcheck, headless Chrome, and the deploy smoke run against the dev server on every change. One required check, `ci-gate`, now waits for every workflow (#212). Missing: a dependency update bot, an image scan, TV instrumented tests, the playback corpus in CI. App builds fail intermittently on Maven Central 429s. |
 
-A 6 means it can run the household day to day while Plex stays installed as the fallback, but it cannot yet be the
-only server: a bad deploy has no tested way back to the previous image.
+A 5 means it runs the household day to day with Plex installed as the fallback. It cannot yet be the only server:
+the way back across a schema change is drilled only on a copy, and nothing on real devices is checked but by hand.
 
-## Minimum requirements before the 30-day trial
+## What would raise it
 
-1. ~~Merge the fixes waiting for review and deploy.~~ Done 2026-11-01: every audit fix is on `main` and deployed.
-2. ~~Restore drill on a real backup.~~ Done 2026-11-01, on copies only, never the live database: the newest nightly
-   backup restored with an intact database and every table's row count unchanged; a backup one schema version
-   older was migrated forward at startup, copied aside first, and lost no rows.
-3. ~~**Off-host backup copy.**~~ Done: the host's nightly backup copies the whole deploy folder, the nightly database
-   copies included, to the NAS and keeps eight days. Checked 2026-11-02: the newest nightly copy on the NAS matches
-   the host's byte for byte and passes `PRAGMA integrity_check`; a truncated copy fails it.
-4. ~~**Rollback.**~~ Done: releases v0.1.0 and v0.2.0 are on ghcr.io, the host runs v0.2.0 by version, and rolling
-   back to v0.1.0 and forward again was drilled on 2026-11-02 (`docs/RELEASE-CHECKLIST.md`, Rolling back).
-5. ~~**Resource limits.**~~ Done 2026-11-01: measured on the host, then set to 10 CPUs, 6 GiB and 512 processes.
-6. **Close the open deployment-hardening items** before the trial starts.
+1. Drill `--release` back across a migration on the host. Deploying by release is done: nix1 has run v0.3.0, pulled from the public image, since 2026-12-11.
+2. Refuse an admin as `auto_sign_in_user`, or have Pete confirm the risk in writing here.
+3. Guard IPTV streams in ffmpeg's path (a guarded local proxy; on nix1 that needs an egress firewall change).
+4. Fix #208 (music), #205 (the PIN limiter has the refund and reset bugs #204 fixed for passwords) and #202.
+5. A dependency update bot and an image scan; a mirror or cache for the app builds' Gradle dependencies.
 
-## Measured on the host (2026-11-01 00:00 ET, read only)
+## Open risks (2026-12-11)
 
-- VCRX idle: 56 MiB RAM, 0.03% CPU, 20 processes. No memory or process limit set.
-- Database 16 MB plus a 3.4 MB WAL; 19 backups, 235 MB, on the same filesystem.
-- That root filesystem is 85% used (35 GB free) and shared with every other service; HLS segments can reach about
-  1.5 GB per stream, 9 GB at six slots.
-- Host: 12 cores, 31 GiB RAM.
+- **Admin auto sign-in.** Nothing refuses an admin as `auto_sign_in_user`. With the picker off, every device on a trusted network is a full admin with no password. On nix1 the auto sign-in user is a non-admin household profile with the picker on.
+- **IPTV stream SSRF.** Only the first host of a stream URL is checked. A provider's redirect or nested playlist can make ffmpeg send a GET to a LAN or metadata address. On nix1 the egress firewall for uid 3750 blocks those, but the code does not rely on that.
+- **Rollback loses writes.** Rolling back across a migration restores the pre-deploy database. Devices revoked since the deploy work again (docs/RELEASE-CHECKLIST.md, Rolling back).
+- **Stale sessions keep their streams.** A session swept as stale is closed in the database, but an open stream for it is not cut until the client disconnects.
+- **The no-copy line is a playback rule, not copy protection.** Invited devices and friends' servers get a file only inside their own playback session, but inside it the file is served as any player asks.
+- **DLNA ignores every per-user policy.** That includes kids' limits. It is off by default and on nix1.
+
+## Measured on the host (2026-12-11, read only)
+
+- VCRX idle: 144 MiB of a 6 GiB limit, 0.03% CPU, 20 processes.
+- `/readyz` ok for every library root.
+- Image: 826 MB, built on the host until v0.3.0.
 
 ## During the trial
 
-Plex stays installed and running. A daily check records: crashes and restarts (`docker inspect` restart count),
-playback refusals and failures from the activity log, ffmpeg processes with no session, `PRAGMA integrity_check`,
-the age of the newest backup, and free disk. Any critical playback failure, any data loss, or any access outside a
-user's policy restarts the 30-day count.
+Plex stays installed and running. A daily check records:
+- crashes and restarts (`docker inspect` restart count)
+- playback refusals and failures from the activity log
+- ffmpeg processes with no session
+- `PRAGMA integrity_check`
+- the age of the newest backup
+- free disk
+
+Any critical playback failure, any data loss, or any access outside a user's policy restarts the 30-day count.
 
 ## Remote access and multiuser
 
-Multiuser works (household profiles, PINs, kids limits, invited devices, friends' servers). Remote access today is
-through a private VPN. NAT traversal without a vendor relay is not built. No friend's server is linked until the
-federation hardening in `PLAN.md` is complete.
+Multiuser works: household profiles, PINs, kids' limits (now without music and audiobooks unless ticked), invited devices and friends' servers.
 
-## Documentation gaps
-
-- No rollback procedure beyond restoring a pre-migration backup, and no troubleshooting section for "a library
-  vanished" or "a stream will not start".
+Remote access goes through Caddy with a Let's Encrypt name ([INTERNET-ACCESS.md](INTERNET-ACCESS.md)) or a private VPN. Admin routes stay LAN-only. NAT traversal without a vendor relay is not built. No friend's server is linked until the federation hardening in `PLAN.md` is complete.

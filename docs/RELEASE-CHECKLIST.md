@@ -36,16 +36,29 @@ For every server deploy and every TV APK. A box is ticked only when the step ran
 
 ## Rolling back
 
-1. Stop the container.
-2. Copy `data/config/backups/vcrx-pre-migrate-v<N>-*.db` over `data/config/vcrx.db` (N is the schema version before
-   the deploy) and delete the `-wal` and `-shm` files beside it.
-3. `deploy/deploy.sh --release <previous version>` (it pulls that image and records it in `.env`).
-4. Check the served version and the smoke test, as above.
+Across a schema change, rolling back means putting back the database from before the deploy: everything written
+since is lost. That includes watch progress, invites minted and devices revoked, so a device revoked after the
+deploy works again until it is revoked again. When the data since matters, roll forward with a fix instead.
 
-Step 2 was drilled on 2026-11-01 against copies of real backups, never the live database: a pre-migration backup
-one schema version older started, migrated forward and kept every row. Step 3 was drilled on 2026-11-02 on the
-live host with the first two releases (no migration between them): `--release v0.1.0` served v0.1.0 with the old
-stylesheet and passed the smoke test, then `--release v0.2.0` served v0.2.0 again and passed it too.
+1. Write down what will have to be redone: devices revoked, invites minted, settings changed since the deploy.
+2. Stop the container: `docker compose stop vcrx` in `deploy/`.
+3. Only if the deploy ran a migration (`deploy.sh` printed `schema version N -> M`): copy
+   `data/config/backups/vcrx-pre-migrate-v<N>-*.db` over `data/config/vcrx.db` and delete the `-wal` and `-shm` files
+   beside it.
+4. Take out of `vcrx.yaml` any key the previous version does not know: its parser refuses unknown keys, and the
+   old binary would not start.
+5. `deploy/deploy.sh --force --release <previous version>` (from cypher: `ssh nix1-deploy vcrx-deploy --force
+   --release vX.Y.Z`). `--force` is needed because the server is stopped, so the "is anyone watching" check cannot
+   sign in. It pulls that image, dry-runs its migrations and records it in `.env`. A build deployed without
+   `--release` has nothing to roll back to but a release, which is why deploys go by release.
+6. Check the served version, `/readyz` and the smoke test, as above.
+
+Drills:
+- **2026-11-01:** step 3 on copies of real backups, never the live database. A pre-migration backup one schema version older started, migrated forward and kept every row.
+- **2026-11-02:** step 5 on the live host with v0.1.0 and v0.2.0 (no migration between them).
+- **2026-12-11:** the database half across a real migration (0029), on a copy of a schema-28 dev database. The new binary migrated it and left `pre-migrate-v28`. The old binary refused the migrated database ("refusing to run an older VCRX against a newer database"). After the restore, the old binary ran on the same rows, and the integrity check passed.
+
+Not yet drilled: step 5 between two releases with a migration between them on the live host. v0.3.0 is the first release since v0.2.0.
 
 ## TV APK
 
