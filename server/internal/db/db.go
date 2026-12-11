@@ -252,15 +252,34 @@ func Backup(ctx context.Context, conn *sql.DB, dir, tag string) (string, error) 
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return "", err
 	}
-	dest := filepath.Join(dir, fmt.Sprintf("vcrx-%s-%s.db", tag, time.Now().UTC().Format("20060102T150405Z")))
+	dest := filepath.Join(dir, fmt.Sprintf("vcrx-%s-%s.db", tag, backupClock().UTC().Format("20060102T150405Z")))
+	// Only a copy this call makes is ever removed, never one already there.
+	if _, err := os.Lstat(dest); err == nil {
+		return "", fmt.Errorf("a backup named %s already exists", filepath.Base(dest))
+	}
 	if _, err := conn.ExecContext(ctx, `VACUUM INTO ?`, dest); err != nil {
+		// A write that failed part way (a full disk) leaves a partial copy:
+		// it would hold the space, pass for the day's backup and push a
+		// good one out when old ones are pruned.
+		removeCopy(dest)
 		return "", err
 	}
 	if err := checkBackup(ctx, dest); err != nil {
-		_ = os.Remove(dest)
+		removeCopy(dest)
 		return "", fmt.Errorf("the copy failed its integrity check, so it was removed: %w", err)
 	}
 	return dest, nil
+}
+
+// backupClock names backups; tests fix it.
+var backupClock = time.Now
+
+// removeCopy deletes a backup copy and the journal SQLite keeps beside it
+// while writing one.
+func removeCopy(dest string) {
+	for _, p := range []string{dest, dest + "-journal"} {
+		_ = os.Remove(p)
+	}
 }
 
 // checkBackup is integrityCheck; tests replace it to simulate a damaged copy.
