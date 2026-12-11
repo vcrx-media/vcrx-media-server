@@ -2,7 +2,9 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -68,5 +70,57 @@ func TestConcurrentRightPasswordsAreNotCounted(t *testing.T) {
 	}
 	if codes := signInConcurrently(t, f, 10, "friend", "wrong-password"); codes[http.StatusUnauthorized] != 10 {
 		t.Errorf("10 wrong passwords after 20 right ones: %v; want all 10 checked, none refused", codes)
+	}
+}
+
+// Profile switches with a password count against the same buckets as sign-in,
+// before the hash: wrong passwords for many profiles at once stop at the limit
+// too. (Switches to one profile also run one at a time; this is the case
+// that rule does not cover.)
+func TestConcurrentWrongSwitchPasswordsStopAtTheLimit(t *testing.T) {
+	t.Parallel()
+	f := newHouseholdFixture(t)
+	ctx := context.Background()
+	var targets []int64
+	for i := range 12 {
+		u, err := f.srv.Auth.CreateUser(ctx, fmt.Sprintf("grown%02d", i), "rightpass1", "", true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.db.Exec(`UPDATE users SET household = 1 WHERE id = ?`, u.ID); err != nil {
+			t.Fatal(err)
+		}
+		targets = append(targets, u.ID)
+	}
+	kid := tokenOf(t, f.switchTo(f.adminTok, f.robin, nil))
+	srv := httptest.NewServer(f.h)
+	defer srv.Close()
+	var mu sync.Mutex
+	codes := map[int]int{}
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	for _, id := range targets {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			body, _ := json.Marshal(map[string]any{"user_id": id, "password": "wrong-password"})
+			req, _ := http.NewRequest("POST", srv.URL+"/api/v1/auth/switch", bytes.NewReader(body))
+			req.Header.Set("Authorization", "Bearer "+kid)
+			<-start
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			_ = resp.Body.Close()
+			mu.Lock()
+			codes[resp.StatusCode]++
+			mu.Unlock()
+		}()
+	}
+	close(start)
+	wg.Wait()
+	if codes[http.StatusUnauthorized] > 10 || codes[http.StatusTooManyRequests] < 2 {
+		t.Errorf("wrong passwords for 12 profiles at once: %v; want at most 10 checked (401), the rest refused (429)", codes)
 	}
 }
