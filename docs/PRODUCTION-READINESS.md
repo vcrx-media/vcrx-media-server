@@ -22,7 +22,7 @@ the way back across a schema change is drilled only on a copy, and nothing on re
 
 ## What would raise it
 
-1. Deploy by release (v0.3.0 onward), and drill `--release` back across a migration on the host.
+1. Drill `--release` back across a migration on the host. Deploying by release is done: nix1 has run v0.3.0, pulled from the public image, since 2026-12-11.
 2. Refuse an admin as `auto_sign_in_user`, or have Pete confirm the risk in writing here.
 3. Guard IPTV streams in ffmpeg's path (a guarded local proxy; on nix1 that needs an egress firewall change).
 4. Fix #208 (music), #205 (the PIN limiter has the refund and reset bugs #204 fixed for passwords) and #202.
