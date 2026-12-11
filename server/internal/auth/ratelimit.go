@@ -45,6 +45,42 @@ func (l *Limiter) limitFor(key string) int {
 	return l.limit
 }
 
+// Take counts an attempt against every key in one step with the check: if
+// any key is at its limit nothing is counted and it reports how long until
+// all may try again. Counting before the work (a password hash) means
+// attempts made at once cannot all pass the check while each is checked;
+// Refund gives back an attempt that turned out not to be a failure.
+func (l *Limiter) Take(keys ...string) (bool, time.Duration) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var wait time.Duration
+	for _, key := range keys {
+		if recent := l.prune(key); len(recent) >= l.limitFor(key) {
+			wait = max(wait, recent[0].Add(l.window).Sub(l.now()))
+		}
+	}
+	if wait > 0 {
+		return false, wait
+	}
+	now := l.now()
+	for _, key := range keys {
+		l.failures[key] = append(l.failures[key], now)
+	}
+	return true, 0
+}
+
+// Refund takes back one attempt Take counted against each key.
+func (l *Limiter) Refund(keys ...string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, key := range keys {
+		if ts := l.failures[key]; len(ts) > 0 {
+			l.failures[key] = ts[:len(ts)-1]
+		}
+		l.prune(key)
+	}
+}
+
 func (l *Limiter) Fail(key string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
