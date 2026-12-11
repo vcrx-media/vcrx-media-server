@@ -1,0 +1,57 @@
+# One check that branch protection requires: it passes only when every other
+# workflow that ran on the pull request's commit passed. The others filter by
+# path (server, tv, android), so none of them can be required on its own: a
+# pull request that does not touch a path would wait for a check that never
+# comes. This one always runs, waits for the rest, and decides with
+# scripts/ci-gate.sh. Re-running a failed workflow then needs this one re-run.
+name: ci-gate
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: ci-gate-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  ci-gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: The gate's own test
+        run: scripts/ci-gate_test.sh
+      - name: Wait for every other workflow on this commit, then pass only if all passed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          # The other workflows' runs are created by the same event; a short
+          # wait lets the API list them before the first look. A pass counts
+          # only when two looks a minute apart agree, so a run listed late
+          # still gets waited for. A failed API call is a pending look.
+          sleep 30
+          passes=0
+          for _ in $(seq 1 110); do
+            rc=2
+            if gh api "repos/$REPO/actions/runs?head_sha=$SHA&per_page=100" > runs.json; then
+              rc=0
+              scripts/ci-gate.sh < runs.json || rc=$?
+            fi
+            [ "$rc" = 1 ] && exit 1
+            if [ "$rc" = 0 ]; then
+              passes=$((passes + 1))
+              [ "$passes" -ge 2 ] && exit 0
+              sleep 60
+            else
+              passes=0
+              sleep 30
+            fi
+          done
+          echo "ci-gate: the other workflows did not finish in time"
+          exit 1
