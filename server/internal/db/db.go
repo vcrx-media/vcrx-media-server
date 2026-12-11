@@ -246,38 +246,64 @@ func apply(ctx context.Context, conn *sql.DB, m migration) error {
 }
 
 // Backup writes a consistent copy of the live database into dir with VACUUM INTO,
-// checks the copy with PRAGMA integrity_check, and returns its path. A copy
-// that fails the check is removed, so it never takes the place of good ones.
+// checks the copy with PRAGMA integrity_check, and returns its path. The copy
+// is written under a name of its own that no backup glob matches, and given
+// its real name only once checked: a copy cut short (a full disk, a crash, a
+// kill) never passes for a backup, never stops the day's nightly backup being
+// retried and never takes a good copy's place when old ones are pruned, and
+// two backups at once never touch each other's files.
 func Backup(ctx context.Context, conn *sql.DB, dir, tag string) (string, error) {
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return "", err
 	}
+	sweepPartials(dir)
 	dest := filepath.Join(dir, fmt.Sprintf("vcrx-%s-%s.db", tag, backupClock().UTC().Format("20060102T150405Z")))
-	// Only a copy this call makes is ever removed, never one already there.
-	if _, err := os.Lstat(dest); err == nil {
-		return "", fmt.Errorf("a backup named %s already exists", filepath.Base(dest))
-	}
-	if _, err := conn.ExecContext(ctx, `VACUUM INTO ?`, dest); err != nil {
-		// A write that failed part way (a full disk) leaves a partial copy:
-		// it would hold the space, pass for the day's backup and push a
-		// good one out when old ones are pruned.
-		removeCopy(dest)
+	tmp, err := os.CreateTemp(dir, ".vcrx-"+tag+"-*"+partialSuffix)
+	if err != nil {
 		return "", err
 	}
-	if err := checkBackup(ctx, dest); err != nil {
-		removeCopy(dest)
+	part := tmp.Name()
+	_ = tmp.Close()
+	defer removeCopy(part)
+	// VACUUM INTO writes into an empty file as into a new one.
+	if _, err := conn.ExecContext(ctx, `VACUUM INTO ?`, part); err != nil {
+		return "", err
+	}
+	if err := checkBackup(ctx, part); err != nil {
 		return "", fmt.Errorf("the copy failed its integrity check, so it was removed: %w", err)
+	}
+	// A link, not a rename, so a backup already under that name is never
+	// replaced.
+	if err := os.Link(part, dest); err != nil {
+		return "", fmt.Errorf("keep the backup as %s: %w", filepath.Base(dest), err)
 	}
 	return dest, nil
 }
 
+// partialSuffix ends the name a backup is written under until it is checked.
+const partialSuffix = ".partial"
+
+// partialAge is how old a partial copy must be before a later backup removes
+// it: one that old belongs to a process that died, not one still writing.
+const partialAge = time.Hour
+
 // backupClock names backups; tests fix it.
 var backupClock = time.Now
 
+// sweepPartials removes partial copies a killed process left in dir.
+func sweepPartials(dir string) {
+	matches, _ := filepath.Glob(filepath.Join(dir, ".vcrx-*"+partialSuffix))
+	for _, p := range matches {
+		if fi, err := os.Stat(p); err == nil && time.Since(fi.ModTime()) > partialAge {
+			removeCopy(p)
+		}
+	}
+}
+
 // removeCopy deletes a backup copy and the journal SQLite keeps beside it
 // while writing one.
-func removeCopy(dest string) {
-	for _, p := range []string{dest, dest + "-journal"} {
+func removeCopy(path string) {
+	for _, p := range []string{path, path + "-journal"} {
 		_ = os.Remove(p)
 	}
 }

@@ -4,11 +4,13 @@ package db
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -108,5 +110,100 @@ func TestBackupNeverRemovesACopyAlreadyThere(t *testing.T) {
 	after, err := os.ReadFile(first)
 	if err != nil || len(after) == 0 || string(after) != string(before) {
 		t.Errorf("the first backup was touched: %d bytes before, %d after, %v", len(before), len(after), err)
+	}
+}
+
+// Two backups with one tag in one second, at once (vcrx migrate run while
+// the server starts): whichever reports success must have its copy kept
+// whole; the other fails and removes only its own.
+func TestConcurrentBackupsNeverRemoveEachOthersCopy(t *testing.T) {
+	dir := t.TempDir()
+	conn, err := Open(filepath.Join(dir, "vcrx.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	if _, err := Migrate(context.Background(), conn, "", quiet()); err != nil {
+		t.Fatal(err)
+	}
+	defer func(f func() time.Time) { backupClock = f }(backupClock)
+	at := time.Date(2026, 12, 10, 4, 0, 0, 0, time.UTC)
+	backupClock = func() time.Time { return at }
+	for i := range 20 {
+		backups := filepath.Join(dir, fmt.Sprintf("round-%d", i))
+		var wg sync.WaitGroup
+		paths := make([]string, 2)
+		errs := make([]error, 2)
+		for g := range 2 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				paths[g], errs[g] = Backup(context.Background(), conn, backups, "pre-migrate-v1")
+			}()
+		}
+		wg.Wait()
+		ok := 0
+		for g := range 2 {
+			if errs[g] != nil {
+				continue
+			}
+			ok++
+			if err := integrityCheck(context.Background(), paths[g]); err != nil {
+				t.Fatalf("round %d: success returned for %s, but the copy is gone or damaged: %v", i, paths[g], err)
+			}
+		}
+		if ok != 1 {
+			t.Fatalf("round %d: %d of 2 backups under one name succeeded (%v), want exactly 1", i, ok, errs)
+		}
+		if left, _ := filepath.Glob(filepath.Join(backups, ".vcrx-*")); len(left) != 0 {
+			t.Fatalf("round %d: partial copies left: %v", i, left)
+		}
+	}
+}
+
+// A process killed while backing up leaves its partial copy. It never looks
+// like a backup, and a later backup removes it once it is old enough to be
+// a dead process's, not one still writing.
+func TestPartialCopiesNeverPassForBackups(t *testing.T) {
+	dir := t.TempDir()
+	conn, err := Open(filepath.Join(dir, "vcrx.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	if _, err := Migrate(context.Background(), conn, "", quiet()); err != nil {
+		t.Fatal(err)
+	}
+	backups := filepath.Join(dir, "backups")
+	if err := os.MkdirAll(backups, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	old := filepath.Join(backups, ".vcrx-nightly-111"+partialSuffix)
+	fresh := filepath.Join(backups, ".vcrx-nightly-222"+partialSuffix)
+	for _, p := range []string{old, old + "-journal", fresh} {
+		if err := os.WriteFile(p, []byte("half a copy"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	long := time.Now().Add(-2 * partialAge)
+	for _, p := range []string{old, old + "-journal"} {
+		if err := os.Chtimes(p, long, long); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// What the nightly schedule and pruning look for.
+	if m, _ := filepath.Glob(filepath.Join(backups, "vcrx-nightly-*.db")); len(m) != 0 {
+		t.Fatalf("a partial copy matches the nightly backups: %v", m)
+	}
+	if _, err := Backup(context.Background(), conn, backups, "nightly"); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{old, old + "-journal"} {
+		if _, err := os.Stat(p); err == nil {
+			t.Errorf("an old partial copy was not removed: %s", filepath.Base(p))
+		}
+	}
+	if _, err := os.Stat(fresh); err != nil {
+		t.Errorf("a fresh partial copy, maybe still being written, was removed: %v", err)
 	}
 }
