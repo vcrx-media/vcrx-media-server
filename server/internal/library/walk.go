@@ -204,9 +204,13 @@ func (w *walker) statFile(rel string) os.FileInfo {
 	return fi
 }
 
-// underFailed reports whether rel is, or lies in a folder, the walk could not read.
+// underFailed reports whether rel is, or lies in, a folder the walk could not read or that is gone: a file there is left as it was.
 func (w *walker) underFailed(rel string) bool {
-	for _, f := range append(w.failed[:len(w.failed):len(w.failed)], w.gone...) {
+	return under(rel, w.failed) || under(rel, w.gone)
+}
+
+func under(rel string, dirs []string) bool {
+	for _, f := range dirs {
 		if f == "" || rel == f || strings.HasPrefix(rel, f+"/") {
 			return true
 		}
