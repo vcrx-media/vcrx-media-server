@@ -673,10 +673,3 @@ func (s *Service) Terminated(ctx context.Context, sessionID string) (string, boo
 	err := s.DB.QueryRowContext(ctx, `SELECT terminated_message FROM playback_sessions WHERE id = ?`, sessionID).Scan(&msg)
 	return msg.String, err == nil && msg.Valid
 }
-
-// OwnsSession reports whether a session belongs to a user, for stream accounting.
-func (s *Service) OwnsSession(ctx context.Context, userID int64, sessionID string) bool {
-	var n int
-	_ = s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM playback_sessions WHERE id = ? AND user_id = ?`, sessionID, userID).Scan(&n)
-	return n > 0
-}

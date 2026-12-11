@@ -27,8 +27,6 @@ const (
 	maxAvatarPixels = 50_000_000
 )
 
-var ErrNoAvatar = errors.New("no picture")
-
 // AvatarPath is where a user's picture lives. The name comes from the numeric
 // id alone, so no request can steer it.
 func (s *Store) AvatarPath(id int64) string {

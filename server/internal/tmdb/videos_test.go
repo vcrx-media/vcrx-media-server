@@ -50,9 +50,12 @@ func TestBestTrailer(t *testing.T) {
 		{"nothing", nil, "en-US", ""},
 	}
 	for _, c := range cases {
-		got, ok := BestTrailer(c.videos, c.language)
-		if ok != (c.want != "") || got.Key != c.want {
-			t.Errorf("%s: got %q (ok %v), want %q", c.name, got.Key, ok, c.want)
+		got := ""
+		if t := Trailers(c.videos, c.language); len(t) > 0 {
+			got = t[0].Key
+		}
+		if got != c.want {
+			t.Errorf("%s: first trailer %q, want %q", c.name, got, c.want)
 		}
 	}
 }

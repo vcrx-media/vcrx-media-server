@@ -51,12 +51,6 @@ type guideRow struct {
 	p         Programme
 }
 
-// GuideURL is a source's guide location, or "" when it has none.
-func (s *Store) GuideURL(ctx context.Context, sourceID int64) (string, error) {
-	loc, _, err := s.guideOf(ctx, sourceID)
-	return loc, err
-}
-
 // guideOf is a source's guide location ("" for none) and where the source comes from.
 func (s *Store) guideOf(ctx context.Context, sourceID int64) (loc, origin string, err error) {
 	var url sql.NullString
