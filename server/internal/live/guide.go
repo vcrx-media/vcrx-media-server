@@ -134,6 +134,11 @@ func (s *Store) guideFailed(ctx context.Context, sourceID int64, msg string) err
 	return err
 }
 
+// errNoProgrammes is a guide read with no programme for any of the source's
+// channels in the kept window (a stale guide, an empty one, or another
+// lineup's). The source keeps whatever guide it had.
+var errNoProgrammes = errors.New("the guide has no programme for these channels from a day ago to two weeks ahead (empty, out of date, or for another lineup), so this read was not used; the source keeps the guide it had")
+
 // errTooManyPrograms stops a read that has kept maxPrograms already.
 var errTooManyPrograms = errors.New("too many programmes")
 
@@ -209,12 +214,18 @@ func (r *Refresher) RefreshGuide(ctx context.Context, sourceID int64) error {
 		rows = append(rows, guideRow{channelID: id, p: p})
 		return nil
 	}
-	if err := ParseXMLTV(body, onChannel, onProgramme); err != nil && !errors.Is(err, errTooManyPrograms) {
+	err = ParseXMLTV(body, onChannel, onProgramme)
+	if err != nil && !errors.Is(err, errTooManyPrograms) {
 		err = guideReadError(err)
-		_ = r.Store.guideFailed(ctx, sourceID, err.Error())
-		return err
+	} else if len(rows) == 0 {
+		// Nothing for any of our channels: an empty answer, or a guide for
+		// another lineup. Taking it would blank the guide and call it fresh.
+		err = errNoProgrammes
+	} else {
+		return r.Store.syncGuide(ctx, sourceID, rows, truncated)
 	}
-	return r.Store.syncGuide(ctx, sourceID, rows, truncated)
+	_ = r.Store.guideFailed(ctx, sourceID, err.Error())
+	return err
 }
 
 // open reads a playlist or guide location: a file the admin named, or a URL

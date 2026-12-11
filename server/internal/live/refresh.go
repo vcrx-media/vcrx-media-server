@@ -335,6 +335,11 @@ func (r *Refresher) Refresh(ctx context.Context, sourceID int64) error {
 		return err
 	}
 	entries, truncated, err := r.read(ctx, loc, origin == OriginAdmin)
+	if err == nil && len(entries) == 0 {
+		// An empty answer is how a lapsed account or a provider's bad day
+		// often looks; taking it would empty Live TV and call that fresh.
+		err = errNoChannels
+	}
 	if err != nil {
 		_ = r.Store.Failed(ctx, sourceID, err.Error())
 		return err
@@ -347,6 +352,10 @@ func (r *Refresher) Refresh(ctx context.Context, sourceID int64) error {
 	}
 	return nil
 }
+
+// errNoChannels is a playlist read that found no channel it could play. The
+// source keeps whatever channels it had.
+var errNoChannels = errors.New("the playlist lists no channel it can play, so this read was not used; the source keeps the channels it had")
 
 func (r *Refresher) read(ctx context.Context, loc string, confined bool) ([]Entry, bool, error) {
 	body, err := r.open(ctx, loc, "playlist", confined)
