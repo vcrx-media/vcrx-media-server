@@ -120,7 +120,7 @@ func TestConcurrentWrongSwitchPasswordsStopAtTheLimit(t *testing.T) {
 	}
 	close(start)
 	wg.Wait()
-	if codes[http.StatusUnauthorized] > 10 || codes[http.StatusTooManyRequests] < 2 {
-		t.Errorf("wrong passwords for 12 profiles at once: %v; want at most 10 checked (401), the rest refused (429)", codes)
+	if codes[http.StatusUnauthorized] != 10 || codes[http.StatusTooManyRequests] != 2 {
+		t.Errorf("wrong passwords for 12 profiles at once: %v; want 10 checked (401) and 2 refused (429)", codes)
 	}
 }
