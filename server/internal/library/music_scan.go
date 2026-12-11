@@ -155,8 +155,9 @@ func (s *Scanner) scanMusic(ctx context.Context, lib Library, opt Options, run *
 				// whether it is a show and what its cover is.
 				if err := mw.folder(dir); errors.Is(err, fs.ErrNotExist) {
 					// Gone, not unreadable: the folder of a track already
-					// missing. Its tracks stay missing until they expire.
-					continue
+					// missing. Its album is left as it was, as before, but
+					// the run does not call it unreadable.
+					mw.w.gone = append(mw.w.gone, dir)
 				} else if err != nil {
 					mw.w.log.Warn("folder unreadable, its albums will be left as they were", "path", dir, "err", err)
 					mw.w.failed = append(mw.w.failed, dir)

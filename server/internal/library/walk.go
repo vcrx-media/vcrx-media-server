@@ -31,6 +31,10 @@ type walker struct {
 
 	dirs   map[string]*listing
 	failed []string // rel folders that could not be read
+	// gone are folders of tracks already missing that no longer exist (the
+	// music walk lists them for their albums). Their albums are left as they
+	// were, as for failed ones, but a folder that is gone is not a failure.
+	gone   []string
 	videos []*videoFile
 	// extras are trailers and other bonus files: in extras folders, which the
 	// walk does not descend into as titles, or named "-trailer" and the like.
@@ -202,7 +206,7 @@ func (w *walker) statFile(rel string) os.FileInfo {
 
 // underFailed reports whether rel is, or lies in a folder, the walk could not read.
 func (w *walker) underFailed(rel string) bool {
-	for _, f := range w.failed {
+	for _, f := range append(w.failed[:len(w.failed):len(w.failed)], w.gone...) {
 		if f == "" || rel == f || strings.HasPrefix(rel, f+"/") {
 			return true
 		}

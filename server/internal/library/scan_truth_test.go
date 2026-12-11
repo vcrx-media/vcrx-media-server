@@ -11,6 +11,9 @@ import (
 // Settings shows, not only in a warning nobody sees: those folders' files are
 // hidden from every later scan until they read again.
 func TestUnreadableFoldersCountAsFailed(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("running as root: permissions are not enforced")
+	}
 	e := newEnv(t, KindMovie, "folder", map[string]string{
 		"A (2001)/A (2001).mkv": "a", "B (2002)/B (2002).mkv": "b", "C (2003)/C (2003).mkv": "c",
 		"D (2004)/D (2004).mkv": "d", "E (2005)/E (2005).mkv": "e",

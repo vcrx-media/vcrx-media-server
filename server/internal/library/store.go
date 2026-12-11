@@ -1076,6 +1076,7 @@ func (s *Scanner) reconcile(ctx context.Context, st *state, w *walker, seen map[
 	nowMs := s.now().UnixMilli()
 	cutoff := nowMs - MissingRetention.Milliseconds()
 	var missing, expired []int64
+	var removedTitles []string
 	scopeItems := map[int64]bool{}
 	for p, v := range st.versions {
 		if !inScope(v.rel, sub, isFile) {
@@ -1090,15 +1091,18 @@ func (s *Scanner) reconcile(ctx context.Context, st *state, w *walker, seen map[
 			expired = append(expired, v.id)
 			delete(st.versions, p)
 			if it := st.items[v.itemID]; it != nil {
-				s.log().Info("removing a file missing for over the retention", "title", it.title, "file", v.rel)
-				if run.removedFirst == "" {
-					run.removedFirst = it.title
-				}
+				removedTitles = append(removedTitles, it.title)
 			}
 		}
 	}
 	if len(expired) > 0 {
+		sort.Strings(removedTitles)
 		run.removed, run.removedNoun = len(expired), "file"
+		if len(removedTitles) > 0 {
+			run.removedFirst = removedTitles[0]
+		}
+		s.log().Info("removed files missing for over the retention, with their watch state", "count", len(expired),
+			"titles", strings.Join(removedTitles[:min(len(removedTitles), 20)], "; "))
 	}
 	for id := range st.moved {
 		scopeItems[id] = true
