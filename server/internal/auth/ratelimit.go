@@ -12,26 +12,44 @@ import (
 // (LANUserKey) get LANAccountFactor times the limit: they exist to stop a
 // device on the LAN rotating addresses, not to trip over a mistyped password.
 type Limiter struct {
-	mu       sync.Mutex
-	failures map[string][]time.Time
-	limit    int
-	window   time.Duration
-	now      func() time.Time
+	mu      sync.Mutex
+	entries map[string][]entry
+	limit   int
+	window  time.Duration
+	now     func() time.Time
+	nextID  uint64
+}
+
+// entry is one failure, or one attempt Take counted that has not ended yet
+// (pending). Reset clears failures only, never an attempt still running.
+type entry struct {
+	at      time.Time
+	id      uint64 // 0 for a failure recorded by Fail
+	pending bool
 }
 
 func NewLimiter(limit int, window time.Duration) *Limiter {
-	return &Limiter{failures: map[string][]time.Time{}, limit: limit, window: window, now: time.Now}
+	return &Limiter{entries: map[string][]entry{}, limit: limit, window: window, now: time.Now}
 }
 
 // Allowed reports whether key may try again, and if not, how long until it may.
 func (l *Limiter) Allowed(key string) (bool, time.Duration) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	recent := l.prune(key)
-	if len(recent) < l.limitFor(key) {
-		return true, 0
+	if wait := l.waitLocked(key); wait > 0 {
+		return false, wait
 	}
-	return false, recent[0].Add(l.window).Sub(l.now())
+	return true, 0
+}
+
+// waitLocked is how long until key is under its limit again, 0 if it is.
+func (l *Limiter) waitLocked(key string) time.Duration {
+	recent, limit := l.prune(key), l.limitFor(key)
+	if len(recent) < limit {
+		return 0
+	}
+	// Under the limit again once all but limit-1 of them have expired.
+	return max(recent[len(recent)-limit].at.Add(l.window).Sub(l.now()), time.Nanosecond)
 }
 
 // LANAccountFactor sets the LAN account limit: 10 failures per address, 50
@@ -45,32 +63,97 @@ func (l *Limiter) limitFor(key string) int {
 	return l.limit
 }
 
+// Attempt is one attempt Take counted against its keys before the work (a
+// password hash) that decides it. End it with Failed or Refund.
+type Attempt struct {
+	l    *Limiter
+	id   uint64
+	keys []string
+}
+
+// Take counts an attempt against every key in one step with the check: if
+// any key is at its limit nothing is counted and it reports how long until
+// all may try again. Counting before the work means attempts made at once
+// cannot all pass the check while each is checked.
+func (l *Limiter) Take(keys ...string) (*Attempt, bool, time.Duration) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var wait time.Duration
+	for _, key := range keys {
+		wait = max(wait, l.waitLocked(key))
+	}
+	if wait > 0 {
+		return nil, false, wait
+	}
+	l.nextID++
+	e := entry{at: l.now(), id: l.nextID, pending: true}
+	for _, key := range keys {
+		l.entries[key] = append(l.entries[key], e)
+	}
+	return &Attempt{l: l, id: e.id, keys: keys}, true, 0
+}
+
+// Failed keeps the attempt as a failure.
+func (a *Attempt) Failed() { a.end(false) }
+
+// Refund takes the attempt back: it was not a failure.
+func (a *Attempt) Refund() { a.end(true) }
+
+func (a *Attempt) end(remove bool) {
+	a.l.mu.Lock()
+	defer a.l.mu.Unlock()
+	for _, key := range a.keys {
+		list := a.l.entries[key]
+		for i := range list {
+			if list[i].id != a.id {
+				continue
+			}
+			if remove {
+				a.l.entries[key] = append(list[:i:i], list[i+1:]...)
+			} else {
+				list[i].pending = false
+			}
+			break
+		}
+		a.l.prune(key)
+	}
+}
+
 func (l *Limiter) Fail(key string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.failures[key] = append(l.prune(key), l.now())
+	l.entries[key] = append(l.prune(key), entry{at: l.now()})
 }
 
+// Reset clears key's failures. Attempts still running stay counted, and
+// count as failures if they fail.
 func (l *Limiter) Reset(key string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	delete(l.failures, key)
+	kept := l.entries[key][:0]
+	for _, e := range l.entries[key] {
+		if e.pending {
+			kept = append(kept, e)
+		}
+	}
+	l.entries[key] = kept
+	l.prune(key)
 }
 
-func (l *Limiter) prune(key string) []time.Time {
+func (l *Limiter) prune(key string) []entry {
 	cutoff := l.now().Add(-l.window)
-	ts := l.failures[key]
+	es := l.entries[key]
 	i := 0
-	for i < len(ts) && !ts[i].After(cutoff) {
+	for i < len(es) && !es[i].at.After(cutoff) {
 		i++
 	}
-	ts = ts[i:]
-	if len(ts) == 0 {
-		delete(l.failures, key)
+	es = es[i:]
+	if len(es) == 0 {
+		delete(l.entries, key)
 		return nil
 	}
-	l.failures[key] = ts
-	return ts
+	l.entries[key] = es
+	return es
 }
 
 // UserKey normalizes a username into a limiter key, case-insensitively like the
