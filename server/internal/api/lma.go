@@ -221,5 +221,8 @@ func (s *Server) lmaStream(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodHead {
 		return
 	}
+	if resp.StatusCode != http.StatusRequestedRangeNotSatisfiable {
+		defer s.streaming(r, "lma "+r.PathValue("show_id")+"/"+strconv.Itoa(n))()
+	}
 	_, _ = io.Copy(w, resp.Body)
 }

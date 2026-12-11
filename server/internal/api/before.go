@@ -76,5 +76,8 @@ func (s *Server) prerollFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer func() { _ = f.Close() }()
+	if r.Method != http.MethodHead {
+		defer s.streaming(r, "preroll "+fi.Name())()
+	}
 	http.ServeContent(w, r, fi.Name(), fi.ModTime(), f)
 }

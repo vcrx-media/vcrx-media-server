@@ -30,14 +30,17 @@ async function nowTab(body) {
     if (editing) return;
     try {
       const now = await api("/admin/activity/now");
-      body.replaceChildren(
+      // replaceChildren would show a null as the text "null".
+      body.replaceChildren(...[
         h("div", { class: "tiles" },
           tile("Streams", now.stream_count),
           tile("Direct play", now.direct_play),
           tile("Converting", now.converting),
           tile("Bandwidth", bitrate(now.bandwidth_bps) || "0")),
         now.sessions.length ? h("div", { class: "sessions" }, now.sessions.map((x) => sessionCard(x, draw, (v) => { editing = v; })))
-          : h("div", { class: "empty" }, "Nothing is playing right now."));
+          : now.stream_count ? null : h("div", { class: "empty" }, "Nothing is playing right now."),
+        now.other_streams ? h("div", { class: "empty" }, unlistedNote(now.other_streams)) : null,
+      ].filter(Boolean));
     } catch (e) {
       body.replaceChildren(errorBox("Could not load activity", e.message));
     }
@@ -66,6 +69,13 @@ function who(x, redraw) {
     });
   }
   return h("span", { class: "who" }, x.username || "Invited device", " ", h("span", { class: "pill" }, "invited"), revoke ? " " : null, revoke);
+}
+
+// unlistedNote explains streams counted in the Streams tile that have no card.
+function unlistedNote(n) {
+  return `${n} ${n === 1 ? "stream" : "streams"} with no card here. IPTV channels count while they are pulled and DLNA ` +
+    "files while they are sent; podcasts, the Live Music Archive, friends' servers and files sent outside a session " +
+    "(downloads, trailers, pre-rolls) count until five minutes after their last request.";
 }
 
 function tile(k, v) {

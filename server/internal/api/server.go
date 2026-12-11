@@ -164,6 +164,8 @@ type Server struct {
 	PeerCache  *federation.Cache
 
 	streams streamRegistry
+	// unlisted are streams with no playback session row here (see streaming).
+	unlisted recentStreams
 	// buckets hold each linked server's bandwidth cap, shared by all its
 	// streams; peerSessions are this server's own users' streams from peers.
 	buckets      bandwidthBuckets

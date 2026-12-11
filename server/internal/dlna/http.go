@@ -178,8 +178,16 @@ func (s *Service) media(w http.ResponseWriter, r *http.Request) {
 	setRaw(w.Header(), "transferMode.dlna.org", "Streaming")
 	setRaw(w.Header(), "contentFeatures.dlna.org", contentFeatures)
 	w.Header().Set("Cache-Control", "no-store")
+	if r.Method != http.MethodHead {
+		s.sending.Add(1)
+		defer s.sending.Add(-1)
+	}
 	http.ServeContent(w, r, "", fi.ModTime(), f)
 }
+
+// Streaming is how many media files DLNA is sending now, for Activity's
+// count and deploy.sh's "is anyone watching".
+func (s *Service) Streaming() int { return int(s.sending.Load()) }
 
 // art serves a poster or cover for something a shared library holds.
 func (s *Service) art(w http.ResponseWriter, r *http.Request) {

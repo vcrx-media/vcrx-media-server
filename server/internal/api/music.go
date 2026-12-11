@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"path/filepath"
@@ -291,6 +292,9 @@ func (s *Server) serveAudioFile(w http.ResponseWriter, r *http.Request, root, re
 		s.streams.add(session, &cancel)
 		defer s.streams.remove(session, &cancel)
 		body = ctxReader{ctx: ctx, rs: file}
+	} else if r.Method != http.MethodHead {
+		// A download (the phone's offline copies) has no listen to count.
+		defer s.streaming(r, fmt.Sprintf("%s %d", what, id))()
 	}
 	http.ServeContent(w, r, filepath.Base(rel), fi.ModTime(), body)
 }
@@ -340,6 +344,9 @@ func (s *Server) streamAudioFile(w http.ResponseWriter, r *http.Request, root, r
 	if session != "" {
 		s.streams.add(session, &cancel)
 		defer s.streams.remove(session, &cancel)
+	} else {
+		// The same key as the file's own: one stream whichever way it plays.
+		defer s.streaming(r, fmt.Sprintf("%s %d", what, id))()
 	}
 	opts := remux.AudioOptions{Path: abs, Codec: codec, StartMs: max(0, int64(queryInt(r, "start_ms", 0))), Wait: 3 * time.Second}
 	err = streamUntilCancelled(ctx, w, func() error { return s.Remux.StreamAudio(ctx, &flushWriter{w: w}, opts) })

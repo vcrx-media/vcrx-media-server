@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"path/filepath"
@@ -74,6 +75,8 @@ func (s *Server) streamExtra(w http.ResponseWriter, r *http.Request) {
 		s.streams.add(session, &cancel)
 		defer s.streams.remove(session, &cancel)
 		body = ctxReader{ctx: ctx, rs: f}
+	} else if r.Method != http.MethodHead {
+		defer s.streaming(r, fmt.Sprintf("extra %d", id))()
 	}
 	http.ServeContent(w, r, filepath.Base(x.Version.Path), fi.ModTime(), body)
 }
