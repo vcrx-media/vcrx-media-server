@@ -18,6 +18,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/pete-builds/vcrx-media-server/server/internal/podcasts"
 )
 
 // SourceSpec is a playlist from vcrx.yaml: an http(s) URL, or an absolute path
@@ -504,16 +506,12 @@ func PublicOnlyClient(timeout time.Duration) *http.Client {
 	}}
 }
 
-var cgnat = netip.MustParsePrefix("100.64.0.0/10")
-
+// checkPublic is the podcast guard's address rule (podcasts.CheckIP), applied
+// to the address a fetch dials.
 func checkPublic(address string) error {
 	ap, err := netip.ParseAddrPort(address)
 	if err != nil {
 		return err
 	}
-	a := ap.Addr().Unmap()
-	if !a.IsGlobalUnicast() || a.IsPrivate() || a.IsLoopback() || a.IsLinkLocalUnicast() || cgnat.Contains(a) {
-		return fmt.Errorf("%s is not a public address", a)
-	}
-	return nil
+	return podcasts.CheckIP(ap.Addr())
 }
