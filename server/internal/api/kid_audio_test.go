@@ -79,7 +79,9 @@ func allLibraries(t *testing.T, f *fixture) []int64 {
 	return libs
 }
 
-func refused(c [4]int) bool { return c[0] >= 400 && c[1] >= 400 && c[2] >= 400 && c[3] >= 400 }
+// refused is each route answering 404, as for any library not granted: not
+// a sign-in or server failure.
+func refused(c [4]int) bool { return c[0] == 404 && c[1] == 404 && c[2] == 404 && c[3] == 404 }
 func allowed(c [4]int) bool { return c[0] == 200 && c[1] == 200 && c[2] == 200 && c[3] == 200 }
 
 func TestKidProfileGetsNoAudioByDefault(t *testing.T) {
@@ -125,7 +127,22 @@ func TestProfileTurnedIntoAKidsLosesAudio(t *testing.T) {
 	if r := f.do("PUT", fmt.Sprintf("/api/v1/admin/profiles/%d", id), f.adminTok, map[string]any{"kid": true}); r.code/100 != 2 {
 		t.Fatalf("make a kid: %d %s", r.code, r.body)
 	}
-	if c := audioCodes(f, m, b, switchTo(t, f, id)); !refused(c) {
+	// The session already open loses it on its next request.
+	if c := audioCodes(f, m, b, tok); !refused(c) {
 		t.Errorf("after becoming a kid's profile: %v, want refused", c)
+	}
+}
+
+// Saying again that a kid's profile is a kid's keeps the audio an admin
+// ticked for it: only becoming a kid's takes audio away.
+func TestKidStaysTickedWhenMarkedKidAgain(t *testing.T) {
+	t.Parallel()
+	f, m, b := kidFixture(t)
+	id, tok := becomeProfile(t, f, map[string]any{"name": "Kiddo", "kid": true, "library_ids": allLibraries(t, f)})
+	if r := f.do("PUT", fmt.Sprintf("/api/v1/admin/profiles/%d", id), f.adminTok, map[string]any{"kid": true}); r.code/100 != 2 {
+		t.Fatalf("kid again: %d %s", r.code, r.body)
+	}
+	if c := audioCodes(f, m, b, tok); !allowed(c) {
+		t.Errorf("a ticked kid marked kid again: %v, want all 200", c)
 	}
 }

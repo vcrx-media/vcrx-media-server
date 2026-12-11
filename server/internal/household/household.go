@@ -190,12 +190,17 @@ func (s *Store) Apply(ctx context.Context, id int64, u Update) error {
 			return err
 		}
 	}
+	wasKid := p.Kid
 	if u.Kid != nil {
+		// Read again inside the transaction: another edit may have changed it.
+		if err := tx.QueryRowContext(ctx, `SELECT kid FROM users WHERE id = ?`, id).Scan(&wasKid); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, `UPDATE users SET kid = ?, updated_at = ? WHERE id = ?`, *u.Kid, now, id); err != nil {
 			return err
 		}
 	}
-	if u.Kid != nil && *u.Kid && !p.Kid {
+	if u.Kid != nil && *u.Kid && !wasKid {
 		// As a new kid's profile: no audio until an admin ticks it.
 		if _, err := tx.ExecContext(ctx, `DELETE FROM library_grants WHERE user_id = ?
 			AND library_id IN (SELECT id FROM libraries WHERE kind IN `+audioKinds+`)`, id); err != nil {
