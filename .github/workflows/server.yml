@@ -147,6 +147,16 @@ jobs:
         run: node scripts/web-smoke.mjs http://127.0.0.1:3751
         env:
           VCRX_SMOKE_PEER: http://127.0.0.1:3752
+      # deploy.sh runs scripts/smoke-api.sh after every deploy; run it here
+      # too, so the deploy's own check is checked on every change.
+      - name: Deploy smoke (scripts/smoke-api.sh) against the dev server
+        run: bash scripts/smoke-api.sh
+        env:
+          VCRX_URL: http://127.0.0.1:3751
+          VCRX_USER: dev
+          VCRX_PASSWORD: devpassword
+          VCRX_KEEP_POSITION: "0"
+          VCRX_REQUIRE_ADMIN: "1"
       - name: First-run setup in headless Chrome
         run: scripts/setup-smoke.sh
       - name: Server log
