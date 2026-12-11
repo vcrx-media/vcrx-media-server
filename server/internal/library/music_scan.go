@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"path"
 	"strings"
@@ -152,7 +153,11 @@ func (s *Scanner) scanMusic(ctx context.Context, lib Library, opt Options, run *
 			if _, ok := mw.folders[dir]; !ok && !mw.w.underFailed(dir) {
 				// A folder outside a targeted scan: its listing still decides
 				// whether it is a show and what its cover is.
-				if err := mw.folder(dir); err != nil {
+				if err := mw.folder(dir); errors.Is(err, fs.ErrNotExist) {
+					// Gone, not unreadable: the folder of a track already
+					// missing. Its tracks stay missing until they expire.
+					continue
+				} else if err != nil {
 					mw.w.log.Warn("folder unreadable, its albums will be left as they were", "path", dir, "err", err)
 					mw.w.failed = append(mw.w.failed, dir)
 				}
@@ -166,10 +171,7 @@ func (s *Scanner) scanMusic(ctx context.Context, lib Library, opt Options, run *
 	if err := s.writeMusic(ctx, lib, albums, artists, run, nowMs); err != nil {
 		return "", err
 	}
-	if len(mw.w.failed) > 0 {
-		warning = fmt.Sprintf("completed with warnings: %d folders or files could not be read (first: %s); their files were left as they were", len(mw.w.failed), mw.w.failed[0])
-	}
-	return warning, nil
+	return scanNote(run, mw.w.failed), nil
 }
 
 // musicSkipped reports whether a targeted path lies in a folder the walk skips.
@@ -526,9 +528,13 @@ func (s *Scanner) writeMusic(ctx context.Context, lib Library, albums []*albumPl
 	}
 
 	cutoff := nowMs - MissingRetention.Milliseconds()
-	if _, err := tx.ExecContext(ctx, `DELETE FROM music_tracks WHERE library_id = ? AND missing_since IS NOT NULL AND missing_since < ?`,
-		lib.ID, cutoff); err != nil {
+	res, err := tx.ExecContext(ctx, `DELETE FROM music_tracks WHERE library_id = ? AND missing_since IS NOT NULL AND missing_since < ?`,
+		lib.ID, cutoff)
+	if err != nil {
 		return err
+	}
+	if n, err := res.RowsAffected(); err == nil && n > 0 {
+		run.removed, run.removedNoun = int(n), "track"
 	}
 	// A regroup can leave an album or an artist with nothing; they go.
 	for _, q := range []string{

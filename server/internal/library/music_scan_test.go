@@ -355,8 +355,8 @@ func TestMusicUnreadableAlbumKeepsItsRows(t *testing.T) {
 		t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
 	}
 	run := f.scan(t, Options{Trigger: "schedule"})
-	if !strings.Contains(run.Error, "could not be read") || run.Missing != 0 {
-		t.Fatalf("run = %+v; want a warning and nothing missing", run)
+	if !strings.Contains(run.Error, "could not be read") || run.Missing != 0 || run.Failed != 2 {
+		t.Fatalf("run = %+v; want a warning, 2 failed and nothing missing", run)
 	}
 	if after := albums(); after != before {
 		t.Fatalf("unreadable albums were rewritten:\nbefore %s\nafter  %s", before, after)
@@ -456,7 +456,10 @@ func TestMusicScanRetention(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The folder is still away under another name, which the scan indexes anew.
-	f.scan(t, Options{Trigger: "cli"})
+	if run := f.scan(t, Options{Trigger: "cli"}); !strings.Contains(run.Error, "removed 1 track missing") || run.Failed != 0 ||
+		strings.Contains(run.Error, "could not be read") {
+		t.Errorf("retention run: failed %d, error %q; want a note of the track removed and nothing unreadable (the folder is gone, not unreadable)", run.Failed, run.Error)
+	}
 	if n := f.n(t, `SELECT COUNT(*) FROM music_tracks WHERE rel_path LIKE 'Cedar Static/%'`); n != 0 {
 		t.Errorf("%d expired tracks kept", n)
 	}

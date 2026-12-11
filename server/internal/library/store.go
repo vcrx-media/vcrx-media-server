@@ -1089,7 +1089,16 @@ func (s *Scanner) reconcile(ctx context.Context, st *state, w *walker, seen map[
 		case v.missingSince != 0 && v.missingSince < cutoff:
 			expired = append(expired, v.id)
 			delete(st.versions, p)
+			if it := st.items[v.itemID]; it != nil {
+				s.log().Info("removing a file missing for over the retention", "title", it.title, "file", v.rel)
+				if run.removedFirst == "" {
+					run.removedFirst = it.title
+				}
+			}
 		}
+	}
+	if len(expired) > 0 {
+		run.removed, run.removedNoun = len(expired), "file"
 	}
 	for id := range st.moved {
 		scopeItems[id] = true
