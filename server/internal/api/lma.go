@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"strconv"
 
@@ -207,22 +206,5 @@ func (s *Server) lmaStream(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadGateway, "upstream_failed", "archive.org answered "+strconv.Itoa(resp.StatusCode)+" for this track.")
 		return
 	}
-	h := w.Header()
-	for _, k := range []string{"Content-Length", "Content-Range", "Accept-Ranges", "ETag", "Last-Modified"} {
-		if v := resp.Header.Get(k); v != "" {
-			h.Set(k, v)
-		}
-	}
-	h.Set("Content-Type", streamType(resp.Header.Get("Content-Type"), "audio/mpeg"))
-	h.Set("Cache-Control", "private, no-transform")
-	h.Set("X-Content-Type-Options", "nosniff")
-	h.Set("Content-Security-Policy", "default-src 'none'; sandbox")
-	w.WriteHeader(resp.StatusCode)
-	if r.Method == http.MethodHead {
-		return
-	}
-	if resp.StatusCode != http.StatusRequestedRangeNotSatisfiable {
-		defer s.streaming(r, "lma "+r.PathValue("show_id")+"/"+strconv.Itoa(n))()
-	}
-	_, _ = io.Copy(w, resp.Body)
+	s.passAudio(w, r, resp, "audio/mpeg", "lma "+r.PathValue("show_id")+"/"+strconv.Itoa(n))
 }
