@@ -131,7 +131,7 @@ function newProfileForm(redraw) {
   kid.addEventListener("change", () => { if (!kid.checked && rating.value === "PG") rating.value = ""; });
   const form = h("form", { class: "panel add-profile" },
     h("h3", {}, "Add a profile"),
-    h("p", { class: "muted" }, "A profile with no password, for someone who only ever watches here. It sees every library, up to its rating limit."),
+    h("p", { class: "muted" }, "A profile with no password, for someone who only ever watches here. It sees every library, up to its rating limit; a kid's profile sees no music or audiobooks until you tick them for it in Settings > Users."),
     h("div", { class: "user-grid" },
       h("label", { class: "field" }, "Name", h("input", { name: "name", required: true, maxlength: "32", autocomplete: "off" })),
       h("label", { class: "field" }, "PIN (optional)", h("input", { name: "pin", type: "password", inputmode: "numeric", pattern: "[0-9]{4,8}", maxlength: "8", autocomplete: "new-password" })),

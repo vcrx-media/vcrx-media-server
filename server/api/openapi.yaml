@@ -1278,7 +1278,7 @@ paths:
       operationId: adminCreateProfile
       summary: >-
         Add a managed household profile: no password, never an admin, reached only by switching to it. A kid's
-        profile gets a PG ceiling unless another is given. library_ids omitted grants every library.
+        profile gets a PG ceiling unless another is given. library_ids omitted grants every library, and for a kid every library but music and audiobooks.
       requestBody:
         required: true
         content: { application/json: { schema: { $ref: "#/components/schemas/ProfileInput" } } }
@@ -4154,7 +4154,7 @@ components:
         kid: { type: boolean, default: false }
         max_content_rating: { type: string, enum: ["", G, PG, PG-13, R, NC-17] }
         pin: { type: string, pattern: "^[0-9]{4,8}$" }
-        library_ids: { type: array, items: { type: integer }, description: Omit for every library. }
+        library_ids: { type: array, items: { type: integer }, description: "Omit for every library; for a kid, every library but music and audiobooks, which carry no rating its ceiling could check." }
     SwitchRequest:
       type: object
       required: [user_id]
