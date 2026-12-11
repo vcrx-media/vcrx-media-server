@@ -575,5 +575,6 @@ func (s *Server) podcastStream(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodHead {
 		return
 	}
+	defer s.streaming()()
 	_, _ = io.Copy(w, resp.Body)
 }

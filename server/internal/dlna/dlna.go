@@ -85,6 +85,7 @@ type Service struct {
 	lastErr string
 
 	on       atomic.Bool
+	sending  atomic.Int64 // media files being sent now (Streaming)
 	ifaces   atomic.Pointer[[]Iface]
 	updateID atomic.Uint32
 	// fp is a fingerprint of what the shared libraries hold; when it changes

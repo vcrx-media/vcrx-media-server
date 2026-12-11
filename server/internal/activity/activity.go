@@ -127,11 +127,16 @@ func scanSessions(rows *sql.Rows) ([]Session, error) {
 
 // NowPlaying is every open session, with totals for the header.
 type NowPlaying struct {
-	Sessions     []Session `json:"sessions"`
-	StreamCount  int       `json:"stream_count"`
-	DirectPlay   int       `json:"direct_play"`
-	Converting   int       `json:"converting"`
-	BandwidthBps int64     `json:"bandwidth_bps"`
+	Sessions    []Session `json:"sessions"`
+	StreamCount int       `json:"stream_count"`
+	// OtherStreams are streams playing now that have no session to list:
+	// live TV channels being pulled, podcast and Live Music Archive audio,
+	// friends' servers' titles and DLNA files. The API adds them, and adds
+	// them to StreamCount, so "is anyone watching" counts them too.
+	OtherStreams int   `json:"other_streams"`
+	DirectPlay   int   `json:"direct_play"`
+	Converting   int   `json:"converting"`
+	BandwidthBps int64 `json:"bandwidth_bps"`
 }
 
 // Now lists sessions that have not ended. Sessions that never got past

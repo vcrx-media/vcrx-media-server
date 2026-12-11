@@ -118,7 +118,24 @@ func (s *Server) activityNow(w http.ResponseWriter, r *http.Request) {
 		s.internal(w, r, err)
 		return
 	}
+	out.OtherStreams = int(s.unlisted.Load())
+	if s.Live != nil && s.Live.Streams != nil {
+		out.OtherStreams += s.Live.Streams.Running()
+	}
+	if s.DLNA != nil {
+		out.OtherStreams += s.DLNA.Streaming()
+	}
+	out.StreamCount += out.OtherStreams
 	writeJSON(w, http.StatusOK, out)
+}
+
+// streaming counts a stream with no playback session row here (podcast and
+// Live Music Archive audio, a friend's server's title) while it is sent, so
+// Activity and deploy.sh's "is anyone watching" see it. The caller runs the
+// returned func when the stream ends.
+func (s *Server) streaming() func() {
+	s.unlisted.Add(1)
+	return func() { s.unlisted.Add(-1) }
 }
 
 func (s *Server) activityHistory(w http.ResponseWriter, r *http.Request) {

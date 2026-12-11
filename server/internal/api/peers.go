@@ -1058,6 +1058,7 @@ func (s *Server) relay(w http.ResponseWriter, r *http.Request, p federation.Peer
 	if r.Method == http.MethodHead {
 		return
 	}
+	defer s.streaming()()
 	var upstream error
 	err = streamUntilCancelled(ctx, w, func() error {
 		buf := make([]byte, 64<<10)
