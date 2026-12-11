@@ -354,8 +354,8 @@ func (r *Refresher) Refresh(ctx context.Context, sourceID int64) error {
 }
 
 // errNoChannels is a playlist read that found no channel it could play. The
-// channels of the last good read stay.
-var errNoChannels = errors.New("the playlist lists no channels; any channels from an earlier read were kept")
+// source keeps whatever channels it had.
+var errNoChannels = errors.New("the playlist lists no channel it can play, so this read was not used; the source keeps the channels it had")
 
 func (r *Refresher) read(ctx context.Context, loc string, confined bool) ([]Entry, bool, error) {
 	body, err := r.open(ctx, loc, "playlist", confined)

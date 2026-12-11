@@ -135,8 +135,9 @@ func (s *Store) guideFailed(ctx context.Context, sourceID int64, msg string) err
 }
 
 // errNoProgrammes is a guide read with no programme for any of the source's
-// channels in the kept window. The last good guide stays.
-var errNoProgrammes = errors.New("the guide has no programmes for these channels; any guide from an earlier read was kept")
+// channels in the kept window (a stale guide, an empty one, or another
+// lineup's). The source keeps whatever guide it had.
+var errNoProgrammes = errors.New("the guide has no programme for these channels from a day ago to two weeks ahead (empty, out of date, or for another lineup), so this read was not used; the source keeps the guide it had")
 
 // errTooManyPrograms stops a read that has kept maxPrograms already.
 var errTooManyPrograms = errors.New("too many programmes")

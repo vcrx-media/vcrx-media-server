@@ -117,15 +117,17 @@ func TestGuideWithNoProgrammesIsAFailedRead(t *testing.T) {
 	if err := r.ReadNow(ctx, src); err != nil {
 		t.Fatal(err)
 	}
-	// Empty, and a guide whose programmes are all for channels we lack.
+	// Empty, a guide whose programmes are all for channels we lack, and a
+	// stale one: our channel, but every programme long over.
 	for _, empty := range []string{"<tv></tv>",
-		`<tv><programme channel="other" start="20000101000000 +0000" stop="29990101000000 +0000"><title>X</title></programme></tv>`} {
+		`<tv><programme channel="other" start="20000101000000 +0000" stop="29990101000000 +0000"><title>X</title></programme></tv>`,
+		`<tv><programme channel="n" start="20000101000000 +0000" stop="20000101010000 +0000"><title>Old</title></programme></tv>`} {
 		guide.Store(empty)
 		if err := r.ReadNow(ctx, src); err != nil {
 			t.Fatal(err)
 		}
 		st := stateOf(t, r, src)
-		if st.programmes != 1 || !strings.Contains(st.guideErr, "no programmes") || st.lastErr != "" || st.channels != 2 {
+		if st.programmes != 1 || !strings.Contains(st.guideErr, "no programme for these channels") || st.lastErr != "" || st.channels != 2 {
 			t.Errorf("guide %q: %+v; want the last good guide kept, guide_error saying so, the playlist untouched", empty, st)
 		}
 	}
