@@ -217,12 +217,24 @@ func (s *Streams) lanPlaylist(ctx context.Context, loc string) bool {
 		return false
 	}
 	for _, a := range addrs {
-		if publicAddr(a) {
+		if !lanAddr(a) {
 			return false
 		}
 	}
 	return true
 }
+
+// lanAddr is an address on a home network: private, loopback, link-local or
+// carrier-grade NAT (Tailscale). A playlist from one may name LAN streams.
+// This is asked positively, never as "not public": the public test refuses
+// more than it calls LAN (translation and special ranges), and those are not
+// the admin's network.
+func lanAddr(a netip.Addr) bool {
+	a = a.Unmap()
+	return a.IsPrivate() || a.IsLoopback() || a.IsLinkLocalUnicast() || cgnatRange.Contains(a)
+}
+
+var cgnatRange = netip.MustParsePrefix("100.64.0.0/10")
 
 func (s *Streams) resolve(ctx context.Context, host string) ([]netip.Addr, error) {
 	if a, err := netip.ParseAddr(host); err == nil {
