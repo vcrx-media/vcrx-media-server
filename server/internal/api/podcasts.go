@@ -521,6 +521,32 @@ func streamType(host, fallback string) string {
 	return "application/octet-stream"
 }
 
+// passAudio passes an upstream audio answer (a podcast episode, a Live Music
+// Archive track) on as it arrives: Range and caching headers as sent, the
+// type kept only when it is audio or video (else fallback), sandboxed so
+// nothing the host sends can act as a page, and counted as a stream (what) while
+// it is sent, except a range error, which plays nothing.
+func (s *Server) passAudio(w http.ResponseWriter, r *http.Request, resp *http.Response, fallback, what string) {
+	h := w.Header()
+	for _, k := range []string{"Content-Length", "Content-Range", "Accept-Ranges", "ETag", "Last-Modified"} {
+		if v := resp.Header.Get(k); v != "" {
+			h.Set(k, v)
+		}
+	}
+	h.Set("Content-Type", streamType(resp.Header.Get("Content-Type"), fallback))
+	h.Set("Cache-Control", "private, no-transform")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Content-Security-Policy", "default-src 'none'; sandbox")
+	w.WriteHeader(resp.StatusCode)
+	if r.Method == http.MethodHead {
+		return
+	}
+	if resp.StatusCode != http.StatusRequestedRangeNotSatisfiable {
+		defer s.streaming(r, what)()
+	}
+	_, _ = io.Copy(w, resp.Body)
+}
+
 // podcastStream plays an episode through the server: the host's answer is
 // passed on as it arrives, Range and all, so seeking works and the web app's
 // media stays same-origin. A full GET is a download.
@@ -562,22 +588,5 @@ func (s *Server) podcastStream(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadGateway, "stream_failed", "The podcast's host answered "+strconv.Itoa(resp.StatusCode)+".")
 		return
 	}
-	h := w.Header()
-	for _, k := range []string{"Content-Length", "Content-Range", "Accept-Ranges", "ETag", "Last-Modified"} {
-		if v := resp.Header.Get(k); v != "" {
-			h.Set(k, v)
-		}
-	}
-	h.Set("Content-Type", streamType(resp.Header.Get("Content-Type"), ep.MimeType))
-	h.Set("Cache-Control", "private, no-transform")
-	h.Set("X-Content-Type-Options", "nosniff")
-	h.Set("Content-Security-Policy", "default-src 'none'; sandbox")
-	w.WriteHeader(resp.StatusCode)
-	if r.Method == http.MethodHead {
-		return
-	}
-	if resp.StatusCode != http.StatusRequestedRangeNotSatisfiable {
-		defer s.streaming(r, fmt.Sprintf("podcast %d", id))()
-	}
-	_, _ = io.Copy(w, resp.Body)
+	s.passAudio(w, r, resp, ep.MimeType, fmt.Sprintf("podcast %d", id))
 }

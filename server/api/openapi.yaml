@@ -301,7 +301,8 @@ paths:
         What this server shares with the linked server calling: the movies and shows its scope allows, newest
         first, up to 500 per library, with content ratings so its household's own policies can apply. Linked
         servers only. Playback goes through the ordinary routes, under the same policy, and reaches a file only
-        inside the linked server's own playback session: it streams, it never downloads.
+        inside the linked server's own playback session: there is no download route, and a file is served
+        only while its session plays it (as a player asks, so not copy protection).
       responses:
         "200":
           description: OK
@@ -862,8 +863,9 @@ paths:
       summary: |
         The media file itself, for direct play. Supports Range, If-Range and HEAD.
         Access is checked on every request against the caller's policy. An invited device must name one
-        of its own open playback sessions for this version: it streams, and is never handed the file to
-        keep (403 stream_only).
+        of its own open playback sessions for this version, or gets 403 stream_only. Inside that session the
+        file is served as a player asks for it (ranges or whole): this bounds a device to playback, it is
+        not copy protection.
       parameters:
         - { name: version_id, in: path, required: true, schema: { type: integer } }
         - { name: session, in: query, schema: { type: string }, description: "Playback session id, for activity accounting; required for invited devices." }

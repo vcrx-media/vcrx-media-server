@@ -19,6 +19,31 @@ import (
 // check and its registration, the window terminatedSinceCheck closes.
 var beforeStreamRegister func(session string)
 
+// sessionFile serves file f, played inside session, so that stopping the
+// session cuts it: it registers the stream, checks once registered that the
+// session was not stopped just before (terminatedSinceCheck), and fails the
+// write in progress when a stop comes later. Every file played in a session
+// (a version, a track, an audiobook's file, an extra) goes through it.
+func (s *Server) sessionFile(w http.ResponseWriter, r *http.Request, session, name string, mod time.Time, f io.ReadSeeker) {
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	if beforeStreamRegister != nil {
+		beforeStreamRegister(session)
+	}
+	s.streams.add(session, &cancel)
+	defer s.streams.remove(session, &cancel)
+	if s.terminatedSinceCheck(w, r, session) {
+		return
+	}
+	// A cut (a stop, a terminate, a revoked invite or link) also fails the
+	// write in progress, which on a slow or capped connection may hold a
+	// whole read buffer of the file.
+	_ = streamUntilCancelled(ctx, w, func() error {
+		http.ServeContent(w, r, name, mod, ctxReader{ctx: ctx, rs: f})
+		return nil
+	})
+}
+
 // terminatedSinceCheck answers 410 when the session was terminated after the
 // handler checked it but before its stream was registered: Terminate writes
 // the session's state and then cancels what is registered, so a stream

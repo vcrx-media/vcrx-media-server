@@ -58,16 +58,6 @@ func primaryLanguage(tag string) string {
 	return strings.ToLower(l)
 }
 
-// BestTrailer picks the trailer a Trailer button should open from a /videos
-// list: the first of Trailers. ok is false when nothing qualifies.
-func BestTrailer(videos []Video, language string) (Video, bool) {
-	t := Trailers(videos, language)
-	if len(t) == 0 {
-		return Video{}, false
-	}
-	return t[0], true
-}
-
 // Trailers lists a /videos list's trailers best first: YouTube only, a
 // Trailer before a Teaser (clips, featurettes and the rest are not trailers),
 // then official before unofficial, then the configured language (e.g. en-US)

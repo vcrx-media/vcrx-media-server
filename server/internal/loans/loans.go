@@ -8,8 +8,9 @@
 // The rules live in the one policy path: policy.Load marks a borrower's device
 // and the one title it may see, and policy.LoanCond is the block every way of
 // playing a file applies. This package writes and ends the loans that those
-// read. It streams only, like every invited device: the borrower never gets a
-// whole file (milestone 9's no-copy line, enforced by api.streamOnly).
+// read. It streams only, like every invited device: the borrower gets the file
+// only inside its own playback session (milestone 9's no-copy line, enforced
+// by api.streamOnly; not copy protection).
 package loans
 
 import (

@@ -573,8 +573,8 @@ func linkAnswer(w http.ResponseWriter, name string) {
 }
 
 // The no-copy line (PLAN.md milestone 9): no route a linked server can reach
-// serves it a whole file for storage. It streams inside its own playback
-// sessions and nowhere else.
+// serves it a whole file outside its own playback session. It gets files
+// inside those sessions and nowhere else.
 func TestNoPeerRouteServesAWholeFile(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)

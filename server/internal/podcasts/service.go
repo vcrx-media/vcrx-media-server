@@ -24,8 +24,6 @@ const (
 	feedTimeout   = 30 * time.Second
 	// DefaultMaxEpisodes is how many of a feed's newest episodes are kept.
 	DefaultMaxEpisodes = 500
-	// HardMaxEpisodes caps podcasts.max_episodes.
-	HardMaxEpisodes = 5000
 	// DefaultInterval is how often feeds are read again.
 	DefaultInterval = 4 * time.Hour
 	// episodeImages is how many of a feed's newest episodes have their own
