@@ -235,6 +235,7 @@ func (s *Server) switchProfile(w http.ResponseWriter, r *http.Request) {
 	}
 	needed := household.Needs(c, target) != nil
 	var charged []household.Bucket
+	var attempt *auth.Attempt
 	switch {
 	case !needed:
 	case cred.PIN != "":
@@ -246,14 +247,25 @@ func (s *Server) switchProfile(w http.ResponseWriter, r *http.Request) {
 		}
 	case cred.Password != "":
 		defer s.lockSwitch(target.ID)()
-		for _, key := range passwordKeys(ri.IP, target.Username) {
-			if ok, wait := s.Limiter.Allowed(key); !ok {
-				s.tooMany(w, wait, "passwords")
-				return
-			}
+		// Counted before the hash, as at sign-in: the same buckets, so
+		// switches to several profiles at once, or switches and sign-ins
+		// together, cannot pass the check while their hashes run.
+		var ok bool
+		var wait time.Duration
+		if attempt, ok, wait = s.Limiter.Take(passwordKeys(ri.IP, target.Username)...); !ok {
+			s.tooMany(w, wait, "passwords")
+			return
 		}
 	}
-	switch err := household.CheckSwitch(c, target, cred); {
+	err = household.CheckSwitch(c, target, cred)
+	if attempt != nil {
+		if errors.Is(err, household.ErrWrongCredential) {
+			attempt.Failed()
+		} else {
+			attempt.Refund()
+		}
+	}
+	switch {
 	case errors.Is(err, household.ErrPINRequired):
 		writeError(w, http.StatusUnauthorized, "pin_required", "Enter the PIN for "+profileName(target)+".")
 		return
@@ -261,11 +273,7 @@ func (s *Server) switchProfile(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "credential_required", "Enter the PIN or password for "+profileName(target)+".")
 		return
 	case errors.Is(err, household.ErrWrongCredential):
-		if cred.Password != "" {
-			for _, key := range passwordKeys(ri.IP, target.Username) {
-				s.Limiter.Fail(key)
-			}
-		} // a PIN attempt was counted before the hash check
+		// A PIN or password attempt was counted before the hash check.
 		s.Log.Warn("profile switch refused", "ip", ri.IP, "profile", target.Username)
 		writeError(w, http.StatusUnauthorized, "wrong_pin", "That PIN is not right.")
 		return

@@ -227,19 +227,24 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ip := info(r).IP
-	for _, key := range loginKeys(ip, req.Username) {
-		if ok, wait := s.Limiter.Allowed(key); !ok {
-			w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
-			writeError(w, http.StatusTooManyRequests, "rate_limited", fmt.Sprintf("Too many failed sign-ins. Try again in %d minutes.", int(wait.Minutes())+1))
-			return
-		}
+	// Counted before the hash, in one step with the check, so wrong
+	// passwords sent at once cannot all pass it while each is hashed (as
+	// profile PINs, household.Limiter.Take). Anything but a wrong password
+	// is given back.
+	attempt, ok, wait := s.Limiter.Take(loginKeys(ip, req.Username)...)
+	if !ok {
+		w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
+		writeError(w, http.StatusTooManyRequests, "rate_limited", fmt.Sprintf("Too many failed sign-ins. Try again in %d minutes.", int(wait.Minutes())+1))
+		return
 	}
 	dev := req.Device.device()
 	token, sess, err := s.Auth.Login(r.Context(), req.Username, req.Password, dev, ip)
 	if errors.Is(err, auth.ErrInvalidCredentials) {
-		for _, key := range loginKeys(ip, req.Username) {
-			s.Limiter.Fail(key)
-		}
+		attempt.Failed()
+	} else {
+		attempt.Refund()
+	}
+	if errors.Is(err, auth.ErrInvalidCredentials) {
 		s.Log.Warn("login failed", "ip", ip, "username", clip(req.Username, 64))
 		writeError(w, http.StatusUnauthorized, "invalid_credentials", "Wrong username or password.")
 		return
