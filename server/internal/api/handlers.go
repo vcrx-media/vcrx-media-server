@@ -687,23 +687,7 @@ func (s *Server) streamVersion(w http.ResponseWriter, r *http.Request) {
 		http.ServeContent(w, r, filepath.Base(v.Path), fi.ModTime(), f)
 		return
 	}
-	ctx, cancel := context.WithCancel(r.Context())
-	defer cancel()
-	if beforeStreamRegister != nil {
-		beforeStreamRegister(session)
-	}
-	s.streams.add(session, &cancel)
-	defer s.streams.remove(session, &cancel)
-	if s.terminatedSinceCheck(w, r, session) {
-		return
-	}
-	// A cut (a stop, a terminate, a revoked invite or link) also fails the
-	// write in progress, which on a slow or capped connection may hold a
-	// whole read buffer of the file.
-	_ = streamUntilCancelled(ctx, w, func() error {
-		http.ServeContent(w, r, filepath.Base(v.Path), fi.ModTime(), ctxReader{ctx: ctx, rs: f})
-		return nil
-	})
+	s.sessionFile(w, r, session, filepath.Base(v.Path), fi.ModTime(), f)
 }
 
 func playbackMime(c *string) string {

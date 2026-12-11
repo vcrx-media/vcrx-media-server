@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"path/filepath"
 	"strconv"
@@ -285,18 +284,15 @@ func (s *Server) serveAudioFile(w http.ResponseWriter, r *http.Request, root, re
 	defer func() { _ = file.Close() }()
 	w.Header().Set("Content-Type", mime)
 	w.Header().Set("Cache-Control", "private, no-transform")
-	var body io.ReadSeeker = file
 	if session != "" {
-		ctx, cancel := context.WithCancel(r.Context())
-		defer cancel()
-		s.streams.add(session, &cancel)
-		defer s.streams.remove(session, &cancel)
-		body = ctxReader{ctx: ctx, rs: file}
-	} else if r.Method != http.MethodHead {
+		s.sessionFile(w, r, session, filepath.Base(rel), fi.ModTime(), file)
+		return
+	}
+	if r.Method != http.MethodHead {
 		// A download (the phone's offline copies) has no listen to count.
 		defer s.streaming(r, fmt.Sprintf("%s %d", what, id))()
 	}
-	http.ServeContent(w, r, filepath.Base(rel), fi.ModTime(), body)
+	http.ServeContent(w, r, filepath.Base(rel), fi.ModTime(), file)
 }
 
 // musicStream converts a track to AAC or Opus as ffmpeg reads it, from
