@@ -32,14 +32,26 @@ jobs:
           SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           # The other workflows' runs are created by the same event; a short
-          # wait lets the API list them all before the first look.
+          # wait lets the API list them before the first look. A pass counts
+          # only when two looks a minute apart agree, so a run listed late
+          # still gets waited for. A failed API call is a pending look.
           sleep 30
+          passes=0
           for _ in $(seq 1 110); do
-            gh api "repos/$REPO/actions/runs?head_sha=$SHA&per_page=100" > runs.json
-            rc=0
-            scripts/ci-gate.sh < runs.json || rc=$?
-            [ "$rc" = 2 ] || exit "$rc"
-            sleep 30
+            rc=2
+            if gh api "repos/$REPO/actions/runs?head_sha=$SHA&per_page=100" > runs.json; then
+              rc=0
+              scripts/ci-gate.sh < runs.json || rc=$?
+            fi
+            [ "$rc" = 1 ] && exit 1
+            if [ "$rc" = 0 ]; then
+              passes=$((passes + 1))
+              [ "$passes" -ge 2 ] && exit 0
+              sleep 60
+            else
+              passes=0
+              sleep 30
+            fi
           done
           echo "ci-gate: the other workflows did not finish in time"
           exit 1

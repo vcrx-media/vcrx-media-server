@@ -17,17 +17,18 @@ gate() { # expected-exit runs...
 
 gate 0 "$(run server pull_request completed success 2026-12-10T01:00:00Z)" "$(run secrets pull_request completed success 2026-12-10T01:00:00Z)"
 gate 0 "$(run ci-gate pull_request in_progress null 2026-12-10T01:00:00Z)" "$(run secrets pull_request completed success 2026-12-10T01:00:00Z)"
-gate 0 # nothing else ran
+gate 2 # nothing listed yet: the runs may not exist yet
+gate 2 "$(run server pull_request completed success 2026-12-10T01:00:00Z)" # secrets not listed yet
 gate 2 "$(run server pull_request in_progress null 2026-12-10T01:00:00Z)" "$(run secrets pull_request completed success 2026-12-10T01:00:00Z)"
 gate 2 "$(run server pull_request queued null 2026-12-10T01:00:00Z)"
 gate 1 "$(run server pull_request completed failure 2026-12-10T01:00:00Z)" "$(run secrets pull_request completed success 2026-12-10T01:00:00Z)"
-gate 1 "$(run tv push completed cancelled 2026-12-10T01:00:00Z)"
-gate 1 "$(run tv push completed timed_out 2026-12-10T01:00:00Z)"
-gate 0 "$(run tv push completed skipped 2026-12-10T01:00:00Z)"
+gate 1 "$(run tv push completed cancelled 2026-12-10T01:00:00Z)" "$(run secrets pull_request completed success 2026-12-10T01:00:00Z)"
+gate 1 "$(run tv push completed timed_out 2026-12-10T01:00:00Z)" "$(run secrets pull_request completed success 2026-12-10T01:00:00Z)"
+gate 0 "$(run tv push completed skipped 2026-12-10T01:00:00Z)" "$(run secrets pull_request completed success 2026-12-10T01:00:00Z)"
 # A failed run re-run green: the newest counts.
-gate 0 "$(run server pull_request completed failure 2026-12-10T01:00:00Z 7)" "$(run server pull_request completed success 2026-12-10T02:00:00Z 7)"
+gate 0 "$(run server pull_request completed failure 2026-12-10T01:00:00Z 7)" "$(run server pull_request completed success 2026-12-10T02:00:00Z 7)" "$(run secrets pull_request completed success 2026-12-10T01:00:00Z)"
 # Green, then a newer run that fails: the newest counts.
-gate 1 "$(run server pull_request completed success 2026-12-10T01:00:00Z 7)" "$(run server pull_request completed failure 2026-12-10T02:00:00Z 7)"
+gate 1 "$(run server pull_request completed success 2026-12-10T01:00:00Z 7)" "$(run server pull_request completed failure 2026-12-10T02:00:00Z 7)" "$(run secrets pull_request completed success 2026-12-10T01:00:00Z)"
 # The same workflow by push and by pull request: both count.
-gate 1 "$(run tv push completed failure 2026-12-10T01:00:00Z 9)" "$(run tv pull_request completed success 2026-12-10T01:00:00Z 9)"
+gate 1 "$(run tv push completed failure 2026-12-10T01:00:00Z 9)" "$(run tv pull_request completed success 2026-12-10T01:00:00Z 9)" "$(run secrets pull_request completed success 2026-12-10T01:00:00Z)"
 echo "ci-gate_test: ok"
