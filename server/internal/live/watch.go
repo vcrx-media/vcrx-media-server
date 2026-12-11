@@ -26,6 +26,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/pete-builds/vcrx-media-server/server/internal/podcasts"
 )
 
 // ErrBusy is every stream slot in use: the source's max_streams, or the
@@ -275,10 +277,7 @@ func (s *Streams) checkAddress(ctx context.Context, raw string, allowPrivate boo
 	return nil
 }
 
-func publicAddr(a netip.Addr) bool {
-	a = a.Unmap()
-	return a.IsGlobalUnicast() && !a.IsPrivate() && !a.IsLoopback() && !a.IsLinkLocalUnicast() && !cgnat.Contains(a)
-}
+func publicAddr(a netip.Addr) bool { return podcasts.CheckIP(a) == nil }
 
 // lookup finds a channel's running pull by run id and counts the request as
 // the viewer's.
