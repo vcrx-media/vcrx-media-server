@@ -178,8 +178,10 @@ func (s *Service) media(w http.ResponseWriter, r *http.Request) {
 	setRaw(w.Header(), "transferMode.dlna.org", "Streaming")
 	setRaw(w.Header(), "contentFeatures.dlna.org", contentFeatures)
 	w.Header().Set("Cache-Control", "no-store")
-	s.sending.Add(1)
-	defer s.sending.Add(-1)
+	if r.Method != http.MethodHead {
+		s.sending.Add(1)
+		defer s.sending.Add(-1)
+	}
 	http.ServeContent(w, r, "", fi.ModTime(), f)
 }
 

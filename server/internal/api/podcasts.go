@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"mime"
 	"net/http"
@@ -575,6 +576,8 @@ func (s *Server) podcastStream(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodHead {
 		return
 	}
-	defer s.streaming()()
+	if resp.StatusCode != http.StatusRequestedRangeNotSatisfiable {
+		defer s.streaming(r, fmt.Sprintf("podcast %d", id))()
+	}
 	_, _ = io.Copy(w, resp.Body)
 }

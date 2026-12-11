@@ -3,11 +3,13 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/pete-builds/vcrx-media-server/server/internal/activity"
 	"github.com/pete-builds/vcrx-media-server/server/internal/notify"
@@ -118,7 +120,7 @@ func (s *Server) activityNow(w http.ResponseWriter, r *http.Request) {
 		s.internal(w, r, err)
 		return
 	}
-	out.OtherStreams = int(s.unlisted.Load())
+	out.OtherStreams = s.unlisted.count()
 	if s.Live != nil && s.Live.Streams != nil {
 		out.OtherStreams += s.Live.Streams.Running()
 	}
@@ -130,12 +132,76 @@ func (s *Server) activityNow(w http.ResponseWriter, r *http.Request) {
 }
 
 // streaming counts a stream with no playback session row here (podcast and
-// Live Music Archive audio, a friend's server's title) while it is sent, so
-// Activity and deploy.sh's "is anyone watching" see it. The caller runs the
-// returned func when the stream ends.
-func (s *Server) streaming() func() {
-	s.unlisted.Add(1)
-	return func() { s.unlisted.Add(-1) }
+// Live Music Archive audio, a friend's server's title, a file sent outside a
+// session: a pre-roll, a trailer, a download), so Activity and deploy.sh's
+// "is anyone watching" see it. what names what is played; one person's
+// requests for the same thing are one stream. The caller runs the returned
+// func when its request ends.
+func (s *Server) streaming(r *http.Request, what string) func() {
+	return s.unlisted.start(fmt.Sprintf("%d %s", info(r).Session.User.ID, what))
+}
+
+// unlistedGrace is how long a stream with no session row still counts after
+// its last request ended. Players fetch in pieces: a friend's HLS title a
+// segment every few seconds, a podcast or a Live Music Archive track into a
+// buffer that plays on for minutes. A deploy waits that much longer.
+const unlistedGrace = 5 * time.Minute
+
+// recentStreams counts streams by what they play: one counts while a request
+// sends it and for unlistedGrace after the last one ended.
+type recentStreams struct {
+	mu   sync.Mutex
+	open map[string]int
+	last map[string]time.Time
+	now  func() time.Time // tests set it
+}
+
+func (g *recentStreams) clock() time.Time {
+	if g.now != nil {
+		return g.now()
+	}
+	return time.Now()
+}
+
+func (g *recentStreams) start(key string) func() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.open == nil {
+		g.open, g.last = map[string]int{}, map[string]time.Time{}
+	}
+	g.open[key]++
+	return func() {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		if g.open[key]--; g.open[key] <= 0 {
+			delete(g.open, key)
+		}
+		g.last[key] = g.clock()
+		g.pruneLocked()
+	}
+}
+
+// count is how many streams are being sent now or were within unlistedGrace.
+func (g *recentStreams) count() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.pruneLocked()
+	n := len(g.open)
+	for k := range g.last {
+		if g.open[k] == 0 {
+			n++
+		}
+	}
+	return n
+}
+
+func (g *recentStreams) pruneLocked() {
+	cut := g.clock().Add(-unlistedGrace)
+	for k, at := range g.last {
+		if !at.After(cut) {
+			delete(g.last, k)
+		}
+	}
 }
 
 func (s *Server) activityHistory(w http.ResponseWriter, r *http.Request) {

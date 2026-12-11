@@ -676,6 +676,9 @@ func (s *Server) streamVersion(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "private, no-transform")
 	if session == "" {
+		if r.Method != http.MethodHead {
+			defer s.streaming(r, fmt.Sprintf("version %d", id))()
+		}
 		http.ServeContent(w, r, filepath.Base(v.Path), fi.ModTime(), f)
 		return
 	}

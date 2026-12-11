@@ -2246,7 +2246,7 @@ paths:
                     description: Every stream playing now, other_streams included. deploy.sh refuses to restart while it is above 0.
                   other_streams:
                     type: integer
-                    description: Streams playing now with no session in the list, so not in direct_play or converting. Live TV channels being pulled, podcast and Live Music Archive audio, friends' servers' titles, and DLNA files.
+                    description: Streams with no session in the list, so not in direct_play or converting. Live TV channels being pulled and DLNA files being sent; podcast and Live Music Archive audio, friends' servers' titles and files sent outside a session (downloads, trailers, pre-rolls), each counted once per person and title while sent and until five minutes after its last request, because players fetch in pieces.
                   direct_play: { type: integer }
                   converting: { type: integer }
                   bandwidth_bps: { type: integer, description: Sum of the bitrates of sessions that are not paused. }

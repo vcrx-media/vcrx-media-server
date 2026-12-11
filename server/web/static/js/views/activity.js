@@ -37,7 +37,8 @@ async function nowTab(body) {
           tile("Converting", now.converting),
           tile("Bandwidth", bitrate(now.bandwidth_bps) || "0")),
         now.sessions.length ? h("div", { class: "sessions" }, now.sessions.map((x) => sessionCard(x, draw, (v) => { editing = v; })))
-          : h("div", { class: "empty" }, "Nothing is playing right now."));
+          : now.stream_count ? null : h("div", { class: "empty" }, "Nothing is playing right now."),
+        now.other_streams ? h("div", { class: "empty" }, unlistedNote(now.other_streams)) : null);
     } catch (e) {
       body.replaceChildren(errorBox("Could not load activity", e.message));
     }
@@ -66,6 +67,14 @@ function who(x, redraw) {
     });
   }
   return h("span", { class: "who" }, x.username || "Invited device", " ", h("span", { class: "pill" }, "invited"), revoke ? " " : null, revoke);
+}
+
+// unlistedNote explains streams counted in the Streams tile that have no card:
+// IPTV, podcasts, the Live Music Archive, friends' servers, DLNA, and files
+// sent outside a session, each counted for five minutes after its last request.
+function unlistedNote(n) {
+  return `${n} ${n === 1 ? "stream" : "streams"} with no card here: IPTV, podcasts, the Live Music Archive, ` +
+    "friends' servers, DLNA, or a file sent outside a session. Each counts until five minutes after its last request.";
 }
 
 function tile(k, v) {
