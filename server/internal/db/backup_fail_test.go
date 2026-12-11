@@ -32,6 +32,9 @@ func TestBackupThatFailsWritingLeavesNoFile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("child failed: %v\n%s", err, out)
 	}
+	if strings.Contains(string(out), "cannot limit the file size here") {
+		t.Skipf("this machine does not let a test lower its file size limit:\n%s", out)
+	}
 	if !strings.Contains(string(out), "backup failed as expected") {
 		t.Fatalf("the child never reached the failing backup:\n%s", out)
 	}
