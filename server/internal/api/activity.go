@@ -19,12 +19,6 @@ import (
 // check and its registration, the window terminatedSinceCheck closes.
 var beforeStreamRegister func(session string)
 
-// terminatedSinceCheck answers 410 when the session was terminated after the
-// handler checked it but before its stream was registered: Terminate writes
-// the session's state and then cancels what is registered, so a stream
-// registered just after that cancel would otherwise play on. Checking again
-// once registered closes the gap: either the cancel reaches the stream, or
-// this check sees the terminated state.
 // sessionFile serves file f, played inside session, so that stopping the
 // session cuts it: it registers the stream, checks once registered that the
 // session was not stopped just before (terminatedSinceCheck), and fails the
@@ -50,6 +44,12 @@ func (s *Server) sessionFile(w http.ResponseWriter, r *http.Request, session, na
 	})
 }
 
+// terminatedSinceCheck answers 410 when the session was terminated after the
+// handler checked it but before its stream was registered: Terminate writes
+// the session's state and then cancels what is registered, so a stream
+// registered just after that cancel would otherwise play on. Checking again
+// once registered closes the gap: either the cancel reaches the stream, or
+// this check sees the terminated state.
 func (s *Server) terminatedSinceCheck(w http.ResponseWriter, r *http.Request, session string) bool {
 	msg, ok := s.Playback.Terminated(r.Context(), session)
 	if ok {
