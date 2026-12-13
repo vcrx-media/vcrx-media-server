@@ -44,11 +44,31 @@ class LiveRequestsTest {
         )
         // Right opens channel 7; Back closes it before the server answers; Right opens 7 again.
         val first = requests.watch(7)
+        runCurrent() // the watch has gone to the server and waits for its answer
         first.drop()
         val second = requests.watch(7)
         slowWatch.complete(Unit)
         assertEquals("run2", second.await().run)
         assertEquals(listOf("watch 7 run1", "leave 7 run1", "watch 7 run2"), log)
+    }
+
+    @Test
+    fun aWatchDroppedBeforeItWasSentIsNeverSent() = runTest {
+        val log = mutableListOf<String>()
+        val slowLeave = CompletableDeferred<Unit>()
+        val requests = LiveRequests(
+            backgroundScope,
+            { id -> log += "watch $id"; LiveWatch("run1", "/p") },
+            { id, run -> slowLeave.await(); log += "leave $id $run" },
+        )
+        // A slow leave holds the queue; a half opens on 5 and closes before its watch goes.
+        requests.leave(9, "old")
+        val ticket = requests.watch(5)
+        ticket.drop()
+        slowLeave.complete(Unit)
+        assertTrue(runCatching { ticket.await() }.isFailure)
+        runCurrent()
+        assertEquals("no watch and no leave for 5", listOf("leave 9 old"), log)
     }
 
     @Test

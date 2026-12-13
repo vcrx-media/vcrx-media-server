@@ -80,6 +80,8 @@ internal class LivePane(
                     player.prepare()
                     return
                 }
+                // Give the pull back, so another channel can have the stream.
+                leave()
                 tuning = false
                 problem = "The channel stopped playing. Press Up or Down for another."
             }

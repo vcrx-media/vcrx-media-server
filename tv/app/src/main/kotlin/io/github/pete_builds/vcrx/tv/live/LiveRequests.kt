@@ -1,6 +1,7 @@
 package io.github.pete_builds.vcrx.tv.live
 
 import io.github.pete_builds.vcrx.tv.net.LiveWatch
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
@@ -32,28 +33,45 @@ class LiveRequests(
     /** One watch on its way to the server. */
     inner class Ticket internal constructor(private val channelId: Long) {
         internal val answer = CompletableDeferred<LiveWatch>()
+        private val state = AtomicInteger(WAITING)
 
         /** The playlist to play, once the server has answered; throws what the server refused with. */
         suspend fun await(): LiveWatch = answer.await()
 
         /**
-         * Gives this watch's pull back whenever it comes: after the watch,
-         * before anything asked for later. Nothing to give back if it failed.
+         * Gives this watch's pull back. One not sent yet is never sent; one
+         * already sent is left after its answer, before anything asked for later.
+         * Nothing to give back if it failed.
          */
         fun drop() {
+            if (state.compareAndSet(WAITING, DROPPED)) {
+                answer.completeExceptionally(IllegalStateException("dropped before it was sent"))
+                return
+            }
             queue.trySend { runCatching { leaveCall(channelId, answer.await().run) } }
+        }
+
+        internal suspend fun send() {
+            if (!state.compareAndSet(WAITING, SENT)) return
+            answer.completeWith(runCatching { watchCall(channelId) })
         }
     }
 
     /** Starts or joins the channel's pull, after every request asked for before it. */
     fun watch(channelId: Long): Ticket {
         val ticket = Ticket(channelId)
-        queue.trySend { ticket.answer.completeWith(runCatching { watchCall(channelId) }) }
+        queue.trySend { ticket.send() }
         return ticket
     }
 
     /** Gives a pull back, after every request asked for before it. */
     fun leave(channelId: Long, run: String) {
         queue.trySend { runCatching { leaveCall(channelId, run) } }
+    }
+
+    private companion object {
+        const val WAITING = 0
+        const val SENT = 1
+        const val DROPPED = 2
     }
 }

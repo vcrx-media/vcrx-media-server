@@ -151,10 +151,10 @@ class LivePlayerActivity : ComponentActivity() {
         panes.retainAll { it === keep }
         focusOn(0)
         backToOne.isEnabled = false
-        val c = keep.shown ?: return
-        // A half that failed (say every stream was in use) tries again, now the other
-        // half's stream is given back; one that plays just shows what is on.
-        if (keep.problem != null) keep.start(c) else keep.show(c)
+        // Ask for the kept channel again, behind the other half's leave: a half that
+        // failed or is still waiting (say every stream was in use) gets it now, and
+        // one already playing it is left alone.
+        keep.shown?.let(keep::start)
     }
 
     override fun onStop() {
