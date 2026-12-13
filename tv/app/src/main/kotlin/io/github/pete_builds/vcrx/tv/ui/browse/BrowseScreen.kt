@@ -42,6 +42,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModel
@@ -197,12 +198,12 @@ private data class RailEntry(val key: String, val label: String, val icon: Image
  * in it (icons and labels), and its gap from the screen's edge. 30% smaller
  * than the first cut at rest (Pete, 2026-11-03), so it takes less of the picture.
  */
-private val RAIL_CLOSED = 40.dp
+internal val RAIL_CLOSED = 40.dp
 private val RAIL_OPEN = 170.dp
 private val RAIL_INSET = 12.dp
 
 /** One rail button: a circle at rest, a pill with its label when the rail is open. */
-private val RAIL_ITEM = 30.dp
+internal val RAIL_ITEM = 30.dp
 
 /** A capsule at rest (radius half its width); the same corners, gentler, once it widens. */
 private val RAIL_SHAPE = RoundedCornerShape(RAIL_CLOSED / 2)
@@ -385,7 +386,7 @@ private fun RailItem(entry: RailEntry, selected: Boolean, open: Boolean, onClick
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
     ) {
         Row(
-            Modifier.fillMaxHeight().padding(start = (RAIL_ITEM - RAIL_ICON) / 2, end = 12.dp),
+            Modifier.fillMaxHeight().padding(start = RAIL_ICON_INSET, end = railItemEnd(open)),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -395,7 +396,17 @@ private fun RailItem(entry: RailEntry, selected: Boolean, open: Boolean, onClick
     }
 }
 
-private val RAIL_ICON = 16.dp
+internal val RAIL_ICON = 16.dp
+
+/** The gap left of a rail icon, and right of it at rest, so the icon sits centred in its circle. */
+internal val RAIL_ICON_INSET = (RAIL_ITEM - RAIL_ICON) / 2
+
+/**
+ * The button's right padding: room after the label when the rail is open. At rest there
+ * is no label, and any more than the icon's own inset squeezes the icon smaller and
+ * pushes it left of centre (12dp did both: an 11dp icon, 2.5dp off).
+ */
+internal fun railItemEnd(open: Boolean): Dp = if (open) 12.dp else RAIL_ICON_INSET
 
 /** The pill's padding around its buttons: (RAIL_CLOSED - RAIL_ITEM) / 2. */
-private val RAIL_PAD = 5.dp
+internal val RAIL_PAD = 5.dp
