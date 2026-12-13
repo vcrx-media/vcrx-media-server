@@ -1,6 +1,7 @@
 package io.github.pete_builds.vcrx.tv.live
 
 import io.github.pete_builds.vcrx.tv.net.LiveWatch
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -34,6 +35,7 @@ class LiveRequests(
     inner class Ticket internal constructor(private val channelId: Long) {
         internal val answer = CompletableDeferred<LiveWatch>()
         private val state = AtomicInteger(WAITING)
+        private val dropped = AtomicBoolean(false)
 
         /** The playlist to play, once the server has answered; throws what the server refused with. */
         suspend fun await(): LiveWatch = answer.await()
@@ -41,9 +43,10 @@ class LiveRequests(
         /**
          * Gives this watch's pull back. One not sent yet is never sent; one
          * already sent is left after its answer, before anything asked for later.
-         * Nothing to give back if it failed.
+         * Nothing to give back if it failed. A second drop does nothing.
          */
         fun drop() {
+            if (!dropped.compareAndSet(false, true)) return
             if (state.compareAndSet(WAITING, DROPPED)) {
                 answer.completeExceptionally(IllegalStateException("dropped before it was sent"))
                 return

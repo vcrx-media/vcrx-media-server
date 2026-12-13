@@ -114,6 +114,12 @@ internal class LivePane(
     private fun schedule(c: LiveChannel, wait: Long) {
         show(c)
         wanted = c
+        if (inFlightChannel != c.id) {
+            // A watch on its way for a channel no longer wanted: give it back now,
+            // ahead of anything the other half asks for next.
+            inFlight?.drop()
+            inFlightChannel = null
+        }
         tuneJob?.cancel()
         tuneJob = scope.launch {
             delay(wait)
@@ -128,6 +134,10 @@ internal class LivePane(
     }
 
     private suspend fun tune(c: LiveChannel) {
+        // Stop the old channel's picture and fetches first: once given back it is
+        // free for the other half, and a fetch would make this TV its viewer again.
+        player.stop()
+        player.clearMediaItems()
         leave()
         problem = null
         tuning = true
