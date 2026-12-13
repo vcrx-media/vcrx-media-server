@@ -42,6 +42,8 @@ internal class LivePane(
     private val context: Context,
     private val scope: CoroutineScope,
     private val requests: LiveRequests,
+    /** The channel's provider name, for a busy provider's message; null when there is one provider. */
+    private val providerName: (LiveChannel) -> String?,
     /** Whether two channels are on screen, for what a stopped player says. */
     private val split: () -> Boolean,
 ) {
@@ -171,7 +173,7 @@ internal class LivePane(
             player.prepare()
             player.playWhenReady = true
         } catch (e: Exception) {
-            if (!released && !ticket.isDropped && wanted == c) fail(LiveTv.failure(e))
+            if (!released && !ticket.isDropped && wanted == c) fail(LiveTv.failure(e, providerName(c)))
         }
     }
 

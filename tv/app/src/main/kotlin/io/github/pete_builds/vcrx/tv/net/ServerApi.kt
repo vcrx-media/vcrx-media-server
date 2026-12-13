@@ -176,7 +176,10 @@ class ServerApi(
     suspend fun before(itemId: Long): BeforeResponse = get("/api/v1/items/$itemId/before", BeforeResponse.serializer())
 
     /** IPTV channels the user may watch, with what is on now and next. */
-    suspend fun liveChannels(): List<LiveChannel> = get("/api/v1/live/channels", LiveChannelsResponse.serializer()).channels
+    suspend fun liveChannels(): List<LiveChannel> = liveLineup().channels
+
+    /** The channels with the providers they come from, for the live player. */
+    suspend fun liveLineup(): LiveChannelsResponse = get("/api/v1/live/channels", LiveChannelsResponse.serializer())
 
     /** Starts the channel's pull on the server, or joins it; the playlist to play. */
     suspend fun liveWatch(channelId: Long): LiveWatch =

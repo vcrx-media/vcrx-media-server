@@ -12,7 +12,7 @@ Each one is something you can check with the remote.
 2. Left and Right move between the halves. The focused half has a green outline and the sound; the other plays muted. (Slice 1)
 3. Up and Down change the channel on the focused half only, and never land on the channel the other half is showing. (Slice 1)
 4. OK or Back keeps the focused channel full screen. Back again leaves the player. (Slice 1)
-5. When a provider has no free stream, that half says so by the provider's name, and Up and Down reach a channel from the other provider. (Slice 2)
+5. When a provider has no free stream, that half says so by the provider's name, and Up and Down reach a channel from the other provider. Right opens, and each half surfs, only channels whose provider has a stream free; each label names its provider when there are two. (Built 2026-12-13: the viewer channel list now carries `provider_id` and `providers` with each limit.)
 6. Leaving the player, Home, or the TV sleeping releases both channels on the server. (Slice 1)
 
 ## Known limits

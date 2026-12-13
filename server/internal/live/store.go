@@ -55,6 +55,9 @@ type Channel struct {
 	// Now and Next are from the guide, when the channel has one (NowNext).
 	Now  *Program `json:"now,omitempty"`
 	Next *Program `json:"next,omitempty"`
+	// ProviderID is the source the viewer's list says it comes from, so a
+	// client can tell two providers apart (each has its own stream limit).
+	ProviderID int64 `json:"provider_id,omitempty"`
 	// Admin-only fields, left out of the viewer's list.
 	SourceID       int64   `json:"source_id,omitempty"`
 	Enabled        *bool   `json:"enabled,omitempty"`
@@ -294,6 +297,8 @@ func (s *Store) list(ctx context.Context, admin bool, tail string, args ...any) 
 		c.Number, c.Group = ptr(number), ptr(group)
 		if admin {
 			c.SourceID, c.Enabled, c.Gone, c.PlaylistNumber = sourceID, &enabled, &gone, ptr(playlistNumber)
+		} else {
+			c.ProviderID = sourceID
 		}
 		out = append(out, c)
 	}

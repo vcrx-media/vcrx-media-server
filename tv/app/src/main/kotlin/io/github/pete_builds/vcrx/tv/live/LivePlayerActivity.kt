@@ -45,6 +45,7 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import io.github.pete_builds.vcrx.tv.graph
 import io.github.pete_builds.vcrx.tv.net.LiveChannel
+import io.github.pete_builds.vcrx.tv.net.LiveProvider
 import io.github.pete_builds.vcrx.tv.ui.components.Label
 import io.github.pete_builds.vcrx.tv.ui.components.LoadingCursor
 import io.github.pete_builds.vcrx.tv.ui.theme.Accent
@@ -70,6 +71,7 @@ class LivePlayerActivity : ComponentActivity() {
     private val panes = mutableStateListOf<LivePane>()
     private var focus by mutableIntStateOf(0)
     private var channels: List<LiveChannel> = emptyList()
+    private var providers: List<LiveProvider> = emptyList()
 
     /** Back in split screen keeps the focused half; with one channel it leaves as usual. */
     private val backToOne = object : OnBackPressedCallback(false) {
@@ -81,11 +83,13 @@ class LivePlayerActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         onBackPressedDispatcher.addCallback(this, backToOne)
         val first = intent.getLongExtra(EXTRA_CHANNEL_ID, -1)
-        val pane = LivePane(this, lifecycleScope, graph.liveRequests) { panes.size > 1 }
+        val pane = LivePane(this, lifecycleScope, graph.liveRequests, ::providerName) { panes.size > 1 }
         panes.add(pane)
         setContent { BrandTheme { LiveScreen() } }
         lifecycleScope.launch {
-            channels = runCatching { graph.api.liveChannels() }.getOrDefault(emptyList())
+            val lineup = runCatching { graph.api.liveLineup() }.getOrNull()
+            channels = lineup?.channels.orEmpty()
+            providers = lineup?.providers.orEmpty()
             val start = channels.firstOrNull { it.id == first } ?: channels.firstOrNull()
             if (start == null) {
                 pane.tuning = false
@@ -123,9 +127,16 @@ class LivePlayerActivity : ComponentActivity() {
     private fun takenBesides(pane: LivePane): Set<Long> =
         panes.filter { it !== pane }.flatMap { listOfNotNull(it.shown?.id) + it.holding }.toSet()
 
+    /** What this half may not tune: the other half's channels, and its provider's if that is full. */
+    private fun blockedFor(pane: LivePane): Set<Long> = LiveTv.blocked(channels, providers, takenBesides(pane))
+
+    /** The provider's name, shown only when there are two or more to tell apart. */
+    private fun providerName(c: LiveChannel): String? =
+        if (providers.size > 1) providers.firstOrNull { it.id == c.providerId }?.name else null
+
     private fun surf(pane: LivePane, delta: Int) {
         val from = pane.shown ?: return
-        val next = LiveTv.step(channels, from.id, delta, takenBesides(pane)) ?: return
+        val next = LiveTv.step(channels, from.id, delta, blockedFor(pane)) ?: return
         // In split screen the only way left can be this half's own channel: tune it
         // again only to retry one that failed.
         if (next.id != from.id || panes.size == 1 || pane.problem != null) pane.surf(next)
@@ -134,9 +145,10 @@ class LivePlayerActivity : ComponentActivity() {
     /** The next channel opens in a new right half, which takes focus and the sound. */
     private fun openSplit(first: LivePane) {
         val from = first.shown ?: return
-        // Both what the first half shows and what it still holds while a surf settles.
-        val next = LiveTv.step(channels, from.id, 1, setOf(from.id) + first.holding) ?: return
-        val second = LivePane(this, lifecycleScope, graph.liveRequests) { panes.size > 1 }
+        // Both what the first half shows and what it still holds while a surf settles,
+        // and, when that uses up its provider's streams, that provider's other channels.
+        val next = LiveTv.step(channels, from.id, 1, LiveTv.blocked(channels, providers, setOf(from.id) + first.holding)) ?: return
+        val second = LivePane(this, lifecycleScope, graph.liveRequests, ::providerName) { panes.size > 1 }
         panes.add(second)
         focusOn(1)
         backToOne.isEnabled = true
@@ -221,7 +233,7 @@ class LivePlayerActivity : ComponentActivity() {
                         .padding(horizontal = if (split) 24.dp else 48.dp, vertical = if (split) 20.dp else 32.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Label(LiveTv.label(c), style = MaterialTheme.typography.labelLarge, color = Accent)
+                    Label(LiveTv.label(c, providerName(c)), style = MaterialTheme.typography.labelLarge, color = Accent)
                     Text(LiveTv.nowLine(c), style = MaterialTheme.typography.headlineSmall, color = White, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     val next = LiveTv.nextLine(c) { DateFormat.getTimeFormat(this@LivePlayerActivity).format(Date(it)) }
                     if (next.isNotEmpty()) Text(next, style = MaterialTheme.typography.bodyLarge, color = Gray, maxLines = 1, overflow = TextOverflow.Ellipsis)

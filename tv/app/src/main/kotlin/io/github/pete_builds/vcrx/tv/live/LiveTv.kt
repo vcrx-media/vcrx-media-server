@@ -6,6 +6,7 @@ import android.view.KeyEvent
 import io.github.pete_builds.vcrx.tv.net.ApiException
 import io.github.pete_builds.vcrx.tv.net.LiveChannel
 import io.github.pete_builds.vcrx.tv.net.LiveProgram
+import io.github.pete_builds.vcrx.tv.net.LiveProvider
 
 object LiveTv {
     /** What a remote key does in the live player. */
@@ -82,6 +83,24 @@ object LiveTv {
     /** "4.1  Example News", or the name alone with no number. */
     fun label(c: LiveChannel): String = listOfNotNull(c.number?.takeIf { it.isNotBlank() }, c.name).joinToString("  ")
 
+    /** "4.1  Example News · TRX": the label with its provider's name, when there is one to tell apart. */
+    fun label(c: LiveChannel, provider: String?): String = listOfNotNull(label(c), provider).joinToString(" · ")
+
+    /**
+     * The channels the other half rules out for this one: its own, shown or
+     * held ([taken]), and every channel of a provider whose streams those
+     * already use up, since the server would refuse it. With one-stream
+     * accounts that leaves this half the other provider's channels.
+     */
+    fun blocked(channels: List<LiveChannel>, providers: List<LiveProvider>, taken: Set<Long>): Set<Long> {
+        val limit = providers.associate { it.id to it.maxStreams }
+        val byId = channels.associateBy { it.id }
+        val used = taken.mapNotNull { byId[it]?.providerId }.groupingBy { it }.eachCount()
+        val full = used.filter { (provider, n) -> (limit[provider] ?: 0) in 1..n }.keys
+        if (full.isEmpty()) return taken
+        return taken + channels.filter { it.providerId in full }.map { it.id }
+    }
+
     /** What is on now, with its episode; "No guide" for a channel without one. */
     fun nowLine(c: LiveChannel): String =
         c.now?.let { p -> listOfNotNull(p.title, p.episode?.takeIf { it.isNotBlank() }).joinToString("  ") } ?: "No guide"
@@ -107,7 +126,9 @@ object LiveTv {
     private val DECODER_TAKEN = setOf(4001, 4003, 4006)
 
     /** What the player says when a channel will not start. */
-    fun failure(e: Throwable): String = when {
+    fun failure(e: Throwable, provider: String? = null): String = when {
+        e is ApiException.Http && e.code == "streams_busy" && provider != null ->
+            "Every $provider stream is in use. Try a channel from another provider, or again when someone stops watching."
         e is ApiException.Http && e.code == "streams_busy" -> "Every live stream is in use. Try again when someone stops watching a channel."
         e is ApiException.Http && e.status == 404 -> "This channel is no longer available."
         e is ApiException.Unreachable -> "Cannot reach the server."
