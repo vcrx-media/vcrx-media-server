@@ -66,14 +66,26 @@ type Streams struct {
 	SegmentSeconds int
 	// Resolve looks up a stream's host, for the address check. Nil uses DNS.
 	Resolve func(ctx context.Context, host string) ([]netip.Addr, error)
+	// Shrink lets a viewer ask for a channel at split-screen size (WatchRequest.Small):
+	// video converted to 960x540 at 30 fps. It needs libx264, so main sets it only
+	// when video transcoding is on; without it a Small request gets the full stream.
+	Shrink bool
 
 	mu     sync.Mutex
-	jobs   map[int64]*watchJob
+	jobs   map[jobKey]*watchJob
 	closed bool
+}
+
+// jobKey is one pull: a channel at full size, or shrunk for split screen. The
+// two are separate pulls, each a stream from the provider.
+type jobKey struct {
+	channel int64
+	small   bool
 }
 
 type watchJob struct {
 	channel, source int64
+	small           bool
 	run, dir        string
 	cancel          context.CancelFunc
 	done            chan struct{}
@@ -98,6 +110,9 @@ type WatchRequest struct {
 	// Viewer is who asks, one per signed-in device: the pull stops when the
 	// last viewer leaves or stops asking.
 	Viewer string
+	// Small asks for the channel at split-screen size: a TV's second picture,
+	// which its one full-size video decoder cannot play beside a first in 1080p.
+	Small bool
 }
 
 // Watch joins the channel's pull, starting one if none is running, and
@@ -108,7 +123,8 @@ func (s *Streams) Watch(ctx context.Context, w WatchRequest) (string, error) {
 		s.mu.Unlock()
 		return "", errors.New("the server is shutting down")
 	}
-	if j := s.jobs[w.Channel]; j != nil && !isDone(j) {
+	key := jobKey{channel: w.Channel, small: w.Small && s.Shrink}
+	if j := s.jobs[key]; j != nil && !isDone(j) {
 		j.viewers[w.Viewer] = time.Now()
 		s.mu.Unlock()
 		return j.run, nil
@@ -123,7 +139,7 @@ func (s *Streams) Watch(ctx context.Context, w WatchRequest) (string, error) {
 
 	b := make([]byte, 8)
 	_, _ = rand.Read(b)
-	j := &watchJob{channel: w.Channel, source: w.Source, run: hex.EncodeToString(b), done: make(chan struct{}),
+	j := &watchJob{channel: w.Channel, source: w.Source, small: key.small, run: hex.EncodeToString(b), done: make(chan struct{}),
 		viewers: map[string]time.Time{w.Viewer: time.Now()}}
 	j.dir = filepath.Join(s.Root, fmt.Sprintf("ch%d-%s", w.Channel, j.run))
 	if err := os.MkdirAll(j.dir, 0o700); err != nil {
@@ -134,7 +150,7 @@ func (s *Streams) Watch(ctx context.Context, w WatchRequest) (string, error) {
 	if seconds <= 0 {
 		seconds = liveSegmentSeconds
 	}
-	cmd := exec.CommandContext(jctx, s.FFmpeg, liveArgs(w.URL, j.dir, seconds)...) //nolint:gosec // the URL is an argument, never a shell
+	cmd := exec.CommandContext(jctx, s.FFmpeg, liveArgs(w.URL, j.dir, seconds, key.small)...) //nolint:gosec // the URL is an argument, never a shell
 	cmd.Stderr = &limitedWriter{w: &j.stderr, n: 2000}
 	if err := cmd.Start(); err != nil {
 		cancel()
@@ -156,9 +172,9 @@ func (s *Streams) Watch(ctx context.Context, w WatchRequest) (string, error) {
 
 	s.mu.Lock()
 	if s.jobs == nil {
-		s.jobs = map[int64]*watchJob{}
+		s.jobs = map[jobKey]*watchJob{}
 	}
-	prev := s.jobs[w.Channel]
+	prev := s.jobs[key]
 	if prev != nil && !isDone(prev) {
 		// Two viewers raced to start the same channel: keep the first pull.
 		prev.viewers[w.Viewer] = time.Now()
@@ -172,7 +188,7 @@ func (s *Streams) Watch(ctx context.Context, w WatchRequest) (string, error) {
 		s.finish(j)
 		return "", ErrBusy
 	}
-	s.jobs[w.Channel] = j
+	s.jobs[key] = j
 	s.mu.Unlock()
 	if prev != nil {
 		s.finish(prev)
@@ -250,19 +266,43 @@ func (s *Streams) resolve(ctx context.Context, host string) ([]netip.Addr, error
 // audio stream to stereo AAC, and writes a sliding playlist of eight fMP4
 // segments, seconds long each, deleting older ones. Only network protocols
 // are allowed, so a stream (or an HLS playlist it points to) cannot make
-// ffmpeg read a file.
-func liveArgs(url, dir string, seconds int) []string {
-	return []string{"-hide_banner", "-loglevel", "error", "-nostdin",
+// ffmpeg read a file. small converts the video to split-screen size instead
+// of copying it (smallVideo).
+func liveArgs(url, dir string, seconds int, small bool) []string {
+	video := []string{"-c:v", "copy"}
+	if small {
+		video = smallVideo(seconds)
+	}
+	args := []string{"-hide_banner", "-loglevel", "error", "-nostdin",
 		"-protocol_whitelist", "http,https,tcp,tls,crypto",
 		"-user_agent", "VCRX",
 		"-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5", "-rw_timeout", "15000000",
 		"-i", url,
-		"-map", "0:v:0?", "-map", "0:a:0?", "-c:v", "copy", "-c:a", "aac", "-ac", "2", "-b:a", "160k",
+		"-map", "0:v:0?", "-map", "0:a:0?"}
+	args = append(args, video...)
+	return append(args, "-c:a", "aac", "-ac", "2", "-b:a", "160k",
 		"-f", "hls", "-hls_time", fmt.Sprint(seconds), "-hls_list_size", fmt.Sprint(liveListSize),
 		"-hls_flags", "delete_segments+temp_file+independent_segments+omit_endlist",
 		"-hls_segment_type", "fmp4", "-hls_fmp4_init_filename", "init.mp4",
 		"-hls_segment_filename", filepath.Join(dir, "seg%05d.m4s"), "-start_number", "0",
-		filepath.Join(dir, livePlaylist)}
+		filepath.Join(dir, livePlaylist))
+}
+
+// Split-screen size: half a 1920x1080 screen, at 30 fps, which a TV decodes
+// beside a full-size 1080p stream (a TCL G08 cannot decode two 1080p H.264
+// streams at once: its first decoder fails when the second starts).
+const (
+	smallHeight = 540
+	smallFPS    = 30
+)
+
+// smallVideo converts the video to H.264 at split-screen size, quickly, with a
+// keyframe every segment so each segment starts cleanly.
+func smallVideo(seconds int) []string {
+	gop := fmt.Sprint(smallFPS * seconds)
+	return []string{"-vf", fmt.Sprintf("scale=-2:%d,fps=%d", smallHeight, smallFPS),
+		"-c:v", "libx264", "-preset", "veryfast", "-tune", "zerolatency", "-crf", "23",
+		"-profile:v", "main", "-pix_fmt", "yuv420p", "-g", gop, "-keyint_min", gop, "-sc_threshold", "0"}
 }
 
 // checkAddress refuses a stream that is not http(s), or whose host resolves
@@ -296,8 +336,8 @@ func publicAddr(a netip.Addr) bool { return podcasts.CheckIP(a) == nil }
 func (s *Streams) lookup(channel int64, run, viewer string) (*watchJob, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	j := s.jobs[channel]
-	if j == nil || j.run != run {
+	_, j := s.byRun(channel, run)
+	if j == nil {
 		return nil, ErrNoStream
 	}
 	j.viewers[viewer] = time.Now()
@@ -308,15 +348,15 @@ func (s *Streams) lookup(channel int64, run, viewer string) (*watchJob, error) {
 // Only the viewer's own place is taken: everyone else keeps watching.
 func (s *Streams) Leave(channel int64, run, viewer string) error {
 	s.mu.Lock()
-	j := s.jobs[channel]
-	if j == nil || j.run != run {
+	key, j := s.byRun(channel, run)
+	if j == nil {
 		s.mu.Unlock()
 		return ErrNoStream
 	}
 	delete(j.viewers, viewer)
 	last := len(j.viewers) == 0
 	if last {
-		delete(s.jobs, channel)
+		delete(s.jobs, key)
 	}
 	s.mu.Unlock()
 	if last {
@@ -379,13 +419,30 @@ func (s *Streams) Segment(channel int64, run, viewer, name string) (string, erro
 	return filepath.Join(j.dir, name), nil
 }
 
-// Stop ends a channel's pull, for a channel turned off or a grant revoked.
+// byRun is the channel's pull with this run id, at either size; s.mu must be held.
+func (s *Streams) byRun(channel int64, run string) (jobKey, *watchJob) {
+	for _, small := range []bool{false, true} {
+		key := jobKey{channel: channel, small: small}
+		if j := s.jobs[key]; j != nil && j.run == run {
+			return key, j
+		}
+	}
+	return jobKey{}, nil
+}
+
+// Stop ends a channel's pulls, both sizes, for a channel turned off or a grant revoked.
 func (s *Streams) Stop(channel int64) {
 	s.mu.Lock()
-	j := s.jobs[channel]
-	delete(s.jobs, channel)
+	var stop []*watchJob
+	for _, small := range []bool{false, true} {
+		key := jobKey{channel: channel, small: small}
+		if j := s.jobs[key]; j != nil {
+			stop = append(stop, j)
+			delete(s.jobs, key)
+		}
+	}
 	s.mu.Unlock()
-	if j != nil {
+	for _, j := range stop {
 		s.finish(j)
 	}
 }

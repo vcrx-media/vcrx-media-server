@@ -3095,6 +3095,13 @@ paths:
         address named by a playlist from the internet.
       parameters:
         - { name: channel_id, in: path, required: true, schema: { type: integer } }
+        - name: size
+          in: query
+          schema: { type: string, enum: [small] }
+          description: >-
+            small: the channel at split-screen size (960x540 at 30 fps, converted on the server), a pull of its own
+            beside any full-size one. For a TV's second picture, which its one full-size decoder cannot play beside a
+            1080p first. Ignored, giving the full stream, when the server cannot convert video.
       responses:
         "200":
           description: The stream to play.
