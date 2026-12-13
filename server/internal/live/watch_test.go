@@ -278,8 +278,8 @@ func TestLiveArgsAllowOnlyNetworkProtocols(t *testing.T) {
 	}
 }
 
-// Full size copies the provider's video; split-screen size converts it to
-// 960x540 at 30 fps with a keyframe each 4 s segment.
+// Full size copies the provider's video; split-screen size deinterlaces 1080i,
+// converts to 960x540 at no more than 30 fps, with a keyframe each 4 s segment.
 func TestLiveArgsSmallConvertsTheVideo(t *testing.T) {
 	t.Parallel()
 	full := strings.Join(liveArgs("https://s.example/live.m3u8", "/tmp/x", 4, false), " ")
@@ -287,7 +287,8 @@ func TestLiveArgsSmallConvertsTheVideo(t *testing.T) {
 		t.Errorf("full size must copy the video: %s", full)
 	}
 	small := strings.Join(liveArgs("https://s.example/live.m3u8", "/tmp/x", 4, true), " ")
-	for _, want := range []string{"-vf scale=-2:540,fps=30", "-c:v libx264", "-g 120", "-keyint_min 120", "-c:a aac", "-f hls"} {
+	for _, want := range []string{"-vf yadif=deint=interlaced,scale=-2:540", "-fpsmax 30", "-c:v libx264",
+		"-force_key_frames expr:gte(t,n_forced*4)", "-c:a aac", "-f hls"} {
 		if !strings.Contains(small, want) {
 			t.Errorf("small is missing %q: %s", want, small)
 		}

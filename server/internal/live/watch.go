@@ -165,7 +165,7 @@ func (s *Streams) Watch(ctx context.Context, w WatchRequest) (string, error) {
 			// stderr can quote the stream URL, which a provider's carries its
 			// account in: the log keeps each link's host only.
 			j.err = fmt.Errorf("ffmpeg after %s: %w", time.Since(started).Round(time.Second), err)
-			s.log().Warn("live stream ended", "channel", w.Channel, "err", err, "ffmpeg", scrubLinks(strings.TrimSpace(j.stderr.String())))
+			s.log().Warn("live stream ended", "channel", w.Channel, "small", j.small, "err", err, "ffmpeg", scrubLinks(strings.TrimSpace(j.stderr.String())))
 		}
 		close(j.done)
 	}()
@@ -288,21 +288,25 @@ func liveArgs(url, dir string, seconds int, small bool) []string {
 		filepath.Join(dir, livePlaylist))
 }
 
-// Split-screen size: half a 1920x1080 screen, at 30 fps, which a TV decodes
-// beside a full-size 1080p stream (a TCL G08 cannot decode two 1080p H.264
-// streams at once: its first decoder fails when the second starts).
+// Split-screen size: half a 1920x1080 screen, at most 30 fps, which a TV
+// decodes beside a full-size 1080p stream (a TCL G08 cannot decode two 1080p
+// H.264 streams at once: its first decoder fails when the second starts).
 const (
 	smallHeight = 540
 	smallFPS    = 30
 )
 
-// smallVideo converts the video to H.264 at split-screen size, quickly, with a
-// keyframe every segment so each segment starts cleanly.
+// smallVideo converts the video to H.264 at split-screen size, quickly. Local
+// broadcasts come 1080i, so interlaced frames are deinterlaced before the
+// scale (yadif leaves progressive ones alone); -fpsmax caps 59.94 at 30
+// without a fixed rate stuttering a 29.97 source; a keyframe opens each
+// segment so it starts cleanly, as remux's transcode does.
 func smallVideo(seconds int) []string {
-	gop := fmt.Sprint(smallFPS * seconds)
-	return []string{"-vf", fmt.Sprintf("scale=-2:%d,fps=%d", smallHeight, smallFPS),
+	return []string{"-vf", fmt.Sprintf("yadif=deint=interlaced,scale=-2:%d", smallHeight),
+		"-fpsmax", fmt.Sprint(smallFPS),
 		"-c:v", "libx264", "-preset", "veryfast", "-tune", "zerolatency", "-crf", "23",
-		"-profile:v", "main", "-pix_fmt", "yuv420p", "-g", gop, "-keyint_min", gop, "-sc_threshold", "0"}
+		"-profile:v", "main", "-pix_fmt", "yuv420p",
+		"-force_key_frames", fmt.Sprintf("expr:gte(t,n_forced*%d)", seconds), "-sc_threshold", "0"}
 }
 
 // checkAddress refuses a stream that is not http(s), or whose host resolves
