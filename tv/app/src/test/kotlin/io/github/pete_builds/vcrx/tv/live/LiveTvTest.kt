@@ -1,6 +1,7 @@
 package io.github.pete_builds.vcrx.tv.live
 
 import android.view.KeyEvent
+import androidx.media3.common.PlaybackException
 import io.github.pete_builds.vcrx.tv.net.ApiException
 import io.github.pete_builds.vcrx.tv.net.ApiJson
 import io.github.pete_builds.vcrx.tv.net.LiveChannel
@@ -34,10 +35,31 @@ class LiveTvTest {
         assertEquals(LiveTv.Key.ChannelUp, LiveTv.key(KeyEvent.KEYCODE_CHANNEL_UP))
         assertEquals(LiveTv.Key.ChannelDown, LiveTv.key(KeyEvent.KEYCODE_DPAD_DOWN))
         assertEquals(LiveTv.Key.ChannelDown, LiveTv.key(KeyEvent.KEYCODE_CHANNEL_DOWN))
-        assertEquals(LiveTv.Key.Info, LiveTv.key(KeyEvent.KEYCODE_DPAD_CENTER))
+        assertEquals(LiveTv.Key.Ok, LiveTv.key(KeyEvent.KEYCODE_DPAD_CENTER))
+        assertEquals(LiveTv.Key.Ok, LiveTv.key(KeyEvent.KEYCODE_ENTER))
+        assertEquals(LiveTv.Key.Info, LiveTv.key(KeyEvent.KEYCODE_INFO))
         assertEquals(LiveTv.Key.Left, LiveTv.key(KeyEvent.KEYCODE_DPAD_LEFT))
         assertEquals(LiveTv.Key.Right, LiveTv.key(KeyEvent.KEYCODE_DPAD_RIGHT))
         assertEquals(LiveTv.Key.Other, LiveTv.key(KeyEvent.KEYCODE_BACK)) // Back leaves, as everywhere
+    }
+
+    @Test
+    fun aStoppedPlayerSaysWhetherTheDecoderOrTheStreamFailed() {
+        val decoder = PlaybackException.ERROR_CODE_DECODER_INIT_FAILED
+        val decoding = PlaybackException.ERROR_CODE_DECODING_FAILED
+        val network = PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED
+        // Two channels on screen: the TV's one decoder went to the other half.
+        assertTrue(LiveTv.stopped(decoder, split = true).contains("decoder"))
+        assertTrue(LiveTv.stopped(decoding, split = true).contains("Press Back"))
+        // One channel: this channel's video is beyond the TV.
+        assertTrue(LiveTv.stopped(decoder, split = false).contains("cannot decode"))
+        // A format beyond the TV is this channel's fault, even with two on screen.
+        val unsupported = PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED
+        assertTrue(LiveTv.stopped(unsupported, split = true).contains("cannot decode"))
+        assertTrue(LiveTv.stopped(4006, split = true).contains("other channel")) // DECODING_RESOURCES_RECLAIMED
+        // Not the decoder: the stream itself, either way.
+        assertEquals(LiveTv.stopped(network, split = true), LiveTv.stopped(network, split = false))
+        assertFalse(LiveTv.stopped(network, split = true).contains("decod"))
     }
 
     @Test
@@ -49,6 +71,11 @@ class LiveTvTest {
         // Already on that side: nothing, and never a third channel.
         assertEquals(LiveTv.Split.Pass, LiveTv.split(LiveTv.Key.Right, panes = 2, focus = 1))
         assertEquals(LiveTv.Split.Pass, LiveTv.split(LiveTv.Key.Left, panes = 2, focus = 0))
+        // OK makes the focused half full screen; with one channel it shows what is on.
+        assertEquals(LiveTv.Split.Full, LiveTv.split(LiveTv.Key.Ok, panes = 2, focus = 1))
+        assertEquals(LiveTv.Split.Pass, LiveTv.split(LiveTv.Key.Ok, panes = 1, focus = 0))
+        // The remote's Info button never closes split screen.
+        assertEquals(LiveTv.Split.Pass, LiveTv.split(LiveTv.Key.Info, panes = 2, focus = 0))
     }
 
     @Test

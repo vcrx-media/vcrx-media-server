@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -61,7 +62,7 @@ import kotlinx.coroutines.launch
  * shows what is on; Back leaves. Right opens split screen: the next channel
  * beside the first, half the screen each. There Left and Right move focus,
  * the focused half has the sound and a green outline, Up and Down change only
- * its channel, and Back keeps it full screen. Leaving a channel tells the
+ * its channel, and OK or Back keeps it full screen. Leaving a channel tells the
  * server, so a pull nobody watches stops at once. Nothing here writes watch state.
  */
 @OptIn(UnstableApi::class)
@@ -80,7 +81,7 @@ class LivePlayerActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         onBackPressedDispatcher.addCallback(this, backToOne)
         val first = intent.getLongExtra(EXTRA_CHANNEL_ID, -1)
-        val pane = LivePane(this, lifecycleScope, graph.liveRequests)
+        val pane = LivePane(this, lifecycleScope, graph.liveRequests) { panes.size > 1 }
         panes.add(pane)
         setContent { BrandTheme { LiveScreen() } }
         lifecycleScope.launch {
@@ -102,10 +103,12 @@ class LivePlayerActivity : ComponentActivity() {
             LiveTv.Key.ChannelUp -> surf(pane, 1)
             LiveTv.Key.ChannelDown -> surf(pane, -1)
             LiveTv.Key.Info -> pane.show(pane.shown ?: return true)
-            LiveTv.Key.Left, LiveTv.Key.Right -> when (val s = LiveTv.split(k, panes.size, focus)) {
+            LiveTv.Key.Ok, LiveTv.Key.Left, LiveTv.Key.Right -> when (val s = LiveTv.split(k, panes.size, focus)) {
                 LiveTv.Split.Open -> openSplit(pane)
                 is LiveTv.Split.Focus -> focusOn(s.pane)
-                LiveTv.Split.Pass -> return super.onKeyDown(keyCode, event)
+                LiveTv.Split.Full -> closeSplit()
+                // OK on one channel shows what is on; Left and Right go on to the system.
+                LiveTv.Split.Pass -> if (k == LiveTv.Key.Ok) pane.show(pane.shown ?: return true) else return super.onKeyDown(keyCode, event)
             }
             LiveTv.Key.Other -> return super.onKeyDown(keyCode, event)
         }
@@ -133,7 +136,7 @@ class LivePlayerActivity : ComponentActivity() {
         val from = first.shown ?: return
         // Both what the first half shows and what it still holds while a surf settles.
         val next = LiveTv.step(channels, from.id, 1, setOf(from.id) + first.holding) ?: return
-        val second = LivePane(this, lifecycleScope, graph.liveRequests)
+        val second = LivePane(this, lifecycleScope, graph.liveRequests) { panes.size > 1 }
         panes.add(second)
         focusOn(1)
         backToOne.isEnabled = true
@@ -180,9 +183,14 @@ class LivePlayerActivity : ComponentActivity() {
                 panes.forEachIndexed { i, pane ->
                     key(pane) {
                         val edge = if (split) Modifier.padding(4.dp) else Modifier
-                        val ring = if (split && i == focus) Modifier.border(3.dp, Accent) else Modifier
                         CompositionLocalProvider(LocalLayoutDirection provides direction) {
-                            Pane(pane, split, Modifier.weight(1f).fillMaxHeight().then(edge).then(ring))
+                            Box(Modifier.weight(1f).fillMaxHeight().then(edge), contentAlignment = Alignment.Center) {
+                                // In split screen each channel sits in its own 16:9 frame, centred
+                                // in its half; the focused one has a thin outline round that frame.
+                                val frame = if (split) Modifier.fillMaxWidth().aspectRatio(16f / 9f) else Modifier.fillMaxSize()
+                                val ring = if (split && i == focus) Modifier.border(FOCUS_RING, Accent.copy(alpha = 0.7f)) else Modifier
+                                Pane(pane, split, frame.then(ring))
+                            }
                         }
                     }
                 }
@@ -225,6 +233,9 @@ class LivePlayerActivity : ComponentActivity() {
 
     companion object {
         private const val EXTRA_CHANNEL_ID = "channel_id"
+
+        /** The focused half's outline: enough to see which has the sound, no more. */
+        private val FOCUS_RING = 1.5.dp
 
         fun intent(context: Context, channelId: Long): Intent =
             Intent(context, LivePlayerActivity::class.java).putExtra(EXTRA_CHANNEL_ID, channelId)
