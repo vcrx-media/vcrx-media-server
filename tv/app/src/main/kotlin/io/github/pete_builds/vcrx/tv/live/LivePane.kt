@@ -52,11 +52,15 @@ internal class LivePane(
     var tuning by mutableStateOf(true)
     var problem by mutableStateOf<String?>(null)
 
-    /** The channel this pane holds a pull of on the server, if any. */
-    val holding: Long? get() = watching?.first
+    /**
+     * The channels this pane holds a pull of on the server, or has a watch of
+     * on the way there: the other half must not open them.
+     */
+    val holding: List<Long> get() = listOfNotNull(watching?.first, inFlightChannel)
 
     private var watching: Pair<Long, String>? = null
     private var inFlight: LiveRequests.Ticket? = null
+    private var inFlightChannel: Long? = null
     private var wanted: LiveChannel? = null
     private var tuneJob: Job? = null
     private var infoJob: Job? = null
@@ -114,7 +118,7 @@ internal class LivePane(
             withContext(NonCancellable) {
                 tuneLock.withLock {
                     // Already holding it and playing (surfed away and back): nothing to do.
-                    val again = holding == c.id && problem == null
+                    val again = watching?.first == c.id && problem == null
                     if (!released && wanted == c && !again) tune(c)
                 }
             }
@@ -127,11 +131,13 @@ internal class LivePane(
         tuning = true
         val ticket = requests.watch(c.id)
         inFlight = ticket
+        inFlightChannel = c.id
         try {
             val w = try {
                 ticket.await()
             } finally {
                 inFlight = null
+                inFlightChannel = null
             }
             // Closed while the server answered: release() has given it back already.
             if (released) return
@@ -172,6 +178,7 @@ internal class LivePane(
         infoJob?.cancel()
         inFlight?.drop()
         inFlight = null
+        inFlightChannel = null
         leave()
         player.release()
     }

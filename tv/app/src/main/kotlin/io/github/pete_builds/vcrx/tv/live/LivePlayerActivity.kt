@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -31,7 +32,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.lifecycleScope
@@ -115,7 +118,7 @@ class LivePlayerActivity : ComponentActivity() {
      * from one half would stop the other's picture.
      */
     private fun takenBesides(pane: LivePane): Set<Long> =
-        panes.filter { it !== pane }.flatMap { listOfNotNull(it.shown?.id, it.holding) }.toSet()
+        panes.filter { it !== pane }.flatMap { listOfNotNull(it.shown?.id) + it.holding }.toSet()
 
     private fun surf(pane: LivePane, delta: Int) {
         val from = pane.shown ?: return
@@ -129,7 +132,7 @@ class LivePlayerActivity : ComponentActivity() {
     private fun openSplit(first: LivePane) {
         val from = first.shown ?: return
         // Both what the first half shows and what it still holds while a surf settles.
-        val next = LiveTv.step(channels, from.id, 1, setOfNotNull(from.id, first.holding)) ?: return
+        val next = LiveTv.step(channels, from.id, 1, setOf(from.id) + first.holding) ?: return
         val second = LivePane(this, lifecycleScope, graph.liveRequests)
         panes.add(second)
         focusOn(1)
@@ -148,7 +151,10 @@ class LivePlayerActivity : ComponentActivity() {
         panes.retainAll { it === keep }
         focusOn(0)
         backToOne.isEnabled = false
-        keep.shown?.let(keep::show)
+        val c = keep.shown ?: return
+        // A half that failed (say every stream was in use) tries again, now the other
+        // half's stream is given back; one that plays just shows what is on.
+        if (keep.problem != null) keep.start(c) else keep.show(c)
     }
 
     override fun onStop() {
@@ -166,12 +172,19 @@ class LivePlayerActivity : ComponentActivity() {
     @Composable
     private fun LiveScreen() {
         val split = panes.size > 1
-        Row(Modifier.fillMaxSize().background(Black)) {
-            panes.forEachIndexed { i, pane ->
-                key(pane) {
-                    val edge = if (split) Modifier.padding(4.dp) else Modifier
-                    val ring = if (split && i == focus) Modifier.border(3.dp, Accent) else Modifier
-                    Pane(pane, split, Modifier.weight(1f).fillMaxHeight().then(edge).then(ring))
+        // The first half sits on the left whatever the language, so Left and Right
+        // on the remote always point at the half on that side.
+        val direction = LocalLayoutDirection.current
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+            Row(Modifier.fillMaxSize().background(Black)) {
+                panes.forEachIndexed { i, pane ->
+                    key(pane) {
+                        val edge = if (split) Modifier.padding(4.dp) else Modifier
+                        val ring = if (split && i == focus) Modifier.border(3.dp, Accent) else Modifier
+                        CompositionLocalProvider(LocalLayoutDirection provides direction) {
+                            Pane(pane, split, Modifier.weight(1f).fillMaxHeight().then(edge).then(ring))
+                        }
+                    }
                 }
             }
         }
