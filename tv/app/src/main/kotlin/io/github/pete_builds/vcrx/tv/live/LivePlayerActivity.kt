@@ -136,7 +136,9 @@ class LivePlayerActivity : ComponentActivity() {
 
     private fun surf(pane: LivePane, delta: Int) {
         val from = pane.shown ?: return
-        val next = LiveTv.step(channels, from.id, delta, blockedFor(pane)) ?: return
+        // Nothing on a provider with a stream free: step as before, and the half says which is busy.
+        val next = LiveTv.step(channels, from.id, delta, blockedFor(pane))
+            ?: LiveTv.step(channels, from.id, delta, takenBesides(pane)) ?: return
         // In split screen the only way left can be this half's own channel: tune it
         // again only to retry one that failed.
         if (next.id != from.id || panes.size == 1 || pane.problem != null) pane.surf(next)
@@ -147,7 +149,10 @@ class LivePlayerActivity : ComponentActivity() {
         val from = first.shown ?: return
         // Both what the first half shows and what it still holds while a surf settles,
         // and, when that uses up its provider's streams, that provider's other channels.
-        val next = LiveTv.step(channels, from.id, 1, LiveTv.blocked(channels, providers, setOf(from.id) + first.holding)) ?: return
+        val own = setOf(from.id) + first.holding
+        // Nothing on a provider with a stream free: open the next channel anyway, and it says which is busy.
+        val next = LiveTv.step(channels, from.id, 1, LiveTv.blocked(channels, providers, own))
+            ?: LiveTv.step(channels, from.id, 1, own) ?: return
         val second = LivePane(this, lifecycleScope, graph.liveRequests, ::providerName) { panes.size > 1 }
         panes.add(second)
         focusOn(1)

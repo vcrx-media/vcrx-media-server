@@ -3999,7 +3999,7 @@ components:
         name: { type: string }
         group: { type: [string, "null"], description: The playlist's group-title. }
         has_logo: { type: boolean }
-        provider_id: { type: integer, description: "GET /live/channels only: the source it comes from, one of providers." }
+        provider_id: { type: integer, description: "Viewer lists only (channels, favourites, recent): the source it comes from; GET /live/channels lists it under providers." }
         source_id: { type: integer, description: Admin list only. }
         enabled: { type: boolean, description: Admin list only. }
         gone: { type: boolean, description: Admin list only. The playlist no longer lists it. }
