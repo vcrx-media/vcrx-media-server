@@ -151,8 +151,9 @@ internal class LivePane(
                 inFlight = null
                 inFlightChannel = null
             }
-            // Closed while the server answered: release() has given it back already.
-            if (released) return
+            // Closed, or surfed past, while the server answered: already given back.
+            // Surfing past and back to this channel tunes it afresh after this.
+            if (released || ticket.isDropped) return
             val url = context.graph.api.absoluteUrl(w.playlist)
             if (wanted != c || url == null) {
                 // Moved on while the server answered: give the pull straight back.
@@ -165,7 +166,7 @@ internal class LivePane(
             player.prepare()
             player.playWhenReady = true
         } catch (e: Exception) {
-            if (!released && wanted == c) fail(LiveTv.failure(e))
+            if (!released && !ticket.isDropped && wanted == c) fail(LiveTv.failure(e))
         }
     }
 

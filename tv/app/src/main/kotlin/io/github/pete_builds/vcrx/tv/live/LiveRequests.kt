@@ -37,6 +37,9 @@ class LiveRequests(
         private val state = AtomicInteger(WAITING)
         private val dropped = AtomicBoolean(false)
 
+        /** Given back with [drop]: its answer, if one comes, is not to be played. */
+        val isDropped: Boolean get() = dropped.get()
+
         /** The playlist to play, once the server has answered; throws what the server refused with. */
         suspend fun await(): LiveWatch = answer.await()
 

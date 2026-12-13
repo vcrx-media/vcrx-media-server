@@ -47,6 +47,7 @@ class LiveRequestsTest {
         runCurrent() // the watch has gone to the server and waits for its answer
         first.drop()
         first.drop() // surfing away and then closing drop it twice: one leave
+        assertTrue("its answer is not to be played", first.isDropped)
         val second = requests.watch(7)
         slowWatch.complete(Unit)
         assertEquals("run2", second.await().run)
