@@ -16,18 +16,30 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import io.github.pete_builds.vcrx.tv.graph
 import io.github.pete_builds.vcrx.tv.net.LiveChannel
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /**
  * One channel on screen: its own player, what it shows, and its pull on the
  * server. The live player holds one, or two side by side in split screen.
+ *
+ * Tunes run one at a time. A newer press cancels a tune still waiting to start,
+ * never one whose watch has gone to the server: that one finishes, and if a
+ * newer channel was asked for meanwhile, or the pane has closed, its pull is
+ * given straight back.
  */
 @OptIn(UnstableApi::class)
-internal class LivePane(private val context: Context, private val scope: CoroutineScope) {
+internal class LivePane(
+    private val context: Context,
+    private val scope: CoroutineScope,
+    private val requests: LiveRequests,
+) {
     val player: ExoPlayer = ExoPlayer.Builder(context)
         .setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(context, OkHttpDataSource.Factory(context.graph.httpClient))))
         .build()
@@ -39,12 +51,14 @@ internal class LivePane(private val context: Context, private val scope: Corouti
     var tuning by mutableStateOf(true)
     var problem by mutableStateOf<String?>(null)
 
-    /** The channel and run this pane holds on the server, if any. */
-    var watching: Pair<Long, String>? = null
-        private set
+    /** The channel this pane holds a pull of on the server, if any. */
+    val holding: Long? get() = watching?.first
 
+    private var watching: Pair<Long, String>? = null
+    private var wanted: LiveChannel? = null
     private var tuneJob: Job? = null
     private var infoJob: Job? = null
+    private val tuneLock = Mutex()
     private var released = false
 
     init {
@@ -83,27 +97,39 @@ internal class LivePane(private val context: Context, private val scope: Corouti
         }
     }
 
+    /** Shows [c] and tunes it now. */
+    fun start(c: LiveChannel) = schedule(c, 0)
+
     /** Shows [next] at once and tunes it once the presses stop. */
-    fun surf(next: LiveChannel) {
-        show(next)
+    fun surf(next: LiveChannel) = schedule(next, SURF_SETTLE_MS)
+
+    private fun schedule(c: LiveChannel, wait: Long) {
+        show(c)
+        wanted = c
         tuneJob?.cancel()
         tuneJob = scope.launch {
-            delay(SURF_SETTLE_MS)
-            tune(next)
+            delay(wait)
+            withContext(NonCancellable) {
+                tuneLock.withLock {
+                    // Already holding it and playing (surfed away and back): nothing to do.
+                    val again = holding == c.id && problem == null
+                    if (!released && wanted == c && !again) tune(c)
+                }
+            }
         }
     }
 
-    suspend fun tune(c: LiveChannel) {
-        if (released) return
+    private suspend fun tune(c: LiveChannel) {
         leave()
         problem = null
         tuning = true
         try {
-            val w = context.graph.api.liveWatch(c.id)
-            val url = context.graph.api.absoluteUrl(w.playlist) ?: error("The server sent a stream address this app cannot use.")
-            if (released) {
-                // Closed while the server answered: give the pull straight back.
-                context.graph.appScope.launch { runCatching { context.graph.api.liveLeave(c.id, w.run) } }
+            val w = requests.watch(c.id)
+            val url = context.graph.api.absoluteUrl(w.playlist)
+            if (released || wanted != c || url == null) {
+                // Closed or moved on while the server answered: give the pull straight back.
+                requests.leave(c.id, w.run)
+                if (url == null && !released && wanted == c) fail("The server sent a stream address this app cannot use.")
                 return
             }
             watching = c.id to w.run
@@ -111,19 +137,21 @@ internal class LivePane(private val context: Context, private val scope: Corouti
             player.prepare()
             player.playWhenReady = true
         } catch (e: Exception) {
-            if (e is CancellationException) throw e
-            if (released) return
-            player.stop()
-            tuning = false
-            problem = LiveTv.failure(e)
+            if (!released && wanted == c) fail(LiveTv.failure(e))
         }
     }
 
-    /** Tells the server this pane has left its channel, without waiting for the answer. */
-    fun leave() {
+    private fun fail(message: String) {
+        player.stop()
+        tuning = false
+        problem = message
+    }
+
+    /** Gives this pane's pull back to the server. */
+    private fun leave() {
         val (id, run) = watching ?: return
         watching = null
-        context.graph.appScope.launch { runCatching { context.graph.api.liveLeave(id, run) } }
+        requests.leave(id, run)
     }
 
     /** Leaves the channel and frees the player; the pane is done after this. */

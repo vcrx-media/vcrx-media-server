@@ -66,6 +66,7 @@ class LivePlayerActivity : ComponentActivity() {
     private val panes = mutableStateListOf<LivePane>()
     private var focus by mutableIntStateOf(0)
     private var channels: List<LiveChannel> = emptyList()
+    private val requests by lazy { LiveRequests(graph.appScope, { graph.api.liveWatch(it) }, { id, run -> graph.api.liveLeave(id, run) }) }
 
     /** Back in split screen keeps the focused half; with one channel it leaves as usual. */
     private val backToOne = object : OnBackPressedCallback(false) {
@@ -77,7 +78,7 @@ class LivePlayerActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         onBackPressedDispatcher.addCallback(this, backToOne)
         val first = intent.getLongExtra(EXTRA_CHANNEL_ID, -1)
-        val pane = LivePane(this, lifecycleScope)
+        val pane = LivePane(this, lifecycleScope, requests)
         panes.add(pane)
         setContent { BrandTheme { LiveScreen() } }
         lifecycleScope.launch {
@@ -88,8 +89,7 @@ class LivePlayerActivity : ComponentActivity() {
                 pane.problem = "No channels to watch."
                 return@launch
             }
-            pane.show(start)
-            pane.tune(start)
+            pane.start(start)
         }
     }
 
@@ -116,24 +116,26 @@ class LivePlayerActivity : ComponentActivity() {
      * from one half would stop the other's picture.
      */
     private fun takenBesides(pane: LivePane): Set<Long> =
-        panes.filter { it !== pane }.flatMap { listOfNotNull(it.shown?.id, it.watching?.first) }.toSet()
+        panes.filter { it !== pane }.flatMap { listOfNotNull(it.shown?.id, it.holding) }.toSet()
 
     private fun surf(pane: LivePane, delta: Int) {
         val from = pane.shown ?: return
         val next = LiveTv.step(channels, from.id, delta, takenBesides(pane)) ?: return
-        if (next.id != from.id || panes.size == 1) pane.surf(next)
+        // In split screen the only way left can be this half's own channel: tune it
+        // again only to retry one that failed.
+        if (next.id != from.id || panes.size == 1 || pane.problem != null) pane.surf(next)
     }
 
     /** The next channel opens in a new right half, which takes focus and the sound. */
     private fun openSplit(first: LivePane) {
         val from = first.shown ?: return
-        val next = LiveTv.step(channels, from.id, 1, takenBesides(first) + from.id) ?: return
-        val second = LivePane(this, lifecycleScope)
+        // Both what the first half shows and what it still holds while a surf settles.
+        val next = LiveTv.step(channels, from.id, 1, setOfNotNull(from.id, first.holding)) ?: return
+        val second = LivePane(this, lifecycleScope, requests)
         panes.add(second)
         focusOn(1)
         backToOne.isEnabled = true
-        second.show(next)
-        lifecycleScope.launch { second.tune(next) }
+        second.start(next)
     }
 
     private fun focusOn(i: Int) {
@@ -159,6 +161,8 @@ class LivePlayerActivity : ComponentActivity() {
 
     override fun onDestroy() {
         panes.forEach { it.release() }
+        // The leaves just asked for are still sent.
+        requests.close()
         super.onDestroy()
     }
 

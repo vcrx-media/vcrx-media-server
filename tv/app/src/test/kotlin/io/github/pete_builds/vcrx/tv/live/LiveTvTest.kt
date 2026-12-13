@@ -60,6 +60,9 @@ class LiveTvTest {
         assertEquals(b, LiveTv.step(list, 1, -1, skip = setOf(3)))
         // Up from Cooking wraps to News, which is taken, so it goes on up to Weather.
         assertEquals(b, LiveTv.step(list, 3, 1, skip = setOf(1)))
+        // Weather plays; Down shows News, and Right comes before News is tuned. The
+        // second half must pass over News (shown) and Weather (still held): Cooking.
+        assertEquals(c, LiveTv.step(list, 1, 1, skip = setOf(1, 2)))
         // Two channels, one taken: the only way to go is back to where this half is.
         assertEquals(a, LiveTv.step(listOf(a, b), 1, 1, skip = setOf(2)))
         // Everything taken: nowhere to go.
