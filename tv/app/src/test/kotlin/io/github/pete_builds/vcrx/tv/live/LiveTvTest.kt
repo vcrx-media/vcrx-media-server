@@ -1,6 +1,7 @@
 package io.github.pete_builds.vcrx.tv.live
 
 import android.view.KeyEvent
+import androidx.media3.common.PlaybackException
 import io.github.pete_builds.vcrx.tv.net.ApiException
 import io.github.pete_builds.vcrx.tv.net.ApiJson
 import io.github.pete_builds.vcrx.tv.net.LiveChannel
@@ -38,6 +39,21 @@ class LiveTvTest {
         assertEquals(LiveTv.Key.Left, LiveTv.key(KeyEvent.KEYCODE_DPAD_LEFT))
         assertEquals(LiveTv.Key.Right, LiveTv.key(KeyEvent.KEYCODE_DPAD_RIGHT))
         assertEquals(LiveTv.Key.Other, LiveTv.key(KeyEvent.KEYCODE_BACK)) // Back leaves, as everywhere
+    }
+
+    @Test
+    fun aStoppedPlayerSaysWhetherTheDecoderOrTheStreamFailed() {
+        val decoder = PlaybackException.ERROR_CODE_DECODER_INIT_FAILED
+        val decoding = PlaybackException.ERROR_CODE_DECODING_FAILED
+        val network = PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED
+        // Two channels on screen: the TV's one decoder went to the other half.
+        assertTrue(LiveTv.stopped(decoder, split = true).contains("decoder"))
+        assertTrue(LiveTv.stopped(decoding, split = true).contains("Press Back"))
+        // One channel: this channel's video is beyond the TV.
+        assertTrue(LiveTv.stopped(decoder, split = false).contains("cannot decode"))
+        // Not the decoder: the stream itself, either way.
+        assertEquals(LiveTv.stopped(network, split = true), LiveTv.stopped(network, split = false))
+        assertFalse(LiveTv.stopped(network, split = true).contains("decod"))
     }
 
     @Test

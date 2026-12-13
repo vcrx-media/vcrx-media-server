@@ -1,6 +1,7 @@
 package io.github.pete_builds.vcrx.tv.live
 
 import android.content.Context
+import android.util.Log
 import androidx.annotation.OptIn
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -41,6 +42,8 @@ internal class LivePane(
     private val context: Context,
     private val scope: CoroutineScope,
     private val requests: LiveRequests,
+    /** Whether two channels are on screen, for what a stopped player says. */
+    private val split: () -> Boolean,
 ) {
     val player: ExoPlayer = ExoPlayer.Builder(context)
         .setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(context, OkHttpDataSource.Factory(context.graph.httpClient))))
@@ -81,10 +84,11 @@ internal class LivePane(
                     player.prepare()
                     return
                 }
+                Log.w(TAG, "live player stopped: ${error.errorCodeName}", error)
                 // Give the pull back, so another channel can have the stream.
                 leave()
                 tuning = false
-                problem = "The channel stopped playing. Press Up or Down for another."
+                problem = LiveTv.stopped(error.errorCode, split())
             }
         })
     }
@@ -200,6 +204,8 @@ internal class LivePane(
     }
 
     private companion object {
+        const val TAG = "LivePane"
+
         /** How long Up and Down presses must stop before the channel shown is tuned. */
         const val SURF_SETTLE_MS = 600L
 

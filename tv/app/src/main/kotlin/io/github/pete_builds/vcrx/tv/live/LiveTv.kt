@@ -83,6 +83,17 @@ object LiveTv {
     fun nextLine(c: LiveChannel, time: (Long) -> String): String =
         c.next?.let { "Next  ${time(it.start)}  ${it.title}" } ?: ""
 
+    /**
+     * What a half says when its player stops. Media3 numbers decoder errors
+     * 4000 to 4999: with two channels on screen that usually means the TV has
+     * one video decoder, and starting the second channel took it from this one.
+     */
+    fun stopped(errorCode: Int, split: Boolean): String = when {
+        errorCode in 4000..4999 && split -> "This TV's video decoder went to the other channel, so it may not play two at once. Press Back for one channel."
+        errorCode in 4000..4999 -> "This TV cannot decode this channel. Press Up or Down for another."
+        else -> "The channel stopped playing. Press Up or Down for another."
+    }
+
     /** What the player says when a channel will not start. */
     fun failure(e: Throwable): String = when {
         e is ApiException.Http && e.code == "streams_busy" -> "Every live stream is in use. Try again when someone stops watching a channel."

@@ -18,5 +18,5 @@ Each one is something you can check with the remote.
 ## Known limits
 
 - Both halves are one viewer to the server, so they must never share a channel: leaving it from one half would stop the other. `LiveTv.step` skips the channels the other half shows or still holds, and `LiveRequests` (one for the whole app) sends every watch and leave in the order asked, so a leave never lands after a later watch of the same channel. Closing a half gives back a watch still on its way at once, in that order.
-- A TV that cannot decode two live streams at once shows "The channel stopped playing" in the second half. Slice 2 can check the decoder count first.
+- A TV that cannot decode two live streams at once: on Pete's TV (2026-12-13) the left half stopped about 4 s after the right half started, and the server logs show the TV, not the server or the provider, giving the left channel back. A player error in the 4000s (Media3's decoder range) now says so in that half, so the next test on the TV names the cause.
 - The emulator smoke does not cover IPTV, so each slice is checked on the TV.
