@@ -31,8 +31,9 @@ import kotlinx.coroutines.withContext
  *
  * Tunes run one at a time. A newer press cancels a tune still waiting to start,
  * never one whose watch has gone to the server: that one finishes, and if a
- * newer channel was asked for meanwhile, or the pane has closed, its pull is
- * given straight back.
+ * newer channel was asked for meanwhile its pull is given straight back.
+ * Closing the pane gives back a watch still on its way at once, so the leave
+ * is queued before anything asked for after the close.
  */
 @OptIn(UnstableApi::class)
 internal class LivePane(
@@ -55,6 +56,7 @@ internal class LivePane(
     val holding: Long? get() = watching?.first
 
     private var watching: Pair<Long, String>? = null
+    private var inFlight: LiveRequests.Ticket? = null
     private var wanted: LiveChannel? = null
     private var tuneJob: Job? = null
     private var infoJob: Job? = null
@@ -123,13 +125,21 @@ internal class LivePane(
         leave()
         problem = null
         tuning = true
+        val ticket = requests.watch(c.id)
+        inFlight = ticket
         try {
-            val w = requests.watch(c.id)
+            val w = try {
+                ticket.await()
+            } finally {
+                inFlight = null
+            }
+            // Closed while the server answered: release() has given it back already.
+            if (released) return
             val url = context.graph.api.absoluteUrl(w.playlist)
-            if (released || wanted != c || url == null) {
-                // Closed or moved on while the server answered: give the pull straight back.
-                requests.leave(c.id, w.run)
-                if (url == null && !released && wanted == c) fail("The server sent a stream address this app cannot use.")
+            if (wanted != c || url == null) {
+                // Moved on while the server answered: give the pull straight back.
+                ticket.drop()
+                if (url == null && wanted == c) fail("The server sent a stream address this app cannot use.")
                 return
             }
             watching = c.id to w.run
@@ -160,6 +170,8 @@ internal class LivePane(
         released = true
         tuneJob?.cancel()
         infoJob?.cancel()
+        inFlight?.drop()
+        inFlight = null
         leave()
         player.release()
     }

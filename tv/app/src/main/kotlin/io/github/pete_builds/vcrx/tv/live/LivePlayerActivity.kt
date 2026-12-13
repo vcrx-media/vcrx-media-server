@@ -66,7 +66,6 @@ class LivePlayerActivity : ComponentActivity() {
     private val panes = mutableStateListOf<LivePane>()
     private var focus by mutableIntStateOf(0)
     private var channels: List<LiveChannel> = emptyList()
-    private val requests by lazy { LiveRequests(graph.appScope, { graph.api.liveWatch(it) }, { id, run -> graph.api.liveLeave(id, run) }) }
 
     /** Back in split screen keeps the focused half; with one channel it leaves as usual. */
     private val backToOne = object : OnBackPressedCallback(false) {
@@ -78,7 +77,7 @@ class LivePlayerActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         onBackPressedDispatcher.addCallback(this, backToOne)
         val first = intent.getLongExtra(EXTRA_CHANNEL_ID, -1)
-        val pane = LivePane(this, lifecycleScope, requests)
+        val pane = LivePane(this, lifecycleScope, graph.liveRequests)
         panes.add(pane)
         setContent { BrandTheme { LiveScreen() } }
         lifecycleScope.launch {
@@ -131,7 +130,7 @@ class LivePlayerActivity : ComponentActivity() {
         val from = first.shown ?: return
         // Both what the first half shows and what it still holds while a surf settles.
         val next = LiveTv.step(channels, from.id, 1, setOfNotNull(from.id, first.holding)) ?: return
-        val second = LivePane(this, lifecycleScope, requests)
+        val second = LivePane(this, lifecycleScope, graph.liveRequests)
         panes.add(second)
         focusOn(1)
         backToOne.isEnabled = true
@@ -161,8 +160,6 @@ class LivePlayerActivity : ComponentActivity() {
 
     override fun onDestroy() {
         panes.forEach { it.release() }
-        // The leaves just asked for are still sent.
-        requests.close()
         super.onDestroy()
     }
 

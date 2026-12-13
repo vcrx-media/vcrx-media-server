@@ -2,7 +2,6 @@ package io.github.pete_builds.vcrx.tv.live
 
 import io.github.pete_builds.vcrx.tv.net.LiveWatch
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -25,12 +24,31 @@ class LiveRequestsTest {
         )
         // Back closes the right half, then Right opens the same channel again at once.
         requests.leave(7, "run1")
-        val watched = async { requests.watch(7) }
+        val ticket = requests.watch(7)
         runCurrent()
         assertEquals("the watch waits for the leave", emptyList<String>(), log)
         slowLeave.complete(Unit)
-        assertEquals(LiveWatch("run2", "/p"), watched.await())
+        assertEquals(LiveWatch("run2", "/p"), ticket.await())
         assertEquals(listOf("leave 7 run1", "watch 7"), log)
+    }
+
+    @Test
+    fun aHalfClosedMidWatchGivesItBackBeforeTheChannelOpensAgain() = runTest {
+        val log = mutableListOf<String>()
+        val slowWatch = CompletableDeferred<Unit>()
+        var runs = 0
+        val requests = LiveRequests(
+            backgroundScope,
+            { id -> slowWatch.await(); runs++; log += "watch $id run$runs"; LiveWatch("run$runs", "/p") },
+            { id, run -> log += "leave $id $run" },
+        )
+        // Right opens channel 7; Back closes it before the server answers; Right opens 7 again.
+        val first = requests.watch(7)
+        first.drop()
+        val second = requests.watch(7)
+        slowWatch.complete(Unit)
+        assertEquals("run2", second.await().run)
+        assertEquals(listOf("watch 7 run1", "leave 7 run1", "watch 7 run2"), log)
     }
 
     @Test
@@ -41,22 +59,13 @@ class LiveRequestsTest {
             { error("every live stream is in use") },
             { id, _ -> log += "leave $id" },
         )
-        val failed = runCatching { requests.watch(3) }
+        val ticket = requests.watch(3)
+        val failed = runCatching { ticket.await() }
         assertTrue(failed.exceptionOrNull()?.message.orEmpty().contains("in use"))
-        requests.leave(3, "run1")
+        // Dropping a failed watch has nothing to give back, and the next request still goes.
+        ticket.drop()
+        requests.leave(4, "run1")
         runCurrent()
-        assertEquals(listOf("leave 3"), log)
-    }
-
-    @Test
-    fun leavesAskedForBeforeCloseAreStillSent() = runTest {
-        val log = mutableListOf<String>()
-        val requests = LiveRequests(backgroundScope, { LiveWatch("r", "/p") }, { id, _ -> log += "leave $id" })
-        // The player closing: both halves give their channels back, then the queue closes.
-        requests.leave(1, "a")
-        requests.leave(2, "b")
-        requests.close()
-        runCurrent()
-        assertEquals(listOf("leave 1", "leave 2"), log)
+        assertEquals(listOf("leave 4"), log)
     }
 }
