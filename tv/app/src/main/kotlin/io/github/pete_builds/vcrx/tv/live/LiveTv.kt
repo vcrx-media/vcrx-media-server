@@ -9,28 +9,60 @@ import io.github.pete_builds.vcrx.tv.net.LiveProgram
 
 object LiveTv {
     /** What a remote key does in the live player. */
-    enum class Key { ChannelUp, ChannelDown, Info, Other }
+    enum class Key { ChannelUp, ChannelDown, Info, Left, Right, Other }
 
     /**
      * Up and the remote's channel-up key go up the list, Down and channel-down
-     * go down, as on cable; OK shows what is on.
+     * go down, as on cable; OK shows what is on; Left and Right work split screen.
      */
     fun key(code: Int): Key = when (code) {
         KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_PAGE_UP -> Key.ChannelUp
         KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_PAGE_DOWN -> Key.ChannelDown
         KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_INFO -> Key.Info
+        KeyEvent.KEYCODE_DPAD_LEFT -> Key.Left
+        KeyEvent.KEYCODE_DPAD_RIGHT -> Key.Right
         else -> Key.Other
     }
 
     /**
      * The channel [delta] places from [current] in the guide's order, wrapping
-     * round at either end; null for an empty list. A current channel no longer
-     * listed starts from the top.
+     * round at either end and passing over every id in [skip]; null when no
+     * channel is left. A current channel no longer listed starts from the top.
      */
-    fun step(channels: List<LiveChannel>, current: Long, delta: Int): LiveChannel? {
+    fun step(channels: List<LiveChannel>, current: Long, delta: Int, skip: Set<Long> = emptySet()): LiveChannel? {
         if (channels.isEmpty()) return null
         val at = channels.indexOfFirst { it.id == current }.coerceAtLeast(0)
-        return channels[Math.floorMod(at + delta, channels.size)]
+        val way = if (delta < 0) -1 else 1
+        var i = Math.floorMod(at + delta, channels.size)
+        repeat(channels.size) {
+            if (channels[i].id !in skip) return channels[i]
+            i = Math.floorMod(i + way, channels.size)
+        }
+        return null
+    }
+
+    /** What Left or Right does to split screen. */
+    sealed interface Split {
+        /** A second channel opens beside the first and takes focus. */
+        data object Open : Split
+
+        /** Focus, and the sound, move to the other half. */
+        data class Focus(val pane: Int) : Split
+
+        /** Nothing: the key goes on to the system. */
+        data object Pass : Split
+    }
+
+    /**
+     * Right on one channel opens split screen; with two, Left and Right move
+     * focus to the half on that side. [panes] is how many are on screen and
+     * [focus] which one has focus, 0 on the left.
+     */
+    fun split(key: Key, panes: Int, focus: Int): Split = when {
+        key == Key.Right && panes == 1 -> Split.Open
+        key == Key.Right && panes == 2 && focus == 0 -> Split.Focus(1)
+        key == Key.Left && panes == 2 && focus == 1 -> Split.Focus(0)
+        else -> Split.Pass
     }
 
     /** How far into [p] the time [nowMs] is, 0 to 1. */

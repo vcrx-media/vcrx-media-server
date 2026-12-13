@@ -35,7 +35,38 @@ class LiveTvTest {
         assertEquals(LiveTv.Key.ChannelDown, LiveTv.key(KeyEvent.KEYCODE_DPAD_DOWN))
         assertEquals(LiveTv.Key.ChannelDown, LiveTv.key(KeyEvent.KEYCODE_CHANNEL_DOWN))
         assertEquals(LiveTv.Key.Info, LiveTv.key(KeyEvent.KEYCODE_DPAD_CENTER))
+        assertEquals(LiveTv.Key.Left, LiveTv.key(KeyEvent.KEYCODE_DPAD_LEFT))
+        assertEquals(LiveTv.Key.Right, LiveTv.key(KeyEvent.KEYCODE_DPAD_RIGHT))
         assertEquals(LiveTv.Key.Other, LiveTv.key(KeyEvent.KEYCODE_BACK)) // Back leaves, as everywhere
+    }
+
+    @Test
+    fun rightOpensSplitScreenAndLeftRightMoveFocus() {
+        assertEquals(LiveTv.Split.Open, LiveTv.split(LiveTv.Key.Right, panes = 1, focus = 0))
+        assertEquals(LiveTv.Split.Pass, LiveTv.split(LiveTv.Key.Left, panes = 1, focus = 0))
+        assertEquals(LiveTv.Split.Focus(1), LiveTv.split(LiveTv.Key.Right, panes = 2, focus = 0))
+        assertEquals(LiveTv.Split.Focus(0), LiveTv.split(LiveTv.Key.Left, panes = 2, focus = 1))
+        // Already on that side: nothing, and never a third channel.
+        assertEquals(LiveTv.Split.Pass, LiveTv.split(LiveTv.Key.Right, panes = 2, focus = 1))
+        assertEquals(LiveTv.Split.Pass, LiveTv.split(LiveTv.Key.Left, panes = 2, focus = 0))
+    }
+
+    @Test
+    fun theTwoHalvesNeverLandOnOneChannel() {
+        val list = listOf(a, b, c)
+        // The other half is on Weather: Up from News passes over it, both ways round.
+        assertEquals(c, LiveTv.step(list, 1, 1, skip = setOf(2)))
+        // Down from News wraps to Cooking, which is taken, so it goes on down to Weather.
+        assertEquals(b, LiveTv.step(list, 1, -1, skip = setOf(3)))
+        // Up from Cooking wraps to News, which is taken, so it goes on up to Weather.
+        assertEquals(b, LiveTv.step(list, 3, 1, skip = setOf(1)))
+        // Weather plays; Down shows News, and Right comes before News is tuned. The
+        // second half must pass over News (shown) and Weather (still held): Cooking.
+        assertEquals(c, LiveTv.step(list, 1, 1, skip = setOf(1, 2)))
+        // Two channels, one taken: the only way to go is back to where this half is.
+        assertEquals(a, LiveTv.step(listOf(a, b), 1, 1, skip = setOf(2)))
+        // Everything taken: nowhere to go.
+        assertNull(LiveTv.step(list, 1, 1, skip = setOf(1, 2, 3)))
     }
 
     @Test
