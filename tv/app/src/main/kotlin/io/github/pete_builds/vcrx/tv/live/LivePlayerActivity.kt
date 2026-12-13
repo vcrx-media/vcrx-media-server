@@ -102,12 +102,13 @@ class LivePlayerActivity : ComponentActivity() {
         when (val k = LiveTv.key(keyCode)) {
             LiveTv.Key.ChannelUp -> surf(pane, 1)
             LiveTv.Key.ChannelDown -> surf(pane, -1)
-            LiveTv.Key.Info, LiveTv.Key.Left, LiveTv.Key.Right -> when (val s = LiveTv.split(k, panes.size, focus)) {
+            LiveTv.Key.Info -> pane.show(pane.shown ?: return true)
+            LiveTv.Key.Ok, LiveTv.Key.Left, LiveTv.Key.Right -> when (val s = LiveTv.split(k, panes.size, focus)) {
                 LiveTv.Split.Open -> openSplit(pane)
                 is LiveTv.Split.Focus -> focusOn(s.pane)
                 LiveTv.Split.Full -> closeSplit()
                 // OK on one channel shows what is on; Left and Right go on to the system.
-                LiveTv.Split.Pass -> if (k == LiveTv.Key.Info) pane.show(pane.shown ?: return true) else return super.onKeyDown(keyCode, event)
+                LiveTv.Split.Pass -> if (k == LiveTv.Key.Ok) pane.show(pane.shown ?: return true) else return super.onKeyDown(keyCode, event)
             }
             LiveTv.Key.Other -> return super.onKeyDown(keyCode, event)
         }

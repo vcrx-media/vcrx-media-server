@@ -9,16 +9,18 @@ import io.github.pete_builds.vcrx.tv.net.LiveProgram
 
 object LiveTv {
     /** What a remote key does in the live player. */
-    enum class Key { ChannelUp, ChannelDown, Info, Left, Right, Other }
+    enum class Key { ChannelUp, ChannelDown, Ok, Info, Left, Right, Other }
 
     /**
      * Up and the remote's channel-up key go up the list, Down and channel-down
-     * go down, as on cable; OK shows what is on; Left and Right work split screen.
+     * go down, as on cable; OK and the Info button show what is on; OK also
+     * makes a half full screen, and Left and Right work split screen.
      */
     fun key(code: Int): Key = when (code) {
         KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_PAGE_UP -> Key.ChannelUp
         KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_PAGE_DOWN -> Key.ChannelDown
-        KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_INFO -> Key.Info
+        KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> Key.Ok
+        KeyEvent.KEYCODE_INFO -> Key.Info
         KeyEvent.KEYCODE_DPAD_LEFT -> Key.Left
         KeyEvent.KEYCODE_DPAD_RIGHT -> Key.Right
         else -> Key.Other
@@ -63,7 +65,7 @@ object LiveTv {
      * focus, 0 on the left.
      */
     fun split(key: Key, panes: Int, focus: Int): Split = when {
-        key == Key.Info && panes == 2 -> Split.Full
+        key == Key.Ok && panes == 2 -> Split.Full
         key == Key.Right && panes == 1 -> Split.Open
         key == Key.Right && panes == 2 && focus == 0 -> Split.Focus(1)
         key == Key.Left && panes == 2 && focus == 1 -> Split.Focus(0)
@@ -89,15 +91,20 @@ object LiveTv {
         c.next?.let { "Next  ${time(it.start)}  ${it.title}" } ?: ""
 
     /**
-     * What a half says when its player stops. Media3 numbers decoder errors
-     * 4000 to 4999: with two channels on screen that usually means the TV has
-     * one video decoder, and starting the second channel took it from this one.
+     * What a half says when its player stops. With two channels on screen, a
+     * decoder that would not start, failed mid-stream or was taken back
+     * usually means the TV has one video decoder and the other channel has it.
+     * Media3 numbers the rest of its decoder errors 4000 to 4999 too: a format
+     * beyond this TV, which is this channel's fault either way.
      */
     fun stopped(errorCode: Int, split: Boolean): String = when {
-        errorCode in 4000..4999 && split -> "This TV's video decoder went to the other channel, so it may not play two at once. Press Back for one channel."
+        split && errorCode in DECODER_TAKEN -> "This TV's video decoder went to the other channel, so it may not play two at once. Press Back for one channel."
         errorCode in 4000..4999 -> "This TV cannot decode this channel. Press Up or Down for another."
         else -> "The channel stopped playing. Press Up or Down for another."
     }
+
+    /** Decoder would not start (4001), failed while playing (4003), or was taken back (4006, DECODING_RESOURCES_RECLAIMED). */
+    private val DECODER_TAKEN = setOf(4001, 4003, 4006)
 
     /** What the player says when a channel will not start. */
     fun failure(e: Throwable): String = when {
