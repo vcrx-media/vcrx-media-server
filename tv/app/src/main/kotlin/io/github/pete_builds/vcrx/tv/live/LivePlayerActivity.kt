@@ -7,18 +7,24 @@ import android.text.format.DateFormat
 import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
 import androidx.annotation.OptIn
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -29,15 +35,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.lifecycleScope
-import androidx.media3.common.MediaItem
-import androidx.media3.common.MimeTypes
-import androidx.media3.common.PlaybackException
-import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.DefaultDataSource
-import androidx.media3.datasource.okhttp.OkHttpDataSource
-import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
@@ -45,180 +43,167 @@ import io.github.pete_builds.vcrx.tv.graph
 import io.github.pete_builds.vcrx.tv.net.LiveChannel
 import io.github.pete_builds.vcrx.tv.ui.components.Label
 import io.github.pete_builds.vcrx.tv.ui.components.LoadingCursor
+import io.github.pete_builds.vcrx.tv.ui.theme.Accent
 import io.github.pete_builds.vcrx.tv.ui.theme.Black
 import io.github.pete_builds.vcrx.tv.ui.theme.BrandTheme
 import io.github.pete_builds.vcrx.tv.ui.theme.Gray
-import io.github.pete_builds.vcrx.tv.ui.theme.Accent
 import io.github.pete_builds.vcrx.tv.ui.theme.White
 import java.util.Date
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * IPTV: one channel playing from the server's own live HLS playlist. Up
- * and Down (or the remote's channel keys) change channel in the guide's order,
+ * IPTV: a channel playing from the server's own live HLS playlist. Up and
+ * Down (or the remote's channel keys) change channel in the guide's order,
  * showing the next channel at once and tuning it once the presses stop; OK
- * shows what is on; Back leaves. Leaving a channel tells the server, so a
- * pull nobody watches stops at once. Nothing here writes watch state.
+ * shows what is on; Back leaves. Right opens split screen: the next channel
+ * beside the first, half the screen each. There Left and Right move focus,
+ * the focused half has the sound and a green outline, Up and Down change only
+ * its channel, and Back keeps it full screen. Leaving a channel tells the
+ * server, so a pull nobody watches stops at once. Nothing here writes watch state.
  */
 @OptIn(UnstableApi::class)
 class LivePlayerActivity : ComponentActivity() {
-    private var player: ExoPlayer? = null
+    private val panes = mutableStateListOf<LivePane>()
+    private var focus by mutableIntStateOf(0)
     private var channels: List<LiveChannel> = emptyList()
-    private var shown by mutableStateOf<LiveChannel?>(null)
-    private var info by mutableStateOf(true)
-    private var tuning by mutableStateOf(true)
-    private var problem by mutableStateOf<String?>(null)
-    private var watching: Pair<Long, String>? = null
-    private var tuneJob: Job? = null
-    private var infoJob: Job? = null
+
+    /** Back in split screen keeps the focused half; with one channel it leaves as usual. */
+    private val backToOne = object : OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() = closeSplit()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        onBackPressedDispatcher.addCallback(this, backToOne)
         val first = intent.getLongExtra(EXTRA_CHANNEL_ID, -1)
-        val http = OkHttpDataSource.Factory(graph.httpClient)
-        val p = ExoPlayer.Builder(this)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(this, http)))
-            .build()
-        p.addListener(object : Player.Listener {
-            override fun onPlaybackStateChanged(state: Int) {
-                tuning = state == Player.STATE_BUFFERING || state == Player.STATE_IDLE
-            }
-
-            override fun onPlayerError(error: PlaybackException) {
-                if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
-                    // Fell behind the sliding playlist: back to the live edge.
-                    p.seekToDefaultPosition()
-                    p.prepare()
-                    return
-                }
-                tuning = false
-                problem = "The channel stopped playing. Press Up or Down for another."
-            }
-        })
-        player = p
+        val pane = LivePane(this, lifecycleScope)
+        panes.add(pane)
         setContent { BrandTheme { LiveScreen() } }
         lifecycleScope.launch {
             channels = runCatching { graph.api.liveChannels() }.getOrDefault(emptyList())
             val start = channels.firstOrNull { it.id == first } ?: channels.firstOrNull()
             if (start == null) {
-                tuning = false
-                problem = "No channels to watch."
+                pane.tuning = false
+                pane.problem = "No channels to watch."
                 return@launch
             }
-            show(start)
-            tune(start)
+            pane.show(start)
+            pane.tune(start)
         }
     }
 
     // Nothing on this screen takes focus, so every key reaches the activity.
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
-        when (LiveTv.key(keyCode)) {
-            LiveTv.Key.ChannelUp -> surf(1)
-            LiveTv.Key.ChannelDown -> surf(-1)
-            LiveTv.Key.Info -> show(shown ?: return true)
+        val pane = panes.getOrNull(focus) ?: return super.onKeyDown(keyCode, event)
+        when (val k = LiveTv.key(keyCode)) {
+            LiveTv.Key.ChannelUp -> surf(pane, 1)
+            LiveTv.Key.ChannelDown -> surf(pane, -1)
+            LiveTv.Key.Info -> pane.show(pane.shown ?: return true)
+            LiveTv.Key.Left, LiveTv.Key.Right -> when (val s = LiveTv.split(k, panes.size, focus)) {
+                LiveTv.Split.Open -> openSplit(pane)
+                is LiveTv.Split.Focus -> focusOn(s.pane)
+                LiveTv.Split.Pass -> return super.onKeyDown(keyCode, event)
+            }
             LiveTv.Key.Other -> return super.onKeyDown(keyCode, event)
         }
         return true
     }
 
-    /** Shows the next channel at once and tunes it once the presses stop. */
-    private fun surf(delta: Int) {
-        val from = shown ?: return
-        val next = LiveTv.step(channels, from.id, delta) ?: return
-        show(next)
-        tuneJob?.cancel()
-        tuneJob = lifecycleScope.launch {
-            delay(SURF_SETTLE_MS)
-            tune(next)
-        }
+    /**
+     * The channels the other half shows or holds on the server. Both halves
+     * are one viewer to the server, so they never share a channel: leaving it
+     * from one half would stop the other's picture.
+     */
+    private fun takenBesides(pane: LivePane): Set<Long> =
+        panes.filter { it !== pane }.flatMap { listOfNotNull(it.shown?.id, it.watching?.first) }.toSet()
+
+    private fun surf(pane: LivePane, delta: Int) {
+        val from = pane.shown ?: return
+        val next = LiveTv.step(channels, from.id, delta, takenBesides(pane)) ?: return
+        if (next.id != from.id || panes.size == 1) pane.surf(next)
     }
 
-    private fun show(c: LiveChannel) {
-        shown = c
-        info = true
-        infoJob?.cancel()
-        infoJob = lifecycleScope.launch {
-            delay(INFO_MS)
-            info = false
-        }
+    /** The next channel opens in a new right half, which takes focus and the sound. */
+    private fun openSplit(first: LivePane) {
+        val from = first.shown ?: return
+        val next = LiveTv.step(channels, from.id, 1, takenBesides(first) + from.id) ?: return
+        val second = LivePane(this, lifecycleScope)
+        panes.add(second)
+        focusOn(1)
+        backToOne.isEnabled = true
+        second.show(next)
+        lifecycleScope.launch { second.tune(next) }
     }
 
-    private suspend fun tune(c: LiveChannel) {
-        leave()
-        problem = null
-        tuning = true
-        val p = player ?: return
-        try {
-            val w = graph.api.liveWatch(c.id)
-            val url = graph.api.absoluteUrl(w.playlist) ?: error("The server sent a stream address this app cannot use.")
-            watching = c.id to w.run
-            p.setMediaItem(MediaItem.Builder().setUri(url).setMimeType(MimeTypes.APPLICATION_M3U8).build())
-            p.prepare()
-            p.playWhenReady = true
-        } catch (e: Exception) {
-            if (e is kotlinx.coroutines.CancellationException) throw e
-            p.stop()
-            tuning = false
-            problem = LiveTv.failure(e)
-        }
+    private fun focusOn(i: Int) {
+        focus = i
+        panes.forEachIndexed { j, p -> p.audible = j == i }
     }
 
-    /** Tells the server this viewer has left, without waiting for the answer. */
-    private fun leave() {
-        val (id, run) = watching ?: return
-        watching = null
-        graph.appScope.launch { runCatching { graph.api.liveLeave(id, run) } }
+    private fun closeSplit() {
+        val keep = panes.getOrNull(focus) ?: return
+        panes.filter { it !== keep }.forEach { it.release() }
+        panes.retainAll { it === keep }
+        focusOn(0)
+        backToOne.isEnabled = false
+        keep.shown?.let(keep::show)
     }
 
     override fun onStop() {
         super.onStop()
-        // Home or the TV sleeping: leave the channel and stop.
-        leave()
-        player?.release()
-        player = null
+        // Home or the TV sleeping: leave every channel and stop.
+        panes.forEach { it.release() }
         if (!isFinishing) finish()
     }
 
     override fun onDestroy() {
-        player?.release()
-        player = null
+        panes.forEach { it.release() }
         super.onDestroy()
     }
 
     @Composable
     private fun LiveScreen() {
-        Box(Modifier.fillMaxSize().background(Black)) {
-            val p = player
-            if (p != null) {
-                AndroidView(
-                    modifier = Modifier.fillMaxSize(),
-                    factory = { context ->
-                        PlayerView(context).apply {
-                            useController = false
-                            isFocusable = false
-                            setShutterBackgroundColor(Black.toArgb())
-                            player = p
-                        }
-                    },
-                )
+        val split = panes.size > 1
+        Row(Modifier.fillMaxSize().background(Black)) {
+            panes.forEachIndexed { i, pane ->
+                key(pane) {
+                    val edge = if (split) Modifier.padding(4.dp) else Modifier
+                    val ring = if (split && i == focus) Modifier.border(3.dp, Accent) else Modifier
+                    Pane(pane, split, Modifier.weight(1f).fillMaxHeight().then(edge).then(ring))
+                }
             }
-            if (tuning) LoadingCursor(Modifier.align(Alignment.TopStart), description = "Tuning")
-            val c = shown
-            if (c != null && (info || problem != null)) {
+        }
+    }
+
+    @Composable
+    private fun Pane(pane: LivePane, split: Boolean, modifier: Modifier) {
+        Box(modifier) {
+            AndroidView(
+                modifier = Modifier.fillMaxSize(),
+                factory = { context ->
+                    PlayerView(context).apply {
+                        useController = false
+                        isFocusable = false
+                        setShutterBackgroundColor(Black.toArgb())
+                        player = pane.player
+                    }
+                },
+            )
+            if (pane.tuning) LoadingCursor(Modifier.align(Alignment.TopStart), description = "Tuning")
+            val c = pane.shown
+            if (c != null && (pane.info || pane.problem != null)) {
                 Column(
                     Modifier.align(Alignment.BottomStart).fillMaxWidth()
                         .background(Brush.verticalGradient(0f to Color.Transparent, 1f to Black.copy(alpha = 0.9f)))
-                        .padding(horizontal = 48.dp, vertical = 32.dp),
+                        .padding(horizontal = if (split) 24.dp else 48.dp, vertical = if (split) 20.dp else 32.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Label(LiveTv.label(c), style = MaterialTheme.typography.labelLarge, color = Accent)
                     Text(LiveTv.nowLine(c), style = MaterialTheme.typography.headlineSmall, color = White, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     val next = LiveTv.nextLine(c) { DateFormat.getTimeFormat(this@LivePlayerActivity).format(Date(it)) }
                     if (next.isNotEmpty()) Text(next, style = MaterialTheme.typography.bodyLarge, color = Gray, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    problem?.let { Text(it, style = MaterialTheme.typography.bodyLarge, color = White) }
+                    pane.problem?.let { Text(it, style = MaterialTheme.typography.bodyLarge, color = White) }
                 }
             }
         }
@@ -226,12 +211,6 @@ class LivePlayerActivity : ComponentActivity() {
 
     companion object {
         private const val EXTRA_CHANNEL_ID = "channel_id"
-
-        /** How long Up and Down presses must stop before the channel shown is tuned. */
-        private const val SURF_SETTLE_MS = 600L
-
-        /** How long the channel's name and what is on stay on screen. */
-        private const val INFO_MS = 4000L
 
         fun intent(context: Context, channelId: Long): Intent =
             Intent(context, LivePlayerActivity::class.java).putExtra(EXTRA_CHANNEL_ID, channelId)
