@@ -20,6 +20,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -123,12 +124,12 @@ internal class LivePane(
         tuneJob?.cancel()
         tuneJob = scope.launch {
             delay(wait)
-            withContext(NonCancellable) {
-                tuneLock.withLock {
-                    // Already holding it and playing (surfed away and back): nothing to do.
-                    val again = watching?.first == c.id && problem == null
-                    if (!released && wanted == c && !again) tune(c)
-                }
+            tuneLock.withLock {
+                // Cancelled while it waited for the tune before it: a newer press owns it.
+                if (!isActive) return@withLock
+                // Already holding it and playing (surfed away and back): nothing to do.
+                val again = watching?.first == c.id && problem == null
+                if (!released && wanted == c && !again) withContext(NonCancellable) { tune(c) }
             }
         }
     }
@@ -192,8 +193,10 @@ internal class LivePane(
         inFlight?.drop()
         inFlight = null
         inFlightChannel = null
-        leave()
+        // Stop the fetches before the leave goes: one after it would make this TV
+        // the channel's viewer again.
         player.release()
+        leave()
     }
 
     private companion object {
