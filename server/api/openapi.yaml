@@ -2960,7 +2960,7 @@ paths:
       summary: >-
         IPTV channels the caller may watch, by number then name: enabled, and still listed by their playlist.
         Empty without the IPTV grant (admins always have it; a lent tape's borrower never). Stream and playlist
-        URLs are never sent.
+        URLs are never sent. With channels, providers names each one's source and its stream limit.
       responses:
         "200":
           description: The channels.
@@ -2971,6 +2971,10 @@ paths:
                 required: [channels]
                 properties:
                   channels: { type: array, items: { $ref: "#/components/schemas/Channel" } }
+                  providers:
+                    type: array
+                    description: The sources the channels come from. Absent when IPTV is off.
+                    items: { $ref: "#/components/schemas/LiveViewerProvider" }
   /api/v1/live/channels/{channel_id}/logo:
     get:
       operationId: liveChannelLogo
@@ -3995,12 +3999,20 @@ components:
         name: { type: string }
         group: { type: [string, "null"], description: The playlist's group-title. }
         has_logo: { type: boolean }
+        provider_id: { type: integer, description: "Viewer lists only (channels, favourites, recent): the source it comes from; GET /live/channels lists it under providers." }
         source_id: { type: integer, description: Admin list only. }
         enabled: { type: boolean, description: Admin list only. }
         gone: { type: boolean, description: Admin list only. The playlist no longer lists it. }
         playlist_number: { type: [string, "null"], description: Admin list only. }
         now: { $ref: "#/components/schemas/Program", description: "GET /live/channels only: on now, from the guide." }
         next: { $ref: "#/components/schemas/Program", description: "GET /live/channels only: the programme after now, or the first one ahead." }
+    LiveViewerProvider:
+      type: object
+      required: [id, name, max_streams]
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        max_streams: { type: integer, description: How many of its channels may be pulled at once; 0 is no limit. }
     Program:
       type: object
       required: [start, stop, title, categories]

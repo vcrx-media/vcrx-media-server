@@ -7,6 +7,7 @@ import io.github.pete_builds.vcrx.tv.net.ApiJson
 import io.github.pete_builds.vcrx.tv.net.LiveChannel
 import io.github.pete_builds.vcrx.tv.net.LiveChannelsResponse
 import io.github.pete_builds.vcrx.tv.net.LiveProgram
+import io.github.pete_builds.vcrx.tv.net.LiveProvider
 import io.github.pete_builds.vcrx.tv.net.User
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -115,6 +116,38 @@ class LiveTvTest {
         assertTrue(LiveTv.failure(ApiException.Http(409, "streams_busy", "x")).startsWith("Every live stream is in use"))
         assertEquals("This channel is no longer available.", LiveTv.failure(ApiException.Http(404, "not_found", "x")))
         assertEquals("The server said no.", LiveTv.failure(ApiException.Http(502, "stream_refused", "The server said no.")))
+        // With two providers, a busy one is named, so the viewer knows to try the other.
+        assertTrue(LiveTv.failure(ApiException.Http(409, "streams_busy", "x"), "TRX").startsWith("Every TRX stream is in use"))
+    }
+
+    @Test
+    fun theOtherHalfSkipsAProviderItsChannelUsesUp() {
+        val trx = LiveProvider(1, "TRX", maxStreams = 1)
+        val pro = LiveProvider(2, "8K Pro", maxStreams = 1)
+        val roomy = LiveProvider(3, "Roomy", maxStreams = 0)
+        val espn = LiveChannel(id = 10, name = "ESPN", providerId = 1)
+        val cnn = LiveChannel(id = 11, name = "CNN", providerId = 1)
+        val espnBackup = LiveChannel(id = 20, name = "ESPN", providerId = 2)
+        val fox = LiveChannel(id = 21, name = "FOX", providerId = 2)
+        val free = LiveChannel(id = 30, name = "Free", providerId = 3)
+        val list = listOf(espn, cnn, espnBackup, fox, free)
+        val all = listOf(trx, pro, roomy)
+        // The left half plays ESPN on one-stream TRX: TRX's other channels are out too.
+        assertEquals(setOf(10L, 11L), LiveTv.blocked(list, all, setOf(10)))
+        // Right from ESPN lands on the other provider's channel, not CNN.
+        assertEquals(espnBackup, LiveTv.step(list, 10, 1, LiveTv.blocked(list, all, setOf(10))))
+        // A provider with no limit rules out only the channel itself.
+        assertEquals(setOf(30L), LiveTv.blocked(list, all, setOf(30)))
+        // A two-stream provider has room for the second half.
+        assertEquals(setOf(10L), LiveTv.blocked(list, listOf(trx.copy(maxStreams = 2), pro), setOf(10)))
+        // An older server sends no providers: only the channel itself, as before.
+        assertEquals(setOf(10L), LiveTv.blocked(list.map { it.copy(providerId = null) }, emptyList(), setOf(10)))
+    }
+
+    @Test
+    fun theLabelNamesTheProviderWhenThereIsOne() {
+        assertEquals("2  News · TRX", LiveTv.label(a, "TRX"))
+        assertEquals("2  News", LiveTv.label(a, null))
     }
 
     @Test
@@ -123,8 +156,15 @@ class LiveTvTest {
             {"id": 7, "number": "3", "name": "Walk News", "group": null, "has_logo": true,
              "now": {"start": 1, "stop": 2, "title": "Bulletin", "sub_title": null, "description": null, "categories": [], "episode": null, "has_art": true},
              "next": {"start": 2, "stop": 3, "title": "Later", "categories": ["News"]}},
-            {"id": 8, "name": "Walk Weather", "has_logo": false, "a_field_from_the_future": 1}]}"""
-        val list = ApiJson.decodeFromString(LiveChannelsResponse.serializer(), body).channels
+            {"id": 8, "name": "Walk Weather", "has_logo": false, "provider_id": 2, "a_field_from_the_future": 1}],
+            "providers": [{"id": 2, "name": "TRX", "max_streams": 1}]}"""
+        val lineup = ApiJson.decodeFromString(LiveChannelsResponse.serializer(), body)
+        val list = lineup.channels
+        // Which provider each channel comes from, and its stream limit; none from an older server.
+        assertNull(list[0].providerId)
+        assertEquals(2L, list[1].providerId)
+        assertEquals(listOf(LiveProvider(2, "TRX", 1)), lineup.providers)
+        assertEquals(emptyList<LiveProvider>(), ApiJson.decodeFromString(LiveChannelsResponse.serializer(), """{"channels": []}""").providers)
         assertEquals(2, list.size)
         assertEquals("Bulletin", list[0].now?.title)
         assertEquals(listOf("News"), list[0].next?.categories)

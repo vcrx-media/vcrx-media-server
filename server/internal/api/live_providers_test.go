@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -277,5 +278,62 @@ func TestLiveProviderNamesAndStaleIDs(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("the new provider was touched: %s", r.body)
+	}
+}
+
+// The viewer's channel list says which provider each channel comes from and
+// each provider's stream limit, so the TV can put a channel from a provider
+// with a stream free beside one already playing. It never carries where a
+// provider is read from.
+func TestLiveChannelsNameTheirProviders(t *testing.T) {
+	t.Parallel()
+	g := newProviderRig(t)
+	r := g.do("POST", "/api/v1/admin/live/sources", g.adminTok, map[string]any{"name": "Bay", "playlist": g.link("/get.php"), "max_streams": 2})
+	if r.code != http.StatusCreated {
+		t.Fatalf("add: %d %s", r.code, r.body)
+	}
+	var added live.Source
+	if err := json.Unmarshal(r.body, &added); err != nil {
+		t.Fatal(err)
+	}
+
+	r = g.do("GET", "/api/v1/live/channels", g.adminTok, nil)
+	if r.code != 200 {
+		t.Fatalf("list: %d %s", r.code, r.body)
+	}
+	var got struct {
+		Channels []struct {
+			Name       string `json:"name"`
+			ProviderID int64  `json:"provider_id"`
+		} `json:"channels"`
+		Providers []struct {
+			ID         int64  `json:"id"`
+			Name       string `json:"name"`
+			MaxStreams int    `json:"max_streams"`
+		} `json:"providers"`
+	}
+	if err := json.Unmarshal(r.body, &got); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]int64{"Yaml News": g.yaml, "Bay One": added.ID, "Bay Two": added.ID}
+	for _, c := range got.Channels {
+		if id, ok := want[c.Name]; !ok || c.ProviderID != id {
+			t.Errorf("channel %q: provider %d, want %d", c.Name, c.ProviderID, want[c.Name])
+		}
+	}
+	if len(got.Channels) != len(want) {
+		t.Errorf("channels: %+v", got.Channels)
+	}
+	limits := map[int64]string{}
+	for _, p := range got.Providers {
+		limits[p.ID] = fmt.Sprintf("%s/%d", p.Name, p.MaxStreams)
+	}
+	if limits[g.yaml] != "From YAML/1" || limits[added.ID] != "Bay/2" || len(limits) != 2 {
+		t.Errorf("providers: %v", limits)
+	}
+	for _, leak := range []string{providerSecret, g.provider.URL, "yaml.m3u", "source_id"} {
+		if strings.Contains(string(r.body), leak) {
+			t.Errorf("the viewer's list carries %q: %s", leak, r.body)
+		}
 	}
 }
