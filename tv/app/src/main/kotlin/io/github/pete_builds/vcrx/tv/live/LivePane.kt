@@ -65,6 +65,13 @@ internal class LivePane(
     val holding: List<Long> get() = listOfNotNull(watching?.first, inFlightChannel)
 
     private var watching: Pair<Long, String>? = null
+    private var watchingSmall = false
+
+    /**
+     * Ask for split-screen size (960x540): the TV's one full-size video decoder
+     * cannot play this half's 1080p beside the other half's. Set before [start].
+     */
+    var small = false
     private var inFlight: LiveRequests.Ticket? = null
     private var inFlightChannel: Long? = null
     private var wanted: LiveChannel? = null
@@ -134,7 +141,7 @@ internal class LivePane(
                 // Cancelled while it waited for the tune before it: a newer press owns it.
                 if (!isActive) return@withLock
                 // Already holding it and playing (surfed away and back): nothing to do.
-                val again = watching?.first == c.id && problem == null
+                val again = watching?.first == c.id && watchingSmall == small && problem == null
                 if (!released && wanted == c && !again) withContext(NonCancellable) { tune(c) }
             }
         }
@@ -148,7 +155,8 @@ internal class LivePane(
         leave()
         problem = null
         tuning = true
-        val ticket = requests.watch(c.id)
+        val want = small
+        val ticket = requests.watch(c.id, want)
         inFlight = ticket
         inFlightChannel = c.id
         try {
@@ -169,6 +177,7 @@ internal class LivePane(
                 return
             }
             watching = c.id to w.run
+            watchingSmall = want
             player.setMediaItem(MediaItem.Builder().setUri(url).setMimeType(MimeTypes.APPLICATION_M3U8).build())
             player.prepare()
             player.playWhenReady = true

@@ -157,6 +157,8 @@ class LivePlayerActivity : ComponentActivity() {
         panes.add(second)
         focusOn(1)
         backToOne.isEnabled = true
+        // The second picture at split-screen size: a TCL G08's decoder fails on two 1080p streams.
+        second.small = true
         second.start(next)
     }
 
@@ -172,8 +174,9 @@ class LivePlayerActivity : ComponentActivity() {
         focusOn(0)
         backToOne.isEnabled = false
         // Ask for the kept channel again, behind the other half's leave: a half that
-        // failed or is still waiting (say every stream was in use) gets it now, and
-        // one already playing it is left alone.
+        // failed or is still waiting (say every stream was in use) gets it now, a
+        // split-size one comes back at full size, and one already playing it is left alone.
+        keep.small = false
         keep.shown?.let(keep::start)
     }
 

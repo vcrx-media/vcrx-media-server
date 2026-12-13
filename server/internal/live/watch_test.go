@@ -178,7 +178,7 @@ func TestTheSweepDropsAViewerWhoStoppedAsking(t *testing.T) {
 	}
 	// The TV lost power an hour and a minute ago.
 	s.mu.Lock()
-	s.jobs[7].viewers["tv"] = time.Now().Add(-61 * time.Minute)
+	s.jobs[jobKey{channel: 7}].viewers["tv"] = time.Now().Add(-61 * time.Minute)
 	s.mu.Unlock()
 	s.sweep()
 	if s.Running() != 0 {
@@ -269,9 +269,75 @@ func TestWatchChecksTheStreamAddress(t *testing.T) {
 
 func TestLiveArgsAllowOnlyNetworkProtocols(t *testing.T) {
 	t.Parallel()
-	args := strings.Join(liveArgs("https://s.example/live.m3u8", "/tmp/x", 4), " ")
-	if !strings.Contains(args, "-protocol_whitelist http,https,tcp,tls,crypto -user_agent VCRX") ||
-		strings.Index(args, "-protocol_whitelist") > strings.Index(args, "-i ") {
-		t.Errorf("the whitelist must come before -i: %s", args)
+	for _, small := range []bool{false, true} {
+		args := strings.Join(liveArgs("https://s.example/live.m3u8", "/tmp/x", 4, small), " ")
+		if !strings.Contains(args, "-protocol_whitelist http,https,tcp,tls,crypto -user_agent VCRX") ||
+			strings.Index(args, "-protocol_whitelist") > strings.Index(args, "-i ") {
+			t.Errorf("small=%v: the whitelist must come before -i: %s", small, args)
+		}
+	}
+}
+
+// Full size copies the provider's video; split-screen size deinterlaces 1080i,
+// converts to 960x540 at no more than 30 fps, with a keyframe each 4 s segment.
+func TestLiveArgsSmallConvertsTheVideo(t *testing.T) {
+	t.Parallel()
+	full := strings.Join(liveArgs("https://s.example/live.m3u8", "/tmp/x", 4, false), " ")
+	if !strings.Contains(full, "-c:v copy") || strings.Contains(full, "libx264") || strings.Contains(full, "scale=") {
+		t.Errorf("full size must copy the video: %s", full)
+	}
+	small := strings.Join(liveArgs("https://s.example/live.m3u8", "/tmp/x", 4, true), " ")
+	for _, want := range []string{"-vf yadif=deint=interlaced,scale=-2:540", "-fpsmax 30", "-c:v libx264",
+		"-force_key_frames expr:gte(t,n_forced*4)", "-c:a aac", "-f hls"} {
+		if !strings.Contains(small, want) {
+			t.Errorf("small is missing %q: %s", want, small)
+		}
+	}
+	if strings.Contains(small, "-c:v copy") {
+		t.Errorf("small must not copy the video: %s", small)
+	}
+}
+
+// A small pull is its own pull beside the full one, found and left by its run
+// id; a server that cannot convert gives a small request the full pull.
+func TestSmallIsAPullOfItsOwn(t *testing.T) {
+	t.Parallel()
+	ff, url := testStream(t)
+	ctx := context.Background()
+	s := newStreams(t, ff)
+	s.Shrink = true
+	full, err := s.Watch(ctx, WatchRequest{Channel: 7, Source: 1, URL: url, Playlist: "/config/a.m3u", Viewer: "phone"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	small, err := s.Watch(ctx, WatchRequest{Channel: 7, Source: 1, URL: url, Playlist: "/config/a.m3u", Viewer: "tv", Small: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if small == full || s.Running() != 2 {
+		t.Fatalf("small run %s, full %s, %d pulls: want two pulls", small, full, s.Running())
+	}
+	if _, err := s.lookup(7, small, "tv"); err != nil {
+		t.Errorf("the small run is not found: %v", err)
+	}
+	// The conversion really runs: ffmpeg writes the small pull's segments.
+	if pl, err := s.Playlist(ctx, 7, small, "tv"); err != nil || !strings.Contains(string(pl), "seg") {
+		t.Fatalf("small playlist: %v %.200s", err, pl)
+	}
+	if err := s.Leave(7, small, "tv"); err != nil || s.Running() != 1 {
+		t.Errorf("leaving the small pull: %v, %d pulls left, want the full one", err, s.Running())
+	}
+	if _, err := s.lookup(7, full, "phone"); err != nil {
+		t.Errorf("the full pull went with the small one: %v", err)
+	}
+
+	plain := newStreams(t, ff)
+	a, err := plain.Watch(ctx, WatchRequest{Channel: 7, Source: 1, URL: url, Playlist: "/config/a.m3u", Viewer: "phone"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := plain.Watch(ctx, WatchRequest{Channel: 7, Source: 1, URL: url, Playlist: "/config/a.m3u", Viewer: "tv", Small: true})
+	if err != nil || b != a || plain.Running() != 1 {
+		t.Errorf("without Shrink a small request must join the full pull: %v %s %s %d", err, a, b, plain.Running())
 	}
 }

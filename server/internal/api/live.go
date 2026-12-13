@@ -542,7 +542,7 @@ func (s *Server) liveWatch(w http.ResponseWriter, r *http.Request) {
 		max = s.Live.Refresher.SourceMax(t.Source)
 	}
 	run, err := s.Live.Streams.Watch(r.Context(), live.WatchRequest{Channel: t.Channel, Source: t.Source, SourceMax: max, URL: t.URL,
-		Playlist: t.Playlist, Viewer: viewer(r)})
+		Playlist: t.Playlist, Viewer: viewer(r), Small: r.URL.Query().Get("size") == "small"})
 	switch {
 	case errors.Is(err, live.ErrBusy):
 		writeError(w, http.StatusConflict, "streams_busy", "Every live stream is in use. Try again when someone stops watching a channel.")

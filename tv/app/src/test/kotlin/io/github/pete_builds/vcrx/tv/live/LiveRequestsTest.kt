@@ -19,7 +19,7 @@ class LiveRequestsTest {
         val slowLeave = CompletableDeferred<Unit>()
         val requests = LiveRequests(
             backgroundScope,
-            { id -> log += "watch $id"; LiveWatch("run2", "/p") },
+            { id, _ -> log += "watch $id"; LiveWatch("run2", "/p") },
             { id, run -> slowLeave.await(); log += "leave $id $run" },
         )
         // Back closes the right half, then Right opens the same channel again at once.
@@ -39,7 +39,7 @@ class LiveRequestsTest {
         var runs = 0
         val requests = LiveRequests(
             backgroundScope,
-            { id -> slowWatch.await(); runs++; log += "watch $id run$runs"; LiveWatch("run$runs", "/p") },
+            { id, _ -> slowWatch.await(); runs++; log += "watch $id run$runs"; LiveWatch("run$runs", "/p") },
             { id, run -> log += "leave $id $run" },
         )
         // Right opens channel 7; Back closes it before the server answers; Right opens 7 again.
@@ -60,7 +60,7 @@ class LiveRequestsTest {
         val slowLeave = CompletableDeferred<Unit>()
         val requests = LiveRequests(
             backgroundScope,
-            { id -> log += "watch $id"; LiveWatch("run1", "/p") },
+            { id, _ -> log += "watch $id"; LiveWatch("run1", "/p") },
             { id, run -> slowLeave.await(); log += "leave $id $run" },
         )
         // A slow leave holds the queue; a half opens on 5 and closes before its watch goes.
@@ -74,11 +74,20 @@ class LiveRequestsTest {
     }
 
     @Test
+    fun theSecondPictureAsksForSplitScreenSize() = runTest {
+        val asked = mutableListOf<String>()
+        val requests = LiveRequests(backgroundScope, { id, small -> asked += "$id small=$small"; LiveWatch("r", "/p") }, { _, _ -> })
+        requests.watch(3).await()
+        requests.watch(4, small = true).await()
+        assertEquals(listOf("3 small=false", "4 small=true"), asked)
+    }
+
+    @Test
     fun aFailedWatchSaysSoAndTheQueueGoesOn() = runTest {
         val log = mutableListOf<String>()
         val requests = LiveRequests(
             backgroundScope,
-            { error("every live stream is in use") },
+            { _, _ -> error("every live stream is in use") },
             { id, _ -> log += "leave $id" },
         )
         val ticket = requests.watch(3)

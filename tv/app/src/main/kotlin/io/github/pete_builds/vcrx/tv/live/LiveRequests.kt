@@ -20,7 +20,7 @@ import kotlinx.coroutines.launch
  */
 class LiveRequests(
     scope: CoroutineScope,
-    private val watchCall: suspend (channelId: Long) -> LiveWatch,
+    private val watchCall: suspend (channelId: Long, small: Boolean) -> LiveWatch,
     private val leaveCall: suspend (channelId: Long, run: String) -> Unit,
 ) {
     private val queue = Channel<suspend () -> Unit>(Channel.UNLIMITED)
@@ -32,7 +32,7 @@ class LiveRequests(
     }
 
     /** One watch on its way to the server. */
-    inner class Ticket internal constructor(private val channelId: Long) {
+    inner class Ticket internal constructor(private val channelId: Long, private val small: Boolean) {
         internal val answer = CompletableDeferred<LiveWatch>()
         private val state = AtomicInteger(WAITING)
         private val dropped = AtomicBoolean(false)
@@ -59,13 +59,16 @@ class LiveRequests(
 
         internal suspend fun send() {
             if (!state.compareAndSet(WAITING, SENT)) return
-            answer.completeWith(runCatching { watchCall(channelId) })
+            answer.completeWith(runCatching { watchCall(channelId, small) })
         }
     }
 
-    /** Starts or joins the channel's pull, after every request asked for before it. */
-    fun watch(channelId: Long): Ticket {
-        val ticket = Ticket(channelId)
+    /**
+     * Starts or joins the channel's pull, after every request asked for before
+     * it; [small] at split-screen size.
+     */
+    fun watch(channelId: Long, small: Boolean = false): Ticket {
+        val ticket = Ticket(channelId, small)
         queue.trySend { ticket.send() }
         return ticket
     }

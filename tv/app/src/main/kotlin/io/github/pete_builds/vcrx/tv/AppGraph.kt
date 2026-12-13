@@ -121,5 +121,5 @@ class AppGraph(context: Context) {
     val playbackEvents = PlaybackEventSender(context, api, json, appScope)
 
     /** IPTV watch and leave requests, in order across every player screen (see [LiveRequests]). */
-    val liveRequests = LiveRequests(appScope, { api.liveWatch(it) }, { id, run -> api.liveLeave(id, run) })
+    val liveRequests = LiveRequests(appScope, { id, small -> api.liveWatch(id, small) }, { id, run -> api.liveLeave(id, run) })
 }
