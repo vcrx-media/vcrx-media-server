@@ -62,7 +62,7 @@ import kotlinx.coroutines.launch
  * shows what is on; Back leaves. Right opens split screen: the next channel
  * beside the first, half the screen each. There Left and Right move focus,
  * the focused half has the sound and a green outline, Up and Down change only
- * its channel, and Back keeps it full screen. Leaving a channel tells the
+ * its channel, and OK or Back keeps it full screen. Leaving a channel tells the
  * server, so a pull nobody watches stops at once. Nothing here writes watch state.
  */
 @OptIn(UnstableApi::class)
@@ -102,11 +102,12 @@ class LivePlayerActivity : ComponentActivity() {
         when (val k = LiveTv.key(keyCode)) {
             LiveTv.Key.ChannelUp -> surf(pane, 1)
             LiveTv.Key.ChannelDown -> surf(pane, -1)
-            LiveTv.Key.Info -> pane.show(pane.shown ?: return true)
-            LiveTv.Key.Left, LiveTv.Key.Right -> when (val s = LiveTv.split(k, panes.size, focus)) {
+            LiveTv.Key.Info, LiveTv.Key.Left, LiveTv.Key.Right -> when (val s = LiveTv.split(k, panes.size, focus)) {
                 LiveTv.Split.Open -> openSplit(pane)
                 is LiveTv.Split.Focus -> focusOn(s.pane)
-                LiveTv.Split.Pass -> return super.onKeyDown(keyCode, event)
+                LiveTv.Split.Full -> closeSplit()
+                // OK on one channel shows what is on; Left and Right go on to the system.
+                LiveTv.Split.Pass -> if (k == LiveTv.Key.Info) pane.show(pane.shown ?: return true) else return super.onKeyDown(keyCode, event)
             }
             LiveTv.Key.Other -> return super.onKeyDown(keyCode, event)
         }

@@ -65,6 +65,9 @@ class LiveTvTest {
         // Already on that side: nothing, and never a third channel.
         assertEquals(LiveTv.Split.Pass, LiveTv.split(LiveTv.Key.Right, panes = 2, focus = 1))
         assertEquals(LiveTv.Split.Pass, LiveTv.split(LiveTv.Key.Left, panes = 2, focus = 0))
+        // OK makes the focused half full screen; with one channel it shows what is on.
+        assertEquals(LiveTv.Split.Full, LiveTv.split(LiveTv.Key.Info, panes = 2, focus = 1))
+        assertEquals(LiveTv.Split.Pass, LiveTv.split(LiveTv.Key.Info, panes = 1, focus = 0))
     }
 
     @Test

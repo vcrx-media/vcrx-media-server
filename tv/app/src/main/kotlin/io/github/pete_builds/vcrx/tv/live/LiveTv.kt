@@ -41,7 +41,7 @@ object LiveTv {
         return null
     }
 
-    /** What Left or Right does to split screen. */
+    /** What Left, Right or OK does to split screen. */
     sealed interface Split {
         /** A second channel opens beside the first and takes focus. */
         data object Open : Split
@@ -49,16 +49,21 @@ object LiveTv {
         /** Focus, and the sound, move to the other half. */
         data class Focus(val pane: Int) : Split
 
+        /** The focused half goes full screen, as Back does. */
+        data object Full : Split
+
         /** Nothing: the key goes on to the system. */
         data object Pass : Split
     }
 
     /**
      * Right on one channel opens split screen; with two, Left and Right move
-     * focus to the half on that side. [panes] is how many are on screen and
-     * [focus] which one has focus, 0 on the left.
+     * focus to the half on that side and OK makes the focused half full
+     * screen. [panes] is how many are on screen and [focus] which one has
+     * focus, 0 on the left.
      */
     fun split(key: Key, panes: Int, focus: Int): Split = when {
+        key == Key.Info && panes == 2 -> Split.Full
         key == Key.Right && panes == 1 -> Split.Open
         key == Key.Right && panes == 2 && focus == 0 -> Split.Focus(1)
         key == Key.Left && panes == 2 && focus == 1 -> Split.Focus(0)
