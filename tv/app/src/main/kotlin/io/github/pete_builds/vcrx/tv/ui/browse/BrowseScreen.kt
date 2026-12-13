@@ -384,13 +384,16 @@ private fun RailItem(entry: RailEntry, selected: Boolean, open: Boolean, onClick
         glow = ClickableSurfaceDefaults.glow(Glow.None, Glow.None, Glow.None),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
     ) {
+        // The same gap both sides of the icon, so at rest it fills its size and sits centred
+        // in the circle. The label carries its own end gap: on the row, that gap would also
+        // apply at rest and squeeze the icon smaller and left of centre.
         Row(
-            Modifier.fillMaxHeight().padding(start = (RAIL_ITEM - RAIL_ICON) / 2, end = 12.dp),
+            Modifier.fillMaxHeight().padding(horizontal = (RAIL_ITEM - RAIL_ICON) / 2),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Icon(entry.icon, contentDescription = null, modifier = Modifier.size(RAIL_ICON))
-            if (open) Label(entry.label, style = MaterialTheme.typography.labelLarge)
+            if (open) Label(entry.label, Modifier.padding(end = 5.dp), style = MaterialTheme.typography.labelLarge)
         }
     }
 }
