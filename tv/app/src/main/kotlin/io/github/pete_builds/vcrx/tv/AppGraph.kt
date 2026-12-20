@@ -13,6 +13,7 @@ import io.github.pete_builds.vcrx.tv.data.SettingsStore
 import io.github.pete_builds.vcrx.tv.data.TokenStore
 import io.github.pete_builds.vcrx.tv.dlna.DlnaClient
 import io.github.pete_builds.vcrx.tv.dlna.DlnaHome
+import io.github.pete_builds.vcrx.tv.live.LiveRequests
 import io.github.pete_builds.vcrx.tv.music.AudiobookPlayer
 import io.github.pete_builds.vcrx.tv.music.MusicPlayer
 import io.github.pete_builds.vcrx.tv.net.AuthInterceptor
@@ -118,4 +119,7 @@ class AppGraph(context: Context) {
     }
 
     val playbackEvents = PlaybackEventSender(context, api, json, appScope)
+
+    /** IPTV watch and leave requests, in order across every player screen (see [LiveRequests]). */
+    val liveRequests = LiveRequests(appScope, { id, small -> api.liveWatch(id, small) }, { id, run -> api.liveLeave(id, run) })
 }

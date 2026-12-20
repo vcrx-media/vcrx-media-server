@@ -64,11 +64,52 @@ func (s *Server) liveChannels(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		err = s.Live.Store.NowNext(r.Context(), list)
 	}
+	var providers []liveProvider
+	if err == nil {
+		providers, err = s.liveProviders(r.Context(), list)
+	}
 	if err != nil {
 		s.internal(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"channels": list})
+	writeJSON(w, http.StatusOK, map[string]any{"channels": list, "providers": providers})
+}
+
+// liveProvider is a source as viewers see it: its name and how many of its
+// channels may be pulled at once, never where it is read from.
+type liveProvider struct {
+	ID         int64  `json:"id"`
+	Name       string `json:"name"`
+	MaxStreams int    `json:"max_streams"`
+}
+
+// liveProviders lists the sources the channels come from, with the stream
+// limit liveWatch enforces for each, so a client can pick a channel whose
+// provider has a stream free (split screen on one-stream accounts).
+func (s *Server) liveProviders(ctx context.Context, list []live.Channel) ([]liveProvider, error) {
+	used := map[int64]bool{}
+	for _, c := range list {
+		used[c.ProviderID] = true
+	}
+	out := []liveProvider{}
+	if len(used) == 0 {
+		return out, nil
+	}
+	sources, err := s.liveSources(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, src := range sources {
+		if !used[src.ID] {
+			continue
+		}
+		limit := 0
+		if s.Live.Refresher != nil {
+			limit = s.Live.Refresher.SourceMax(src.ID)
+		}
+		out = append(out, liveProvider{ID: src.ID, Name: src.Name, MaxStreams: limit})
+	}
+	return out, nil
 }
 
 // liveGuide is the grid: each channel the caller may watch with its
@@ -501,7 +542,7 @@ func (s *Server) liveWatch(w http.ResponseWriter, r *http.Request) {
 		max = s.Live.Refresher.SourceMax(t.Source)
 	}
 	run, err := s.Live.Streams.Watch(r.Context(), live.WatchRequest{Channel: t.Channel, Source: t.Source, SourceMax: max, URL: t.URL,
-		Playlist: t.Playlist, Viewer: viewer(r)})
+		Playlist: t.Playlist, Viewer: viewer(r), Small: r.URL.Query().Get("size") == "small"})
 	switch {
 	case errors.Is(err, live.ErrBusy):
 		writeError(w, http.StatusConflict, "streams_busy", "Every live stream is in use. Try again when someone stops watching a channel.")

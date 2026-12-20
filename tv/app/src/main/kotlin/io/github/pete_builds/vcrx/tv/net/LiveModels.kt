@@ -27,10 +27,23 @@ data class LiveChannel(
     @SerialName("has_logo") val hasLogo: Boolean = false,
     val now: LiveProgram? = null,
     val next: LiveProgram? = null,
+    /** The provider it comes from, one of [LiveChannelsResponse.providers]; null from an older server. */
+    @SerialName("provider_id") val providerId: Long? = null,
+)
+
+/** An IPTV provider as viewers see it: its name and how many of its channels may play at once (0: no limit). */
+@Serializable
+data class LiveProvider(
+    val id: Long,
+    val name: String,
+    @SerialName("max_streams") val maxStreams: Int = 0,
 )
 
 @Serializable
-data class LiveChannelsResponse(val channels: List<LiveChannel> = emptyList())
+data class LiveChannelsResponse(
+    val channels: List<LiveChannel> = emptyList(),
+    val providers: List<LiveProvider> = emptyList(),
+)
 
 /** POST /live/channels/{id}/watch: the server's own live HLS playlist. */
 @Serializable

@@ -77,13 +77,13 @@ func (s *Streams) Follow(ctx context.Context, channel int64, run, viewer string,
 		case <-time.After(200 * time.Millisecond):
 		}
 		s.mu.Lock()
-		j := s.jobs[channel]
+		_, j := s.byRun(channel, run)
 		watching := false
 		if j != nil {
 			_, watching = j.viewers[viewer]
 		}
 		s.mu.Unlock()
-		if j == nil || j.run != run || isDone(j) || !watching {
+		if j == nil || isDone(j) || !watching {
 			// The pull ended, or this viewer left it.
 			return ErrNoStream
 		}
