@@ -304,8 +304,8 @@ func (r *Refresher) RefreshGuides(ctx context.Context) {
 
 // ReadNow reads one source's playlist, then its guide, which matches the
 // channels just read, then any new logos. It is the admin's read (the Refresh
-// button, or saving a provider), so the shrink guard does not apply: a
-// shorter list the admin asked for is taken. A failed read is recorded on the
+// button, or saving a provider), so the shrink guards do not apply: a
+// shorter list or guide the admin asked for is taken. A failed read is recorded on the
 // source (last_error, guide_error), not returned: it is the playlist's
 // problem, not the caller's. ErrNotFound is a source that does not exist or
 // is not read on schedule: a vcrx.yaml source the file no longer lists stays
@@ -317,7 +317,7 @@ func (r *Refresher) ReadNow(ctx context.Context, id int64) error {
 	if err := r.refresh(ctx, id, true); errors.Is(err, ErrNotFound) {
 		return err
 	}
-	_ = r.RefreshGuide(ctx, id)
+	_ = r.refreshGuide(ctx, id, true)
 	r.FetchLogos(ctx, id)
 	return nil
 }
