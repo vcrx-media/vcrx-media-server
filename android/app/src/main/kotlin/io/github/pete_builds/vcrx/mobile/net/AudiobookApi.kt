@@ -10,11 +10,16 @@ import okhttp3.RequestBody.Companion.toRequestBody
 suspend fun ServerApi.audiobooks(libraryId: Long, sort: String = "title", limit: Int = 500): AudiobookPage =
     get("/api/v1/audiobooks/libraries/$libraryId/books?sort=$sort&limit=$limit", AudiobookPage.serializer())
 
-/** A library's books by one author or in one series, as many as a dashboard row holds. */
+/**
+ * A library's books by one author or in one series, as many as a dashboard row holds.
+ * The row has the library's author and series lists already, so it asks without them
+ * (facets=0, #180): otherwise each row recounted and resent the whole library's lists.
+ */
 suspend fun ServerApi.audiobooksBy(libraryId: Long, author: String? = null, series: String? = null, sort: String = "title", limit: Int = 20): AudiobookPage {
     val u = url("/api/v1/audiobooks/libraries/$libraryId/books").newBuilder()
         .addQueryParameter("sort", sort)
         .addQueryParameter("limit", limit.toString())
+        .addQueryParameter("facets", "0")
         .apply {
             author?.let { addQueryParameter("author", it) }
             series?.let { addQueryParameter("series", it) }
