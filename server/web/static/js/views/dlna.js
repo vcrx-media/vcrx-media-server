@@ -47,6 +47,9 @@ export async function dlnaTab(body) {
       edited = true;
       reset = false;
       note.textContent = "TCP, as typed here once saved. ";
+      // Typing cancels a staged reset, so the button can stage it again (#185).
+      const back = form.querySelector(".dlna-use-default");
+      if (back) back.disabled = false;
     });
     const save = async (portToSend) => {
       try {
