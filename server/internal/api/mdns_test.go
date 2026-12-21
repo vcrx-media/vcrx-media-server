@@ -63,4 +63,8 @@ func TestServerInfoCarriesServerID(t *testing.T) {
 	if r := f.do("GET", "/api/v1/server", "", nil); !strings.Contains(string(r.body), `"server_id":"0123456789abcdef0123456789abcdef"`) {
 		t.Fatalf("with an id: %s", r.body)
 	}
+	// #192: never to a caller from the internet (a reverse proxy's visitors).
+	if r := f.do("GET", "/api/v1/server", "", nil, "RemoteAddr", "203.0.113.7:5000"); strings.Contains(string(r.body), "server_id") {
+		t.Errorf("an internet caller got the id: %s", r.body)
+	}
 }

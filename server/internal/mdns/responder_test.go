@@ -374,3 +374,43 @@ func TestBindNarrowsInterfaces(t *testing.T) {
 		t.Fatal("turned on with no interface")
 	}
 }
+
+// #192: another host answering for this server's own instance name (a copy
+// restored from the same backup shares the id) is noted, shown in Status,
+// and never answered. An answer for another name is ignored.
+func TestAnotherHostClaimingOurNameIsAClash(t *testing.T) {
+	t.Parallel()
+	r := testResponder(t)
+	now := time.Now()
+	ours := message{answers: []record{r.ad.srv(120), r.ad.txtRecord(120)}}.encode(false)
+	other := newAdvert("Den", "ffffffffffffffffffffffffffffffff", "1.2.3", 3750)
+	theirs := message{answers: []record{other.srv(120)}}.encode(false)
+
+	if _, ok := r.decide(theirs, ap("192.0.2.60:5353"), now); ok {
+		t.Fatal("answered a response")
+	}
+	st, err := r.svc.Status(context.Background())
+	if err != nil || st.Clash != "" {
+		t.Fatalf("another name: clash %q, %v; want none", st.Clash, err)
+	}
+	// Its own announcement, heard back through multicast loopback: no clash.
+	if _, ok := r.decide(ours, ap("192.0.2.10:5353"), now); ok {
+		t.Fatal("answered a response")
+	}
+	if st, _ := r.svc.Status(context.Background()); st.Clash != "" {
+		t.Fatalf("its own announcement made a clash: %q", st.Clash)
+	}
+	if _, ok := r.decide(ours, ap("192.0.2.60:5353"), now); ok {
+		t.Fatal("answered a response")
+	}
+	st, err = r.svc.Status(context.Background())
+	if err != nil || !strings.Contains(st.Clash, "192.0.2.60") {
+		t.Fatalf("our name from another host: clash %q, %v", st.Clash, err)
+	}
+	// A truncated packet claims nothing and does not panic.
+	for i := range len(ours) {
+		if claimsName(ours[:i], r.ad.instance) {
+			t.Fatalf("a packet cut at %d bytes claimed the name", i)
+		}
+	}
+}

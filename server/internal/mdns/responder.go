@@ -220,6 +220,15 @@ func (r *responder) decide(b []byte, src netip.AddrPort, now time.Time) (reply, 
 	if !ok {
 		return reply{}, false
 	}
+	// Another host answering for this server's own name (#192): noted, never
+	// answered. With multicast loopback on, the server hears its own
+	// announcements, from its own interface addresses: those are not a clash.
+	if claimsName(b, r.ad.instance) {
+		if !r.ownAddr(a) {
+			r.svc.noteClash(a, now)
+		}
+		return reply{}, false
+	}
 	q, err := parseQuery(b)
 	if err != nil {
 		return reply{}, false
@@ -283,4 +292,14 @@ func recordKey(rs []record) string {
 		k = binary.BigEndian.AppendUint16(k, r.rtype)
 	}
 	return string(k)
+}
+
+// ownAddr reports whether a is one of the addresses this responder runs on.
+func (r *responder) ownAddr(a netip.Addr) bool {
+	for _, f := range r.ifaces {
+		if f.Addr == a {
+			return true
+		}
+	}
+	return false
 }

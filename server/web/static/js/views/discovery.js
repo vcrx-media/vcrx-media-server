@@ -48,6 +48,8 @@ export async function discoveryTab(body) {
         "Nothing about users, libraries or what anyone watches is sent, and signing in is still needed. ",
         "It is never offered beyond the home network: not over Tailscale and not through a reverse proxy."),
       problem ? h("p", { class: "notice discovery-error", role: "alert" }, problem) : null,
+      // Another server advertising this one's name (#192): a copy restored from the same backup.
+      st.clash ? h("p", { class: "notice discovery-clash", role: "alert" }, st.clash) : null,
       form,
       h("dl", {},
         h("dt", {}, "Status"), h("dd", { class: "discovery-status" }, st.running ? `Advertised as ${st.service_type} on UDP ${st.mdns_port}` : "Off"),

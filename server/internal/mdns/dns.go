@@ -125,6 +125,48 @@ func parseQuery(b []byte) (query, error) {
 // and past the header, so pointers alone cannot loop; a loop through labels
 // grows the name, which may be at most 255 bytes as written out. A cap on
 // jumps backs both up.
+// claimsName reports whether b is a response (QR set) holding an SRV or TXT
+// record for n: another host saying it is n (#192). Questions and every
+// record are bounds-checked as a query's are; a malformed packet claims
+// nothing.
+func claimsName(b []byte, n name) bool {
+	if len(b) < headerLen || binary.BigEndian.Uint16(b[2:4])&0x8000 == 0 {
+		return false
+	}
+	qd := int(binary.BigEndian.Uint16(b[4:6]))
+	rr := int(binary.BigEndian.Uint16(b[6:8])) + int(binary.BigEndian.Uint16(b[8:10])) + int(binary.BigEndian.Uint16(b[10:12]))
+	if qd+rr > maxRecords {
+		return false
+	}
+	off := headerLen
+	for range qd {
+		_, next, err := readName(b, off)
+		if err != nil || next+4 > len(b) {
+			return false
+		}
+		off = next + 4
+	}
+	claimed := false
+	for range rr {
+		owner, next, err := readName(b, off)
+		if err != nil || next+10 > len(b) {
+			return false
+		}
+		rtype := binary.BigEndian.Uint16(b[next : next+2])
+		rdlen := int(binary.BigEndian.Uint16(b[next+8 : next+10]))
+		off = next + 10 + rdlen
+		if off > len(b) {
+			return false
+		}
+		claimed = claimed || (rtype == typeSRV || rtype == typeTXT) && owner.equal(n)
+	}
+	// Only a packet whole to its last record counts.
+	return claimed
+}
+
+// maxRecords bounds the records claimsName walks in one packet.
+const maxRecords = 256
+
 func readName(b []byte, off int) (name, int, error) {
 	var labels name
 	end := -1
