@@ -214,11 +214,27 @@ func live(t *testing.T, def bool) (*Service, *net.UDPConn) {
 	s.allowLoopback = true
 	s.group = group.LocalAddr().(*net.UDPAddr).AddrPort()
 	s.announceGap = 50 * time.Millisecond
-	s.pick = func() ([]lan.Iface, error) {
-		return []lan.Iface{{Name: "lo", Addr: netip.MustParseAddr("127.0.0.1"), Prefix: netip.MustParsePrefix("127.0.0.0/8")}}, nil
-	}
+	lo := loopback(t)
+	s.pick = func() ([]lan.Iface, error) { return []lan.Iface{lo}, nil }
 	t.Cleanup(s.Stop)
 	return s, group
+}
+
+// loopback is 127.0.0.1 on the host's loopback interface, with its real
+// index: a query read off a real socket names that interface (#192).
+func loopback(t *testing.T) lan.Iface {
+	t.Helper()
+	ifs, err := net.Interfaces()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ifi := range ifs {
+		if ifi.Flags&net.FlagLoopback != 0 {
+			return lan.Iface{Name: ifi.Name, Index: ifi.Index, Addr: netip.MustParseAddr("127.0.0.1"), Prefix: netip.MustParsePrefix("127.0.0.0/8")}
+		}
+	}
+	t.Skip("no loopback interface")
+	return lan.Iface{}
 }
 
 func (s *Service) addr() netip.AddrPort {
@@ -453,50 +469,67 @@ func TestDecideRepliesOnTheArrivalInterface(t *testing.T) {
 		t.Errorf("eth1's subnet asking on eth0: answered %+v", rp)
 	}
 
-	// Where the system does not say, or names an interface this responder
-	// does not run on, the subnet decides and the routes send it.
-	for _, idx := range []int{0, 99} {
-		rp, ok := r.decide(legacy, ap("198.51.100.7:40000"), idx, now)
-		if !ok || rp.out != 0 {
-			t.Errorf("interface %d: %+v %v; want an answer by subnet, out 0", idx, rp, ok)
-		}
+	// An interface this responder does not run on (a container bridge on an
+	// overlapping subnet, say): not answered.
+	if rp, ok := r.decide(legacy, ap("198.51.100.7:40000"), 99, now); ok {
+		t.Errorf("query on interface 99: answered %+v", rp)
+	}
+	// Where the system does not say, the subnet decides and the routes send it.
+	if rp, ok := r.decide(legacy, ap("198.51.100.8:40000"), 0, now); !ok || rp.out != 0 {
+		t.Errorf("interface unknown: %+v %v; want an answer by subnet, out 0", rp, ok)
+	}
+
+	// The asker is checked against the arrival interface's subnet only: a
+	// /25 listed first, and a /24 over it. 192.0.2.127 is the /25's
+	// broadcast address but a host on the /24.
+	half := lan.Iface{Name: "eth9", Index: 9, Addr: netip.MustParseAddr("192.0.2.1"), Prefix: netip.MustParsePrefix("192.0.2.0/25")}
+	r.ifaces = []lan.Iface{half, wlan}
+	if _, ok := r.decide(legacy, ap("192.0.2.127:40000"), wlan.Index, now); !ok {
+		t.Error("a host on wlan0's /24 that is the /25's broadcast address: not answered")
+	}
+	if rp, ok := r.decide(legacy, ap("192.0.2.127:40001"), half.Index, now); ok {
+		t.Errorf("the /25's broadcast address on the /25: answered %+v", rp)
 	}
 }
 
-// #192 on real sockets: the responder learns the interface a query came in
-// on and replies out of it. Loopback carries its real interface index here,
-// so the reply goes through the interface-pinned send.
-func TestRepliesOutOfTheArrivalInterface(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	ifs, err := net.Interfaces()
+// #192 on real sockets: the read reports the interface a packet came in on,
+// and a direct reply goes out of the interface it names, not wherever the
+// routes would send it (an interface that does not exist fails the send).
+func TestReadsAndRepliesOnTheArrivalInterface(t *testing.T) {
+	if !pinReplies {
+		t.Skip("this system does not pin replies to an interface")
+	}
+	s := openDB(t)
+	s.listenAddr = "127.0.0.1:0"
+	s.allowLoopback = true
+	lo := loopback(t)
+	r, err := s.listen([]lan.Iface{lo})
 	if err != nil {
 		t.Fatal(err)
 	}
-	lo := 0
-	for _, ifi := range ifs {
-		if ifi.Flags&net.FlagLoopback != 0 {
-			lo = ifi.Index
-			break
-		}
-	}
-	if lo == 0 {
-		t.Skip("no loopback interface")
-	}
-	s, _ := live(t, true)
-	s.pick = func() ([]lan.Iface, error) {
-		return []lan.Iface{{Name: "lo", Index: lo, Addr: netip.MustParseAddr("127.0.0.1"), Prefix: netip.MustParsePrefix("127.0.0.0/8")}}, nil
-	}
-	if err := s.Start(ctx); err != nil {
-		t.Fatal(err)
-	}
-	s.mu.Lock()
-	pinned := s.run != nil && s.run.pc != nil
-	s.mu.Unlock()
-	if !pinned {
+	t.Cleanup(func() { _ = r.conn.Close() })
+	if r.pc == nil {
 		t.Fatal("the responder cannot read which interface a packet came in on")
 	}
-	if rs := ask(t, s.addr()); len(rs) != 1 || rs[0].rtype != typeA || netip.AddrFrom4([4]byte(rs[0].data)) != netip.MustParseAddr("127.0.0.1") {
-		t.Fatalf("query on loopback: %v", rs)
+	c := listener(t)
+	if _, err := c.WriteToUDPAddrPort([]byte("hi"), r.conn.LocalAddr().(*net.UDPAddr).AddrPort()); err != nil {
+		t.Fatal(err)
+	}
+	_ = r.conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	buf := make([]byte, maxPacket)
+	n, src, ifIndex, err := r.read(buf)
+	if err != nil || string(buf[:n]) != "hi" || ifIndex != lo.Index || src != c.LocalAddr().(*net.UDPAddr).AddrPort() {
+		t.Fatalf("read: %q from %v on interface %d, %v; want hi from %v on %d", buf[:n], src, ifIndex, err, c.LocalAddr(), lo.Index)
+	}
+	to := c.LocalAddr().(*net.UDPAddr).AddrPort()
+	if err := r.send(reply{b: []byte("back"), to: to, out: lo.Index}); err != nil {
+		t.Fatalf("send out of loopback: %v", err)
+	}
+	_ = c.SetReadDeadline(time.Now().Add(2 * time.Second))
+	if n, err := c.Read(buf); err != nil || string(buf[:n]) != "back" {
+		t.Fatalf("reply out of loopback: %q %v", buf[:n], err)
+	}
+	if err := r.send(reply{b: []byte("lost"), to: to, out: 1 << 20}); err == nil {
+		t.Fatal("a reply out of an interface that does not exist was sent: the interface is not used")
 	}
 }

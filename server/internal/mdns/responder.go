@@ -33,7 +33,8 @@ type responder struct {
 	// pc reads which interface each packet came in on and sends a direct
 	// reply out of it (#192): with two home interfaces on overlapping
 	// subnets, the asker's address alone does not say which one it is on.
-	// nil where the system cannot say; then the subnet decides.
+	// nil where the system cannot both say and send that way (pinReplies);
+	// then the subnet decides, and the routes send.
 	pc     *ipv4.PacketConn
 	ad     advert
 	ifaces []lan.Iface
@@ -59,7 +60,7 @@ func (s *Service) listen(ifaces []lan.Iface) (*responder, error) {
 	r := &responder{svc: s, conn: conn, ad: newAdvert(s.opt.ServerName, s.opt.ServerID, s.opt.Version, s.opt.Port),
 		ifaces: ifaces, group: s.group, setIF: func(netip.Addr) error { return nil },
 		done: make(chan struct{}), lastMcast: map[string]time.Time{}}
-	if pc := ipv4.NewPacketConn(conn); pc.SetControlMessage(ipv4.FlagInterface, true) == nil {
+	if pc := ipv4.NewPacketConn(conn); pinReplies && pc.SetControlMessage(ipv4.FlagInterface, true) == nil {
 		r.pc = pc
 	}
 	if s.joinGroup {
@@ -223,15 +224,22 @@ func (r *responder) handle(b []byte, src netip.AddrPort, ifIndex int) {
 	if !ok {
 		return
 	}
+	if err := r.send(rp); err != nil {
+		r.svc.opt.Log.Debug("mDNS: reply", "to", rp.to, "err", err)
+	}
+}
+
+// send writes one reply: a multicast one out of the interface that owns
+// rp.via, a direct one out of interface rp.out when that is set.
+func (r *responder) send(rp reply) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.closing {
-		return
+		return nil
 	}
 	if rp.via.IsValid() {
 		if err := r.setIF(rp.via); err != nil {
-			r.svc.opt.Log.Debug("mDNS: interface", "err", err)
-			return
+			return err
 		}
 	}
 	var err error
@@ -240,9 +248,7 @@ func (r *responder) handle(b []byte, src netip.AddrPort, ifIndex int) {
 	} else {
 		_, err = r.conn.WriteToUDPAddrPort(rp.b, rp.to)
 	}
-	if err != nil {
-		r.svc.opt.Log.Debug("mDNS: reply", "to", rp.to, "err", err)
-	}
+	return err
 }
 
 // decide is what handle sends, without the socket, so tests can ask it
@@ -252,11 +258,14 @@ func (r *responder) handle(b []byte, src netip.AddrPort, ifIndex int) {
 func (r *responder) decide(b []byte, src netip.AddrPort, ifIndex int, now time.Time) (reply, bool) {
 	a := src.Addr().Unmap()
 	src = netip.AddrPortFrom(a, src.Port())
-	if src.Port() == 0 || !lan.ClientAllowed(r.ifaces, a, r.svc.allowLoopback) {
+	if src.Port() == 0 {
 		return reply{}, false
 	}
+	// The interface first, then the asker against that interface's subnet
+	// only: with overlapping subnets, another one's network or broadcast
+	// address may be a host here, or the other way round.
 	f, ok := r.arrival(a, ifIndex)
-	if !ok {
+	if !ok || !lan.ClientAllowed([]lan.Iface{f}, a, r.svc.allowLoopback) {
 		return reply{}, false
 	}
 	// Another host answering for this server's own name (#192): noted, never
@@ -332,27 +341,20 @@ func (r *responder) decide(b []byte, src netip.AddrPort, ifIndex int, now time.T
 
 // arrival is the home interface a query from a was asked on: the one it
 // came in on (ifIndex), when that is a home interface with a on one of its
-// subnets. A query that came in on a home interface from outside its
-// subnets is not answered. Where the system does not say which interface
-// (ifIndex 0, or one this responder does not run on), the first subnet
-// holding a decides, as before #192.
+// subnets. A query that came in on any other interface, or on a home
+// interface from outside its subnets, is not answered. Only where the system
+// does not say which interface (ifIndex 0) does the first subnet holding a
+// decide, as before #192.
 func (r *responder) arrival(a netip.Addr, ifIndex int) (lan.Iface, bool) {
-	if ifIndex > 0 {
-		home := false
-		for _, f := range r.ifaces {
-			if f.Index != ifIndex {
-				continue
-			}
-			home = true
-			if f.Prefix.Contains(a) {
-				return f, true
-			}
-		}
-		if home {
-			return lan.Iface{}, false
+	if ifIndex == 0 {
+		return lan.IfaceFor(r.ifaces, a)
+	}
+	for _, f := range r.ifaces {
+		if f.Index == ifIndex && f.Prefix.Contains(a.Unmap()) {
+			return f, true
 		}
 	}
-	return lan.IfaceFor(r.ifaces, a)
+	return lan.Iface{}, false
 }
 
 // recordKey names a set of answers by type, for the once-a-second rule.
