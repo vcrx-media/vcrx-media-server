@@ -42,7 +42,10 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import io.github.pete_builds.vcrx.mobile.R
 import io.github.pete_builds.vcrx.mobile.data.DeviceInfo
+import io.github.pete_builds.vcrx.mobile.discovery.NEARBY_DEVICES_NEEDED
+import io.github.pete_builds.vcrx.mobile.discovery.ServerDiscovery
 import io.github.pete_builds.vcrx.mobile.discovery.rememberFoundServers
+import io.github.pete_builds.vcrx.mobile.discovery.rememberLocalNetworkAccess
 import io.github.pete_builds.vcrx.mobile.graph
 import io.github.pete_builds.vcrx.mobile.net.ApiException
 import io.github.pete_builds.vcrx.mobile.net.AutoLoginRequest
@@ -81,14 +84,30 @@ private fun ErrorLine(text: String?) {
 /** The server address, checked against GET /api/v1/server before it is kept. */
 @Composable
 fun ConnectScreen(onConnected: (profilePicker: Boolean) -> Unit, onInvite: () -> Unit) {
-    val graph = LocalContext.current.graph
+    val context = LocalContext.current
+    val graph = context.graph
     val scope = rememberCoroutineScope()
     var address by remember { mutableStateOf(graph.settings.serverUrl.orEmpty()) }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var cleartext by remember { mutableStateOf<String?>(null) }
+    // A home-network address on Android 17 waits here while Nearby devices is asked for (#191).
+    var nearbyFor by remember { mutableStateOf<String?>(null) }
+    val nearby = rememberLocalNetworkAccess { allowed ->
+        if (!allowed && nearbyFor != null) {
+            nearbyFor = null
+            error = NEARBY_DEVICES_NEEDED
+        }
+    }
 
     fun connect(base: String) {
+        val lan = ServerAddress.onHomeNetwork(base)
+        if (lan && !nearby.allowed) {
+            error = null
+            nearbyFor = base
+            nearby.ask()
+            return
+        }
         busy = true
         error = null
         scope.launch {
@@ -98,10 +117,19 @@ fun ConnectScreen(onConnected: (profilePicker: Boolean) -> Unit, onInvite: () ->
                 graph.settings.serverName = info.name
                 onConnected(info.profilePicker)
             } catch (e: ApiException) {
-                error = e.message
+                error = if (lan && e is ApiException.Unreachable && ServerDiscovery.needsPermission(context)) NEARBY_DEVICES_NEEDED else e.message
             } finally {
                 busy = false
             }
+        }
+    }
+
+    // Allowed: the address that waited connects now.
+    LaunchedEffect(nearby.allowed, nearbyFor) {
+        val base = nearbyFor ?: return@LaunchedEffect
+        if (nearby.allowed) {
+            nearbyFor = null
+            connect(base)
         }
     }
 
