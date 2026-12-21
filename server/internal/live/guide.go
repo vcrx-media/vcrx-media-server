@@ -128,6 +128,28 @@ func (s *Store) guideFailed(ctx context.Context, sourceID int64, msg string) err
 	return err
 }
 
+// guideStamp is a source's guide link and when its guide was last read, as
+// one string: what guideFailedIf checks has not moved on.
+func (s *Store) guideStamp(ctx context.Context, sourceID int64) (string, error) {
+	ctx, cancel := recordContext(ctx)
+	defer cancel()
+	var stamp string
+	err := s.DB.QueryRowContext(ctx, `SELECT COALESCE(guide_url, '') || '|' || COALESCE(guide_refreshed_at, '') FROM live_sources WHERE id = ?`,
+		sourceID).Scan(&stamp)
+	return stamp, err
+}
+
+// guideFailedIf is guideFailed, written only while the guide's link and
+// last read are still stamp: an edit or a read that landed since keeps its
+// own status.
+func (s *Store) guideFailedIf(ctx context.Context, sourceID int64, stamp, msg string) error {
+	ctx, cancel := recordContext(ctx)
+	defer cancel()
+	_, err := s.DB.ExecContext(ctx, `UPDATE live_sources SET guide_error = ? WHERE id = ? AND guide_url IS NOT NULL
+		AND COALESCE(guide_url, '') || '|' || COALESCE(guide_refreshed_at, '') = ?`, clip(msg), sourceID, stamp)
+	return err
+}
+
 // errNoProgrammes is a guide read with no programme for any of the source's
 // channels in the kept window (a stale guide, an empty one, or another
 // lineup's). The source keeps whatever guide it had.
@@ -139,6 +161,9 @@ var errTooManyPrograms = errors.New("too many programmes")
 // RefreshGuide reads one source's guide, if it has one, into the programs
 // table. A failure is recorded on the source and leaves the guide as it was.
 func (r *Refresher) RefreshGuide(ctx context.Context, sourceID int64) error {
+	// What the guide was when this attempt began, so a timeout written
+	// without the hold never lands on a newer edit or read (#189).
+	before, _ := r.Store.guideStamp(ctx, sourceID)
 	release, err := r.hold(ctx, sourceID)
 	if err == nil && ctx.Err() != nil {
 		release()
@@ -148,7 +173,7 @@ func (r *Refresher) RefreshGuide(ctx context.Context, sourceID int64) error {
 		if errors.Is(err, context.DeadlineExceeded) {
 			// A save that ran out of time on the playlist: say so, rather
 			// than leave the guide looking read.
-			_ = r.Store.guideFailed(ctx, sourceID, "the guide was not read: time ran out first; it is read again on schedule")
+			_ = r.Store.guideFailedIf(ctx, sourceID, before, "the guide was not read: time ran out first; it is read again on schedule")
 		}
 		return err
 	}
