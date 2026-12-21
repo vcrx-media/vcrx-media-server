@@ -30,7 +30,9 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import io.github.pete_builds.vcrx.tv.AppGraph
 import io.github.pete_builds.vcrx.tv.R
+import io.github.pete_builds.vcrx.tv.discovery.NEARBY_DEVICES_NEEDED
 import io.github.pete_builds.vcrx.tv.discovery.rememberFoundServers
+import io.github.pete_builds.vcrx.tv.discovery.rememberLocalNetworkAccess
 import io.github.pete_builds.vcrx.tv.net.ApiException
 import io.github.pete_builds.vcrx.tv.net.ServerAddress
 import io.github.pete_builds.vcrx.tv.ui.LocalAppActions
@@ -92,6 +94,22 @@ class ConnectViewModel(private val graph: AppGraph) : ViewModel() {
         probe(base, onDone)
     }
 
+    /**
+     * A home-network address waiting for Android 17's Nearby devices permission
+     * (#191): the screen asks, then calls [nearbyAnswered].
+     */
+    var nearbyFor by mutableStateOf<String?>(null)
+        private set
+    private var afterNearby: ((needsLogin: Boolean) -> Unit)? = null
+
+    fun nearbyAnswered(allowed: Boolean) {
+        val base = nearbyFor ?: return
+        val onDone = afterNearby ?: return
+        nearbyFor = null
+        afterNearby = null
+        if (allowed) probe(base, onDone) else error = NEARBY_DEVICES_NEEDED
+    }
+
     /** The viewer chose to connect over plain http:// to a public host anyway. */
     fun confirmCleartext() {
         val base = cleartextWarning ?: return
@@ -107,6 +125,13 @@ class ConnectViewModel(private val graph: AppGraph) : ViewModel() {
 
     private fun probe(base: String, onDone: (needsLogin: Boolean) -> Unit) {
         if (busy) return
+        val lan = ServerAddress.onHomeNetwork(base)
+        if (lan && graph.localNetworkMissing()) {
+            error = null
+            nearbyFor = base
+            afterNearby = onDone
+            return
+        }
         busy = true
         error = null
         viewModelScope.launch {
@@ -127,7 +152,11 @@ class ConnectViewModel(private val graph: AppGraph) : ViewModel() {
                     }
                 }
             } catch (e: ApiException.Unreachable) {
-                error = "Could not reach $base. Check the address and that the server is running. ${e.cause?.message.orEmpty()}"
+                error = if (lan && graph.localNetworkMissing()) {
+                    NEARBY_DEVICES_NEEDED
+                } else {
+                    "Could not reach $base. Check the address and that the server is running. ${e.cause?.message.orEmpty()}"
+                }
             } catch (e: ApiException) {
                 error = graph.resources.getString(R.string.error_unlike_server, base, e.message.orEmpty())
             } finally {
@@ -153,6 +182,9 @@ fun ConnectScreen() {
     // VCRX servers on this network, found while this screen is open. None
     // found (or no permission, or no Wi-Fi) shows nothing, and typing works.
     val found = rememberFoundServers()
+    // A home-network address on Android 17 asks for Nearby devices first.
+    val nearby = rememberLocalNetworkAccess { vm.nearbyAnswered(it) }
+    LaunchedEffect(vm.nearbyFor) { if (vm.nearbyFor != null) nearby.ask() }
 
     Box(Modifier.fillMaxSize().padding(48.dp), contentAlignment = Alignment.Center) {
         // Scrolls when the found servers, an error or a warning make it taller

@@ -324,8 +324,14 @@ func TestSmallIsAPullOfItsOwn(t *testing.T) {
 	if pl, err := s.Playlist(ctx, 7, small, "tv"); err != nil || !strings.Contains(string(pl), "seg") {
 		t.Fatalf("small playlist: %v %.200s", err, pl)
 	}
-	if err := s.Leave(7, small, "tv"); err != nil || s.Running() != 1 {
-		t.Errorf("leaving the small pull: %v, %d pulls left, want the full one", err, s.Running())
+	// Registration, not Running: the full pull copies the 20 s test file
+	// faster than real time, so its ffmpeg may already have ended while the
+	// small one was converting (a CI flake on 12-13 and 12-21).
+	if err := s.Leave(7, small, "tv"); err != nil {
+		t.Errorf("leaving the small pull: %v", err)
+	}
+	if _, err := s.lookup(7, small, "tv"); !errors.Is(err, ErrNoStream) {
+		t.Errorf("the small pull is still listed after its only viewer left: %v", err)
 	}
 	if _, err := s.lookup(7, full, "phone"); err != nil {
 		t.Errorf("the full pull went with the small one: %v", err)
