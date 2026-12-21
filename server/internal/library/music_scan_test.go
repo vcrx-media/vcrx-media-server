@@ -381,6 +381,9 @@ func TestMusicGoneAlbumFolderKeepsItsRow(t *testing.T) {
 	if err := os.Rename(show, filepath.Join(t.TempDir(), "elsewhere")); err != nil {
 		t.Fatal(err)
 	}
+	present := func() int {
+		return f.n(t, `SELECT COUNT(*) FROM music_tracks WHERE rel_path LIKE 'Glass Harbor/gh2024-06-14%' AND missing_since IS NULL`)
+	}
 	for i := range 2 {
 		run := f.scan(t, Options{Trigger: "schedule"})
 		if run.Failed != 0 || strings.Contains(run.Error, "could not be read") {
@@ -389,9 +392,51 @@ func TestMusicGoneAlbumFolderKeepsItsRow(t *testing.T) {
 		if after := album(); after != before {
 			t.Errorf("scan %d rewrote the album:\nbefore %s\nafter  %s", i, before, after)
 		}
+		// #208: its tracks are stored as missing, once, so they expire.
+		if n := present(); n != 0 {
+			t.Errorf("scan %d: %d tracks of the gone show still stored as present", i, n)
+		}
+		if want := []int{3, 0}[i]; run.Missing != want {
+			t.Errorf("scan %d: missing = %d, want %d", i, run.Missing, want)
+		}
 	}
-	// Its tracks are not stored as missing either (the album is skipped
-	// before its tracks are written): a known gap, issue filed, unchanged here.
+	if n := f.n(t, `SELECT COUNT(*) FROM music_albums WHERE IFNULL(venue, '') != '' AND missing_since IS NOT NULL`); n != 1 {
+		t.Error("the gone show is not hidden")
+	}
+	// Past retention the tracks, then the album, are removed.
+	f.sc.Now = func() time.Time { return time.Now().Add(MissingRetention + time.Hour) }
+	f.scan(t, Options{Trigger: "schedule"})
+	if n := f.n(t, `SELECT COUNT(*) FROM music_tracks WHERE rel_path LIKE 'Glass Harbor/gh2024-06-14%'`); n != 0 {
+		t.Errorf("%d tracks of the gone show outlived retention", n)
+	}
+	if n := f.n(t, `SELECT COUNT(*) FROM music_albums WHERE IFNULL(venue, '') != ''`); n != 0 {
+		t.Error("the gone show outlived retention")
+	}
+}
+
+// #208: a renamed album folder whose old name sorts first. The album takes its
+// folder (and cover) from the tracks still here, the new files are added, and
+// the old ones are marked missing.
+func TestMusicRenamedAlbumFolder(t *testing.T) {
+	f := newMusicFixture(t)
+	f.scan(t, Options{Trigger: "cli"})
+	old := filepath.Join(f.root, "Glass Harbor", "Signal Fires (2019)")
+	if err := os.Rename(old, filepath.Join(f.root, "Glass Harbor", "Signal Fires (Remaster)")); err != nil {
+		t.Fatal(err)
+	}
+	run := f.scan(t, Options{Trigger: "schedule"})
+	if run.Added != 2 || run.Missing != 2 {
+		t.Errorf("run added %d, missing %d; want 2 and 2", run.Added, run.Missing)
+	}
+	if got := f.str(t, `SELECT folder || '|' || IFNULL(cover_path, '') || '|' || IFNULL(missing_since, 'present') FROM music_albums WHERE title = 'Signal Fires'`); got != "Glass Harbor/Signal Fires (Remaster)|Glass Harbor/Signal Fires (Remaster)/cover.jpg|present" {
+		t.Errorf("album = %q", got)
+	}
+	if n := f.n(t, `SELECT COUNT(*) FROM music_tracks WHERE rel_path LIKE 'Glass Harbor/Signal Fires (Remaster)/%' AND missing_since IS NULL`); n != 2 {
+		t.Errorf("%d tracks at the new name, want 2", n)
+	}
+	if n := f.n(t, `SELECT COUNT(*) FROM music_tracks WHERE rel_path LIKE 'Glass Harbor/Signal Fires (2019)/%' AND missing_since IS NULL`); n != 0 {
+		t.Errorf("%d tracks at the old name still present", n)
+	}
 }
 
 func TestMusicScanIncrementalAndMissing(t *testing.T) {

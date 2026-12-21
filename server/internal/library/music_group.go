@@ -72,6 +72,20 @@ type albumPlan struct {
 	coverPath   string
 	checksums   []folderChecksum
 	tracks      []*trackPlan
+	// tracksOnly: the album's folder is gone and none of its tracks is left,
+	// so the scan writes only its tracks' missing_since and leaves the stored
+	// album as it was (see readableAlbums).
+	tracksOnly bool
+}
+
+// allMissing reports whether every track planned so far is missing.
+func (al *albumPlan) allMissing() bool {
+	for _, tp := range al.tracks {
+		if tp.file.missingSince == 0 {
+			return false
+		}
+	}
+	return true
 }
 
 type trackPlan struct {
@@ -356,6 +370,15 @@ func groupMusic(files []*musicFile, folders map[string]*musicFolder) ([]*albumPl
 			}
 			albums[key] = al
 			order = append(order, al)
+		} else if p.folder != al.folder && p.file.missingSince == 0 && !al.live && al.allMissing() {
+			// The album's folder came from a track that is gone (a renamed
+			// folder sorts the old name first, say): take it from the first
+			// track still here, whose folder was read.
+			al.folder = p.folder
+			al.infoPath, al.infoText, al.checksums = "", "", nil
+			if f := folders[p.folder]; f != nil {
+				al.infoPath, al.infoText, al.checksums = f.infoPath, f.infoText, f.checksums
+			}
 		}
 
 		_, fileTrack, nameTitle := TrackNumbers(p.file.rel)
