@@ -393,6 +393,13 @@ func TestAnotherHostClaimingOurNameIsAClash(t *testing.T) {
 	if err != nil || st.Clash != "" {
 		t.Fatalf("another name: clash %q, %v; want none", st.Clash, err)
 	}
+	// Its own announcement, heard back through multicast loopback: no clash.
+	if _, ok := r.decide(ours, ap("192.0.2.10:5353"), now); ok {
+		t.Fatal("answered a response")
+	}
+	if st, _ := r.svc.Status(context.Background()); st.Clash != "" {
+		t.Fatalf("its own announcement made a clash: %q", st.Clash)
+	}
 	if _, ok := r.decide(ours, ap("192.0.2.60:5353"), now); ok {
 		t.Fatal("answered a response")
 	}
