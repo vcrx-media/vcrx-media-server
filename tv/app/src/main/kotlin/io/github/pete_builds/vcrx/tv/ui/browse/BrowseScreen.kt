@@ -26,7 +26,6 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -58,7 +57,6 @@ import androidx.tv.material3.Surface
 import io.github.pete_builds.vcrx.tv.AppGraph
 import io.github.pete_builds.vcrx.tv.net.ApiException
 import io.github.pete_builds.vcrx.tv.net.Library
-import io.github.pete_builds.vcrx.tv.net.User
 import io.github.pete_builds.vcrx.tv.ui.components.AppIcons
 import io.github.pete_builds.vcrx.tv.ui.components.Label
 import io.github.pete_builds.vcrx.tv.ui.components.LoadState
@@ -136,58 +134,29 @@ class BrowseViewModel(private val graph: AppGraph) : ViewModel() {
     var homeNetwork by mutableStateOf(false)
         private set
 
-    /** Home network's page may open: the server said so again as it was entered (#187). */
-    var homeNetworkConfirmed by mutableStateOf(false)
-        private set
-
-    /**
-     * Asks the server again as Home network opens: a rating cap added since Browse
-     * opened hides it, and the page goes back Home.
-     */
-    fun confirmHomeNetwork() {
-        homeNetworkConfirmed = false
-        viewModelScope.launch {
-            val ok = homeNetworkAllowed(meOrNull())
-            homeNetwork = ok
-            homeNetworkConfirmed = ok
-            if (!ok && section == HOME_NETWORK) section = HOME
-        }
-    }
-
-    /** Leaving the page: the next visit asks again before it shows. */
-    fun leaveHomeNetwork() {
-        homeNetworkConfirmed = false
-    }
-
-    private suspend fun meOrNull(): User? = try {
-        graph.api.me()
-    } catch (_: ApiException) {
-        null
-    }
-
-    // Unknown (no answer, or the profile list unreadable) is no: see HomeNetworkAccess.
-    private suspend fun homeNetworkAllowed(me: User?): Boolean {
-        val kid = if (me == null) {
-            null
-        } else {
-            try {
-                graph.api.profiles().let { r -> HomeNetworkAccess.kidOf(r.profiles.associate { it.id to it.kid }, r.currentId, me.id) }
-            } catch (_: ApiException) {
-                null
-            }
-        }
-        return HomeNetworkAccess.allowed(me != null, me?.kind == "token", kid, me?.contentLimited == true)
-    }
-
     init {
         loadLibraries()
         viewModelScope.launch {
-            val me = meOrNull()
+            val me = try {
+                graph.api.me()
+            } catch (_: ApiException) {
+                null
+            }
             isAdmin = me?.isAdmin ?: false
             liveTv = me?.liveTv ?: false
             podcasts = me?.podcasts ?: false
             liveMusic = me?.liveMusicArchive ?: false
-            homeNetwork = homeNetworkAllowed(me)
+            // Unknown (no answer, or the profile list unreadable) is no: see HomeNetworkAccess.
+            val kid = if (me == null) {
+                null
+            } else {
+                try {
+                    graph.api.profiles().let { r -> HomeNetworkAccess.kidOf(r.profiles.associate { it.id to it.kid }, r.currentId, me.id) }
+                } catch (_: ApiException) {
+                    null
+                }
+            }
+            homeNetwork = HomeNetworkAccess.allowed(me != null, me?.kind == "token", kid, me?.contentLimited == true)
         }
     }
 
@@ -302,13 +271,7 @@ fun BrowseScreen() {
                 section == LIVE -> LiveSection(vm.focus)
                 section == PODCASTS -> PodcastsSection(vm.focus)
                 section == LIVE_MUSIC -> LmaSection(vm.focus)
-                section == HOME_NETWORK -> {
-                    DisposableEffect(Unit) {
-                        vm.confirmHomeNetwork()
-                        onDispose { vm.leaveHomeNetwork() }
-                    }
-                    if (vm.homeNetworkConfirmed) DlnaSection(vm.focus)
-                }
+                section == HOME_NETWORK -> DlnaSection(vm.focus)
                 // More with fewer than two places left (a setting changed): its one
                 // place is back in the rail, so the page has nothing to offer.
                 section == RailMore.KEY && !RailMore.grouped(more) -> LaunchedEffect(section) { vm.section = HOME }

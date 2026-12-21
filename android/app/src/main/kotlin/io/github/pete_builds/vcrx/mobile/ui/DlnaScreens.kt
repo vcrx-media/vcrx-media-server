@@ -61,16 +61,10 @@ import kotlinx.coroutines.launch
 /** The media servers found on the network, with Search again. Searches on first open. */
 @Composable
 fun DlnaServersScreen(onServer: (DlnaDevice) -> Unit) {
-    val graph = LocalContext.current.graph
-    val home = graph.dlna
+    val home = LocalContext.current.graph.dlna
     val state by home.search.collectAsState()
     val scope = rememberCoroutineScope()
-    LaunchedEffect(Unit) {
-        // Ask the server who this is again before searching (#187): a rating cap
-        // added since its last answer hides Home network, and MainActivity leaves.
-        graph.refresh()
-        if (graph.homeNetworkAllowed() && state == DlnaSearchState.Idle) home.refresh()
-    }
+    LaunchedEffect(Unit) { if (state == DlnaSearchState.Idle) home.refresh() }
     val searching = state == DlnaSearchState.Searching
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
