@@ -68,6 +68,28 @@ object ServerAddress {
             name.endsWith(".local") || name.endsWith(".home.arpa")
     }
 
+    /**
+     * True when [baseUrl] is reached over the home network, which Android 17
+     * asks the user to allow (ACCESS_LOCAL_NETWORK, #191): a private host by
+     * [isPrivateHost], but not loopback and not Tailscale (100.64.0.0/10,
+     * fd7a:115c:a1e0::/48), which go through the device itself or its VPN.
+     */
+    fun onHomeNetwork(baseUrl: String): Boolean {
+        val host = baseUrl.toHttpUrlOrNull()?.host ?: return false
+        if (!isPrivateHost(host)) return false
+        val name = host.lowercase().removePrefix("[").removeSuffix("]").trimEnd('.')
+        if (name == "localhost" || name.endsWith(".localhost")) return false
+        val bytes = (if (':' in name) ipv6Bytes(name) else ipv4Bytes(name)) ?: return true // a name: .local, nix1, .home.arpa
+        var u = bytes.map { it.toInt() and 0xff }
+        if (u.size == 16 && u.take(10).all { it == 0 } && u[10] == 0xff && u[11] == 0xff) u = u.drop(12)
+        return if (u.size == 4) {
+            u[0] != 127 && !(u[0] == 100 && u[1] in 64..127)
+        } else {
+            !(u.take(15).all { it == 0 } && u[15] == 1) &&
+                u.take(6) != listOf(0xfd, 0x7a, 0x11, 0x5c, 0xa1, 0xe0)
+        }
+    }
+
     /** 4 bytes for IPv4, 16 for IPv6. */
     private fun isPrivateAddress(b: ByteArray): Boolean {
         val u = b.map { it.toInt() and 0xff }

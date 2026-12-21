@@ -54,4 +54,17 @@ class ServerAddressTest {
         assertFalse(ServerAddress.sameOrigin("https://192.168.1.20:3750/x".toHttpUrl(), base))
         assertFalse(ServerAddress.sameOrigin("http://example.com:3750/x".toHttpUrl(), base))
     }
+
+    @Test
+    fun homeNetworkIsPrivateButNotLoopbackOrTailscale() {
+        for (base in listOf(
+            "http://192.168.1.20:3750", "http://10.0.0.5:3750", "http://172.16.0.1:3750", "http://169.254.3.4:3750",
+            "http://nix1:3750", "http://nix1.local:3750", "http://media.home.arpa:3750",
+            "http://[fd12:3456::1]:3750", "http://[fe80::1]:3750", "http://[::ffff:192.168.1.2]:3750",
+        )) assertTrue(base, ServerAddress.onHomeNetwork(base))
+        for (base in listOf(
+            "https://media.example.com", "http://8.8.8.8:3750", "http://127.0.0.1:3750", "http://localhost:3750",
+            "http://100.101.102.103:3750", "http://[fd7a:115c:a1e0::1]:3750", "http://[::1]:3750", "not a url",
+        )) assertFalse(base, ServerAddress.onHomeNetwork(base))
+    }
 }
