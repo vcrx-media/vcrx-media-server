@@ -92,6 +92,12 @@ function changed() {
 export function current() {
   return state.pos >= 0 ? state.tracks[state.order[state.pos]] || null : null;
 }
+
+// session moves on each time something new is put in the player and on a
+// stop (clear), so a page can tell that what plays now is not what played
+// when it asked for something (#184), even when nothing played either time.
+let sessionN = 0;
+export const session = () => sessionN;
 export function isPlaying() {
   return !!current() && !els[cur].paused;
 }
@@ -136,6 +142,7 @@ function start(tracks, index, { shuffle = false, source = "", book = null, atMs 
     toast("Nothing here can be played.");
     return;
   }
+  sessionN++;
   endListen();
   if (state.book) saveProgress();
   state.book = book;
@@ -402,6 +409,7 @@ export function toggle() {
 }
 
 export function clear() {
+  sessionN++;
   endListen();
   if (state.book) saveProgress(true);
   state.book = null;
