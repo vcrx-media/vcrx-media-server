@@ -329,4 +329,32 @@ class PodcastSubscribingTest {
         advanceUntilIdle()
         assertTrue(server.asked.isEmpty())
     }
+
+    /** #181: a feed being left reads Unsubscribing on a disabled button, not Adding. */
+    @Test
+    fun theBusyWordFollowsWhatIsRunning() = runTest {
+        val server = SlowServer()
+        val subs = owner(server)
+        subs.start("in", "Joining")
+        launch { subs.unsubscribe(9, "out") }
+        advanceUntilIdle()
+        assertEquals("Adding", subs.state.value.busyLabel("in"))
+        assertEquals("Unsubscribing", subs.state.value.busyLabel("out"))
+        server.answer("in", 1)
+        server.left(9)
+        advanceUntilIdle()
+    }
+
+    /** #181: a show from a server that sends no feed_url is not marked under "", which every such show would share. */
+    @Test
+    fun aBlankFeedIsNotMarkedUnsubscribed() = runTest {
+        val server = SlowServer()
+        val subs = owner(server)
+        launch { subs.unsubscribe(9, "") }
+        advanceUntilIdle()
+        server.left(9)
+        advanceUntilIdle()
+        assertTrue(subs.state.value.justUnsubscribed.isEmpty())
+        assertEquals("the screens still reload", 1, subs.state.value.revision)
+    }
 }
