@@ -14,6 +14,8 @@ class FavouriteWrites(
     private val send: suspend (channelId: Long, on: Boolean) -> Unit,
     /** The server refused the newest state for a channel: put the screen back. */
     private val failed: (channelId: Long, on: Boolean) -> Unit,
+    /** No write is on its way any more. */
+    private val idle: () -> Unit = {},
 ) {
     private val wanted = HashMap<Long, Boolean>()
     private val writing = HashSet<Long>()
@@ -23,6 +25,9 @@ class FavouriteWrites(
     data class Mark(val edits: Int, val idle: Boolean)
 
     fun mark(): Mark = Mark(edits, writing.isEmpty())
+
+    /** Whether no write is on its way. */
+    val isIdle: Boolean get() = writing.isEmpty()
 
     /**
      * Whether a favourites list fetched since [start] may replace the screen's:
@@ -55,6 +60,7 @@ class FavouriteWrites(
                 }
             } finally {
                 writing.remove(channelId)
+                if (writing.isEmpty()) idle()
             }
         }
     }

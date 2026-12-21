@@ -49,6 +49,20 @@ class LiveRowsTest {
         assertEquals(listOf("News", "Locals", "Sports", "Text"), LiveRows.build(list, emptySet(), emptyList()).map { it.title })
     }
 
+    /** #197: an unnumbered lineup comes in the guide's name order; its groups follow the provider's order (lowest id). */
+    @Test
+    fun unnumberedGroupsFollowThePlaylistsOrder() {
+        // The playlist listed Sports (ids 1, 2), then News (3), then Kids (4);
+        // the guide sorts unnumbered channels by name.
+        val byName = listOf(
+            LiveChannel(id = 4, name = "Cartoons", group = "Kids"),
+            LiveChannel(id = 3, name = "Headlines", group = "News"),
+            LiveChannel(id = 1, name = "Match", group = "Sports"),
+            LiveChannel(id = 2, name = "Racing", group = "Sports"),
+        )
+        assertEquals(listOf("Sports", "News", "Kids"), LiveRows.build(byName, emptySet(), emptyList()).map { it.title })
+    }
+
     @Test
     fun favouritesThenRecentlyWatchedComeFirst() {
         val rows = LiveRows.build(lineup, favourites = setOf(6, 1, 4), recent = listOf(5, 3, 1))
@@ -123,6 +137,17 @@ class LiveRowsTest {
         assertEquals(LiveRows.RETRY_MS, LiveRows.reloadDelay(LiveChannel(id = 1, name = "C1"), now, now - 600_000, lastFailed = true))
         // ... but still not within the minute.
         assertEquals(LiveRows.MIN_RELOAD_MS, LiveRows.reloadDelay(ended, now, now, lastFailed = true))
+    }
+
+    /** #197: the server's answer still shows a programme ended by this TV's clock: wait five minutes, not one. */
+    @Test
+    fun aGuideBehindTheTvIsAskedAgainLessOften() {
+        val now = 10_000_000L
+        val ended = LiveChannel(id = 1, name = "C1", now = LiveProgram(start = now - 600_000, stop = now - 120_000, title = "On"))
+        // The last load began after the programme ended and still showed it.
+        assertEquals(LiveRows.STALE_RETRY_MS - 90_000, LiveRows.reloadDelay(ended, now, now - 90_000, lastFailed = false))
+        // A load from before it ended: ask at once (focus moved to it).
+        assertEquals(0L, LiveRows.reloadDelay(ended, now, now - 600_000, lastFailed = false))
     }
 
     @Test

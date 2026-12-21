@@ -3,6 +3,7 @@ package live
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -43,13 +44,26 @@ type Art struct {
 	pruned   time.Time
 	sweeping bool
 	bytes    int64
+	// sweptWrites is what fetches wrote while a sweep ran, added to the
+	// sweep's measure at its end so those writes are not lost from bytes.
+	sweptWrites int64
 }
 
 type artCall struct {
 	done chan struct{}
 	name string
 	err  error
+	// waiters is how many callers wait on it (a.mu). When the last goes
+	// before a slot frees, gone is closed and the fetch is dropped (#197):
+	// nobody would read it.
+	waiters int
+	started bool
+	gone    chan struct{}
+	dropped bool
 }
+
+// errArtDropped is a fetch every caller left before it started.
+var errArtDropped = errors.New("programme artwork: every caller left before the fetch started")
 
 type artFailure struct {
 	loc string
@@ -69,6 +83,8 @@ const (
 	artKeep = 3 * 24 * time.Hour
 	// artPruneEvery is how often the folder is swept on a lookup.
 	artPruneEvery = time.Hour
+	// artSweepRetry is how soon a sweep that could not read the folder runs again.
+	artSweepRetry = time.Minute
 	// maxArtFailures bounds the failed links remembered.
 	maxArtFailures = 4096
 	// DefaultArtBytes caps the artwork folder.
@@ -107,18 +123,25 @@ func (a *Art) File(ctx context.Context, loc string) (string, error) {
 		return "", ErrNotFound
 	}
 	call := a.inflight[loc]
-	if call == nil {
-		call = &artCall{done: make(chan struct{})}
+	if call == nil || call.dropped {
+		call = &artCall{done: make(chan struct{}), gone: make(chan struct{})}
 		a.inflight[loc] = call
 		// The fetch is the link's, not this request's: it finishes for the
 		// others waiting even if this caller goes away.
 		go a.fetch(loc, call)
 	}
+	call.waiters++
 	a.mu.Unlock()
 	select {
 	case <-call.done:
 		return call.name, call.err
 	case <-ctx.Done():
+		a.mu.Lock()
+		if call.waiters--; call.waiters == 0 && !call.started && !call.dropped {
+			call.dropped = true
+			close(call.gone)
+		}
+		a.mu.Unlock()
 		return "", ctx.Err()
 	}
 }
@@ -128,13 +151,18 @@ func (a *Art) File(ctx context.Context, loc string) (string, error) {
 // callers have their answer, so none of them waits on the sweep.
 func (a *Art) fetch(loc string, call *artCall) {
 	var size int64
-	call.name, size, call.err = a.fetchInSlot(loc)
+	call.name, size, call.err = a.fetchInSlot(loc, call)
 	a.mu.Lock()
-	delete(a.inflight, loc)
+	if a.inflight[loc] == call {
+		delete(a.inflight, loc)
+	}
 	if errors.Is(call.err, ErrNotFound) {
 		a.fail(loc)
 	}
 	a.bytes += size
+	if a.sweeping {
+		a.sweptWrites += size
+	}
 	over := a.bytes > a.maxBytes && !a.sweeping
 	if over {
 		a.sweeping = true
@@ -150,9 +178,20 @@ func (a *Art) fetch(loc string, call *artCall) {
 // No second check of the failure list is needed here: a link's failure is
 // recorded, and its fetch removed from inflight, under the same lock that
 // File checks both under, so no fetch of a link that just failed can start.
-func (a *Art) fetchInSlot(loc string) (string, int64, error) {
-	a.slots <- struct{}{}
+func (a *Art) fetchInSlot(loc string, call *artCall) (string, int64, error) {
+	select {
+	case a.slots <- struct{}{}:
+	case <-call.gone:
+		return "", 0, errArtDropped
+	}
 	defer func() { <-a.slots }()
+	a.mu.Lock()
+	if call.dropped {
+		a.mu.Unlock()
+		return "", 0, errArtDropped
+	}
+	call.started = true
+	a.mu.Unlock()
 	// File looked in the folder before taking the lock, so the fetch before
 	// this one may have written the picture in between.
 	if name, ok := a.cached(loc); ok {
@@ -244,7 +283,19 @@ func (a *Art) sweep() {
 	}
 	var files []file
 	var total int64
-	entries, _ := os.ReadDir(a.Dir)
+	a.mu.Lock()
+	a.sweptWrites = 0
+	a.mu.Unlock()
+	entries, err := os.ReadDir(a.Dir)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		// Unreadable now (#197): keep the count as it was and try again in a
+		// minute, rather than record an empty folder swept just now, which
+		// left the cap unenforced for an hour.
+		a.mu.Lock()
+		a.sweeping, a.pruned = false, time.Now().Add(artSweepRetry-artPruneEvery)
+		a.mu.Unlock()
+		return
+	}
 	for _, e := range entries {
 		temp := strings.HasPrefix(e.Name(), ".logo-")
 		if !imageExt(filepath.Ext(e.Name())) && !temp {
@@ -275,7 +326,7 @@ func (a *Art) sweep() {
 		}
 	}
 	a.mu.Lock()
-	a.bytes, a.sweeping, a.pruned = total, false, time.Now()
+	a.bytes, a.sweeping, a.pruned = total+a.sweptWrites, false, time.Now()
 	a.mu.Unlock()
 }
 

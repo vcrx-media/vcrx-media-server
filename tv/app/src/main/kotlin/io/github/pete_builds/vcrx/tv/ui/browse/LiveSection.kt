@@ -110,7 +110,33 @@ class LiveViewModel(private val graph: AppGraph) : ViewModel() {
         viewModelScope,
         send = { id, on -> graph.api.setLiveFavourite(id, on) },
         failed = { id, on -> favourites = if (on) favourites - id else favourites + id },
+        idle = { if (favouritesDropped) loadFavourites() },
     )
+
+    /**
+     * A favourites answer was dropped because a change was made or on its
+     * way while it was read (#197): it is read again once the writes are done,
+     * so a change made on another device meanwhile still shows.
+     */
+    private var favouritesDropped = false
+
+    private fun loadFavourites() {
+        favouritesDropped = false
+        val mark = writes.mark()
+        viewModelScope.launch {
+            extra { graph.api.liveFavourites() }?.let { list -> takeFavourites(list, mark) }
+        }
+    }
+
+    private fun takeFavourites(list: List<LiveChannel>, mark: FavouriteWrites.Mark) {
+        if (writes.current(mark)) {
+            favourites = list.map { it.id }.toSet()
+        } else if (writes.isIdle) {
+            loadFavourites()
+        } else {
+            favouritesDropped = true
+        }
+    }
 
     /** Counts loads, so an older load's answer never replaces a newer one's. */
     private var loads = 0
@@ -133,9 +159,7 @@ class LiveViewModel(private val graph: AppGraph) : ViewModel() {
         viewModelScope.launch {
             launch {
                 // Not if a change was made or on its way since: the answer may predate it.
-                extra { graph.api.liveFavourites() }?.let { list ->
-                    if (load == loads && writes.current(mark)) favourites = list.map { it.id }.toSet()
-                }
+                extra { graph.api.liveFavourites() }?.let { list -> if (load == loads) takeFavourites(list, mark) }
             }
             launch { extra { graph.api.liveRecent() }?.let { list -> if (load == loads) recent = list.map { it.id } } }
             try {

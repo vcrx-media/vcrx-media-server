@@ -25,8 +25,10 @@ object LiveRows {
      * off since) is dropped, and so is an empty row. Each group's row comes in
      * the order of its lowest channel number, so a number-driven lineup (locals,
      * then news, sports, movies) reads top to bottom as it is numbered; groups
-     * with no numbered channel follow, as the guide lists them, and channels
-     * with no group close the page.
+     * with no numbered channel follow in the order of their lowest channel id
+     * (#197): ids are given as the server first reads the playlist, so this is
+     * the provider's own category order rather than the guide's alphabetical
+     * one. Channels with no group close the page.
      */
     fun build(channels: List<LiveChannel>, favourites: Set<Long>, recent: List<Long>): List<LiveRow> {
         val byId = channels.associateBy { it.id }
@@ -43,7 +45,10 @@ object LiveRows {
             if (name.isEmpty()) ungrouped += c else groups.getOrPut(name) { ArrayList() } += c
         }
         val ordered = groups.entries.withIndex().sortedWith(
-            compareBy({ lowest(it.value.value) ?: Double.MAX_VALUE }, { it.index }),
+            compareBy(
+                { lowest(it.value.value) ?: Double.MAX_VALUE },
+                { if (lowest(it.value.value) == null) it.value.value.minOf { c -> c.id } else it.index.toLong() },
+            ),
         )
         for ((_, group) in ordered) add(GROUP_PREFIX + group.key, group.key, group.value)
         add(GROUP_PREFIX, NO_GROUP, ungrouped)
@@ -59,7 +64,10 @@ object LiveRows {
      * Where focus goes when [channelId]'s card leaves the Favourites row (held
      * OK there to unfavourite it), as (row id, channel id): the next card in
      * the row, else the one before, else the same channel in its group row.
-     * Null when the card is not in the Favourites row.
+     * Null when the card is not in the Favourites row. The screen puts these
+     * in BrowseFocus.restoreItemId and restoreRowId, which are Compose state:
+     * a target card already composed recomposes, its itemFocus key turns
+     * true and it takes focus; one not composed yet takes it when it is (#197).
      */
     fun focusAfterUnfavourite(rows: List<LiveRow>, channelId: Long): Pair<String, Long>? {
         val favourites = rows.firstOrNull { it.id == FAVOURITES }?.channels ?: return null
@@ -75,25 +83,38 @@ object LiveRows {
     /** The least time between two reloads of the guide. */
     const val MIN_RELOAD_MS = 60_000L
 
-    /** How long after a failed reload the next is tried. */
+    /**
+     * How long after a failed reload the next is tried, but never sooner than
+     * [MIN_RELOAD_MS] after the failed one began: a reload that fails fast is
+     * tried again about a minute after it started (#197).
+     */
     const val RETRY_MS = 30_000L
+
+    /**
+     * How long the screen waits when the server's answer still shows a
+     * programme that has ended by this TV's clock (the server's clock or guide
+     * is behind), instead of asking once a minute until it catches up (#197).
+     */
+    const val STALE_RETRY_MS = 5 * 60_000L
 
     /**
      * How long until the screen asks the server again, or null for not until
      * something else changes. It follows the channel with focus, the one the
      * hero shows: when its programme on now ends (or its next one starts,
      * where nothing is on), plus [BOUNDARY_SLACK_MS]; at once if that has
-     * passed already (focus moved to a channel whose programme ended); and
-     * [RETRY_MS] after a reload that failed. Never sooner than
-     * [MIN_RELOAD_MS] after the last load began ([lastLoadMs]). A channel
-     * without a guide sets no timer.
+     * passed already (focus moved to a channel whose programme ended), unless
+     * the last load began after that point and still showed it, when it waits
+     * [STALE_RETRY_MS] from that load; and [RETRY_MS] after a reload that
+     * failed. Never sooner than [MIN_RELOAD_MS] after the last load began
+     * ([lastLoadMs]). A channel without a guide sets no timer.
      */
     fun reloadDelay(focused: LiveChannel?, nowMs: Long, lastLoadMs: Long, lastFailed: Boolean): Long? {
         val wait = if (lastFailed) {
             RETRY_MS
         } else {
             val boundary = focused?.let { it.now?.stop ?: it.next?.start } ?: return null
-            (boundary + BOUNDARY_SLACK_MS - nowMs).coerceAtLeast(0)
+            val due = boundary + BOUNDARY_SLACK_MS
+            if (lastLoadMs >= due) lastLoadMs + STALE_RETRY_MS - nowMs else (due - nowMs).coerceAtLeast(0)
         }
         return maxOf(wait, lastLoadMs + MIN_RELOAD_MS - nowMs)
     }
