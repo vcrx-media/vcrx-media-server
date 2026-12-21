@@ -1,6 +1,7 @@
 package io.github.pete_builds.vcrx.tv
 
 import android.content.Context
+import io.github.pete_builds.vcrx.tv.discovery.ServerDiscovery
 import android.content.res.Resources
 import android.os.Build
 import coil3.ImageLoader
@@ -41,6 +42,11 @@ class AppGraph(context: Context) {
 
     /** For the few messages built outside Compose; Compose code uses stringResource. */
     val resources: Resources = context.resources
+
+    private val app = context.applicationContext
+
+    /** Android 17 has not been allowed to reach the home network (Nearby devices, #191). */
+    fun localNetworkMissing(): Boolean = ServerDiscovery.needsPermission(app)
 
     val settings = SettingsStore(context)
     // Music outlives screens, not sessions: a sign-out, a 401, or a switch of
