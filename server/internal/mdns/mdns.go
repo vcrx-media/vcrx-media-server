@@ -85,6 +85,11 @@ type Service struct {
 	mu      sync.Mutex
 	run     *responder
 	lastErr string
+	// clashFrom is the last other host heard advertising this server's own
+	// instance name, and clashAt when (#192): two servers restored from one
+	// backup share an id, so both advertise one name.
+	clashFrom netip.Addr
+	clashAt   time.Time
 
 	// Test seams, set only by this package's tests.
 	pick          func() ([]lan.Iface, error)
@@ -356,6 +361,26 @@ type Status struct {
 	Interfaces      []Interface `json:"interfaces"`
 	InterfacesError string      `json:"interfaces_error,omitempty"`
 	Error           string      `json:"error,omitempty"`
+	// Clash says another host on the network advertised this server's own
+	// name within the last day: most likely a copy restored from the same
+	// backup, which shares the server id.
+	Clash string `json:"clash,omitempty"`
+}
+
+// clashShown is how long a clash stays in Status after it was last heard.
+const clashShown = 24 * time.Hour
+
+// noteClash records another host advertising this server's name, and logs
+// it when the host is new or an hour has passed.
+func (s *Service) noteClash(from netip.Addr, now time.Time) {
+	s.mu.Lock()
+	log := from != s.clashFrom || now.Sub(s.clashAt) >= time.Hour
+	s.clashFrom, s.clashAt = from, now
+	s.mu.Unlock()
+	if log {
+		s.opt.Log.Warn("mDNS: another host advertises this server's name; it shares this server's id, likely restored from the same backup",
+			"from", from)
+	}
 }
 
 // Status reports the choice and what is actually running.
@@ -370,6 +395,10 @@ func (s *Service) Status(ctx context.Context) (Status, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out.Error = s.lastErr
+	if s.clashFrom.IsValid() && time.Since(s.clashAt) < clashShown {
+		out.Clash = "Another server at " + s.clashFrom.String() + " advertises this server's name. It shares this server's id, " +
+			"most likely because both were restored from the same backup, so apps cannot tell them apart."
+	}
 	var ifaces []lan.Iface
 	if s.run != nil {
 		out.Running = true

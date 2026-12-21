@@ -107,8 +107,10 @@ func (s *Server) serverInfo(w http.ResponseWriter, r *http.Request) {
 		"setup_needed": s.setupNeeded(r.Context(), info(r).IP),
 	}
 	// The stable identity the mDNS advert carries as TXT id, so an app can
-	// tell two servers with one name apart.
-	if s.ServerID != "" {
+	// tell two servers with one name apart. Only for the home network (#192),
+	// where the advert is heard anyway: it is permanent, so handed to anyone
+	// through a reverse proxy it would tie the public address to the advert.
+	if s.ServerID != "" && IsLAN(info(r).IP) {
 		out["server_id"] = s.ServerID
 	}
 	writeJSON(w, http.StatusOK, out)

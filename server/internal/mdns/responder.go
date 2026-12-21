@@ -220,6 +220,11 @@ func (r *responder) decide(b []byte, src netip.AddrPort, now time.Time) (reply, 
 	if !ok {
 		return reply{}, false
 	}
+	// Another host answering for this server's own name (#192): noted, never answered.
+	if claimsName(b, r.ad.instance) {
+		r.svc.noteClash(a, now)
+		return reply{}, false
+	}
 	q, err := parseQuery(b)
 	if err != nil {
 		return reply{}, false

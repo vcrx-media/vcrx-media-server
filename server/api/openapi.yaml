@@ -4108,7 +4108,7 @@ components:
         profile_picker: { type: boolean, description: "True when this client should show the profile picker (GET /api/v1/profiles, POST /api/v1/auth/switch) instead of signing in automatically; POST /api/v1/auth/auto then answers 409 choose_profile." }
         setup_needed: { type: boolean, description: "True when the server has no account yet and this client is on its local network: show first-run setup (POST /api/v1/setup) instead of sign-in." }
         trailers_youtube: { type: boolean, description: "True when the admin turned on YouTube trailers (trailers_youtube, with a TMDb key): details may carry a trailer with source youtube." }
-        server_id: { type: string, pattern: "^[0-9a-f]{32}$", description: "The server's stable identity: random, made once, and the same as the id in its mDNS TXT record (_vcrx._tcp), so an app can tell two servers with one name apart." }
+        server_id: { type: string, pattern: "^[0-9a-f]{32}$", description: "The server's stable identity: random, made once, and the same as the id in its mDNS TXT record (_vcrx._tcp), so an app can tell two servers with one name apart. Sent to home-network callers only." }
     AutoLoginRequest:
       type: object
       required: [device]
@@ -4949,6 +4949,7 @@ components:
               subnet: { type: string, description: Only devices in this subnet are answered. }
         interfaces_error: { type: string }
         error: { type: string }
+        clash: { type: string, description: "Set when another host on the network advertised this server's own name within the last day: most likely a copy restored from the same backup, which shares the server id." }
     DLNASettings:
       type: object
       required: [enabled, port, library_ids]
