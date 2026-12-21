@@ -74,7 +74,10 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.guava.future
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -160,6 +163,8 @@ class PlaybackService : MediaLibraryService() {
         // A profile switch or sign-out stops a Home network queue: the next person
         // may be a kid, and Android Auto could otherwise drive it on.
         scope.launch { app.sessionGeneration.drop(1).collect { stopHomeNetwork() } }
+        // So does the server saying a rating cap or an allow list now limits this session (#187).
+        scope.launch { app.me.map { it?.contentLimited == true }.distinctUntilChanged().filter { it }.collect { stopHomeNetwork() } }
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         session = MediaLibrarySession.Builder(this, player, Callback()).setSessionActivity(open).build()
         startTicker()
