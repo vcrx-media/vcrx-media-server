@@ -51,7 +51,8 @@ class DlnaClient(
         var n = count
         while (true) {
             try {
-                return browseOnce(device, objectId, start, n)
+                val page = browseOnce(device, objectId, start, n)
+                return if (n < count) page.copy(asked = n) else page
             } catch (e: DlnaTooLarge) {
                 if (n <= 1) throw e
                 n = maxOf(1, n / 4)

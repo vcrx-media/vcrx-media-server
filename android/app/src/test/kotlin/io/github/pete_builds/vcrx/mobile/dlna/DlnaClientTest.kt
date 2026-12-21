@@ -231,5 +231,19 @@ class DlnaClientTest {
         val page = client.browse(device, "0", 0, 100)
         assertEquals(listOf(100, 25, 6), counts)
         assertEquals(1, page.entries.size)
+        // The page says how many it asked for, so a server that sends no total is not taken as done.
+        assertEquals(6, page.asked)
+
+    }
+
+    /** #187: a shrunken full page from a server that sends no total does not end the folder. */
+    @Test
+    fun aShrunkenPageWithoutATotalKeepsPaging() = runBlocking {
+        val entry = { i: Int -> DlnaEntry.Folder("f$i", "Folder $i") }
+        val pager = BrowsePager({ start, _ ->
+            if (start == 0) BrowsePage((0 until 25).map(entry), returned = 25, total = 0, asked = 25) else BrowsePage(emptyList(), 0, 0)
+        })
+        pager.loadMore()
+        assertEquals(25, pager.next)
     }
 }
