@@ -6,6 +6,7 @@ import android.net.LinkProperties
 import android.net.Network
 import java.net.NetworkInterface
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
@@ -53,15 +54,19 @@ object LanHosts {
     fun interfaceAddresses(): Set<String> {
         val now = System.currentTimeMillis()
         cached?.let { (at, set) -> if (now - at < KEEP_MS) return set }
+        // A read that began before a change of network is used once but never kept.
+        val gen = generation.get()
         val set = runCatching {
             NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
                 .flatMap { it.inetAddresses.toList() }
                 .mapNotNull { it.hostAddress?.substringBefore('%') }
                 .toSet()
         }.getOrNull() ?: return emptySet()
-        cached = now to set
+        synchronized(this) { if (generation.get() == gen) cached = now to set }
         return set
     }
+
+    private val generation = AtomicInteger()
 
     private const val KEEP_MS = 5 * 60_000L
 
@@ -72,7 +77,10 @@ object LanHosts {
 
     /** Forgets the addresses read, and reads them again in the background. */
     fun invalidate() {
-        cached = null
+        synchronized(this) {
+            generation.incrementAndGet()
+            cached = null
+        }
         warm()
     }
 
