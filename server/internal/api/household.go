@@ -241,7 +241,9 @@ func (s *Server) switchProfile(w http.ResponseWriter, r *http.Request) {
 	case cred.PIN != "":
 		// Counted before the hash, in one step with the check (see Limiter.Take).
 		charged = pinBuckets(ri.IP, target.ID)
-		if ok, wait := s.PINs.Take(charged...); !ok {
+		var ok bool
+		var wait time.Duration
+		if attempt, ok, wait = s.PINs.Take(charged...); !ok {
 			s.tooMany(w, wait, "PINs")
 			return
 		}
@@ -297,13 +299,11 @@ func (s *Server) switchProfile(w http.ResponseWriter, r *http.Request) {
 			s.Log.Warn("profile switch: old session not ended", "err", err)
 		}
 	}
-	if charged != nil {
-		// The right PIN gives its own slot back; from away it also clears the
-		// away bucket, as an away sign-in clears the account's internet count.
-		s.PINs.Refund(charged...)
-		if !pinScopeLAN(ri.IP) {
-			s.PINs.Reset(household.AwayProfileBucket(target.ID))
-		}
+	if charged != nil && !pinScopeLAN(ri.IP) {
+		// The right PIN from away clears the away bucket's finished failures,
+		// as an away sign-in clears the account's internet count. Its own
+		// attempt was refunded above.
+		s.PINs.Reset(household.AwayProfileBucket(target.ID))
 	}
 	if needed && cred.Password != "" && !pinScopeLAN(ri.IP) {
 		s.Limiter.Reset(auth.UserKey(target.Username))
