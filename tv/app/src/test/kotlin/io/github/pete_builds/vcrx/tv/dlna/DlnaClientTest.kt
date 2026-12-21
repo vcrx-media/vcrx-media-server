@@ -209,4 +209,27 @@ class DlnaClientTest {
         assertEquals(setOf("192.168.1.20"), DlnaHome.selfAddresses("http://192.168.1.20:3750"))
         assertEquals(emptySet<String>(), DlnaHome.selfAddresses(null))
     }
+
+    /** #187: a page over the size cap is asked for again with fewer rows, down to one. */
+    @Test
+    fun anOversizedPageIsAskedForAgainSmaller() = runBlocking {
+        val counts = mutableListOf<Int>()
+        val http = server { req ->
+            when (req.path) {
+                "/desc.xml" -> Answer(200, description())
+                "/ctl" -> {
+                    val n = Regex("<RequestedCount>(\\d+)").find(req.body)!!.groupValues[1].toInt()
+                    counts += n
+                    // More than 1 MiB until the page is small enough.
+                    if (n > 10) Answer(200, "x".repeat((DlnaClient.MAX_BROWSE + 1).toInt())) else Answer(200, browseAnswer(0))
+                }
+                else -> Answer(404, "")
+            }
+        }
+        val client = DlnaClient(allow = loopback)
+        val device = client.describe(http.url("/desc.xml").toHttpUrl())!!
+        val page = client.browse(device, "0", 0, 100)
+        assertEquals(listOf(100, 25, 6), counts)
+        assertEquals(1, page.entries.size)
+    }
 }

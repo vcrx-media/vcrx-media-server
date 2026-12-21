@@ -42,8 +42,24 @@ class DlnaClient(
         DeviceDescription.parse(xml, location, allow)
     }
 
-    /** One page of [objectId]'s children: at most [count] from [start]. */
-    suspend fun browse(device: DlnaDevice, objectId: String, start: Int, count: Int = BrowsePaging.PAGE_SIZE): BrowsePage =
+    /**
+     * One page of [objectId]'s children: at most [count] from [start]. A page
+     * over [MAX_BROWSE] (a server listing many versions of each file) is asked
+     * for again with a quarter as many rows, down to one (#187).
+     */
+    suspend fun browse(device: DlnaDevice, objectId: String, start: Int, count: Int = BrowsePaging.PAGE_SIZE): BrowsePage {
+        var n = count
+        while (true) {
+            try {
+                return browseOnce(device, objectId, start, n)
+            } catch (e: DlnaTooLarge) {
+                if (n <= 1) throw e
+                n = maxOf(1, n / 4)
+            }
+        }
+    }
+
+    private suspend fun browseOnce(device: DlnaDevice, objectId: String, start: Int, count: Int): BrowsePage =
         withContext(Dispatchers.IO) {
             val control = device.controlUrl.toHttpUrlOrNull()?.takeIf(allow) ?: throw DlnaException("Not a home network address.")
             val body = ContentDirectory.browseBody(device.serviceType, objectId, start, count)
@@ -124,7 +140,7 @@ class DlnaClient(
                 while (true) {
                     val n = source.read(buffer, 8192)
                     if (n == -1L) break
-                    if (buffer.size > max) throw DlnaException("The device sent more than this app reads.")
+                    if (buffer.size > max) throw DlnaTooLarge("The device sent more than this app reads.")
                 }
             }
             return buffer
