@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -260,10 +261,23 @@ func TestPersonalRowsForALibrary(t *testing.T) {
 }
 
 // A layout saved before Up Next Movies existed gets it right after Continue
-// Watching, wherever the viewer put that, not at the bottom.
+// Watching, wherever the viewer put that, not at the bottom. Stored as an
+// older server stored it: SetHomeLayout now always stores every slot.
 func TestANewSlotJoinsASavedLayoutAfterItsNeighbour(t *testing.T) {
 	f := newHomeFx(t)
 	ctx := context.Background()
+	store := func(user int64, entries []LayoutEntry) {
+		t.Helper()
+		key := serverLayoutKey
+		if user > 0 {
+			key = userLayoutKey(user)
+		}
+		b, _ := json.Marshal(entries)
+		if _, err := f.c.DB.ExecContext(ctx, `INSERT INTO settings (key, value, updated_at) VALUES (?, ?, 0)
+			ON CONFLICT (key) DO UPDATE SET value = excluded.value`, key, string(b)); err != nil {
+			t.Fatal(err)
+		}
+	}
 	var saved []LayoutEntry
 	for _, s := range HomeSlots {
 		if s.Key != "up_next_movies" {
@@ -273,9 +287,7 @@ func TestANewSlotJoinsASavedLayoutAfterItsNeighbour(t *testing.T) {
 	// Continue Watching moved third, as Customize Home saves every row.
 	saved[0], saved[1], saved[2] = saved[1], saved[2], saved[0]
 	for _, user := range []int64{f.friendID, 0} {
-		if err := f.c.SetHomeLayout(ctx, user, saved); err != nil {
-			t.Fatal(err)
-		}
+		store(user, saved)
 	}
 	for _, user := range []int64{f.friendID, f.kidID} {
 		l, err := f.c.HomeLayout(ctx, user)
@@ -300,9 +312,7 @@ func TestANewSlotJoinsASavedLayoutAfterItsNeighbour(t *testing.T) {
 		}
 	}
 	two[0], two[1] = two[1], two[0]
-	if err := f.c.SetHomeLayout(ctx, f.friendID, two); err != nil {
-		t.Fatal(err)
-	}
+	store(f.friendID, two)
 	l, err := f.c.HomeLayout(ctx, f.friendID)
 	if err != nil {
 		t.Fatal(err)
