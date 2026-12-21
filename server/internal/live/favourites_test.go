@@ -212,3 +212,53 @@ func TestARemovedProviderTakesFavouritesAndRecentsWithIt(t *testing.T) {
 		}
 	}
 }
+
+// #197: a channel without a tvg-id is keyed by its stream URL. When a
+// provider changes a password or host, every URL changes: the channel keeps
+// its row, so its id and favourites, when its name picks it out. Two
+// channels with one name are left alone (no guess between them).
+func TestChannelsWithoutTvgIDSurviveANewStreamURL(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	conn := newDB(t)
+	s := &Store{DB: conn}
+	src, err := s.EnsureSource(ctx, "Xtream", "https://playlists.example/x.m3u", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := func(pass string) map[string]int64 {
+		t.Helper()
+		if err := s.Sync(ctx, src, []Entry{
+			{Name: "Local 5", URL: "https://x.example/" + pass + "/5.ts"},
+			{Name: "Twin", URL: "https://x.example/" + pass + "/a.ts"},
+			{Name: "Twin", URL: "https://x.example/" + pass + "/b.ts"},
+			{Name: "Tagged", TvgID: "tag", URL: "https://x.example/" + pass + "/t.ts"},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		all, err := s.Channels(ctx, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids := map[string]int64{}
+		for _, c := range all {
+			ids[c.Name] += c.ID // the twins' ids summed: changes if either changes
+		}
+		return ids
+	}
+	before := read("old-pass")
+	pete := addUser(t, conn, "pete")
+	if err := s.SetFavourite(ctx, pete, before["Local 5"], true, true); err != nil {
+		t.Fatal(err)
+	}
+	after := read("new-pass")
+	if after["Local 5"] != before["Local 5"] || after["Tagged"] != before["Tagged"] {
+		t.Errorf("ids before %v, after %v: Local 5 and Tagged should keep theirs", before, after)
+	}
+	if after["Twin"] == before["Twin"] {
+		t.Errorf("the two Twins kept their ids (%v): with one name for two, none should be guessed", after["Twin"])
+	}
+	if got, _ := s.Favourites(ctx, pete, true); names(got) != "Local 5" {
+		t.Errorf("favourites after the new password: %q", names(got))
+	}
+}

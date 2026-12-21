@@ -361,3 +361,66 @@ func TestArtFailureListDropsTheOldest(t *testing.T) {
 		t.Error("want the ten oldest forgotten and the rest kept")
 	}
 }
+
+// #197: a fetch every caller left before a slot freed is dropped, not run
+// for nobody; a caller asking again later starts a fresh one.
+func TestArtDropsAFetchEveryCallerLeft(t *testing.T) {
+	t.Parallel()
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		w.Header().Set("Content-Type", "image/jpeg")
+		_, _ = w.Write([]byte("jpeg"))
+	}))
+	t.Cleanup(srv.Close)
+	a := newArt(t.TempDir(), srv.Client())
+	a.slots = make(chan struct{}, 1)
+	a.slots <- struct{}{} // the one slot is busy
+	loc := srv.URL + "/left.jpg"
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	if _, err := a.File(ctx, loc); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("waiting caller: %v", err)
+	}
+	// The dropped fetch leaves inflight without taking the slot.
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		a.mu.Lock()
+		n := len(a.inflight)
+		a.mu.Unlock()
+		if n == 0 {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	<-a.slots
+	time.Sleep(100 * time.Millisecond)
+	if n := hits.Load(); n != 0 {
+		t.Errorf("%d upstream requests for a fetch nobody waited on, want none", n)
+	}
+	// Not recorded as a failure: asked again, it is fetched.
+	if name, err := a.File(context.Background(), loc); err != nil || name == "" || hits.Load() != 1 {
+		t.Errorf("asked again: %q %v, %d requests", name, err, hits.Load())
+	}
+}
+
+// #197: a sweep that cannot read the folder keeps the size it knew and tries
+// again soon, rather than record an empty folder swept just now.
+func TestArtSweepOfAnUnreadableFolder(t *testing.T) {
+	t.Parallel()
+	file := filepath.Join(t.TempDir(), "not-a-folder")
+	if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a := newArt(file, http.DefaultClient)
+	a.bytes, a.sweeping = 999, true
+	a.sweep()
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.bytes != 999 || a.sweeping {
+		t.Errorf("bytes %d, sweeping %v; want 999 kept and the sweep over", a.bytes, a.sweeping)
+	}
+	if due := time.Since(a.pruned); due < artPruneEvery-artSweepRetry-time.Second {
+		t.Errorf("next sweep in %v, want about %v", artPruneEvery-due, artSweepRetry)
+	}
+}

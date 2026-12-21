@@ -30,7 +30,8 @@ class FavouriteWritesTest {
             gate.await()
             inFlight[id] = n - 1
             if (refuse) error("refused")
-        }, failed = { id, on -> failed += id to on })
+        }, failed = { id, on -> failed += id to on }, idle = { idles++ })
+        var idles = 0
 
         fun answer() = waiting.removeFirst().complete(Unit)
         val pending get() = waiting.size
@@ -113,5 +114,22 @@ class FavouriteWritesTest {
         assertFalse(s.writes.current(during))
         // A reload begun with nothing out and nothing since: its answer stands.
         assertTrue(s.writes.current(s.writes.mark()))
+    }
+
+    /** #197: idle is called once the last write in flight ends, so a dropped favourites read can be done again. */
+    @Test
+    fun idleWhenTheLastWriteEnds() = runTest {
+        val s = Server(this)
+        s.writes.set(1, true)
+        s.writes.set(2, true)
+        runCurrent()
+        assertFalse(s.writes.isIdle)
+        s.answer()
+        runCurrent()
+        assertEquals(0, s.idles) // channel 2 still on its way
+        s.answer()
+        runCurrent()
+        assertEquals(1, s.idles)
+        assertTrue(s.writes.isIdle)
     }
 }

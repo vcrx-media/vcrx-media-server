@@ -210,6 +210,9 @@ func (s *Store) Sync(ctx context.Context, sourceID int64, entries []Entry) error
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err := carryMovedChannels(ctx, tx, sourceID, entries); err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, `UPDATE channels SET gone = 1 WHERE source_id = ?`, sourceID); err != nil {
 		return err
 	}
@@ -235,6 +238,72 @@ func (s *Store) Sync(ctx context.Context, sourceID int64, entries []Entry) error
 		return err
 	}
 	return tx.Commit()
+}
+
+// carryMovedChannels keeps a channel without a tvg-id when its stream URL
+// changes (#197). Such a channel is keyed by its URL, so a provider changing
+// a password or host gave it a new row, and its id, favourites and recents
+// were lost. Before the read is stored, a stored URL-keyed channel this read
+// no longer lists takes the new key of the read's one new URL-keyed channel
+// with the same name, when the name picks out exactly one of each.
+func carryMovedChannels(ctx context.Context, tx *sql.Tx, sourceID int64, entries []Entry) error {
+	all, err := urlKeyedChannels(ctx, tx, sourceID)
+	if err != nil {
+		return err
+	}
+	stored := map[string]bool{}
+	for _, r := range all {
+		stored[r.key] = true
+	}
+	left := map[string][]int64{} // name: stored rows this read does not list
+	listed := map[string]bool{}
+	arrived := map[string][]string{} // name: new keys
+	for _, e := range entries {
+		k := e.Key()
+		if listed[k] {
+			continue
+		}
+		listed[k] = true
+		if e.TvgID == "" && !stored[k] {
+			arrived[e.Name] = append(arrived[e.Name], k)
+		}
+	}
+	for _, r := range all {
+		if !listed[r.key] {
+			left[r.name] = append(left[r.name], r.id)
+		}
+	}
+	for name, ids := range left {
+		if keys := arrived[name]; len(ids) == 1 && len(keys) == 1 {
+			if _, err := tx.ExecContext(ctx, `UPDATE channels SET source_key = ? WHERE id = ?`, keys[0], ids[0]); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+type urlKeyed struct {
+	id        int64
+	key, name string
+}
+
+// urlKeyedChannels lists a source's channels keyed by stream URL (no tvg-id).
+func urlKeyedChannels(ctx context.Context, tx *sql.Tx, sourceID int64) ([]urlKeyed, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT id, source_key, name FROM channels WHERE source_id = ? AND source_key LIKE 'url:%'`, sourceID)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []urlKeyed
+	for rows.Next() {
+		var r urlKeyed
+		if err := rows.Scan(&r.id, &r.key, &r.name); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
 }
 
 // Failed records why a refresh did not happen. The channels stay as they were.
