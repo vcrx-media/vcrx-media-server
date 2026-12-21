@@ -156,7 +156,7 @@ class BrowseViewModel(private val graph: AppGraph) : ViewModel() {
                     null
                 }
             }
-            homeNetwork = HomeNetworkAccess.allowed(me != null, me?.kind == "token", kid)
+            homeNetwork = HomeNetworkAccess.allowed(me != null, me?.kind == "token", kid, me?.contentLimited == true)
         }
     }
 

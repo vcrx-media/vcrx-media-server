@@ -1,5 +1,7 @@
 package io.github.pete_builds.vcrx.mobile.dlna
 
+import io.github.pete_builds.vcrx.mobile.net.ApiJson
+import io.github.pete_builds.vcrx.mobile.net.User
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -8,13 +10,23 @@ import org.junit.Test
 
 class HomeNetworkAccessTest {
     @Test
+    fun meSaysWhenContentIsLimited() {
+        val capped = ApiJson.decodeFromString(User.serializer(), """{"id":1,"username":"a","content_limited":true}""")
+        assertTrue(capped.contentLimited)
+        // An older server says nothing: not limited, as before #187.
+        assertFalse(ApiJson.decodeFromString(User.serializer(), """{"id":1,"username":"a"}""").contentLimited)
+    }
+
+    @Test
     fun adultsOnlyOnceKnown() {
-        assertTrue(HomeNetworkAccess.allowed(known = true, invited = false, kid = false))
+        assertTrue(HomeNetworkAccess.allowed(known = true, invited = false, kid = false, limited = false))
         // A kid profile, an invited device, or anything still unknown: no Home network.
-        assertFalse(HomeNetworkAccess.allowed(known = true, invited = false, kid = true))
-        assertFalse(HomeNetworkAccess.allowed(known = true, invited = true, kid = false))
-        assertFalse(HomeNetworkAccess.allowed(known = true, invited = false, kid = null))
-        assertFalse(HomeNetworkAccess.allowed(known = false, invited = false, kid = false))
+        assertFalse(HomeNetworkAccess.allowed(known = true, invited = false, kid = true, limited = false))
+        assertFalse(HomeNetworkAccess.allowed(known = true, invited = true, kid = false, limited = false))
+        assertFalse(HomeNetworkAccess.allowed(known = true, invited = false, kid = null, limited = false))
+        assertFalse(HomeNetworkAccess.allowed(known = false, invited = false, kid = false, limited = false))
+        // An adult whose content is capped by rating or an allow list (#187): no Home network.
+        assertFalse(HomeNetworkAccess.allowed(known = true, invited = false, kid = false, limited = true))
     }
 
     @Test

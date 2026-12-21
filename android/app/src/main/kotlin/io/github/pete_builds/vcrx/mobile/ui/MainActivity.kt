@@ -137,7 +137,9 @@ private fun App(openRequest: String?, consumed: () -> Unit) {
     val online by graph.online.collectAsState()
     val libraries by graph.libraries.collectAsState()
     val kid by graph.profileKid.collectAsState()
-    val homeNetwork = HomeNetworkAccess.allowed(online && me != null, graph.tokens.isInvitedDevice || me?.kind == "token", kid)
+    val homeNetwork = HomeNetworkAccess.allowed(
+        online && me != null, graph.tokens.isInvitedDevice || me?.kind == "token", kid, me?.contentLimited == true,
+    )
     val entry by nav.currentBackStackEntryAsState()
     val route = entry?.destination?.route
     val signedIn = route != null && route !in Routes.AUTH

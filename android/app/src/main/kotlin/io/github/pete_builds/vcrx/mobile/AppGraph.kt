@@ -133,6 +133,7 @@ class AppGraph(private val context: Context) {
         known = online.value && me.value != null,
         invited = tokens.isInvitedDevice || me.value?.kind == "token",
         kid = kidState.value,
+        limited = me.value?.contentLimited == true,
     )
 
     private val libraryState = MutableStateFlow(prefs.cachedLibraries())
