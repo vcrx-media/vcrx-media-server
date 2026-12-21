@@ -192,6 +192,71 @@ func TestNearEmptyPlaylistIsRefusedOnSchedule(t *testing.T) {
 	}
 }
 
+// guideOf is a guide of n programmes for the playlist's "n" channel, each
+// a second apart and running to 2999, so every one is in the kept window.
+func guideOf(n int) string {
+	var b strings.Builder
+	b.WriteString(`<tv><channel id="n"><display-name>News</display-name></channel>`)
+	for i := range n {
+		fmt.Fprintf(&b, `<programme channel="n" start="20000101%02d%02d%02d +0000" stop="29990101000000 +0000"><title>P%d</title></programme>`,
+			i/3600, i/60%60, i%60, i)
+	}
+	b.WriteString(`</tv>`)
+	return b.String()
+}
+
+// #202: a scheduled guide read keeping under a tenth of 200 or more
+// programmes is refused and says why in guide_error; the admin's Refresh
+// takes it.
+func TestNearEmptyGuideIsRefusedOnSchedule(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	var playlist, guide atomic.Value
+	playlist.Store(goodPlaylist)
+	guide.Store(guideOf(250))
+	r, src := providerSource(t, &playlist, &guide)
+	if err := r.ReadNow(ctx, src); err != nil {
+		t.Fatal(err)
+	}
+	if st := stateOf(t, r, src); st.programmes != 250 || st.guideErr != "" {
+		t.Fatalf("good read: %+v", st)
+	}
+	// One matching programme, and 24: both under a tenth of 250.
+	for _, n := range []int{1, 24} {
+		guide.Store(guideOf(n))
+		if err := r.RefreshGuide(ctx, src); err == nil {
+			t.Errorf("%d of 250 on schedule: no error", n)
+		}
+		if st := stateOf(t, r, src); st.programmes != 250 || !strings.Contains(st.guideErr, fmt.Sprintf("only %d of the 250", n)) || st.lastErr != "" {
+			t.Errorf("%d of 250 on schedule: %+v; want the 250 kept and guide_error saying why", n, st)
+		}
+	}
+	// The admin's Refresh takes it.
+	if err := r.ReadNow(ctx, src); err != nil {
+		t.Fatal(err)
+	}
+	if st := stateOf(t, r, src); st.programmes != 24 || st.guideErr != "" {
+		t.Errorf("admin refresh: %+v; want the 24 programmes taken and no error", st)
+	}
+	// Under the floor of 200, a scheduled shrink is taken.
+	guide.Store(guideOf(1))
+	if err := r.RefreshGuide(ctx, src); err != nil {
+		t.Errorf("1 of 24 on schedule: %v", err)
+	}
+	// A tenth or more is taken on schedule: 250, then 25 (250 >= 250).
+	guide.Store(guideOf(250))
+	if err := r.ReadNow(ctx, src); err != nil {
+		t.Fatal(err)
+	}
+	guide.Store(guideOf(25))
+	if err := r.RefreshGuide(ctx, src); err != nil {
+		t.Errorf("25 of 250 on schedule: %v", err)
+	}
+	if st := stateOf(t, r, src); st.programmes != 25 || st.guideErr != "" {
+		t.Errorf("25 of 250 on schedule: %+v", st)
+	}
+}
+
 // #202: a playlist past the byte cap says it was cut, not that it was clean.
 func TestPlaylistPastTheByteCapIsCut(t *testing.T) {
 	t.Parallel()
