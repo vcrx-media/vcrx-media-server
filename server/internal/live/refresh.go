@@ -303,7 +303,9 @@ func (r *Refresher) RefreshGuides(ctx context.Context) {
 }
 
 // ReadNow reads one source's playlist, then its guide, which matches the
-// channels just read, then any new logos. A failed read is recorded on the
+// channels just read, then any new logos. It is the admin's read (the Refresh
+// button, or saving a provider), so the shrink guard does not apply: a
+// shorter list the admin asked for is taken. A failed read is recorded on the
 // source (last_error, guide_error), not returned: it is the playlist's
 // problem, not the caller's. ErrNotFound is a source that does not exist or
 // is not read on schedule: a vcrx.yaml source the file no longer lists stays
@@ -312,7 +314,7 @@ func (r *Refresher) ReadNow(ctx context.Context, id int64) error {
 	if !r.scheduled(id) {
 		return ErrNotFound
 	}
-	if err := r.Refresh(ctx, id); errors.Is(err, ErrNotFound) {
+	if err := r.refresh(ctx, id, true); errors.Is(err, ErrNotFound) {
 		return err
 	}
 	_ = r.RefreshGuide(ctx, id)
@@ -320,10 +322,22 @@ func (r *Refresher) ReadNow(ctx context.Context, id int64) error {
 	return nil
 }
 
-// Refresh reads one source's playlist into the channels table. A failure is
-// recorded on the source and leaves its channels as they were. Logos are
-// FetchLogos, separately, so a guide need not wait behind them.
+// Refresh reads one source's playlist into the channels table, on schedule.
+// A failure is recorded on the source and leaves its channels as they were.
+// Logos are FetchLogos, separately, so a guide need not wait behind them.
 func (r *Refresher) Refresh(ctx context.Context, sourceID int64) error {
+	return r.refresh(ctx, sourceID, false)
+}
+
+// Shrink guard (#202): a scheduled read that keeps under a tenth of a source's
+// last count, when that was at least shrinkFloor channels, is refused. A
+// lapsed account often answers with a valid playlist of one "account expired"
+// channel. A read the admin asks for (Refresh, or saving a provider) is taken
+// as it is, so a deliberate lineup cut is one click.
+const shrinkFloor = 20
+
+// refresh is Refresh; byAdmin takes a read the shrink guard would refuse.
+func (r *Refresher) refresh(ctx context.Context, sourceID int64, byAdmin bool) error {
 	release, err := r.hold(ctx, sourceID)
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
@@ -336,11 +350,14 @@ func (r *Refresher) Refresh(ctx context.Context, sourceID int64) error {
 	if err != nil {
 		return err
 	}
-	entries, truncated, err := r.read(ctx, loc, origin == OriginAdmin)
+	entries, truncated, cut, err := r.read(ctx, loc, origin == OriginAdmin)
 	if err == nil && len(entries) == 0 {
 		// An empty answer is how a lapsed account or a provider's bad day
 		// often looks; taking it would empty Live TV and call that fresh.
 		err = errNoChannels
+	}
+	if err == nil && !byAdmin {
+		err = r.shrinkCheck(ctx, sourceID, entries)
 	}
 	if err != nil {
 		_ = r.Store.Failed(ctx, sourceID, err.Error())
@@ -349,27 +366,71 @@ func (r *Refresher) Refresh(ctx context.Context, sourceID int64) error {
 	if err := r.Store.Sync(ctx, sourceID, entries); err != nil {
 		return err
 	}
-	if truncated {
+	switch {
+	case truncated:
 		_ = r.Store.Failed(ctx, sourceID, fmt.Sprintf("the playlist lists more than %d channels; only the first %d were kept", MaxEntries, MaxEntries))
+	case cut:
+		_ = r.Store.Failed(ctx, sourceID, fmt.Sprintf("the playlist is larger than %d MiB; only the channels before that point were kept", maxPlaylistBytes>>20))
 	}
 	return nil
+}
+
+// shrinkCheck refuses a read that keeps under a tenth of the source's last
+// count of at least shrinkFloor channels.
+func (r *Refresher) shrinkCheck(ctx context.Context, sourceID int64, entries []Entry) error {
+	var before int
+	if err := r.Store.DB.QueryRowContext(ctx, `SELECT channel_count FROM live_sources WHERE id = ?`, sourceID).Scan(&before); err != nil {
+		return err
+	}
+	if n := distinctChannels(entries); before >= shrinkFloor && n*10 < before {
+		return fmt.Errorf("the playlist lists only %d of the %d channels it had, so this read was not used (a lapsed account often looks like this); "+
+			"the source keeps its channels. To take the shorter list, press Refresh in Settings", n, before)
+	}
+	return nil
+}
+
+// distinctChannels counts entries as Sync stores them: one per key.
+func distinctChannels(entries []Entry) int {
+	seen := make(map[string]bool, len(entries))
+	for _, e := range entries {
+		seen[e.Key()] = true
+	}
+	return len(seen)
 }
 
 // errNoChannels is a playlist read that found no channel it could play. The
 // source keeps whatever channels it had.
 var errNoChannels = errors.New("the playlist lists no channel it can play, so this read was not used; the source keeps the channels it had")
 
-func (r *Refresher) read(ctx context.Context, loc string, confined bool) ([]Entry, bool, error) {
+// read parses a playlist. truncated: more than MaxEntries entries; cut: the
+// body ran past maxPlaylistBytes, so what followed was never read.
+func (r *Refresher) read(ctx context.Context, loc string, confined bool) (entries []Entry, truncated, cut bool, err error) {
 	body, err := r.open(ctx, loc, "playlist", confined)
 	if err != nil {
-		return nil, false, err
+		return nil, false, false, err
 	}
 	defer func() { _ = body.Close() }()
-	entries, truncated, err := Parse(io.LimitReader(body, maxPlaylistBytes))
+	entries, truncated, cut, err = parseCapped(body, maxPlaylistBytes)
 	if err != nil {
-		return nil, false, playlistReadError(err)
+		return nil, false, false, playlistReadError(err)
 	}
-	return entries, truncated, nil
+	return entries, truncated, cut, nil
+}
+
+// parseCapped parses at most limit bytes of body; cut reports that the body
+// went on past them.
+func parseCapped(body io.Reader, limit int64) (entries []Entry, truncated, cut bool, err error) {
+	lr := &io.LimitedReader{R: body, N: limit}
+	if entries, truncated, err = Parse(lr); err != nil {
+		return nil, false, false, err
+	}
+	if lr.N == 0 {
+		// At the cap: cut only if the body really goes on.
+		var one [1]byte
+		n, _ := io.ReadFull(body, one[:])
+		cut = n > 0
+	}
+	return entries, truncated, cut, nil
 }
 
 // FetchLogos caches the logos of one source's channels not cached yet.
