@@ -37,7 +37,8 @@ class BrowsePager(
             val page = fetch(start, pageSize)
             val fresh = page.entries.filter { seen.add(it.id) }
             entries = entries + fresh
-            next = BrowsePaging.next(start, pageSize, page)
+            // A page the client shrank past the size cap ends the folder only by its own count (#187).
+            next = BrowsePaging.next(start, page.asked.takeIf { it > 0 } ?: pageSize, page)
             if (fresh.isNotEmpty()) break
             if (++empty >= MAX_EMPTY_PAGES) {
                 next = null

@@ -1,6 +1,12 @@
 package io.github.pete_builds.vcrx.tv.dlna
 
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.LinkProperties
+import android.net.Network
 import java.net.NetworkInterface
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
@@ -39,18 +45,62 @@ object LanHosts {
     @Volatile
     private var cached: Pair<Long, Set<String>>? = null
 
-    /** Every address on this device's interfaces, read again at most every 30 seconds. */
+    /**
+     * Every address on this device's interfaces. Kept up to five minutes, and
+     * forgotten at every change of network ([watch]), so right after a change
+     * the check never uses the old network's addresses (#187). A failed read is
+     * never kept: the next check reads again.
+     */
     fun interfaceAddresses(): Set<String> {
         val now = System.currentTimeMillis()
-        cached?.let { (at, set) -> if (now - at < 30_000) return set }
+        cached?.let { (at, set) -> if (now - at < KEEP_MS) return set }
+        // A read that began before a change of network is used once but never kept.
+        val gen = generation.get()
         val set = runCatching {
             NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
                 .flatMap { it.inetAddresses.toList() }
                 .mapNotNull { it.hostAddress?.substringBefore('%') }
                 .toSet()
-        }.getOrDefault(emptySet())
-        cached = now to set
+        }.getOrNull() ?: return emptySet()
+        synchronized(this) { if (generation.get() == gen) cached = now to set }
         return set
+    }
+
+    private val generation = AtomicInteger()
+
+    private const val KEEP_MS = 5 * 60_000L
+
+    /** Reads the addresses on a background thread, so a check made on the main thread finds them read (#187). */
+    fun warm() {
+        warmer.execute { runCatching { interfaceAddresses() } }
+    }
+
+    /** Forgets the addresses read, and reads them again in the background. */
+    fun invalidate() {
+        synchronized(this) {
+            generation.incrementAndGet()
+            cached = null
+        }
+        warm()
+    }
+
+    private val warmer = Executors.newSingleThreadExecutor { r -> Thread(r, "lan-hosts").apply { isDaemon = true } }
+
+    /** From app start: [invalidate] on every change of network or of its addresses. */
+    fun watch(context: Context) {
+        warm()
+        val cm = context.getSystemService(ConnectivityManager::class.java) ?: return
+        runCatching {
+            cm.registerDefaultNetworkCallback(
+                object : ConnectivityManager.NetworkCallback() {
+                    override fun onAvailable(network: Network) = invalidate()
+
+                    override fun onLost(network: Network) = invalidate()
+
+                    override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) = invalidate()
+                },
+            )
+        }
     }
 
     /**

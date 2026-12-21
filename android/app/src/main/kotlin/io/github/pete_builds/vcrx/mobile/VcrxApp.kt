@@ -7,6 +7,7 @@ import coil3.PlatformContext
 import coil3.SingletonImageLoader
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.crossfade
+import io.github.pete_builds.vcrx.mobile.dlna.LanHosts
 
 class VcrxApp : Application(), SingletonImageLoader.Factory {
     lateinit var graph: AppGraph
@@ -17,6 +18,7 @@ class VcrxApp : Application(), SingletonImageLoader.Factory {
         graph = AppGraph(this)
         if (graph.tokens.token() != null) graph.events.flushPending()
         graph.watchNetwork()
+        LanHosts.watch(this)
     }
 
     /** Coil fetches artwork through the shared client, so posters carry the bearer token too. */

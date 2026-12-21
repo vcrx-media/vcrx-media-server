@@ -143,7 +143,10 @@ object SafeXml {
  * A failure talking to a DLNA device, with a message fit to show. An
  * IOException, so OkHttp and Media3 treat it as a network failure.
  */
-class DlnaException(message: String, cause: Throwable? = null) : IOException(message, cause)
+open class DlnaException(message: String, cause: Throwable? = null) : IOException(message, cause)
+
+/** An answer larger than the app reads: a Browse page asks again for fewer rows (#187). */
+class DlnaTooLarge(message: String) : DlnaException(message)
 
 /** An element's name without its namespace prefix. */
 internal val Node.local: String get() = localName ?: nodeName.substringAfter(':')
