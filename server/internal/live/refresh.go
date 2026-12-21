@@ -348,6 +348,10 @@ func (r *Refresher) refresh(ctx context.Context, sourceID int64, byAdmin bool) e
 	defer release()
 	loc, origin, err := r.Store.playlistOf(ctx, sourceID)
 	if err != nil {
+		if ctx.Err() != nil {
+			// Time ran out just after the hold (#189): say so, as when it runs out before.
+			_ = r.Store.Failed(ctx, sourceID, "the playlist was not read: time ran out first; it is read again on schedule")
+		}
 		return err
 	}
 	entries, truncated, cut, err := r.read(ctx, loc, origin == OriginAdmin)
@@ -364,6 +368,9 @@ func (r *Refresher) refresh(ctx context.Context, sourceID int64, byAdmin bool) e
 		return err
 	}
 	if err := r.Store.Sync(ctx, sourceID, entries); err != nil {
+		if ctx.Err() != nil {
+			_ = r.Store.Failed(ctx, sourceID, "the playlist was read but not saved: time ran out; it is read again on schedule")
+		}
 		return err
 	}
 	switch {
