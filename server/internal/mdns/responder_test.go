@@ -60,7 +60,7 @@ func TestDecideWhereRepliesGo(t *testing.T) {
 		from string
 		via  lan.Iface
 	}{{"192.0.2.50:5353", eth0}, {"198.51.100.7:5353", eth1}} {
-		rp, ok := r.decide(browse, ap(c.from), now)
+		rp, ok := r.decide(browse, ap(c.from), 0, now)
 		if !ok || rp.to != groupAddr || rp.via != c.via.Addr {
 			t.Fatalf("from %s: %+v %v", c.from, rp, ok)
 		}
@@ -75,7 +75,7 @@ func TestDecideWhereRepliesGo(t *testing.T) {
 	// broadcast address, loopback, Tailscale, or a port of 0.
 	for _, from := range []string{"203.0.113.5:5353", "192.0.2.0:5353", "192.0.2.255:5353", "127.0.0.1:5353",
 		"100.64.0.1:5353", "10.9.9.9:5353", "192.0.2.50:0", "[2001:db8::1]:5353"} {
-		if rp, ok := r.decide(browse, ap(from), now.Add(time.Hour)); ok {
+		if rp, ok := r.decide(browse, ap(from), 0, now.Add(time.Hour)); ok {
 			t.Errorf("from %s: answered %+v", from, rp)
 		}
 	}
@@ -83,7 +83,7 @@ func TestDecideWhereRepliesGo(t *testing.T) {
 	// A legacy unicast query (any port but 5353) gets a unicast reply to
 	// the asker, with its id and question back and short TTLs.
 	legacy := buildQuery(0xbeef, q(newAdvert("Den", testID, "1.2.3", 3750).instance, typeSRV))
-	rp, ok := r.decide(legacy, ap("192.0.2.50:40000"), now)
+	rp, ok := r.decide(legacy, ap("192.0.2.50:40000"), 0, now)
 	if !ok || rp.to != ap("192.0.2.50:40000") || rp.via.IsValid() {
 		t.Fatalf("legacy: %+v %v", rp, ok)
 	}
@@ -93,14 +93,14 @@ func TestDecideWhereRepliesGo(t *testing.T) {
 		t.Fatalf("legacy reply: id %x qs %+v answers %+v", id, qs, answers)
 	}
 	// Even from outside the subnet, a legacy query gets nothing.
-	if _, ok := r.decide(legacy, ap("203.0.113.5:40000"), now); ok {
+	if _, ok := r.decide(legacy, ap("203.0.113.5:40000"), 0, now); ok {
 		t.Fatal("legacy query from outside the subnet answered")
 	}
 
 	// QU from port 5353: unicast to the asker, with normal TTLs.
 	quq := q(serviceName, typePTR)
 	quq.unicast = true
-	rp, ok = r.decide(buildQuery(0, quq), ap("198.51.100.7:5353"), now)
+	rp, ok = r.decide(buildQuery(0, quq), ap("198.51.100.7:5353"), 0, now)
 	if !ok || rp.to != ap("198.51.100.7:5353") || rp.via.IsValid() {
 		t.Fatalf("QU: %+v %v", rp, ok)
 	}
@@ -115,7 +115,7 @@ func TestDecideWhereRepliesGo(t *testing.T) {
 		"another service":   buildQuery(0, q(name{"_http", "_tcp", "local"}, typePTR)),
 		"a truncated query": browse[:len(browse)-2],
 	} {
-		if rp, ok := r.decide(b, ap("192.0.2.51:5353"), now.Add(time.Hour)); ok {
+		if rp, ok := r.decide(b, ap("192.0.2.51:5353"), 0, now.Add(time.Hour)); ok {
 			t.Errorf("%s: answered %+v", what, rp)
 		}
 	}
@@ -128,26 +128,26 @@ func TestDecideMulticastOncePerSecond(t *testing.T) {
 	r := testResponder(t)
 	now := time.Unix(1000, 0)
 	browse := buildQuery(0, q(serviceName, typePTR))
-	if _, ok := r.decide(browse, ap("192.0.2.50:5353"), now); !ok {
+	if _, ok := r.decide(browse, ap("192.0.2.50:5353"), 0, now); !ok {
 		t.Fatal("first browse not answered")
 	}
-	if _, ok := r.decide(browse, ap("192.0.2.51:5353"), now.Add(500*time.Millisecond)); ok {
+	if _, ok := r.decide(browse, ap("192.0.2.51:5353"), 0, now.Add(500*time.Millisecond)); ok {
 		t.Fatal("the same answer multicast twice inside a second")
 	}
-	if _, ok := r.decide(browse, ap("198.51.100.7:5353"), now.Add(500*time.Millisecond)); !ok {
+	if _, ok := r.decide(browse, ap("198.51.100.7:5353"), 0, now.Add(500*time.Millisecond)); !ok {
 		t.Fatal("eth1 held back by eth0's answer")
 	}
-	if _, ok := r.decide(buildQuery(0, q(r.ad.host, typeA)), ap("192.0.2.51:5353"), now.Add(500*time.Millisecond)); !ok {
+	if _, ok := r.decide(buildQuery(0, q(r.ad.host, typeA)), ap("192.0.2.51:5353"), 0, now.Add(500*time.Millisecond)); !ok {
 		t.Fatal("a different question held back")
 	}
-	if _, ok := r.decide(browse, ap("192.0.2.51:5353"), now.Add(1100*time.Millisecond)); !ok {
+	if _, ok := r.decide(browse, ap("192.0.2.51:5353"), 0, now.Add(1100*time.Millisecond)); !ok {
 		t.Fatal("not answered again after a second")
 	}
 	// The control: with the gap rule off, the second browse is answered.
 	r2 := testResponder(t)
-	r2.decide(browse, ap("192.0.2.50:5353"), now)
+	r2.decide(browse, ap("192.0.2.50:5353"), 0, now)
 	r2.lastMcast = map[string]time.Time{}
-	if _, ok := r2.decide(browse, ap("192.0.2.51:5353"), now.Add(500*time.Millisecond)); !ok {
+	if _, ok := r2.decide(browse, ap("192.0.2.51:5353"), 0, now.Add(500*time.Millisecond)); !ok {
 		t.Fatal("control: a fresh responder held the browse back")
 	}
 }
@@ -161,19 +161,19 @@ func TestDecideRateLimit(t *testing.T) {
 	r.svc.limit.SetClock(func() time.Time { return now })
 	other := buildQuery(0, q(name{"_http", "_tcp", "local"}, typePTR))
 	for range 100 {
-		r.decide(other, ap("192.0.2.50:40000"), now)
+		r.decide(other, ap("192.0.2.50:40000"), 0, now)
 	}
 	legacy := buildQuery(1, q(r.ad.host, typeA))
 	got := 0
 	for range 100 {
-		if _, ok := r.decide(legacy, ap("192.0.2.50:40000"), now); ok {
+		if _, ok := r.decide(legacy, ap("192.0.2.50:40000"), 0, now); ok {
 			got++
 		}
 	}
 	if got != int(rates.PerSourceBurst) {
 		t.Fatalf("100 queries got %d replies, want the burst %v", got, rates.PerSourceBurst)
 	}
-	if _, ok := r.decide(legacy, ap("192.0.2.60:40000"), now); !ok {
+	if _, ok := r.decide(legacy, ap("192.0.2.60:40000"), 0, now); !ok {
 		t.Fatal("another device starved by the first one's flood")
 	}
 }
@@ -386,7 +386,7 @@ func TestAnotherHostClaimingOurNameIsAClash(t *testing.T) {
 	other := newAdvert("Den", "ffffffffffffffffffffffffffffffff", "1.2.3", 3750)
 	theirs := message{answers: []record{other.srv(120)}}.encode(false)
 
-	if _, ok := r.decide(theirs, ap("192.0.2.60:5353"), now); ok {
+	if _, ok := r.decide(theirs, ap("192.0.2.60:5353"), 0, now); ok {
 		t.Fatal("answered a response")
 	}
 	st, err := r.svc.Status(context.Background())
@@ -394,13 +394,13 @@ func TestAnotherHostClaimingOurNameIsAClash(t *testing.T) {
 		t.Fatalf("another name: clash %q, %v; want none", st.Clash, err)
 	}
 	// Its own announcement, heard back through multicast loopback: no clash.
-	if _, ok := r.decide(ours, ap("192.0.2.10:5353"), now); ok {
+	if _, ok := r.decide(ours, ap("192.0.2.10:5353"), 0, now); ok {
 		t.Fatal("answered a response")
 	}
 	if st, _ := r.svc.Status(context.Background()); st.Clash != "" {
 		t.Fatalf("its own announcement made a clash: %q", st.Clash)
 	}
-	if _, ok := r.decide(ours, ap("192.0.2.60:5353"), now); ok {
+	if _, ok := r.decide(ours, ap("192.0.2.60:5353"), 0, now); ok {
 		t.Fatal("answered a response")
 	}
 	st, err = r.svc.Status(context.Background())
@@ -412,5 +412,91 @@ func TestAnotherHostClaimingOurNameIsAClash(t *testing.T) {
 		if claimsName(ours[:i], r.ad.instance) {
 			t.Fatalf("a packet cut at %d bytes claimed the name", i)
 		}
+	}
+}
+
+// #192: with two home interfaces on overlapping subnets, the asker's address
+// cannot say which one it is on; the interface the query came in on does.
+// The reply names that interface's address and leaves by it.
+func TestDecideRepliesOnTheArrivalInterface(t *testing.T) {
+	t.Parallel()
+	wlan := lan.Iface{Name: "wlan0", Index: 4, Addr: netip.MustParseAddr("192.0.2.20"), Prefix: netip.MustParsePrefix("192.0.2.0/24")}
+	r := testResponder(t)
+	r.ifaces = []lan.Iface{eth0, wlan}
+	now := time.Unix(1000, 0)
+	browse := buildQuery(0, q(serviceName, typePTR))
+
+	// A multicast browse that came in on wlan0 goes out of wlan0, naming
+	// wlan0's address, though eth0 holds the same subnet and comes first.
+	rp, ok := r.decide(browse, ap("192.0.2.50:5353"), wlan.Index, now)
+	if !ok || rp.via != wlan.Addr {
+		t.Fatalf("browse on wlan0: %+v %v; want it sent out of wlan0", rp, ok)
+	}
+	if _, _, _, extra := parseResponse(t, rp.b); netip.AddrFrom4([4]byte(extra[len(extra)-1].data)) != wlan.Addr {
+		t.Fatalf("browse on wlan0: A record %v, want wlan0's address", extra[len(extra)-1].data)
+	}
+
+	// A legacy query on wlan0: a direct reply out of wlan0, naming its address.
+	legacy := buildQuery(7, q(r.ad.host, typeA))
+	rp, ok = r.decide(legacy, ap("192.0.2.51:40000"), wlan.Index, now)
+	if !ok || rp.out != wlan.Index || rp.via.IsValid() {
+		t.Fatalf("legacy on wlan0: %+v %v; want a direct reply out of interface %d", rp, ok, wlan.Index)
+	}
+	if _, _, answers, _ := parseResponse(t, rp.b); netip.AddrFrom4([4]byte(answers[0].data)) != wlan.Addr {
+		t.Fatalf("legacy on wlan0: A record %v, want wlan0's address", answers[0].data)
+	}
+
+	// From outside the arrival interface's subnets: not answered, even
+	// though another home interface holds that address.
+	r.ifaces = []lan.Iface{eth0, eth1}
+	if rp, ok := r.decide(legacy, ap("198.51.100.7:40000"), eth0.Index, now); ok {
+		t.Errorf("eth1's subnet asking on eth0: answered %+v", rp)
+	}
+
+	// Where the system does not say, or names an interface this responder
+	// does not run on, the subnet decides and the routes send it.
+	for _, idx := range []int{0, 99} {
+		rp, ok := r.decide(legacy, ap("198.51.100.7:40000"), idx, now)
+		if !ok || rp.out != 0 {
+			t.Errorf("interface %d: %+v %v; want an answer by subnet, out 0", idx, rp, ok)
+		}
+	}
+}
+
+// #192 on real sockets: the responder learns the interface a query came in
+// on and replies out of it. Loopback carries its real interface index here,
+// so the reply goes through the interface-pinned send.
+func TestRepliesOutOfTheArrivalInterface(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ifs, err := net.Interfaces()
+	if err != nil {
+		t.Fatal(err)
+	}
+	lo := 0
+	for _, ifi := range ifs {
+		if ifi.Flags&net.FlagLoopback != 0 {
+			lo = ifi.Index
+			break
+		}
+	}
+	if lo == 0 {
+		t.Skip("no loopback interface")
+	}
+	s, _ := live(t, true)
+	s.pick = func() ([]lan.Iface, error) {
+		return []lan.Iface{{Name: "lo", Index: lo, Addr: netip.MustParseAddr("127.0.0.1"), Prefix: netip.MustParsePrefix("127.0.0.0/8")}}, nil
+	}
+	if err := s.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	pinned := s.run != nil && s.run.pc != nil
+	s.mu.Unlock()
+	if !pinned {
+		t.Fatal("the responder cannot read which interface a packet came in on")
+	}
+	if rs := ask(t, s.addr()); len(rs) != 1 || rs[0].rtype != typeA || netip.AddrFrom4([4]byte(rs[0].data)) != netip.MustParseAddr("127.0.0.1") {
+		t.Fatalf("query on loopback: %v", rs)
 	}
 }

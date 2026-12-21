@@ -7,6 +7,8 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/net/ipv4"
+
 	"github.com/pete-builds/vcrx-media-server/server/internal/lan"
 )
 
@@ -24,10 +26,15 @@ const (
 // socket bound to port 5353, and announces them when it starts and says
 // goodbye when it stops. Every packet it sends leaves from port 5353: to
 // 224.0.0.251:5353 out of the interface the question came in on, or straight
-// back to an asker on that interface's subnet.
+// back to an asker on that interface's subnet, out of that interface.
 type responder struct {
-	svc    *Service
-	conn   *net.UDPConn
+	svc  *Service
+	conn *net.UDPConn
+	// pc reads which interface each packet came in on and sends a direct
+	// reply out of it (#192): with two home interfaces on overlapping
+	// subnets, the asker's address alone does not say which one it is on.
+	// nil where the system cannot say; then the subnet decides.
+	pc     *ipv4.PacketConn
 	ad     advert
 	ifaces []lan.Iface
 	group  netip.AddrPort
@@ -52,6 +59,9 @@ func (s *Service) listen(ifaces []lan.Iface) (*responder, error) {
 	r := &responder{svc: s, conn: conn, ad: newAdvert(s.opt.ServerName, s.opt.ServerID, s.opt.Version, s.opt.Port),
 		ifaces: ifaces, group: s.group, setIF: func(netip.Addr) error { return nil },
 		done: make(chan struct{}), lastMcast: map[string]time.Time{}}
+	if pc := ipv4.NewPacketConn(conn); pc.SetControlMessage(ipv4.FlagInterface, true) == nil {
+		r.pc = pc
+	}
 	if s.joinGroup {
 		joined := map[string]bool{}
 		for _, f := range ifaces {
@@ -156,7 +166,7 @@ func (r *responder) announce(goodbye bool) {
 func (r *responder) serve() {
 	buf := make([]byte, maxPacket)
 	for {
-		n, src, err := r.conn.ReadFromUDPAddrPort(buf)
+		n, src, ifIndex, err := r.read(buf)
 		if err != nil {
 			select {
 			case <-r.done:
@@ -172,22 +182,44 @@ func (r *responder) serve() {
 		if n == len(buf) {
 			continue
 		}
-		r.handle(buf[:n], src)
+		r.handle(buf[:n], src, ifIndex)
 	}
 }
 
+// read is one packet, its sender, and the index of the interface it came in
+// on (0 where the system does not say).
+func (r *responder) read(buf []byte) (n int, src netip.AddrPort, ifIndex int, err error) {
+	if r.pc == nil {
+		n, src, err = r.conn.ReadFromUDPAddrPort(buf)
+		return n, src, 0, err
+	}
+	n, cm, from, err := r.pc.ReadFrom(buf)
+	if err != nil {
+		return 0, netip.AddrPort{}, 0, err
+	}
+	if u, ok := from.(*net.UDPAddr); ok {
+		src = u.AddrPort()
+	}
+	if cm != nil {
+		ifIndex = cm.IfIndex
+	}
+	return n, src, ifIndex, nil
+}
+
 // reply is one packet to send: to a multicast group out of the interface
-// that owns via, or straight to an asker (via invalid).
+// that owns via, or straight to an asker (via invalid) out of the interface
+// numbered out (0: wherever the routes say).
 type reply struct {
 	b   []byte
 	to  netip.AddrPort
 	via netip.Addr
+	out int
 }
 
 // handle answers one packet, if it is a query for this server's names from
 // a device on a home interface's subnet, within the rate limits.
-func (r *responder) handle(b []byte, src netip.AddrPort) {
-	rp, ok := r.decide(b, src, time.Now())
+func (r *responder) handle(b []byte, src netip.AddrPort, ifIndex int) {
+	rp, ok := r.decide(b, src, ifIndex, time.Now())
 	if !ok {
 		return
 	}
@@ -202,21 +234,28 @@ func (r *responder) handle(b []byte, src netip.AddrPort) {
 			return
 		}
 	}
-	if _, err := r.conn.WriteToUDPAddrPort(rp.b, rp.to); err != nil {
+	var err error
+	if rp.out > 0 && r.pc != nil {
+		_, err = r.pc.WriteTo(rp.b, &ipv4.ControlMessage{IfIndex: rp.out}, net.UDPAddrFromAddrPort(rp.to))
+	} else {
+		_, err = r.conn.WriteToUDPAddrPort(rp.b, rp.to)
+	}
+	if err != nil {
 		r.svc.opt.Log.Debug("mDNS: reply", "to", rp.to, "err", err)
 	}
 }
 
 // decide is what handle sends, without the socket, so tests can ask it
 // directly. The checks run cheapest first, and the rate limit is spent only
-// on a query this server answers.
-func (r *responder) decide(b []byte, src netip.AddrPort, now time.Time) (reply, bool) {
+// on a query this server answers. ifIndex is the interface the query came in
+// on, 0 if unknown.
+func (r *responder) decide(b []byte, src netip.AddrPort, ifIndex int, now time.Time) (reply, bool) {
 	a := src.Addr().Unmap()
 	src = netip.AddrPortFrom(a, src.Port())
 	if src.Port() == 0 || !lan.ClientAllowed(r.ifaces, a, r.svc.allowLoopback) {
 		return reply{}, false
 	}
-	f, ok := lan.IfaceFor(r.ifaces, a)
+	f, ok := r.arrival(a, ifIndex)
 	if !ok {
 		return reply{}, false
 	}
@@ -237,6 +276,12 @@ func (r *responder) decide(b []byte, src netip.AddrPort, now time.Time) (reply, 
 	answers, extra, qu, ok := r.ad.answer(q, addrs[f.Name])
 	if !ok {
 		return reply{}, false
+	}
+	// A direct reply leaves by the interface the query came in on, when
+	// that is known to be f.
+	out := 0
+	if f.Index == ifIndex {
+		out = ifIndex
 	}
 	legacy := src.Port() != Port
 	if legacy && len(q.questions) != 1 {
@@ -280,9 +325,34 @@ func (r *responder) decide(b []byte, src netip.AddrPort, now time.Time) (reply, 
 		// A plain DNS resolver asking port 5353 directly (RFC 6762 section
 		// 6.7): its id and its one question back, short TTLs, no
 		// cache-flush bits.
-		return reply{b: message{id: q.id, questions: q.questions, answers: answers, extra: extra}.encode(true), to: src}, true
+		return reply{b: message{id: q.id, questions: q.questions, answers: answers, extra: extra}.encode(true), to: src, out: out}, true
 	}
-	return reply{b: message{answers: answers, extra: extra}.encode(false), to: src}, true
+	return reply{b: message{answers: answers, extra: extra}.encode(false), to: src, out: out}, true
+}
+
+// arrival is the home interface a query from a was asked on: the one it
+// came in on (ifIndex), when that is a home interface with a on one of its
+// subnets. A query that came in on a home interface from outside its
+// subnets is not answered. Where the system does not say which interface
+// (ifIndex 0, or one this responder does not run on), the first subnet
+// holding a decides, as before #192.
+func (r *responder) arrival(a netip.Addr, ifIndex int) (lan.Iface, bool) {
+	if ifIndex > 0 {
+		home := false
+		for _, f := range r.ifaces {
+			if f.Index != ifIndex {
+				continue
+			}
+			home = true
+			if f.Prefix.Contains(a) {
+				return f, true
+			}
+		}
+		if home {
+			return lan.Iface{}, false
+		}
+	}
+	return lan.IfaceFor(r.ifaces, a)
 }
 
 // recordKey names a set of answers by type, for the once-a-second rule.
