@@ -247,29 +247,15 @@ func (s *Store) Sync(ctx context.Context, sourceID int64, entries []Entry) error
 // no longer lists takes the new key of the read's one new URL-keyed channel
 // with the same name, when the name picks out exactly one of each.
 func carryMovedChannels(ctx context.Context, tx *sql.Tx, sourceID int64, entries []Entry) error {
-	rows, err := tx.QueryContext(ctx, `SELECT id, source_key, name FROM channels WHERE source_id = ? AND source_key LIKE 'url:%'`, sourceID)
+	all, err := urlKeyedChannels(ctx, tx, sourceID)
 	if err != nil {
 		return err
 	}
 	stored := map[string]bool{}
-	left := map[string][]int64{} // name: stored rows this read does not list
-	type row struct {
-		id        int64
-		key, name string
-	}
-	var all []row
-	for rows.Next() {
-		var r row
-		if err := rows.Scan(&r.id, &r.key, &r.name); err != nil {
-			_ = rows.Close()
-			return err
-		}
+	for _, r := range all {
 		stored[r.key] = true
-		all = append(all, r)
 	}
-	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
-		return err
-	}
+	left := map[string][]int64{} // name: stored rows this read does not list
 	listed := map[string]bool{}
 	arrived := map[string][]string{} // name: new keys
 	for _, e := range entries {
@@ -295,6 +281,29 @@ func carryMovedChannels(ctx context.Context, tx *sql.Tx, sourceID int64, entries
 		}
 	}
 	return nil
+}
+
+type urlKeyed struct {
+	id        int64
+	key, name string
+}
+
+// urlKeyedChannels lists a source's channels keyed by stream URL (no tvg-id).
+func urlKeyedChannels(ctx context.Context, tx *sql.Tx, sourceID int64) ([]urlKeyed, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT id, source_key, name FROM channels WHERE source_id = ? AND source_key LIKE 'url:%'`, sourceID)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []urlKeyed
+	for rows.Next() {
+		var r urlKeyed
+		if err := rows.Scan(&r.id, &r.key, &r.name); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
 }
 
 // Failed records why a refresh did not happen. The channels stay as they were.
