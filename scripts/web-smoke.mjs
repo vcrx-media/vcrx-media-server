@@ -2191,11 +2191,12 @@ async function dlnaSettings(s, evaluate) {
     const shownDefault = Number(input.value);
     step("retyped the shown default", await save(shownDefault));
     const enabled = (await status()).enabled;
-    // Leave no override behind: a reused dev server follows its own dlna.port (#185).
+    // Leave no override behind, and DLNA on or off as found: a reused dev
+    // server follows its own dlna.port (#185).
     const end = await status();
-    await fetch("/api/v1/admin/dlna", { method: "PUT", headers: { "Content-Type": "application/json", "X-VCRX-Client": "web" },
-      body: JSON.stringify({ enabled: false, port: 0, library_ids: end.libraries.filter((l) => l.shared).map((l) => l.id) }) });
-    const left = (await status()).configured_port;
+    const cleared = await fetch("/api/v1/admin/dlna", { method: "PUT", headers: { "Content-Type": "application/json", "X-VCRX-Client": "web" },
+      body: JSON.stringify({ enabled: start.enabled, port: 0, library_ids: end.libraries.filter((l) => l.shared).map((l) => l.id) }) });
+    const left = cleared.ok ? (await status()).configured_port : "cleanup refused: HTTP " + cleared.status;
     return { d, shownDefault, enabled, steps, staged, unsaved, stagedOff, givenBack, left, network: !!document.querySelector(".dlna-interfaces") };`);
   for (const [what, same] of Object.entries(r.unsaved || {})) {
     if (!same) fail("dlna", `Use the default port without Save changed the server's ${what}`);
