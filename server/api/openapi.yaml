@@ -393,6 +393,12 @@ paths:
                         description: >-
                           archive.org's Live Music Archive is turned on (live_music_archive.enabled in vcrx.yaml) and the
                           caller is an account or a household profile. Show the Live Music Archive page.
+                      content_limited:
+                        type: boolean
+                        description: >-
+                          A content rating cap or a label allow list limits what the caller sees, so a title with no
+                          rating or labels is hidden from it. Other servers' files on the home network carry neither:
+                          the apps hide Home network.
         "401":
           description: >-
             Not signed in. A lent tape's device whose loan is over gets error loan_ended, with "Be kind, rewind."

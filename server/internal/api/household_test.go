@@ -540,3 +540,51 @@ func TestPlaybackSettingsFollowTheProfile(t *testing.T) {
 		t.Fatalf("pete's setting after switching back: %q, want auto", got)
 	}
 }
+
+// #187: GET /me says when a rating cap or an allow list limits the caller,
+// so the apps can hide Home network from a capped adult, not only a kid.
+func TestMeSaysWhenContentIsLimited(t *testing.T) {
+	t.Parallel()
+	f := newHouseholdFixture(t)
+	limited := func(name, tok string) bool {
+		t.Helper()
+		var me struct {
+			ContentLimited *bool `json:"content_limited"`
+		}
+		if r := f.do("GET", "/api/v1/me", tok, nil); r.code != 200 {
+			t.Fatalf("%s: %d %s", name, r.code, r.body)
+		} else {
+			r.json(t, &me)
+		}
+		if me.ContentLimited == nil {
+			t.Fatalf("%s: no content_limited", name)
+		}
+		return *me.ContentLimited
+	}
+	if limited("admin", f.adminTok) {
+		t.Error("the admin is limited")
+	}
+	// A switch ends the session it came from: back to pete by password.
+	samTok := tokenOf(t, f.switchTo(f.adminTok, f.sam, map[string]any{"pin": "2468"}))
+	if limited("Sam, no cap", samTok) {
+		t.Error("Sam with no cap is limited")
+	}
+	pete := tokenOf(t, f.switchTo(samTok, mustUserID(t, f.fixture, "pete"), map[string]any{"password": "adminpass1"}))
+	if r := f.do("PUT", fmt.Sprintf("/api/v1/admin/profiles/%d", f.sam), pete, map[string]any{"max_content_rating": "PG-13"}); r.code != 204 {
+		t.Fatalf("cap Sam: %d %s", r.code, r.body)
+	}
+	friend := f.userID("friend")
+	if r := f.do("PUT", fmt.Sprintf("/api/v1/admin/users/%d/policy", friend), pete, map[string]any{"allow_labels": []string{"family"}}); r.code != 204 {
+		t.Fatalf("allow list: %d %s", r.code, r.body)
+	}
+	samTok = tokenOf(t, f.switchTo(pete, f.sam, map[string]any{"pin": "2468"}))
+	if !limited("Sam at PG-13", samTok) {
+		t.Error("Sam, an adult capped at PG-13, is not limited")
+	}
+	if !limited("Robin", tokenOf(t, f.switchTo(samTok, f.robin, nil))) {
+		t.Error("Robin, a kid, is not limited")
+	}
+	if !limited("friend, allow list", f.friendTok) {
+		t.Error("an account with an allow list is not limited")
+	}
+}

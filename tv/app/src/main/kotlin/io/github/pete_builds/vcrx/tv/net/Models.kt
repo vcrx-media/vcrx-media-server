@@ -59,6 +59,8 @@ data class User(
     @SerialName("podcast_search") val podcastSearch: Boolean = false,
     /** From GET /me: the Live Music Archive is on and this is an account or profile (never an invited device). */
     @SerialName("live_music_archive") val liveMusicArchive: Boolean = false,
+    /** From GET /me: a rating cap or a label allow list limits what this session sees, so Home network is hidden. */
+    @SerialName("content_limited") val contentLimited: Boolean = false,
     /** From GET /me: user, profile, or token for an invited device, which is stream only. */
     val kind: String = "user",
 )

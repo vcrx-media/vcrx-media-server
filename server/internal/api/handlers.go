@@ -333,7 +333,12 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 		// LiveMusicArchive: archive.org's Live Music Archive is on and the
 		// caller is an account or a profile.
 		LiveMusicArchive bool `json:"live_music_archive"`
-	}{userJSON: toUserJSON(sess.User), Kind: sess.Kind()}
+		// ContentLimited: a content rating cap or a label allow list limits
+		// what the caller sees, so a title with no rating or labels is
+		// hidden from it (#187). Other servers' files on the home network
+		// carry neither, so the apps hide Home network.
+		ContentLimited bool `json:"content_limited"`
+	}{userJSON: toUserJSON(sess.User), Kind: sess.Kind(), ContentLimited: !unrestricted(info(r).Policy)}
 	if s.podcastsOn() && sess.TokenID == 0 && !sess.Peer {
 		out.Podcasts, out.PodcastSearch = true, s.Podcasts.Service.Search
 	}
