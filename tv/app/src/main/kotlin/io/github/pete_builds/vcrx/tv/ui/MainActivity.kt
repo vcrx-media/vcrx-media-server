@@ -78,7 +78,10 @@ class MainActivity : ComponentActivity() {
                 composable<ConnectRoute> { ConnectScreen() }
                 composable<LoginRoute> { LoginScreen() }
                 composable<BrowseRoute> { BrowseScreen() }
-                composable<DetailsRoute> { entry -> DetailsScreen(entry.toRoute<DetailsRoute>().itemId) }
+                composable<DetailsRoute> { entry ->
+                    val route = entry.toRoute<DetailsRoute>()
+                    DetailsScreen(route.itemId, route.fromUpNext)
+                }
                 composable<CollectionRoute> { entry ->
                     val route = entry.toRoute<CollectionRoute>()
                     CollectionScreen(route.collectionId, route.name)

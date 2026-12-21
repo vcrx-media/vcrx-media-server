@@ -15,6 +15,9 @@ object MovieRows {
     /** The server's Up Next row for films: the next film of each series you have started. */
     const val UP_NEXT = "up_next_movies"
 
+    /** Whether [rowId] is Up Next for films: Home's, or one library's ("up_next_movies:3"). */
+    fun isUpNext(rowId: String): Boolean = rowId == UP_NEXT || rowId.startsWith("$UP_NEXT:")
+
     /** How many of the library's own collections the page adds, film series first, then the largest. */
     const val COLLECTION_ROWS = 4
 

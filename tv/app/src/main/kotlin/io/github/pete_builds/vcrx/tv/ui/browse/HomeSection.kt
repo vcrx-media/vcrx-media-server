@@ -235,7 +235,7 @@ private fun HomeRowCards(row: HomeRow, focus: BrowseFocus, firstRow: Boolean, on
                 onClick = {
                     focus.restoreItemId = item.id
                     focus.restoreRowId = row.id
-                    actions.openDetails(item.id)
+                    actions.openDetails(item.id, fromUpNext = MovieRows.isUpNext(row.id))
                 },
                 focusModifier = itemFocus(focus, item.id, first = firstRow && index == 0, rowId = row.id),
             )

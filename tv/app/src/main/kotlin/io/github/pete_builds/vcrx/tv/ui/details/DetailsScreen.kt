@@ -188,6 +188,23 @@ class DetailsViewModel(private val graph: AppGraph, private val itemId: Long) : 
         }
     }
 
+    /** Set once Remove from Up Next has gone through, which hides the button. */
+    var upNextRemoved by mutableStateOf(false)
+        private set
+
+    /** Remove from Up Next: the server dismisses the film's series, as clearing a film's progress does. */
+    fun removeFromUpNext(item: Item) {
+        actionError = null
+        viewModelScope.launch {
+            try {
+                graph.api.clearProgress(item.id)
+                upNextRemoved = true
+            } catch (e: ApiException) {
+                actionError = e.message
+            }
+        }
+    }
+
     /** Remove from Continue Watching: forgets the resume point. */
     fun forgetProgress(item: Item) {
         actionError = null
@@ -216,7 +233,7 @@ class DetailsViewModel(private val graph: AppGraph, private val itemId: Long) : 
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun DetailsScreen(itemId: Long) {
+fun DetailsScreen(itemId: Long, fromUpNext: Boolean = false) {
     val vm = graphViewModel(key = "details:$itemId") { DetailsViewModel(it, itemId) }
     // The resume position changes during playback, which runs in its own activity.
     LifecycleResumeEffect(vm) {
@@ -234,14 +251,14 @@ fun DetailsScreen(itemId: Long) {
         CompositionLocalProvider(LocalBringIntoViewSpec provides reveal) {
             // Shows, seasons and episodes get Plex's layout: season pills, the
             // focused episode's facts, and a sideways strip of episodes.
-            if (item.kind in SHOW_KINDS) ShowDetails(item, vm, rowScroll) else Details(item, vm, rowScroll)
+            if (item.kind in SHOW_KINDS) ShowDetails(item, vm, rowScroll) else Details(item, vm, rowScroll, fromUpNext)
         }
     }
 }
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
-private fun Details(item: Item, vm: DetailsViewModel, rowScroll: BringIntoViewSpec) {
+private fun Details(item: Item, vm: DetailsViewModel, rowScroll: BringIntoViewSpec, fromUpNext: Boolean = false) {
     val primaryFocus = remember { FocusRequester() }
     var pickVersion by remember { mutableStateOf(false) }
     val list = rememberLazyListState()
@@ -323,6 +340,9 @@ private fun Details(item: Item, vm: DetailsViewModel, rowScroll: BringIntoViewSp
                                         contentDescription = "Remove from Continue Watching",
                                         onClick = { vm.forgetProgress(item) },
                                     )
+                                } else if (fromUpNext && item.kind == "movie" && item.watch?.played != true && !vm.upNextRemoved) {
+                                    // Up Next film (#198): dismisses the series until another of its films is finished.
+                                    BrandButton("Remove from Up Next", onClick = { vm.removeFromUpNext(item) })
                                 }
                             }
                         }
