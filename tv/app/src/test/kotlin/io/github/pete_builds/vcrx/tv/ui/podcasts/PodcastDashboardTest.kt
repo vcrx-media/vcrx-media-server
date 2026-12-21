@@ -216,6 +216,28 @@ class PodcastDashboardTest {
         assertFalse(PodcastDashboard.resumeStillApplies(pressed, pressed.copy(queue = listOf(MusicTrack(id = 77, title = "Song")))))
     }
 
+    /** #196: a music queue moving to its next song by itself while the server answers is not something new. */
+    @Test
+    fun aQueueMovingOnByItselfStillPlaysTheResume() {
+        val album = MusicState(queue = listOf(MusicTrack(id = 1, title = "One"), MusicTrack(id = 2, title = "Two")), position = 0, playing = true, session = 3)
+        assertTrue(PodcastDashboard.resumeStillApplies(album, album.copy(position = 1)))
+        // Another album in its place is.
+        assertFalse(PodcastDashboard.resumeStillApplies(album, album.copy(queue = listOf(MusicTrack(id = 9, title = "Nine")), position = 0)))
+    }
+
+    /** #196: publish carries the ask's number, so the page can tell a refetch's answer from an older load's. */
+    @Test
+    fun aRefetchPublishesItsAsksNumber() = runTest {
+        val tokens = mutableListOf<Int>()
+        val r = Refetch(backgroundScope, 10, fetch = { "row" }, publish = { _, token -> tokens += token })
+        val loadAsk = r.ask() // a page load asks first
+        r.poke()
+        advanceTimeBy(11)
+        runCurrent()
+        assertEquals(1, tokens.size)
+        assertTrue("the refetch was asked after the load", tokens[0] > loadAsk)
+    }
+
     @Test
     fun anEpisodeAtItsEndIsNotHeld() {
         assertTrue("paused part way: carry on from the player", PodcastDashboard.holds(holding(1), 1))
@@ -313,7 +335,7 @@ class PodcastDashboardTest {
     fun continueIsAskedOnceTheSavesStop() = runTest {
         var asks = 0
         val published = mutableListOf<Int>()
-        val r = Refetch(backgroundScope, 1_000, fetch = { ++asks }, publish = { published += it })
+        val r = Refetch(backgroundScope, 1_000, fetch = { ++asks }, publish = { value, _ -> published += value })
         r.poke()
         advanceTimeBy(600)
         r.poke()
@@ -332,7 +354,7 @@ class PodcastDashboardTest {
     fun anOlderAnswerNeverLandsOverANewerOne() = runTest {
         val answer = CompletableDeferred<String>()
         val published = mutableListOf<String>()
-        val r = Refetch(backgroundScope, 1_000, fetch = { answer.await() }, publish = { published += it })
+        val r = Refetch(backgroundScope, 1_000, fetch = { answer.await() }, publish = { value, _ -> published += value })
         r.poke()
         advanceTimeBy(1_001)
         runCurrent()
@@ -349,7 +371,7 @@ class PodcastDashboardTest {
         val answers = ArrayDeque(listOf(CompletableDeferred<String>(), CompletableDeferred()))
         val running = mutableListOf<CompletableDeferred<String>>()
         val published = mutableListOf<String>()
-        val r = Refetch(backgroundScope, 1_000, fetch = { answers.removeFirst().also { running += it }.await() }, publish = { published += it })
+        val r = Refetch(backgroundScope, 1_000, fetch = { answers.removeFirst().also { running += it }.await() }, publish = { value, _ -> published += value })
         r.poke()
         advanceTimeBy(1_001)
         runCurrent()
@@ -362,7 +384,7 @@ class PodcastDashboardTest {
         assertEquals(listOf("second"), published)
 
         var fail = true
-        val quiet = Refetch(backgroundScope, 10, fetch = { if (fail) throw ApiException.BadResponse("down") else "row" }, publish = { published += it })
+        val quiet = Refetch(backgroundScope, 10, fetch = { if (fail) throw ApiException.BadResponse("down") else "row" }, publish = { value, _ -> published += value })
         quiet.poke()
         advanceTimeBy(11)
         runCurrent()

@@ -235,7 +235,9 @@ object PodcastDashboard {
      * checks the same (views/podcasts.js, continueCard).
      */
     fun resumeStillApplies(pressed: MusicState, now: MusicState): Boolean =
-        pressed.session == now.session && pressed.episode?.id == now.episode?.id && pressed.current?.id == now.current?.id
+        pressed.session == now.session && pressed.episode?.id == now.episode?.id &&
+            // A music queue moving on by itself (same session, same queue) is not something new (#196).
+            (pressed.current?.id == now.current?.id || (pressed.queue.isNotEmpty() && pressed.queue.map { it.id } == now.queue.map { it.id }))
 
     /** How near the end a paused episode counts as finished: a skip forward stops half a second short of it. */
     const val END_SLACK_MS = 1_000L
@@ -280,7 +282,8 @@ class Refetch<T>(
     private val scope: CoroutineScope,
     private val quietMs: Long,
     private val fetch: suspend () -> T,
-    private val publish: (T) -> Unit,
+    /** The newest ask's answer, with that ask's number. */
+    private val publish: (T, Int) -> Unit,
 ) {
     private var job: Job? = null
     private var asked = 0
@@ -301,7 +304,7 @@ class Refetch<T>(
             } catch (_: ApiException) {
                 return@launch
             }
-            if (isLatest(token)) publish(answer)
+            if (isLatest(token)) publish(answer, token)
         }
     }
 }

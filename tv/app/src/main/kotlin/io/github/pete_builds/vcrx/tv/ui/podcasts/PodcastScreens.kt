@@ -185,13 +185,27 @@ class PodcastsViewModel(private val graph: AppGraph) : ViewModel() {
     /** The charts being asked for now, so a second ask (Try again pressed twice, an entry) waits for the first. */
     private val asking = HashSet<Int>()
 
+    /** Charts whose Try again was pressed while an ask was already running: its answer hands focus over. */
+    private val retryWaiting = HashSet<Int>()
+
     /** Continue listening, asked again after the player saves a place ([Refetch]). */
     private val continueRefetch = Refetch(
         viewModelScope,
         CONTINUE_QUIET_MS,
         fetch = { graph.api.podcastContinue() },
-        publish = { list -> (mine as? LoadState.Ready)?.value?.let { mine = LoadState.Ready(it.copy(continuing = list)) } },
+        publish = { list, token ->
+            // Kept apart from the page, so a refetch that lands while a load runs is not lost to the load's older answer (#196).
+            latestContinue = token to list
+            (mine as? LoadState.Ready)?.value?.let { page ->
+                mine = LoadState.Ready(page.copy(continuing = list))
+                // An episode joined or left the row: New episodes and Your shows' counts may have moved too (#196).
+                if (page.continuing.map { it.id }.toSet() != list.map { it.id }.toSet()) load(quiet = true)
+            }
+        },
     )
+
+    /** The newest Continue listening answer and its ask's number ([Refetch.ask]). */
+    private var latestContinue: Pair<Int, List<PodcastEpisode>>? = null
 
     /**
      * Moves on when a save answers. A categories load that was already under way
@@ -249,10 +263,10 @@ class PodcastsViewModel(private val graph: AppGraph) : ViewModel() {
                     val continuing = async { graph.api.podcastContinue() }
                     PodcastsMine(shows.await(), fresh.await(), continuing.await())
                 }
-                // A Continue refetch asked after this load began has the newer row.
-                val shown = (mine as? LoadState.Ready)?.value?.continuing
-                val continuing = if (continueRefetch.isLatest(continueAsk) || shown == null) loaded.continuing else shown
-                mine = LoadState.Ready(loaded.copy(continuing = continuing))
+                // A Continue refetch asked after this load began, and answered, has the newer row (#196).
+                val newer = latestContinue?.takeIf { it.first > continueAsk }?.second
+                if (newer == null) latestContinue = continueAsk to loaded.continuing
+                mine = LoadState.Ready(loaded.copy(continuing = newer ?: loaded.continuing))
                 confirmed = confirmed - replacing
                 mineVersion++
             } catch (e: ApiException) {
@@ -302,17 +316,22 @@ class PodcastsViewModel(private val graph: AppGraph) : ViewModel() {
      * and stays if that fails; a failed one keeps its Try again until the answer.
      */
     fun loadChart(genreId: Int, retry: Boolean = false) {
-        if (!asking.add(genreId)) return
+        if (!asking.add(genreId)) {
+            // Already being asked for (an entry): Try again's focus goes with that answer (#196).
+            if (retry) retryWaiting += genreId
+            return
+        }
         if (charts[genreId] == null) charts[genreId] = LoadState.Loading
         viewModelScope.launch {
             try {
                 charts[genreId] = LoadState.Ready(graph.api.podcastChart(genreId).shows)
                 chartLoadedAt[genreId] = SystemClock.elapsedRealtime()
-                if (PodcastDashboard.focusAfterRetry(retry, retryFocused, genreId)) focusChart = genreId
+                if (PodcastDashboard.focusAfterRetry(retry || retryWaiting.remove(genreId), retryFocused, genreId)) focusChart = genreId
             } catch (e: ApiException) {
                 if (charts[genreId] !is LoadState.Ready) charts[genreId] = LoadState.Failed(e)
             } finally {
                 asking.remove(genreId)
+                retryWaiting.remove(genreId)
             }
         }
     }
@@ -342,7 +361,10 @@ class PodcastsViewModel(private val graph: AppGraph) : ViewModel() {
                 val answer = graph.api.podcastSetCategories(ids)
                 categoriesRevision++
                 categories = answer
-                go(PodcastsMode.Dashboard)
+                // The save's answer is the person's choice now, whatever an entry meanwhile did (#196).
+                categoriesFresh = true
+                // Only from the picker that saved: not if the person moved on to Search meanwhile (#196).
+                if (mode == PodcastsMode.Categories) go(PodcastsMode.Dashboard)
                 loadCharts()
             } catch (e: ApiException) {
                 pickerError = e.message ?: "Could not save the categories."
@@ -612,7 +634,9 @@ private fun PodcastDashboardPage(
         }
     }
 
-    Column(Modifier.padding(top = 24.dp)) {
+    // Focus moved into the page by hand: the rail's pending hand-over is spent, so a slow reload settling
+    // later does not pull focus to the first card (#196).
+    Column(Modifier.padding(top = 24.dp).onFocusChanged { if (it.hasFocus && focus.toContent && focus.restoreItemId == null) focus.toContent = false }) {
         Row(Modifier.padding(horizontal = 24.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Label("Podcasts", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(end = 12.dp))
             if (page.search) {
@@ -739,10 +763,12 @@ private fun PodcastDashboardPage(
             focus.toContent = false
         }
     }
-    // Once the entry's reload has answered (and after each later one), a card to return to that no card can take is forgotten.
-    LaunchedEffect(vm.settled, vm.mineVersion) {
+    // Once the entry's reload has answered (and after each later one, and each Continue change: #196), a card to
+    // return to that no card can take is forgotten.
+    val cardsNow = remember(page) { PodcastDashboard.cards(page) }
+    LaunchedEffect(vm.settled, vm.mineVersion, cardsNow) {
         if (vm.mine !is LoadState.Ready) return@LaunchedEffect
-        val step = PodcastDashboard.restoreStep(vm.settled, focus.restoreItemId, focus.restoreRowId, PodcastDashboard.cards(page))
+        val step = PodcastDashboard.restoreStep(vm.settled, focus.restoreItemId, focus.restoreRowId, cardsNow)
         if (step == PodcastDashboard.RestoreStep.Lost) {
             focus.restoreItemId = null
             focus.restoreRowId = null
