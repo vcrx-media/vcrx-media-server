@@ -333,11 +333,11 @@ func (q *homeQuery) build(kind, arg string, forHome bool) (*builtRow, error) {
 	}
 	switch kind {
 	case "continue_watching":
-		lib, err := q.personalLibrary(arg, forHome)
+		lib, kindOf, err := q.personalLibrary(arg, forHome)
 		if err != nil {
 			return nil, err
 		}
-		ids, err := q.continueWatching(lib)
+		ids, err := q.continueWatching(lib, kindOf != "show")
 		return row("Continue Watching", ids, err)
 	case "recently_added_movies", "recently_added_tv":
 		return q.recentlyAdded(kind, arg)
@@ -425,27 +425,26 @@ func (q *homeQuery) build(kind, arg string, forHome bool) (*builtRow, error) {
 	return nil, ErrNotFound
 }
 
-// personalLibrary is the library a personal row (Continue Watching)
+// personalLibrary is the library, and its kind, a personal row (Continue Watching)
 // is narrowed to: none on Home, and one library through the row route
 // ("continue_watching:<library id>"), which a library page asks for so its
 // titles are not crowded out of the row by other libraries' before the row's
 // limit. A personal row has no See all, so the row route without a library is
 // not found, as is a library the caller may not see.
-func (q *homeQuery) personalLibrary(arg string, forHome bool) (int64, error) {
+func (q *homeQuery) personalLibrary(arg string, forHome bool) (id int64, kind string, err error) {
 	if forHome && arg == "" {
-		return 0, nil
+		return 0, "", nil
 	}
 	lib, err := strconv.ParseInt(arg, 10, 64)
 	if forHome || err != nil || !q.pol.CanSeeLibrary(lib) {
-		return 0, ErrNotFound
+		return 0, "", ErrNotFound
 	}
-	var one int
-	if err := q.c.DB.QueryRowContext(q.ctx, `SELECT 1 FROM libraries WHERE id = ?`, lib).Scan(&one); errors.Is(err, sql.ErrNoRows) {
-		return 0, ErrNotFound
+	if err := q.c.DB.QueryRowContext(q.ctx, `SELECT kind FROM libraries WHERE id = ?`, lib).Scan(&kind); errors.Is(err, sql.ErrNoRows) {
+		return 0, "", ErrNotFound
 	} else if err != nil {
-		return 0, err
+		return 0, "", err
 	}
-	return lib, nil
+	return lib, kind, nil
 }
 
 // ids runs a row query. The query's own arguments come first, then the

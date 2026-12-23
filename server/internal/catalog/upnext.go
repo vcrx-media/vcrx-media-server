@@ -22,8 +22,9 @@ type recent struct {
 // progress, and for each show whose last episode the user finished recently,
 // the episode after it, and for each film series the next film (nextFilms).
 // Most recent activity first. A library id other than 0 narrows it to that
-// library before the row's limit.
-func (q *homeQuery) continueWatching(lib int64) ([]int64, error) {
+// library before the row's limit; films is false for a library of shows, which
+// skips the film series.
+func (q *homeQuery) continueWatching(lib int64, films bool) ([]int64, error) {
 	c, ctx, pol, userID, now := q.c, q.ctx, q.pol, q.user, q.now
 	cond, args := pol.ItemCond("i")
 	cond += " AND (? = 0 OR i.library_id = ?)"
@@ -111,11 +112,13 @@ func (q *homeQuery) continueWatching(lib int64) ([]int64, error) {
 		}
 		out = append(out, recent{id: next.ID, at: f.at})
 	}
-	films, err := q.nextFilms(lib)
-	if err != nil {
-		return nil, err
+	if films {
+		next, err := q.nextFilms(lib)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, next...)
 	}
-	out = append(out, films...)
 	sort.SliceStable(out, func(i, j int) bool { return out[i].at > out[j].at })
 	if len(out) > 20 {
 		out = out[:20]
