@@ -2,6 +2,7 @@ package library
 
 import (
 	"context"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -18,6 +19,8 @@ var splitShow = map[string]string{
 	"Tidewater.2003.S30E02.1080p.WEB-DL.AAC2.0.H.264-VCRXTEST.mkv": "",
 	"Tidewater.2011.S38E16.1080p.WEB-DL.AAC2.0.H.264-VCRXTEST.mkv": "",
 }
+
+const sure = "only result with this title and year"
 
 // matchShows records the same confident TMDb match for every show.
 func (e *env) matchShows(reason string) {
@@ -103,7 +106,7 @@ func TestGuessedShowsAreNotMerged(t *testing.T) {
 func TestShowsWithDifferentAccessStayApart(t *testing.T) {
 	e := newEnv(t, KindShow, "folder", splitShow)
 	e.scan(Options{})
-	e.matchShows("only result with this title and year")
+	e.matchShows(sure)
 	e.exec(`UPDATE items SET content_rating = 'TV-MA' WHERE kind = 'episode' AND episode_number = 1 AND season_number = 30
 		AND parent_id IN (SELECT se.id FROM items se JOIN items sh ON sh.id = se.parent_id WHERE sh.year = 2003)`)
 	rep, err := MergeByTMDb(context.Background(), e.db, 0)
@@ -133,5 +136,74 @@ func TestShowNamedExtras(t *testing.T) {
 	e.write(map[string]string{"Extras/Season 1/Extras - S01E02 - Second Day.mkv": ""})
 	if run := e.scan(Options{SubPath: "Extras"}); run.Added != 1 || run.Seen != 2 {
 		t.Fatalf("targeted scan = %+v", run)
+	}
+}
+
+// Two shows joining a third can share an episode the third lacks: they are
+// compared with each other as well.
+func TestShowsJoiningTogetherAreComparedToo(t *testing.T) {
+	e := newEnv(t, KindShow, "folder", map[string]string{
+		"Tidewater.S01E01.mkv":      "",
+		"Tidewater.2003.S30E01.mkv": "",
+		"Tidewater.2004.S30E01.mkv": "",
+	})
+	e.scan(Options{})
+	e.matchShows(sure)
+	e.exec(`UPDATE items SET locked_fields = '["poster"]' WHERE kind = 'show' AND year IS NULL`) // the survivor
+	e.exec(`UPDATE items SET content_rating = CASE (SELECT sh.year FROM items se JOIN items sh ON sh.id = se.parent_id WHERE se.id = items.parent_id)
+		WHEN 2003 THEN 'TV-G' ELSE 'TV-MA' END WHERE kind = 'episode' AND season_number = 30`)
+	rep, err := MergeByTMDb(context.Background(), e.db, 0)
+	if err != nil || rep.Merged != 1 || len(rep.Apart) != 1 {
+		t.Fatalf("MergeByTMDb = %+v, %v; want one merged, one apart", rep, err)
+	}
+	if n := e.count(`SELECT COUNT(*) FROM media_versions v JOIN items ep ON ep.id = v.item_id WHERE ep.season_number = 30 AND ep.content_rating = 'TV-MA'`); n != 1 {
+		t.Fatalf("the TV-MA file is no longer on a TV-MA episode")
+	}
+}
+
+// What hangs off a folded show or episode comes along: extras, Skip Intro
+// markers an admin set, and a dismissed Up Next card.
+func TestShowMergeKeepsExtrasAndMarkers(t *testing.T) {
+	e := newEnv(t, KindShow, "folder", map[string]string{
+		"Tidewater/Season 30/Tidewater S30E01.mkv":               "",
+		"Tidewater (2003)/Season 30/Tidewater (2003) S30E01.mkv": "",
+		"Tidewater (2003)/Featurettes/Making Waves.mkv":          "",
+	})
+	e.scan(Options{})
+	e.matchShows(sure)
+	e.exec(`UPDATE items SET locked_fields = '["poster"]' WHERE kind = 'show' AND year IS NULL`) // the survivor
+	e.exec(`INSERT INTO item_markers (item_id, kind, start_ms, end_ms, source, updated_at)
+		SELECT ep.id, 'intro', 1000, 2000, 'manual', 1 FROM items ep JOIN items se ON se.id = ep.parent_id JOIN items sh ON sh.id = se.parent_id
+		WHERE ep.kind = 'episode' AND sh.year = 2003`)
+	e.exec(`INSERT INTO up_next_dismissed (user_id, show_id, dismissed_at) SELECT ?, id, 5 FROM items WHERE kind = 'show' AND year = 2003`, e.user("pete"))
+	if n := e.count(`SELECT COUNT(*) FROM item_markers`); n != 1 {
+		t.Fatalf("setup: %d markers", n)
+	}
+	if rep, err := MergeByTMDb(context.Background(), e.db, 0); err != nil || rep.Merged != 1 {
+		t.Fatalf("MergeByTMDb = %+v, %v", rep, err)
+	}
+	for _, table := range []string{"item_extras", "item_markers", "up_next_dismissed"} {
+		if n := e.count(`SELECT COUNT(*) FROM ` + table); n != 1 {
+			t.Errorf("%s rows after the merge = %d, want 1", table, n)
+		}
+	}
+}
+
+// A share that fails for a moment must not take the show called Extras away.
+func TestUnreadableShowNamedExtrasIsNotMissing(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads everything")
+	}
+	e := newEnv(t, KindShow, "folder", map[string]string{
+		"Extras/Season 1/Extras - S01E01.mkv":         "",
+		"Tin Lantern/Season 1/Tin Lantern S01E01.mkv": "",
+	})
+	e.scan(Options{})
+	if err := os.Chmod(e.path("Extras"), 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(e.path("Extras"), 0o755) })
+	if run := e.scan(Options{}); run.Missing != 0 || run.Failed != 1 {
+		t.Fatalf("scan = %+v, want nothing missing and one failed folder", run)
 	}
 }

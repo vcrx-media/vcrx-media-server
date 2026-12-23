@@ -668,3 +668,42 @@ func TestOldShowMatchLearnsItsReason(t *testing.T) {
 		}
 	}
 }
+
+// A TMDb failure must not turn a popularity guess into an admin's id, neither
+// now nor for rows an older version left with nothing written.
+func TestFailedRefreshKeepsHowAShowMatched(t *testing.T) {
+	v := setup(t)
+	v.f.responses["/search/tv?Tidewater"] = `{"results":[{"id":700,"name":"Tidewater","popularity":90,"vote_count":50,"first_air_date":"1974-03-03"},
+		{"id":701,"name":"Tidewater","popularity":1,"first_air_date":"1999-03-03"}]}`
+	const details = `{"id":700,"name":"Tidewater","overview":"Tides.","seasons":[]}`
+	v.f.responses["/tv/700"] = details
+	v.f.responses["/tv/701"] = `{"id":701,"name":"Tidewater","seasons":[]}`
+	id := v.item(v.library("show"), "show", nil, "a", "Tidewater", nil, nil, nil)
+	state := func() string {
+		return v.str(`SELECT s.status || '|' || IFNULL(s.tmdb_id, 0) || '|' || i.tmdb_id || '|' || s.reason FROM tmdb_state s JOIN items i ON i.id = s.item_id WHERE i.id = ?`, id)
+	}
+	v.run()
+	if got := state(); !strings.HasPrefix(got, "matched|700|700|") || !strings.Contains(got, "popularity") {
+		t.Fatalf("setup: %q", got)
+	}
+	v.f.responses["/tv/700"] = `not json`
+	v.now = v.now.Add(RefreshMatched + time.Hour)
+	v.run()
+	if got := state(); !strings.HasPrefix(got, "error|700|700|") {
+		t.Fatalf("after the failure = %q", got)
+	}
+	if got := v.str(`SELECT written FROM tmdb_state WHERE item_id = ?`, id); !strings.Contains(got, `"tmdb_id":"700"`) {
+		t.Fatalf("the failure forgot what enrichment wrote: %q", got)
+	}
+	v.f.responses["/tv/700"] = details
+	v.now = v.now.Add(RetryError + time.Hour)
+	v.run()
+	if got := state(); !strings.HasPrefix(got, "matched|700|700|") || !strings.Contains(got, "popularity") {
+		t.Errorf("after the retry = %q", got)
+	}
+	v.exec(`UPDATE tmdb_state SET status = 'error', tmdb_id = NULL, written = '{}', reason = 'timeout', checked_at = 0 WHERE item_id = ?`, id)
+	v.run()
+	if got := state(); !strings.HasPrefix(got, "matched|700|700|") || !strings.Contains(got, "popularity") {
+		t.Errorf("a row an older version left = %q", got)
+	}
+}

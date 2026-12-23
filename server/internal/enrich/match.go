@@ -11,32 +11,47 @@ import (
 	"github.com/pete-builds/vcrx-media-server/server/internal/tmdb"
 )
 
+// trustedID is how a match by an id enrichment did not write is recorded.
+const trustedID = "id from an NFO or an admin"
+
 // resolve finds the TMDb id: an id from an NFO or an admin is trusted, a match
 // enrichment made itself is reused while the title and year are unchanged, and
 // otherwise the title is searched. c.how says which it was: shows are merged on
 // a shared id only when that is known and was not a guess (library.MergeByTMDb).
 func (e *Enricher) resolve(ctx context.Context, c *candidate) (int64, string, error) {
 	if c.itemTMDb > 0 && c.written["tmdb_id"] != strconv.FormatInt(c.itemTMDb, 10) {
-		c.how = "id from an NFO or an admin"
+		c.how = trustedID
+		// Older versions forgot what they had written when TMDb failed, so an
+		// id that looks like an admin's may be enrichment's own.
+		if c.kind == "show" && !c.fixed && c.status != "" && c.stateReason != trustedID {
+			return e.recheck(ctx, c, c.itemTMDb)
+		}
 		return c.itemTMDb, "", nil
 	}
-	if c.status == "matched" && c.keySame && c.stateTMDb > 0 {
-		c.how = c.stateReason
-		if c.kind != "show" || c.how != "" {
+	if c.keySame && c.stateTMDb > 0 {
+		if c.status == "matched" && (c.kind != "show" || c.stateReason != "") {
+			c.how = c.stateReason
 			return c.stateTMDb, "", nil
 		}
-		// Matches made before reasons were kept: match again to learn how sure
-		// it is, but never let go of the match itself.
-		id, _, err := e.search(ctx, c)
-		if err != nil {
-			return 0, "", err
+		// A match from before reasons were kept, or one whose last refresh failed.
+		if c.status == "matched" || c.status == "error" {
+			return e.recheck(ctx, c, c.stateTMDb)
 		}
-		if id != c.stateTMDb {
-			c.how = "kept from an earlier match, perhaps picked by popularity"
-		}
-		return c.stateTMDb, "", nil
 	}
 	return e.search(ctx, c)
+}
+
+// recheck searches again to learn how sure an existing match is, without ever
+// letting go of the match.
+func (e *Enricher) recheck(ctx context.Context, c *candidate, id int64) (int64, string, error) {
+	found, _, err := e.search(ctx, c)
+	if err != nil {
+		return 0, "", err
+	}
+	if found != id {
+		c.how = "kept from an earlier match, perhaps picked by popularity"
+	}
+	return id, "", nil
 }
 
 // search finds an item with no usable match: by its IMDb id, else by title.

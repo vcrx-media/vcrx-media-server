@@ -151,6 +151,7 @@ type candidate struct {
 	status           string
 	stateTMDb        int64
 	stateReason      string
+	fixed            bool // the admin chose this id just now (Fix)
 	keySame          bool
 	written          map[string]string
 	how              string
@@ -220,7 +221,13 @@ func (e *Enricher) RunOnce(ctx context.Context) (Stats, bool, error) {
 		if err != nil {
 			st.Errors++
 			e.log().Warn("tmdb enrichment failed", "item", c.id, "err", err)
-			if serr := e.saveState(ctx, nil, c.id, "error", 0, matchKey(c.title, c.year), nil, err.Error()); serr != nil {
+			// Keep the match and what was written: without them the retry would
+			// take enrichment's own id for an admin's.
+			var tid int64
+			if c.keySame {
+				tid = c.stateTMDb
+			}
+			if serr := e.saveState(ctx, nil, c.id, "error", tid, matchKey(c.title, c.year), c.written, err.Error()); serr != nil {
 				return st, false, serr
 			}
 		}

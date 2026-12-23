@@ -176,11 +176,12 @@ func (w *walker) skipDir(rel string) string {
 }
 
 // holdsEpisodes reports whether a folder directly holds a season folder, a
-// season's release folder, or a video numbered as an episode.
+// season's release folder, or a video numbered as an episode. A folder that
+// cannot be read counts, so that its files are never marked missing.
 func (w *walker) holdsEpisodes(rel string) bool {
 	l := w.listing(rel)
 	if l == nil {
-		return false
+		return true // unreadable: let walk open it and record the failure
 	}
 	for _, e := range l.entries {
 		if !e.isDir && !IsVideo(e.name) {

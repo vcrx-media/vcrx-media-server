@@ -301,6 +301,10 @@ func moveOnto(ctx context.Context, tx *sql.Tx, into, from, nowMs int64) error {
 		`INSERT OR IGNORE INTO artwork (item_id, kind, source, source_path, url, cache_path, width, height, updated_at)
 			SELECT :into, kind, source, source_path, url, cache_path, width, height, updated_at FROM artwork WHERE item_id = :from`,
 		`INSERT OR IGNORE INTO collection_items (collection_id, item_id, position) SELECT collection_id, :into, position FROM collection_items WHERE item_id = :from`,
+		`UPDATE item_extras SET item_id = :into, updated_at = :now WHERE item_id = :from`,
+		`INSERT OR IGNORE INTO item_markers (item_id, kind, start_ms, end_ms, confidence, source, cleared, updated_at)
+			SELECT :into, kind, start_ms, end_ms, confidence, source, cleared, updated_at FROM item_markers WHERE item_id = :from`,
+		`INSERT OR IGNORE INTO up_next_dismissed (user_id, show_id, dismissed_at) SELECT user_id, :into, dismissed_at FROM up_next_dismissed WHERE show_id = :from`,
 		`UPDATE items SET added_at = MIN(added_at, (SELECT added_at FROM items WHERE id = :from)) WHERE id = :into`,
 		`DELETE FROM items WHERE id = :from`,
 	}
@@ -582,12 +586,20 @@ func mergeByTMDb(ctx context.Context, db *sql.DB, libraryID, nowMs int64, inScan
 				if i == best {
 					continue
 				}
-				why, err := treeDiffers(ctx, tx, target.id, m.id)
-				if err != nil {
-					return err
+				// Against every show joining too, not only the survivor: two of
+				// them may share an episode the survivor lacks.
+				with, why := target.id, ""
+				for _, o := range append([]movieRow{target}, others...) {
+					if why, err = treeDiffers(ctx, tx, o.id, m.id); err != nil {
+						return err
+					}
+					if why != "" {
+						with = o.id
+						break
+					}
 				}
 				if why != "" {
-					apart = append(apart, fmt.Sprintf("%q (item %d) kept apart from item %d, TMDb %d: %s", m.title, m.id, target.id, g.tmdb, why))
+					apart = append(apart, fmt.Sprintf("%q (item %d) kept apart from item %d, TMDb %d: %s", m.title, m.id, with, g.tmdb, why))
 					continue
 				}
 				others = append(others, m)
