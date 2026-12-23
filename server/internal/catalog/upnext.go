@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"slices"
 	"sort"
 	"time"
 )
@@ -117,7 +118,13 @@ func (q *homeQuery) continueWatching(lib int64, films bool) ([]int64, error) {
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, next...)
+		// The two reads can straddle a change to a film's progress, which would
+		// list it twice, and a repeated id breaks a client's list.
+		for _, f := range next {
+			if !slices.ContainsFunc(out, func(r recent) bool { return r.id == f.id }) {
+				out = append(out, f)
+			}
+		}
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].at > out[j].at })
 	if len(out) > 20 {
