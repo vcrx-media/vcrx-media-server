@@ -150,8 +150,8 @@ type candidate struct {
 	imdb             string
 	status           string
 	stateTMDb        int64
-	stateReason      string
-	fixed            bool // the admin chose this id just now (Fix)
+	stateReason      string // how the current match was made; "" when unknown
+	fixed            bool   // the admin chose this id just now (Fix)
 	keySame          bool
 	written          map[string]string
 	how              string
@@ -166,6 +166,10 @@ type candidate struct {
 }
 
 type artRow struct{ source, url, file string }
+
+// keptReason is the key in tmdb_state.written that carries a match's reason
+// through a failed refresh. It names no column.
+const keptReason = "match_reason"
 
 func matchKey(title string, year int) string { return title + "|" + strconv.Itoa(year) }
 
@@ -226,6 +230,9 @@ func (e *Enricher) RunOnce(ctx context.Context) (Stats, bool, error) {
 			var tid int64
 			if c.keySame {
 				tid = c.stateTMDb
+			}
+			if c.stateReason != "" && c.written != nil {
+				c.written[keptReason] = c.stateReason
 			}
 			if serr := e.saveState(ctx, nil, c.id, "error", tid, matchKey(c.title, c.year), c.written, err.Error()); serr != nil {
 				return st, false, serr
@@ -299,6 +306,12 @@ func (e *Enricher) load(ctx context.Context, c *candidate) error {
 	c.locked = ParseLocked(locked)
 	c.written = map[string]string{}
 	_ = json.Unmarshal([]byte(written), &c.written)
+	// A failed refresh keeps the match's reason here, as the state row's own
+	// reason then holds the error.
+	if c.status != "matched" {
+		c.stateReason = c.written[keptReason]
+	}
+	delete(c.written, keptReason)
 	c.cur = map[string]string{"title": c.title, "overview": overview, "tagline": tagline, "content_rating": rating,
 		"premiere_date": premiere, "imdb_id": imdb, "tmdb_collection_id": coll, "runtime_ms": "", "tmdb_id": ""}
 	if runtime.Valid {

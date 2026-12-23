@@ -302,8 +302,11 @@ func moveOnto(ctx context.Context, tx *sql.Tx, into, from, nowMs int64) error {
 			SELECT :into, kind, source, source_path, url, cache_path, width, height, updated_at FROM artwork WHERE item_id = :from`,
 		`INSERT OR IGNORE INTO collection_items (collection_id, item_id, position) SELECT collection_id, :into, position FROM collection_items WHERE item_id = :from`,
 		`UPDATE item_extras SET item_id = :into, updated_at = :now WHERE item_id = :from`,
-		`INSERT OR IGNORE INTO item_markers (item_id, kind, start_ms, end_ms, confidence, source, cleared, updated_at)
-			SELECT :into, kind, start_ms, end_ms, confidence, source, cleared, updated_at FROM item_markers WHERE item_id = :from`,
+		`INSERT INTO item_markers (item_id, kind, start_ms, end_ms, confidence, source, cleared, updated_at)
+			SELECT :into, kind, start_ms, end_ms, confidence, source, cleared, updated_at FROM item_markers WHERE item_id = :from
+			ON CONFLICT (item_id, kind) DO UPDATE SET start_ms = excluded.start_ms, end_ms = excluded.end_ms, confidence = excluded.confidence,
+				source = excluded.source, cleared = excluded.cleared, updated_at = excluded.updated_at
+				WHERE excluded.source = 'manual' AND item_markers.source <> 'manual'`,
 		`INSERT OR IGNORE INTO up_next_dismissed (user_id, show_id, dismissed_at) SELECT user_id, :into, dismissed_at FROM up_next_dismissed WHERE show_id = :from`,
 		`UPDATE items SET added_at = MIN(added_at, (SELECT added_at FROM items WHERE id = :from)) WHERE id = :into`,
 		`DELETE FROM items WHERE id = :from`,

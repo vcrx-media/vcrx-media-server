@@ -707,3 +707,50 @@ func TestFailedRefreshKeepsHowAShowMatched(t *testing.T) {
 		t.Errorf("a row an older version left = %q", got)
 	}
 }
+
+// An id an admin or an NFO gave stays trusted when title search disagrees:
+// through a failed refresh, and when it replaces enrichment's own match.
+func TestGivenShowIDStaysTrusted(t *testing.T) {
+	v := setup(t)
+	const details = `{"id":900,"name":"Glass Orchard Revival","seasons":[]}`
+	v.f.responses["/tv/900"] = details
+	lib := v.library("show")
+	nfo := v.item(lib, "show", nil, "a", "Glass Orchard", nil, nil, nil)
+	state := func(id int64) string {
+		return v.str(`SELECT s.status || '|' || i.tmdb_id || '|' || s.reason FROM tmdb_state s JOIN items i ON i.id = s.item_id WHERE i.id = ?`, id)
+	}
+	const trusted = "matched|900|" + trustedID
+	v.run()
+	if got := state(nfo); !strings.HasPrefix(got, "matched|300|only result") {
+		t.Fatalf("setup: %q", got)
+	}
+	v.exec(`UPDATE items SET tmdb_id = 900 WHERE id = ?`, nfo) // a scan read a new tvshow.nfo
+	v.now = v.now.Add(RefreshMatched + time.Hour)
+	v.run()
+	if got := state(nfo); got != trusted {
+		t.Errorf("after an NFO corrected the match = %q", got)
+	}
+	fixed := v.item(lib, "show", nil, "b", "Glass Orchard", nil, nil, nil)
+	if _, err := v.e.Fix(context.Background(), fixed, 900); err != nil {
+		t.Fatal(err)
+	}
+	v.f.responses["/tv/900"] = `not json`
+	v.now = v.now.Add(RefreshMatched + time.Hour)
+	v.run()
+	if got := state(fixed); !strings.HasPrefix(got, "error|900|") {
+		t.Fatalf("after the failure = %q", got)
+	}
+	v.now = v.now.Add(RetryError + time.Hour)
+	v.run() // a second failure in a row
+	v.f.responses["/tv/900"] = details
+	v.now = v.now.Add(RetryError + time.Hour)
+	v.run()
+	for _, id := range []int64{nfo, fixed} {
+		if got := state(id); got != trusted {
+			t.Errorf("after the retry = %q", got)
+		}
+	}
+	if n := v.str(`SELECT COUNT(*) FROM tmdb_state WHERE written LIKE '%match_reason%'`); n != "0" {
+		t.Errorf("%s rows still carry the kept reason after matching", n)
+	}
+}

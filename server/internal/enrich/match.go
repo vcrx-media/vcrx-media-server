@@ -22,18 +22,20 @@ func (e *Enricher) resolve(ctx context.Context, c *candidate) (int64, string, er
 	if c.itemTMDb > 0 && c.written["tmdb_id"] != strconv.FormatInt(c.itemTMDb, 10) {
 		c.how = trustedID
 		// Older versions forgot what they had written when TMDb failed, so an
-		// id that looks like an admin's may be enrichment's own.
-		if c.kind == "show" && !c.fixed && c.status != "" && c.stateReason != trustedID {
+		// id that looks like an admin's may be enrichment's own. Not when it is
+		// known what enrichment wrote, or that it had found nothing.
+		if c.kind == "show" && !c.fixed && c.written["tmdb_id"] == "" && c.stateReason != trustedID &&
+			(c.status == "matched" || c.status == "error") {
 			return e.recheck(ctx, c, c.itemTMDb)
 		}
 		return c.itemTMDb, "", nil
 	}
 	if c.keySame && c.stateTMDb > 0 {
-		if c.status == "matched" && (c.kind != "show" || c.stateReason != "") {
+		if c.stateReason != "" || (c.status == "matched" && c.kind != "show") {
 			c.how = c.stateReason
 			return c.stateTMDb, "", nil
 		}
-		// A match from before reasons were kept, or one whose last refresh failed.
+		// A match from before reasons were kept.
 		if c.status == "matched" || c.status == "error" {
 			return e.recheck(ctx, c, c.stateTMDb)
 		}
