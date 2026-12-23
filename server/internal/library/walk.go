@@ -133,7 +133,7 @@ func (w *walker) walk(ctx context.Context, start string) error {
 		for _, e := range l.entries {
 			child := joinRel(rel, e.name)
 			if e.isDir {
-				switch skipDirAt(e.name, w.kind, rel != "") {
+				switch w.skipDir(child) {
 				case "":
 					subdirs = append(subdirs, child)
 				case "extras":
@@ -161,6 +161,39 @@ func (w *walker) walk(ctx context.Context, start string) error {
 		}
 	}
 	return nil
+}
+
+// skipDir is skipDirAt for a folder of this library, except that a folder at the
+// top of a show library named like an extras folder is a show when it holds
+// seasons or episodes: a series can be called "Extras".
+func (w *walker) skipDir(rel string) string {
+	top := parentRel(rel) == ""
+	why := skipDirAt(path.Base(rel), w.kind, !top)
+	if why == "extras" && top && w.kind == KindShow && w.holdsEpisodes(rel) {
+		return ""
+	}
+	return why
+}
+
+// holdsEpisodes reports whether a folder directly holds a season folder, a
+// season's release folder, or a video numbered as an episode.
+func (w *walker) holdsEpisodes(rel string) bool {
+	l := w.listing(rel)
+	if l == nil {
+		return false
+	}
+	for _, e := range l.entries {
+		if !e.isDir && !IsVideo(e.name) {
+			continue
+		}
+		if _, ok := findSxxEyy(e.name); ok {
+			return true
+		}
+		if e.isDir && (seasonFolder(e.name) > 0 || seasonPackRe.MatchString(e.name)) {
+			return true
+		}
+	}
+	return false
 }
 
 // addFile stats one candidate file and keeps it when it is a video worth

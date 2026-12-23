@@ -150,6 +150,7 @@ type candidate struct {
 	imdb             string
 	status           string
 	stateTMDb        int64
+	stateReason      string
 	keySame          bool
 	written          map[string]string
 	how              string
@@ -281,10 +282,10 @@ func (e *Enricher) load(ctx context.Context, c *candidate) error {
 	var season, episode sql.NullInt64
 	err := e.DB.QueryRowContext(ctx, `SELECT i.kind, i.title, IFNULL(i.year, 0), i.metadata_source, i.locked_fields, IFNULL(s.written, '{}'),
 		IFNULL(i.overview, ''), IFNULL(i.tagline, ''), IFNULL(i.content_rating, ''), IFNULL(i.premiere_date, ''), IFNULL(i.imdb_id, ''),
-		IFNULL(CAST(i.tmdb_collection_id AS TEXT), ''), i.runtime_ms, i.tmdb_id, i.season_number, i.episode_number
+		IFNULL(CAST(i.tmdb_collection_id AS TEXT), ''), i.runtime_ms, i.tmdb_id, i.season_number, i.episode_number, IFNULL(s.reason, '')
 		FROM items i LEFT JOIN tmdb_state s ON s.item_id = i.id WHERE i.id = ?`, c.id).
 		Scan(&c.kind, &c.title, &c.year, &c.source, &locked, &written, &overview, &tagline, &rating, &premiere, &imdb, &coll,
-			&runtime, &tmdbID, &season, &episode)
+			&runtime, &tmdbID, &season, &episode, &c.stateReason)
 	if err != nil {
 		return err
 	}

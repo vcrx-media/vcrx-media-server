@@ -56,6 +56,8 @@ type state struct {
 	moved map[int64]bool
 	// alias maps keys merged into a movie (regroup.go) to that movie.
 	alias map[string]*itemRow
+	// showAlias maps keys merged into a show to that show's own key.
+	showAlias map[string]string
 }
 
 func identity(kind string, parent int64, key string) string {
@@ -64,7 +66,7 @@ func identity(kind string, parent int64, key string) string {
 
 func loadState(ctx context.Context, db *sql.DB, lib Library) (*state, error) {
 	st := &state{versions: map[string]*verRow{}, items: map[int64]*itemRow{}, byKey: map[string]*itemRow{}, moved: map[int64]bool{},
-		alias: map[string]*itemRow{}}
+		alias: map[string]*itemRow{}, showAlias: map[string]string{}}
 	byID := map[int64]*verRow{}
 	err := query(ctx, db, `SELECT id, item_id, path, rel_path, size, mtime, IFNULL(label, ''), probe_status,
 		IFNULL(probed_at, 0), IFNULL(missing_since, 0) FROM media_versions WHERE library_id = ?`, lib.ID, func(rows *sql.Rows) error {
@@ -111,9 +113,12 @@ func loadState(ctx context.Context, db *sql.DB, lib Library) (*state, error) {
 		}
 		st.items[it.id] = it
 		st.byKey[identity(it.kind, it.parent, it.key)] = it
-		if it.kind == "movie" {
-			for _, k := range mergedKeys(it.extra) {
+		for _, k := range mergedKeys(it.extra) {
+			switch it.kind {
+			case "movie":
 				st.alias[k] = it
+			case "show":
+				st.showAlias[k] = it.key
 			}
 		}
 		return nil
@@ -420,9 +425,12 @@ func (wr *writer) apply(ctx context.Context, p *plan, res *probe.Result, perr er
 	var itemID int64
 	var touched []*itemRow
 	if p.episode {
-		sh, err := t.ensure("show", 0, p.showKey, p.showRep.itemFields("show"))
-		if err != nil {
-			return err
+		// Files of merged shows alone do not rename the show they joined.
+		sh := show
+		if sh == nil || !p.showRep.merged {
+			if sh, err = t.ensure("show", 0, p.showKey, p.showRep.itemFields("show")); err != nil {
+				return err
+			}
 		}
 		se, err := t.ensure("season", sh.id, strconv.Itoa(p.ep.Season), p.itemFields("season"))
 		if err != nil {

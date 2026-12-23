@@ -256,6 +256,7 @@ type SeasonRef struct {
 	SeasonNumber int    `json:"season_number"`
 	PosterPath   string `json:"poster_path"`
 	EpisodeCount int    `json:"episode_count"`
+	AirDate      string `json:"air_date"`
 }
 
 type Show struct {

@@ -25,7 +25,10 @@ type plan struct {
 
 	movieKey string
 	showKey  string
-	epKey    string
+	// merged is true when the file's own show key was merged into another
+	// show's, which showKey then is. Such a file never names the show.
+	merged bool
+	epKey  string
 
 	// The plan whose names give an item its title, so the result does not
 	// depend on the order probes finish in.
@@ -33,8 +36,9 @@ type plan struct {
 }
 
 // planFiles parses every walked video and picks, for each item, the file
-// whose names define it.
-func planFiles(lib Library, w *walker) []*plan {
+// whose names define it. showAlias maps show keys merged into a show
+// (regroup.go) to that show's key.
+func planFiles(lib Library, w *walker, showAlias map[string]string) []*plan {
 	videos := append([]*videoFile(nil), w.videos...)
 	sort.Slice(videos, func(i, j int) bool { return videos[i].rel < videos[j].rel })
 	oneTitle := map[string]bool{}
@@ -52,6 +56,9 @@ func planFiles(lib Library, w *walker) []*plan {
 		if ep, ok := ParseEpisodePath(v.rel, lib.Kind == KindMovie); ok {
 			p.episode, p.ep = true, ep
 			p.showKey = showKey(ep.Show, ep.ShowYear)
+			if into, ok := showAlias[p.showKey]; ok {
+				p.showKey, p.merged = into, true
+			}
 			p.epKey = episodeKey(ep, p.base)
 		} else {
 			p.movie = ParseMoviePath(v.rel, p.oneTitle)

@@ -612,3 +612,59 @@ func TestShowCastFallsBackToCredits(t *testing.T) {
 		t.Errorf("cast = %q", got)
 	}
 }
+
+// A release can name a long-running show by the year a season aired. TMDb's
+// season dates settle it, and how a show matched outlives later passes.
+func TestShowMatchedByAirYear(t *testing.T) {
+	v := setup(t)
+	v.f.responses["/search/tv?Tidewater"] = `{"results":[{"id":700,"name":"Tidewater","first_air_date":"1974-03-03"}]}`
+	v.f.responses["/tv/700"] = `{"id":700,"name":"Tidewater","overview":"Tides.","seasons":[
+		{"season_number":1,"episode_count":13,"air_date":"1974-03-03"},{"season_number":34,"episode_count":20,"air_date":"2006-10-01"}]}`
+	lib := v.library("show")
+	add := func(key string, year, season int) int64 {
+		show := v.item(lib, "show", nil, key, "Tidewater", year, nil, nil)
+		sid := v.item(lib, "season", show, strconv.Itoa(season), "Season", nil, season, nil)
+		v.item(lib, "episode", sid, "3", "Episode 3", nil, season, 3)
+		return show
+	}
+	aired, wrongYear, first := add("a", 2007, 34), add("b", 2015, 34), add("c", 2007, 1)
+	v.run()
+	state := func(id int64) string {
+		return v.str(`SELECT status || '|' || reason FROM tmdb_state WHERE item_id = ?`, id)
+	}
+	const how = "matched|picked by the year a season aired"
+	if got := state(aired); got != how {
+		t.Errorf("season 34 in 2007 = %q", got)
+	}
+	for _, id := range []int64{wrongYear, first} {
+		if got := state(id); !strings.HasPrefix(got, "unmatched|no result with this title in or next to this year") {
+			t.Errorf("show %d = %q, want unmatched", id, got)
+		}
+	}
+	v.now = v.now.Add(RefreshMatched + time.Hour)
+	v.run()
+	if got := state(aired); got != how {
+		t.Errorf("after a refresh = %q", got)
+	}
+}
+
+// A match from before reasons were kept is looked at again: a sure one says so,
+// a doubtful one is kept but marked, so shows are not merged on it.
+func TestOldShowMatchLearnsItsReason(t *testing.T) {
+	v := setup(t)
+	lib := v.library("show")
+	sure := v.item(lib, "show", nil, "glass orchard", "Glass Orchard", nil, nil, nil)
+	guess := v.item(lib, "show", nil, "copper sky", "Copper Sky", nil, nil, nil)
+	for id, tid := range map[int64]string{sure: "300", guess: "502"} {
+		v.exec(`UPDATE items SET tmdb_id = ? WHERE id = ?`, tid, id)
+		v.exec(`INSERT INTO tmdb_state (item_id, status, tmdb_id, match_key, written, checked_at)
+			SELECT id, 'matched', tmdb_id, title || '|0', json_object('tmdb_id', ?), 0 FROM items WHERE id = ?`, tid, id)
+	}
+	v.run()
+	for id, want := range map[int64]string{sure: "300|only result with this title and year",
+		guess: "502|kept from an earlier match, perhaps picked by popularity"} {
+		if got := v.str(`SELECT i.tmdb_id || '|' || s.reason FROM items i JOIN tmdb_state s ON s.item_id = i.id WHERE i.id = ?`, id); got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	}
+}
