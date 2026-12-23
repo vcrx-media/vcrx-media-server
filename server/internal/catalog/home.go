@@ -169,7 +169,7 @@ func (c *Catalog) HomeRowItems(ctx context.Context, pol policy.Policy, userID in
 
 // personal rows show on Home with even one title: each card is something the
 // caller is in the middle of, worth a line on its own. They have no See all.
-var personal = map[string]bool{"continue_watching": true, "up_next_movies": true}
+var personal = map[string]bool{"continue_watching": true}
 
 // load fills every row's items with one batched summary query, so a title in
 // several rows is loaded once.
@@ -332,17 +332,13 @@ func (q *homeQuery) build(kind, arg string, forHome bool) (*builtRow, error) {
 		return &builtRow{HomeRow: HomeRow{ID: id, Kind: kind, Title: title, SeeAll: !personal[kind]}, ids: ids}, nil
 	}
 	switch kind {
-	case "continue_watching", "up_next_movies":
+	case "continue_watching":
 		lib, err := q.personalLibrary(arg, forHome)
 		if err != nil {
 			return nil, err
 		}
-		if kind == "continue_watching" {
-			ids, err := q.c.continueWatching(q.ctx, q.pol, q.user, q.now, lib)
-			return row("Continue Watching", ids, err)
-		}
-		ids, err := q.upNextMovies(lib)
-		return row("Up Next", ids, err)
+		ids, err := q.continueWatching(lib)
+		return row("Continue Watching", ids, err)
 	case "recently_added_movies", "recently_added_tv":
 		return q.recentlyAdded(kind, arg)
 	case "seasonal":
@@ -429,7 +425,7 @@ func (q *homeQuery) build(kind, arg string, forHome bool) (*builtRow, error) {
 	return nil, ErrNotFound
 }
 
-// personalLibrary is the library a personal row (Continue Watching, Up Next)
+// personalLibrary is the library a personal row (Continue Watching)
 // is narrowed to: none on Home, and one library through the row route
 // ("continue_watching:<library id>"), which a library page asks for so its
 // titles are not crowded out of the row by other libraries' before the row's

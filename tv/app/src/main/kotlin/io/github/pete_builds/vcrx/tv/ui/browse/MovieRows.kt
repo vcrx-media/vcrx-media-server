@@ -12,12 +12,6 @@ import io.github.pete_builds.vcrx.tv.net.Item
  * collections and leading genres. Every card is a movie poster.
  */
 object MovieRows {
-    /** The server's Up Next row for films: the next film of each series you have started. */
-    const val UP_NEXT = "up_next_movies"
-
-    /** Whether [rowId] is Up Next for films: Home's, or one library's ("up_next_movies:3"). */
-    fun isUpNext(rowId: String): Boolean = rowId == UP_NEXT || rowId.startsWith("$UP_NEXT:")
-
     /** How many of the library's own collections the page adds, film series first, then the largest. */
     const val COLLECTION_ROWS = 4
 
@@ -29,7 +23,7 @@ object MovieRows {
         items.filter { it.kind == "movie" && it.libraryId == libraryId }.distinctBy { it.id }
 
     /**
-     * The page: Continue Watching, Up Next (both worth a row with one film),
+     * The page: Continue Watching (worth a row with one film),
      * this library's Recently Added, the seasonal rows in season, Recently
      * Released, Unwatched Gems, then Home's other rows narrowed to this
      * library in Home's own order, then [collections], then [genres] (name to
@@ -51,7 +45,6 @@ object MovieRows {
             home.firstOrNull { it.id == id }?.let { page.add(it, min, title ?: it.title) }
         }
         lead(ShowRows.CONTINUE, min = 1)
-        lead(UP_NEXT, min = 1)
         lead("recently_added_movies:$libraryId", title = "Recently Added")
         home.filter { it.id.startsWith("seasonal:") }.forEach { page.add(it) }
         lead("recently_released")

@@ -21,14 +21,11 @@ export async function homeView() {
   const featured = await feature(rows);
   const el = h("div", { class: "home" + (featured ? " with-feature" : "") }, featured, h("div", { class: "rows" }, rows.map((row) => {
     const continuing = row.id === "continue_watching";
-    // Up Next films get Remove too (#198): it dismisses the series until another of its films is finished.
-    const upNext = row.id === "up_next_movies" || row.id.startsWith("up_next_movies:");
     const landscape = continuing || row.items.every((i) => i.kind === "episode");
     const section = h("section", { class: "row", "data-row": row.id, "aria-label": row.title },
       h("div", { class: "row-head" }, h("h2", {}, row.title), seeAll(row)));
     const strip = h("div", { class: "strip" + (landscape ? " wide" : "") },
-      row.items.map((i) => (continuing || upNext ? removableCard(i, section, { landscape, from: continuing ? "Continue Watching" : "Up Next" })
-        : card(i, { landscape }))));
+      row.items.map((i) => (continuing ? removableCard(i, section) : card(i, { landscape }))));
     section.append(scroller(strip, row.title));
     return section;
   })), customize);
@@ -185,15 +182,15 @@ export function scroller(strip, label) {
   return h("div", { class: "scroller" }, prev, strip, next);
 }
 
-// removableCard is a Continue Watching or Up Next card with a Remove button
-// beside the link, not inside it, so pressing it never opens the title. Both
-// clear the caller's progress, which also dismisses the show's or the film
-// series' next card (the server's ClearProgress).
-function removableCard(item, section, { landscape, from }) {
+// removableCard is a Continue Watching card with a Remove button beside the
+// link, not inside it, so pressing it never opens the title. It clears the
+// caller's progress, which also dismisses the show's or the film series' next
+// card (the server's ClearProgress).
+function removableCard(item, section) {
   const label = item.kind === "episode" && item.show_title ? `${item.show_title}: ${item.title}` : item.title;
-  const remove = h("button", { class: "cw-remove", type: "button", title: `Remove from ${from}`,
-    "aria-label": `Remove ${label} from ${from}` }, icon("close"), h("span", {}, "Remove"));
-  const wrap = h("div", { class: "cw-card" }, card(item, { landscape }), remove);
+  const remove = h("button", { class: "cw-remove", type: "button", title: "Remove from Continue Watching",
+    "aria-label": `Remove ${label} from Continue Watching` }, icon("close"), h("span", {}, "Remove"));
+  const wrap = h("div", { class: "cw-card" }, card(item, { landscape: true }), remove);
   remove.addEventListener("click", async () => {
     remove.disabled = true;
     try {
@@ -203,7 +200,7 @@ function removableCard(item, section, { landscape, from }) {
       wrap.remove();
       if (next) next.querySelector(".cw-remove").focus();
       else section.remove();
-      toast(`Removed ${label} from ${from}`);
+      toast(`Removed ${label} from Continue Watching`);
     } catch (e) {
       toast(e.message);
       remove.disabled = false;
