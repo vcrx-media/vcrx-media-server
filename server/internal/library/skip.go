@@ -159,6 +159,10 @@ func SkipFile(name string, size int64) string {
 // the word "sample" is taken to be a real film rather than a preview clip.
 const sampleTitleMax = 1 << 30
 
+// gluedSampleMax is the size below which a last word merely ending in "sample"
+// marks a preview clip.
+const gluedSampleMax = 100 << 20
+
 // IsSample reports whether a file is a scene preview clip. The word "sample"
 // must stand alone ("x.sample.mkv", "sample-x.mkv", "x-Sample.mp4"), so
 // "Samples of Quorvex" is safe; and when the word sits inside the parsed title,
@@ -168,6 +172,11 @@ func IsSample(name string, size int64) bool {
 	words := strings.FieldsFunc(strings.ToLower(base), func(r rune) bool {
 		return (r < 'a' || r > 'z') && (r < '0' || r > '9')
 	})
+	// Release groups run the marker into their tag ("x264-GRPsample.mp4"); only
+	// a clip-sized file is judged by that, so a film called "Resample" is safe.
+	if n := len(words); n > 0 && size < gluedSampleMax && strings.HasSuffix(words[n-1], "sample") {
+		return true
+	}
 	found := false
 	for _, w := range words {
 		if w == "sample" {

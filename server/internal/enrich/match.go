@@ -11,19 +11,57 @@ import (
 	"github.com/pete-builds/vcrx-media-server/server/internal/tmdb"
 )
 
+// trustedID is how a match by an id enrichment did not write is recorded.
+const trustedID = "id from an NFO or an admin"
+
 // resolve finds the TMDb id: an id from an NFO or an admin is trusted, a match
 // enrichment made itself is reused while the title and year are unchanged, and
-// otherwise the title is searched.
+// otherwise the title is searched. c.how says which it was: shows are merged on
+// a shared id only when that is known and was not a guess (library.MergeByTMDb).
 func (e *Enricher) resolve(ctx context.Context, c *candidate) (int64, string, error) {
 	if c.itemTMDb > 0 && c.written["tmdb_id"] != strconv.FormatInt(c.itemTMDb, 10) {
+		c.how = trustedID
+		// Older versions forgot what they had written when TMDb failed, so an
+		// id that looks like an admin's may be enrichment's own. Not when it is
+		// known what enrichment wrote, or that it had found nothing.
+		if c.kind == "show" && !c.fixed && c.written["tmdb_id"] == "" && c.stateReason != trustedID &&
+			(c.status == "matched" || c.status == "error") {
+			return e.recheck(ctx, c, c.itemTMDb)
+		}
 		return c.itemTMDb, "", nil
 	}
-	if c.status == "matched" && c.keySame && c.stateTMDb > 0 {
-		return c.stateTMDb, "", nil
+	if c.keySame && c.stateTMDb > 0 {
+		if c.stateReason != "" || (c.status == "matched" && c.kind != "show") {
+			c.how = c.stateReason
+			return c.stateTMDb, "", nil
+		}
+		// A match from before reasons were kept.
+		if c.status == "matched" || c.status == "error" {
+			return e.recheck(ctx, c, c.stateTMDb)
+		}
 	}
+	return e.search(ctx, c)
+}
+
+// recheck searches again to learn how sure an existing match is, without ever
+// letting go of the match.
+func (e *Enricher) recheck(ctx context.Context, c *candidate, id int64) (int64, string, error) {
+	found, _, err := e.search(ctx, c)
+	if err != nil {
+		return 0, "", err
+	}
+	if found != id {
+		c.how = "kept from an earlier match, perhaps picked by popularity"
+	}
+	return id, "", nil
+}
+
+// search finds an item with no usable match: by its IMDb id, else by title.
+func (e *Enricher) search(ctx context.Context, c *candidate) (int64, string, error) {
 	if c.imdb != "" && c.written["imdb_id"] != c.imdb {
 		id, err := e.TMDb.FindIMDb(ctx, c.kind, c.imdb)
 		if err == nil {
+			c.how = "found by its IMDb id"
 			return id, "", nil
 		}
 		if !errors.Is(err, tmdb.ErrNotFound) {
@@ -42,10 +80,17 @@ const maxTieBreak = 6
 func (e *Enricher) match(ctx context.Context, c *candidate) (int64, string, error) {
 	title, country := tmdb.Qualifier(c.title)
 	list, reason, err := e.TMDb.Candidates(ctx, c.kind, title, c.year, country)
-	if err != nil || len(list) == 0 {
-		return 0, reason, err
+	if err != nil {
+		return 0, "", err
+	}
+	if len(list) == 0 {
+		if c.kind == "show" && c.year > 0 {
+			return e.matchAirYear(ctx, c, title, country, reason)
+		}
+		return 0, reason, nil
 	}
 	if len(list) == 1 {
+		c.how = "only result with this title and year"
 		return list[0].ID, "", nil
 	}
 	if len(list) > maxTieBreak {
@@ -77,6 +122,46 @@ func (e *Enricher) match(ctx context.Context, c *candidate) (int64, string, erro
 		return 0, "several results share this title and year", nil
 	}
 	return 0, "several results share this title and there is no year to choose by", nil
+}
+
+// matchAirYear matches a show whose year is no premiere year but the year its
+// season aired, as some releases name long-running shows ("Show.2007.S34E03").
+// A candidate fits when TMDb dates one of the seasons on disk to that
+// year, or to the year before for a season that ran over New Year. Exactly one
+// must fit; otherwise the reason the plain search gave stands.
+func (e *Enricher) matchAirYear(ctx context.Context, c *candidate, title, country, reason string) (int64, string, error) {
+	seasons, err := e.diskSeasons(ctx, c.id)
+	if err != nil || len(seasons) == 0 {
+		return 0, reason, err
+	}
+	list, _, err := e.TMDb.Candidates(ctx, c.kind, title, 0, country)
+	if err != nil || len(list) > maxTieBreak {
+		return 0, reason, err
+	}
+	var fits []int64
+	for _, r := range list {
+		s, err := e.TMDb.Show(ctx, r.ID)
+		if errors.Is(err, tmdb.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return 0, "", err
+		}
+		for _, sr := range s.Seasons {
+			if _, onDisk := seasons[sr.SeasonNumber]; !onDisk || len(sr.AirDate) < 4 {
+				continue
+			}
+			if y, err := strconv.Atoi(sr.AirDate[:4]); err == nil && (y == c.year || y == c.year-1) {
+				fits = append(fits, r.ID)
+				break
+			}
+		}
+	}
+	if len(fits) != 1 {
+		return 0, reason, nil
+	}
+	c.how = "picked by the year a season aired"
+	return fits[0], "", nil
 }
 
 // fitting keeps the candidates consistent with the files on disk and names the

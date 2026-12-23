@@ -399,13 +399,12 @@ func resolveSubPath(root, sub string) (rel string, isFile bool, err error) {
 
 // skippedPath reports whether any folder on a relative path is one the walker
 // would skip, such as Sample or @eaDir.
-func skippedPath(rel, kind string, isFile bool) bool {
-	parts := strings.Split(rel, "/")
+func (w *walker) skippedPath(rel string, isFile bool) bool {
 	if isFile {
-		parts = parts[:len(parts)-1]
+		rel = parentRel(rel)
 	}
-	for i, p := range parts {
-		if p != "" && skipDirAt(p, kind, i > 0) != "" {
+	for ; rel != ""; rel = parentRel(rel) {
+		if w.skipDir(rel) != "" {
 			return true
 		}
 	}
@@ -445,7 +444,7 @@ func (s *Scanner) scan(ctx context.Context, lib Library, opt Options, run *Run) 
 	run.PathFilter = sub
 	w := newWalker(lib.RootPath, lib.Kind, log)
 	switch {
-	case skippedPath(sub, lib.Kind, isFile):
+	case w.skippedPath(sub, isFile):
 	case isFile:
 		if _, err := w.read(parentRel(sub)); err != nil {
 			return "", fmt.Errorf("read %s: %w", parentRel(sub), err)
@@ -504,7 +503,7 @@ func (s *Scanner) scan(ctx context.Context, lib Library, opt Options, run *Run) 
 		}
 	}
 
-	plans := planFiles(lib, w)
+	plans := planFiles(lib, w, st.showAlias)
 	if err := s.process(ctx, lib, opt, st, w, plans, run, log); err != nil {
 		return "", err
 	}
@@ -513,7 +512,7 @@ func (s *Scanner) scan(ctx context.Context, lib Library, opt Options, run *Run) 
 	}
 	// Extras before reconcile: an item that lost its versions to another (a
 	// grouping change) is deleted there, and its extras must have moved first.
-	if !skippedPath(sub, lib.Kind, isFile) {
+	if !w.skippedPath(sub, isFile) {
 		if err := s.scanExtras(ctx, lib, opt, st, w, seen, sub, isFile, log); err != nil {
 			return "", err
 		}

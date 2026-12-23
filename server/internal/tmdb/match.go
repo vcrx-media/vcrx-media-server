@@ -17,11 +17,22 @@ import (
 // Normalize lowercases a title, drops punctuation and a leading article, folds
 // "&" into "and" and common accented letters into ASCII, and collapses spaces.
 func Normalize(s string) string {
+	out := fold(s)
+	for _, a := range []string{"the ", "a ", "an "} {
+		if strings.HasPrefix(out, a) && len(out) > len(a) {
+			return out[len(a):]
+		}
+	}
+	return out
+}
+
+// fold is Normalize with the leading article kept.
+func fold(s string) string {
 	s = strings.ToLower(strings.ReplaceAll(s, "&", " and "))
 	var b strings.Builder
 	space := true
 	for _, r := range s {
-		if f, ok := fold[r]; ok {
+		if f, ok := accents[r]; ok {
 			r = f
 		}
 		switch {
@@ -37,17 +48,10 @@ func Normalize(s string) string {
 			}
 		}
 	}
-	out := strings.TrimSpace(b.String())
-	for _, a := range []string{"the ", "a ", "an "} {
-		if strings.HasPrefix(out, a) && len(out) > len(a) {
-			out = out[len(a):]
-			break
-		}
-	}
-	return out
+	return strings.TrimSpace(b.String())
 }
 
-var fold = map[rune]rune{
+var accents = map[rune]rune{
 	'à': 'a', 'á': 'a', 'â': 'a', 'ã': 'a', 'ä': 'a', 'å': 'a', 'ç': 'c', 'è': 'e', 'é': 'e', 'ê': 'e', 'ë': 'e',
 	'ì': 'i', 'í': 'i', 'î': 'i', 'ï': 'i', 'ñ': 'n', 'ò': 'o', 'ó': 'o', 'ô': 'o', 'õ': 'o', 'ö': 'o', 'ø': 'o',
 	'ù': 'u', 'ú': 'u', 'û': 'u', 'ü': 'u', 'ý': 'y', 'ÿ': 'y',
@@ -120,12 +124,35 @@ func Shortlist(results []Result, title string, year int, country string) ([]Resu
 		}
 	}
 	if len(same) > 0 {
-		return same, ""
+		return sameArticle(same, title), ""
 	}
 	if len(near) > 0 {
-		return near, ""
+		return sameArticle(near, title), ""
 	}
 	return nil, "no result with this title in or next to this year"
+}
+
+// sameArticle settles a tie between titles that differ only in their leading
+// article: "Runner" and "The Runner" can be two films of one year. The results
+// spelled like title win; when none is, the list comes back as it was.
+func sameArticle(list []Result, title string) []Result {
+	if len(list) < 2 {
+		return list
+	}
+	want := fold(title)
+	var keep []Result
+	for _, r := range list {
+		for _, t := range r.titles() {
+			if fold(t) == want {
+				keep = append(keep, r)
+				break
+			}
+		}
+	}
+	if len(keep) == 0 {
+		return list
+	}
+	return keep
 }
 
 // Pick returns the one result Shortlist leaves, or 0 and the reason there is
