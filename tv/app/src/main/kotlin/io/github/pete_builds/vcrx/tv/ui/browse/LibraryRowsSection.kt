@@ -47,7 +47,7 @@ private const val GENRE_ROW_ITEMS = 20
 
 /**
  * A movie or TV library's Recommended rows ([MovieRows], [ShowRows]): one Home
- * request, this library's own Continue Watching (and, for films, Up Next),
+ * request, this library's own Continue Watching,
  * the library's genre counts, then a request per leading genre (and, for
  * films, per chosen collection), all at once. Kept per library so the rows
  * and the chosen mode survive a trip to Details.
@@ -73,11 +73,10 @@ class LibraryRowsViewModel(private val graph: AppGraph, private val library: Lib
             state = try {
                 val rows = coroutineScope {
                     val home = async { graph.api.home() }
-                    val personal = if (films) listOf(ShowRows.CONTINUE, MovieRows.UP_NEXT) else listOf(ShowRows.CONTINUE)
-                    val own = personal.map { id -> async { ownRow(id) } }
+                    val own = async { ownRow(ShowRows.CONTINUE) }
                     val collections = async { if (films) shelf() else Shelf(emptySet(), emptyList()) }
                     val genres = genreRows()
-                    val homeRows = LibraryRows.withOwnRows(home.await(), own.awaitAll().filterNotNull())
+                    val homeRows = LibraryRows.withOwnRows(home.await(), listOfNotNull(own.await()))
                     if (films) {
                         val shelf = collections.await()
                         MovieRows.build(library.id, homeRows, shelf.rows, shelf.ids, genres)

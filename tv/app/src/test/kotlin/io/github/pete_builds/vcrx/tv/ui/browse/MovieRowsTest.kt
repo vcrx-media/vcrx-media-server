@@ -30,7 +30,6 @@ class MovieRowsTest {
             row("recently_released", *three(40)),
             row("seasonal:christmas", *three(30), show(31)),
             row("recently_added_movies:$films", *three(20)),
-            row("up_next_movies", *three(10)),
             row("continue_watching", episode(5), movie(1)),
             row("genre:Comedy", *three(70)),
             row("collection:9", *three(80)),
@@ -40,28 +39,27 @@ class MovieRowsTest {
         val rows = MovieRows.build(films, home, collections, setOf(9L, 12L), genres)
         assertEquals(
             listOf(
-                "continue_watching", "up_next_movies", "recently_added_movies:$films", "seasonal:christmas", "recently_released",
+                "continue_watching", "recently_added_movies:$films", "seasonal:christmas", "recently_released",
                 "unwatched_gems", "top_rated_movies", "genre:Comedy", "collection:9", "collection:12", "genre:Drama",
             ),
             rows.map { it.id },
         )
-        assertEquals("Recently Added", rows[2].title)
+        assertEquals("Recently Added", rows[1].title)
         // Every row is this library's films only: the episode and the show drop out.
         assertEquals(listOf(1L), rows[0].items.map { it.id })
-        assertEquals(listOf(30L, 31L, 32L), rows[3].items.map { it.id })
+        assertEquals(listOf(30L, 31L, 32L), rows[2].items.map { it.id })
         rows.forEach { r -> r.items.forEach { assertEquals("movie", it.kind); assertEquals(films, it.libraryId) } }
     }
 
     @Test
-    fun continueWatchingAndUpNextShowWithOneFilmButOtherRowsNeedThree() {
+    fun continueWatchingShowsWithOneFilmButOtherRowsNeedThree() {
         val home = listOf(
             row("continue_watching", movie(1)),
-            row("up_next_movies", movie(2)),
             row("recently_released", movie(3), movie(4)),
             row("unwatched_gems", movie(5), movie(6), movie(7)),
         )
         val rows = MovieRows.build(films, home, listOf(row("collection:9", movie(8), movie(9))), setOf(9L), listOf("Drama" to listOf(movie(10))))
-        assertEquals(listOf("continue_watching", "up_next_movies", "unwatched_gems"), rows.map { it.id })
+        assertEquals(listOf("continue_watching", "unwatched_gems"), rows.map { it.id })
     }
 
     @Test
@@ -69,7 +67,6 @@ class MovieRowsTest {
         val home = listOf(
             // Only episodes, and a film from another movie library: nothing to continue here.
             row("continue_watching", episode(5), movie(1, lib = other)),
-            row("up_next_movies", movie(2, lib = other)),
             // Another library's Recently Added is not this one's.
             row("recently_added_movies:$other", movie(11, lib = other), movie(12, lib = other), movie(13, lib = other)),
             // Mixed rows keep this library's films; a row left short vanishes.
@@ -112,18 +109,18 @@ class MovieRowsTest {
     }
 
     @Test
-    fun aLibrarysOwnPersonalRowsReplaceHomesAndHiddenOnesStayHidden() {
+    fun aLibrarysOwnContinueWatchingReplacesHomes() {
         val home = listOf(
             row("continue_watching", *Array(20) { episode(100L + it) }),
             row("trending", *three(1)),
         )
-        val own = listOf(row("continue_watching:$films", movie(50)), row("up_next_movies:$films", movie(60)))
+        val own = listOf(row("continue_watching:$films", movie(50)))
         val merged = LibraryRows.withOwnRows(home, own)
         // Home's twenty episodes crowded the paused film out; the library's own row has it.
         assertEquals(listOf("continue_watching", "trending"), merged.map { it.id })
         assertEquals(listOf(50L), merged[0].items.map { it.id })
-        // Up Next was hidden in Customize Home (absent from Home), so it stays out.
-        assertEquals(listOf("continue_watching", "trending"), MovieRows.build(films, merged, emptyList(), emptySet(), emptyList()).map { it.id })
+        // Hidden in Customize Home (absent from Home), it stays out.
+        assertEquals(listOf("trending"), LibraryRows.withOwnRows(home.drop(1), own).map { it.id })
         // An own row that did not load leaves Home's.
         assertEquals(home, LibraryRows.withOwnRows(home, emptyList()))
     }

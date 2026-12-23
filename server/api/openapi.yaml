@@ -439,8 +439,8 @@ paths:
       operationId: getHomeRow
       summary: >-
         A Home row's See all view: the row with up to 100 titles, under the caller's access. row_id is a HomeRow id
-        from /api/v1/home, such as top_rated_movies, genre:Comedy or seasonal:halloween. Continue Watching and Up Next
-        have none, but continue_watching:<library id> and up_next_movies:<library id> give either row for one library,
+        from /api/v1/home, such as top_rated_movies, genre:Comedy or seasonal:halloween. Continue Watching
+        has none, but continue_watching:<library id> gives it for one library,
         narrowed before the row's limit, for a library's own page; a library the caller may not see is not found.
       parameters:
         - { name: row_id, in: path, required: true, schema: { type: string } }
@@ -4484,9 +4484,9 @@ components:
         id:
           type: string
           description: >-
-            Stable for the row, and the key for its See all view: continue_watching, up_next_movies (the next film of each
-            film series the caller has finished a film of in the last year; like continue_watching it has no See all, and
-            both have a one-library form for GET /api/v1/rows/{row_id}), recently_added_movies:<library id>,
+            Stable for the row, and the key for its See all view: continue_watching (titles in
+            progress, the next episode of each show and the next film of each film series the caller has finished one of
+            lately; it has no See all, but a one-library form for GET /api/v1/rows/{row_id}), recently_added_movies:<library id>,
             recently_added_tv:<library id>, seasonal:<season id> (seasonal:<season id>:family for the kids' row),
             new_seasons, because_you_watched:<item id>, trending, recently_released, top_rated_movies, top_rated_shows,
             unwatched_gems, genre:<genre>, collection:<collection id>, most_watched, most_watched_by_you, rediscover,

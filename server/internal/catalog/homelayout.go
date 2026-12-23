@@ -25,8 +25,7 @@ type RowSlot struct {
 // HomeSlots is the default order of Home, close to Plex's: what you are in the
 // middle of, what is new, then what is popular, then ways in by taste.
 var HomeSlots = []RowSlot{
-	{"continue_watching", "Continue Watching", "Titles in progress and the next episode of shows you are watching.", true},
-	{"up_next_movies", "Up Next Movies", "The next film in each film series you have started.", true},
+	{"continue_watching", "Continue Watching", "Titles in progress, the next episode of shows you are watching and the next film of series you have started.", true},
 	{"recently_added_movies", "Recently Added Movies", "The newest films, one row per movie library.", true},
 	{"recently_added_tv", "Recently Added TV", "Shows with new episodes, one row per TV library.", true},
 	{"seasonal", "Holiday and Seasonal Picks", "Halloween, Thanksgiving, Christmas, Valentine's Day and summer, in their season.", true},
@@ -89,8 +88,8 @@ var ErrBadLayout = errors.New("bad layout")
 // every slot) with their default. Such a slot goes right after the slot
 // before it in HomeSlots when the layout has that one, whether saved or placed
 // here just before, so new rows land where they belong in a layout someone
-// already saved (Up Next Movies after Continue Watching, and two new rows side
-// by side in order); otherwise at the end, in HomeSlots' order.
+// already saved (and two new rows side by side in order); otherwise at the
+// end, in HomeSlots' order.
 func normalize(saved []LayoutEntry) []LayoutRow {
 	out := make([]LayoutRow, 0, len(HomeSlots))
 	seen := map[string]bool{}

@@ -47,7 +47,7 @@ func TestHomeLayoutAPI(t *testing.T) {
 	// The listed rows first, as saved (Continue Watching keeps its saved
 	// setting), then the rows the layout leaves out in the default order (#198).
 	if l.Source != "user" || len(l.Rows) != len(catalog.HomeSlots) || l.Rows[0].Key != "trending" || l.Rows[1].Key != "continue_watching" ||
-		l.Rows[1].Enabled || l.Rows[2].Key != "up_next_movies" || l.Rows[3].Key != "recently_added_movies" {
+		l.Rows[1].Enabled || l.Rows[2].Key != "recently_added_movies" || l.Rows[3].Key != "recently_added_tv" {
 		t.Fatalf("saved layout = %+v", l)
 	}
 	if other := get(f.strangerTok, "/api/v1/layout/home"); other.Source != "default" {

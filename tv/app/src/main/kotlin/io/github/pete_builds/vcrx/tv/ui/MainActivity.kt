@@ -80,7 +80,7 @@ class MainActivity : ComponentActivity() {
                 composable<BrowseRoute> { BrowseScreen() }
                 composable<DetailsRoute> { entry ->
                     val route = entry.toRoute<DetailsRoute>()
-                    DetailsScreen(route.itemId, route.fromUpNext)
+                    DetailsScreen(route.itemId, route.fromContinue)
                 }
                 composable<CollectionRoute> { entry ->
                     val route = entry.toRoute<CollectionRoute>()

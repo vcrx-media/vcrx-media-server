@@ -733,7 +733,7 @@ func TestHomeLayoutOrderAndHide(t *testing.T) {
 	for _, r := range l.Rows {
 		keys = append(keys, r.Key)
 	}
-	want := []string{"trending", "recently_added_movies", "continue_watching", "up_next_movies", "recently_added_tv", "seasonal",
+	want := []string{"trending", "recently_added_movies", "continue_watching", "recently_added_tv", "seasonal",
 		"new_seasons", "because_you_watched", "recently_released", "top_rated_movies", "top_rated_shows", "unwatched_gems", "genres",
 		"collections", "most_watched", "most_watched_by_you", "rediscover", "best_of_decade", "tmdb_trending", "tmdb_popular"}
 	if err != nil || l.Source != "user" || !slices.Equal(keys, want) || l.Rows[1].Enabled {
