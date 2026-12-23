@@ -14,6 +14,14 @@ const UpNextWindow = 60 * 24 * time.Hour
 // series keeps offering its next film in Continue Watching.
 const UpNextMoviesWindow = 365 * 24 * time.Hour
 
+// continueRowSize is how many titles Continue Watching holds, and maxNextFilms
+// how many of them may be the next films of series: marking a shelf of series
+// watched dates all of theirs now, and they must not push out what is paused.
+const (
+	continueRowSize = 20
+	maxNextFilms    = continueRowSize / 2
+)
+
 type recent struct {
 	id int64
 	at int64
@@ -120,15 +128,15 @@ func (q *homeQuery) continueWatching(lib int64, films bool) ([]int64, error) {
 		}
 		// The two reads can straddle a change to a film's progress, which would
 		// list it twice, and a repeated id breaks a client's list.
-		for _, f := range next {
+		for _, f := range next[:min(len(next), maxNextFilms)] {
 			if !slices.ContainsFunc(out, func(r recent) bool { return r.id == f.id }) {
 				out = append(out, f)
 			}
 		}
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].at > out[j].at })
-	if len(out) > 20 {
-		out = out[:20]
+	if len(out) > continueRowSize {
+		out = out[:continueRowSize]
 	}
 	ids := make([]int64, len(out))
 	for i, r := range out {

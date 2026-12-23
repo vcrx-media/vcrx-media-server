@@ -220,6 +220,23 @@ func TestNextFilmsRules(t *testing.T) {
 	}
 }
 
+// Marking many series watched at once dates all their next films now: they take
+// at most half the row, so an older paused film stays on it.
+func TestNextFilmsLeaveRoomForPausedTitles(t *testing.T) {
+	f := newHomeFx(t)
+	at := f.now.Add(-30 * day).UnixMilli()
+	f.exec(`INSERT INTO watch_state (user_id, item_id, position_ms, last_played_at, updated_at) VALUES (?, ?, 600000, ?, ?)`,
+		f.friendID, f.movie("Paused Film", mo{}), at, at)
+	for k := range int64(continueRowSize + 5) {
+		f.watched(f.friendID, f.movie(fmt.Sprintf("Series %d One", k), mo{coll: 100 + k, year: 2001}), 0)
+		f.movie(fmt.Sprintf("Series %d Two", k), mo{coll: 100 + k, year: 2003})
+	}
+	got := titles(rowByID(f.home(f.friend), "continue_watching"))
+	if len(got) != maxNextFilms+1 || got[len(got)-1] != "Paused Film" {
+		t.Errorf("Continue Watching = %v", got)
+	}
+}
+
 // Home's personal rows narrowed to one library come through the row route,
 // filtered before the row's limit, so a paused film is not lost behind the
 // episodes of a binge.
