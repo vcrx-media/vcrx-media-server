@@ -116,6 +116,12 @@ func TestAFailedGuideReadKeepsTheGuide(t *testing.T) {
 	if err := r.RefreshGuide(ctx, src); err == nil {
 		t.Fatal("a sign-in page was read as a guide")
 	}
+	// A good programme, then one too large to hold: the whole read is refused.
+	served = `<tv>` + programme("news", "Half Read", guideAt, guideAt.Add(time.Hour)) +
+		`<programme><desc>` + strings.Repeat("x", 2*maxGuideEntryBytes) + `</desc></programme></tv>`
+	if err := r.RefreshGuide(ctx, src); err == nil || err.Error() != errGuideEntryTooLarge.Error() {
+		t.Fatalf("oversized entry: %v", err)
+	}
 	if _, err := s.DB.Exec(`UPDATE live_sources SET guide_url = 'http://127.0.0.1:1/epg.xml?key=s3cret' WHERE id = ?`, src); err != nil {
 		t.Fatal(err)
 	}

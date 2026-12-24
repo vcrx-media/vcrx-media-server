@@ -38,14 +38,50 @@ type Programme struct {
 // maxGuideBytes caps what a guide may make the server read once unzipped.
 const maxGuideBytes = 512 << 20
 
+// maxGuideEntryBytes caps one element under <tv>, which the decoder holds
+// whole. A real channel or programme is a few KB.
+const maxGuideEntryBytes = 1 << 20
+
+// errGuideEntryTooLarge stops a read at an element over maxGuideEntryBytes.
+// The decoder cannot step over one without holding it, so the read fails and
+// the source keeps the guide it had.
+var errGuideEntryTooLarge = errors.New("the guide has an entry larger than 1 MB")
+
+// entryReader is the decoder's input. It fails once left bytes have been taken.
+type entryReader struct {
+	r    *bufio.Reader
+	left int
+}
+
+func (e *entryReader) Read(p []byte) (int, error) {
+	if e.left <= 0 {
+		return 0, errGuideEntryTooLarge
+	}
+	n, err := e.r.Read(p[:min(len(p), e.left)])
+	e.left -= n
+	return n, err
+}
+
+func (e *entryReader) ReadByte() (byte, error) {
+	if e.left <= 0 {
+		return 0, errGuideEntryTooLarge
+	}
+	b, err := e.r.ReadByte()
+	if err == nil {
+		e.left--
+	}
+	return b, err
+}
+
 // ErrNotXMLTV is a body whose root element is not <tv>.
 var ErrNotXMLTV = errors.New("not an XMLTV guide: the root element is not <tv>")
 
 // ParseXMLTV reads an XMLTV guide, gzipped or not, one element at a time:
 // onChannel for each <channel> (the format lists them all before the first
 // programme) and onProgramme for each <programme> with a valid start and
-// stop. An error from either stops the read and is returned. Text in any
-// charset the guide declares is read as UTF-8.
+// stop. An error from either stops the read and is returned, as is an element
+// over maxGuideEntryBytes. Text in any charset the guide declares is read as
+// UTF-8.
 func ParseXMLTV(r io.Reader, onChannel func(GuideChannel), onProgramme func(Programme) error) error {
 	br := bufio.NewReader(r)
 	if magic, err := br.Peek(2); err == nil && magic[0] == 0x1f && magic[1] == 0x8b {
@@ -56,7 +92,8 @@ func ParseXMLTV(r io.Reader, onChannel func(GuideChannel), onProgramme func(Prog
 		defer func() { _ = gz.Close() }()
 		br = bufio.NewReader(gz)
 	}
-	dec := xml.NewDecoder(io.LimitReader(br, maxGuideBytes))
+	in := &entryReader{r: bufio.NewReader(io.LimitReader(br, maxGuideBytes))}
+	dec := xml.NewDecoder(in)
 	dec.CharsetReader = func(label string, in io.Reader) (io.Reader, error) {
 		enc, err := ianaindex.IANA.Encoding(label)
 		if err != nil || enc == nil {
@@ -66,6 +103,8 @@ func ParseXMLTV(r io.Reader, onChannel func(GuideChannel), onProgramme func(Prog
 	}
 	sawRoot := false
 	for {
+		// A fresh allowance for each token, and for the element it opens.
+		in.left = maxGuideEntryBytes
 		tok, err := dec.Token()
 		if errors.Is(err, io.EOF) {
 			if !sawRoot {
@@ -74,7 +113,7 @@ func ParseXMLTV(r io.Reader, onChannel func(GuideChannel), onProgramme func(Prog
 			return nil
 		}
 		if err != nil {
-			if !sawRoot {
+			if !sawRoot && !errors.Is(err, errGuideEntryTooLarge) {
 				return ErrNotXMLTV
 			}
 			return fmt.Errorf("read the guide: %w", err)
