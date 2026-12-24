@@ -53,8 +53,11 @@ server is still up; nothing in them touches it.
    have printed `29 -> 29` because an earlier local build already migrated; the copy needed is then an older one. No
    such file means there is no rollback to that release. The time in its name (UTC) is the moment everything after
    which is lost.
-3. **Write down what must be redone:** devices revoked, passwords, PINs, limits and library access changed, invites
-   made and libraries shared over DLNA, since that time.
+3. **Write down what must be redone** since that time. Access taken away comes first: devices revoked, lent tapes
+   returned, friends' servers unlinked, users disabled, and passwords, PINs, limits and library access changed. Then
+   invites made and libraries shared over DLNA. Read the migrations between the two schemas as well, because one can
+   take access away by itself: going back below schema 29 gives kids' profiles their music and audiobook libraries
+   back (`0029_kids_no_audio_by_default.sql`), so those must be unticked again for every kid's profile.
 4. **Rehearse with the target's own binary**, on a copy. This checks the config as well as the database: the target
    refuses keys it does not know, and values too (v0.2.0 knows `kind` but refuses `kind: audiobook`).
 
@@ -79,7 +82,9 @@ server is still up; nothing in them touches it.
    stopped, so the "is anyone watching" check cannot sign in. Nothing but the host itself can connect now. DLNA is the
    exception: when it is on, it opens its own port on the home network, with the shared libraries the backup had.
 7. **Redo step 3's list**, revocations first, from the host or through a tunnel (`ssh -L 3750:127.0.0.1:3750 HOST`,
-   then `http://localhost:3750`). Settings > Devices must show every device on the list as revoked.
+   then `http://localhost:3750`). Go on only when Settings > Devices shows every device on the list as revoked, Settings >
+   Friends no longer lists an unlinked server, returned tapes show as returned, and Settings > Users shows each
+   profile's libraries and limits as they were.
 8. **Open it.** Put `VCRX_BIND` back in `.env`, `docker compose up -d --no-build`, start the reverse proxy, then check
    the served version, `/readyz` and the smoke test, as above.
 
