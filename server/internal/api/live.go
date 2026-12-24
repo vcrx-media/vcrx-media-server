@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/pete-builds/vcrx-media-server/server/internal/live"
+	"github.com/pete-builds/vcrx-media-server/server/internal/policy"
 )
 
 // Live is IPTV (milestone 11): the channels from the admin's playlists.
@@ -544,6 +545,32 @@ func (s *Server) liveLeave(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// maySplitScreen: split-screen size is a conversion, so it asks the account's
+// permission to convert.
+func maySplitScreen(pol policy.Policy) bool { return pol.IsAdmin || pol.AllowTranscode }
+
+func refuseSplitScreen(w http.ResponseWriter) {
+	writeError(w, http.StatusForbidden, "playback_refused",
+		"Split screen needs converting on the server, and your account is not allowed to do that. Watch one channel, or ask the owner.")
+}
+
+// liveRun is liveTarget for a pull already running: a split-screen one also
+// asks the converting permission again, and a viewer who lost it leaves the
+// pull, so it stops at once when nobody else is watching.
+func (s *Server) liveRun(w http.ResponseWriter, r *http.Request) (live.WatchTarget, bool) {
+	t, ok := s.liveTarget(w, r)
+	if !ok {
+		return t, false
+	}
+	run := r.PathValue("run")
+	if s.Live.Streams.IsSmall(t.Channel, run) && !maySplitScreen(info(r).Policy) {
+		_ = s.Live.Streams.Leave(t.Channel, run, viewer(r)) // already gone is as good
+		refuseSplitScreen(w)
+		return live.WatchTarget{}, false
+	}
+	return t, true
+}
+
 // liveWatch starts the channel's pull, or joins the one running, and
 // answers with the playlist to play.
 func (s *Server) liveWatch(w http.ResponseWriter, r *http.Request) {
@@ -551,13 +578,11 @@ func (s *Server) liveWatch(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	// Split-screen size is a conversion, so it asks the account's permission
-	// to convert, a pull someone else already runs included. Where the server
-	// does not shrink, the same request gets the channel as it is.
+	// Asked before joining a pull someone else already runs, too. Where the
+	// server does not shrink, a small request gets the channel as it is.
 	small := r.URL.Query().Get("size") == "small"
-	if pol := info(r).Policy; small && s.Live.Streams.Shrink && !pol.IsAdmin && !pol.AllowTranscode {
-		writeError(w, http.StatusForbidden, "playback_refused",
-			"Split screen needs converting on the server, and your account is not allowed to do that. Watch one channel, or ask the owner.")
+	if small && s.Live.Streams.Shrink && !maySplitScreen(info(r).Policy) {
+		refuseSplitScreen(w)
 		return
 	}
 	max := 0
@@ -591,7 +616,7 @@ func (s *Server) liveWatch(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) liveWatchPlaylist(w http.ResponseWriter, r *http.Request) {
-	t, ok := s.liveTarget(w, r)
+	t, ok := s.liveRun(w, r)
 	if !ok {
 		return
 	}
@@ -617,13 +642,18 @@ func (s *Server) liveWatchPlaylist(w http.ResponseWriter, r *http.Request) {
 // browsers that have no HLS (every one but Safari). It asks the grant again
 // every few segments.
 func (s *Server) liveWatchStream(w http.ResponseWriter, r *http.Request) {
-	t, ok := s.liveTarget(w, r)
+	t, ok := s.liveRun(w, r)
 	if !ok {
 		return
 	}
-	pol := info(r).Policy
+	was, small := info(r).Policy, s.Live.Streams.IsSmall(t.Channel, r.PathValue("run"))
 	allowed := func() bool {
-		_, err := s.Live.Store.WatchTarget(r.Context(), t.Channel, pol.CanWatchLive())
+		// Read again: this one request can last for hours.
+		pol, err := policy.Load(r.Context(), s.DB, was.UserID, was.IsAdmin)
+		if err != nil || small && !maySplitScreen(pol) {
+			return false
+		}
+		_, err = s.Live.Store.WatchTarget(r.Context(), t.Channel, pol.CanWatchLive())
 		return err == nil
 	}
 	// Headers go out with the first bytes, once the pull has some.
@@ -664,7 +694,7 @@ func (l *lazyHeaders) Write(p []byte) (int, error) {
 }
 
 func (s *Server) liveWatchSegment(w http.ResponseWriter, r *http.Request) {
-	t, ok := s.liveTarget(w, r)
+	t, ok := s.liveRun(w, r)
 	if !ok {
 		return
 	}
