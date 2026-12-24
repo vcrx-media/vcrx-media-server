@@ -2,7 +2,6 @@ package io.github.pete_builds.vcrx.mobile.ui
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -194,6 +193,3 @@ fun FactLine(parts: List<String?>) {
 fun RowHeader(text: String) = Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
     Text(text, style = SectionTitle)
 }
-
-@Composable
-fun FillBox(content: @Composable () -> Unit) = Box(Modifier.fillMaxSize()) { content() }

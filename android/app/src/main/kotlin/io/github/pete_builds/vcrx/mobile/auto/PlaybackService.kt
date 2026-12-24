@@ -69,6 +69,7 @@ import io.github.pete_builds.vcrx.mobile.offline.ListenPlace
 import io.github.pete_builds.vcrx.mobile.offline.OfflineAudioStore
 import io.github.pete_builds.vcrx.mobile.offline.OfflineProgressQueue
 import io.github.pete_builds.vcrx.mobile.ui.MainActivity
+import io.github.pete_builds.vcrx.mobile.ui.NotificationOpen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
@@ -165,7 +166,7 @@ class PlaybackService : MediaLibraryService() {
         scope.launch { app.sessionGeneration.drop(1).collect { stopHomeNetwork() } }
         // So does the server saying a rating cap or an allow list now limits this session (#187).
         scope.launch { app.me.map { it?.contentLimited == true }.distinctUntilChanged().filter { it }.collect { stopHomeNetwork() } }
-        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val open = PendingIntent.getActivity(this, NotificationOpen.Playback.requestCode, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         session = MediaLibrarySession.Builder(this, player, Callback()).setSessionActivity(open).build()
         startTicker()
     }
@@ -920,6 +921,8 @@ class PlaybackService : MediaLibraryService() {
                         .setTitle(m.title?.toString()?.take(200) ?: "Untitled")
                         .setArtist(m.artist?.toString()?.take(120))
                         .setAlbumTitle(m.albumTitle?.toString()?.take(120))
+                        // Only this one extra of the caller's is carried over.
+                        .setExtras(m.extras?.takeIf { it.getBoolean(DlnaMediaSourceFactory.NO_SEEK) }?.let { Bundle().apply { putBoolean(DlnaMediaSourceFactory.NO_SEEK, true) } })
                         .setIsBrowsable(false)
                         .setIsPlayable(true)
                         .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)

@@ -5,8 +5,12 @@
 # the Gradle tasks, and the FFmpeg build reruns only when its pins change.
 name: tv
 
+# A pull request runs this once. A push runs it only on main, which also keeps the
+# cache every pull request starts from; without the branch filter each commit of a
+# pull request built twice, and a merge of main into any branch built both apps.
 on:
   push:
+    branches: [main]
     paths:
       - "tv/**"
       - "shared/**"

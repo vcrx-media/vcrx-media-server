@@ -37,6 +37,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -294,13 +295,14 @@ private fun Grid(vm: GuideViewModel) {
             val gridWidth = maxWidth - CHANNEL_WIDTH
             val perMs = gridWidth.value / Guide.SPAN_MS
             val x = { ms: Long -> ((ms - cursor.view) * perMs).dp }
+            val locale = LocalConfiguration.current.locales[0]
             val count = ((maxHeight - HEADER_HEIGHT) / ROW_HEIGHT).toInt().coerceAtLeast(1)
             LaunchedEffect(count) { vm.resize(count) }
             Box(Modifier.height(HEADER_HEIGHT).fillMaxWidth()) {
-                Label(Guide.day(cursor.view, now, zone, Locale.getDefault()), style = MaterialTheme.typography.labelLarge, color = White)
+                Label(Guide.day(cursor.view, now, zone, locale), style = MaterialTheme.typography.labelLarge, color = White)
                 for (tick in Guide.ticks(cursor.view)) {
                     val text = if (tick != cursor.view && Guide.startsDay(tick, zone)) {
-                        Guide.day(tick, now, zone, Locale.getDefault()) + "  " + clock(tick)
+                        Guide.day(tick, now, zone, locale) + "  " + clock(tick)
                     } else {
                         clock(tick)
                     }

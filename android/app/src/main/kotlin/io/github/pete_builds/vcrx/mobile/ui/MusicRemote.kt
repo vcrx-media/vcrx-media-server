@@ -18,6 +18,7 @@ import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionToken
+import io.github.pete_builds.vcrx.dlna.DlnaMediaSourceFactory
 import io.github.pete_builds.vcrx.mobile.auto.AudioKind
 import io.github.pete_builds.vcrx.mobile.auto.BrowseId
 import io.github.pete_builds.vcrx.mobile.auto.Commands
@@ -40,6 +41,8 @@ data class NowPlaying(
     val book: BookNow? = null,
     /** When the sleep timer pauses: wall clock ms, -1 for the end of the chapter, 0 for off. */
     val sleepAt: Long = 0L,
+    /** False for a home network file whose server cannot seek in it. */
+    val seekable: Boolean = true,
 )
 
 /** Where the listener is in the book playing, from what the service publishes. */
@@ -101,7 +104,11 @@ class MusicRemote(private val controller: MediaController) {
         val items = list.map { t ->
             MediaItem.Builder()
                 .setMediaId(BrowseId.dlnaTrack(t.url!!))
-                .setMediaMetadata(MediaMetadata.Builder().setTitle(t.title).setArtist(t.artist).setAlbumTitle(t.album).build())
+                .setMediaMetadata(
+                    MediaMetadata.Builder().setTitle(t.title).setArtist(t.artist).setAlbumTitle(t.album)
+                        .setExtras(if (t.seekable) null else Bundle().apply { putBoolean(DlnaMediaSourceFactory.NO_SEEK, true) })
+                        .build(),
+                )
                 .build()
         }
         controller.setMediaItems(items, at, 0)
@@ -157,6 +164,7 @@ class MusicRemote(private val controller: MediaController) {
             speed = controller.playbackParameters.speed,
             book = if (kind == AudioKind.Book) book(extras, m.extras?.getLong(PlaybackService.EXTRA_CONVERTED_START_MS) ?: 0L) else null,
             sleepAt = extras.getLong(PlaybackService.KEY_SLEEP_AT),
+            seekable = m.extras?.getBoolean(DlnaMediaSourceFactory.NO_SEEK) != true,
         )
     }
 

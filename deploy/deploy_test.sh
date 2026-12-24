@@ -86,11 +86,12 @@ mv deploy/.flexbot-password "$work/pw"
 PLAYING=0 refused "the password file was missing"
 mv "$work/pw" deploy/.flexbot-password
 
-# --force deploys, fast-forwards, and labels the build with the new commit.
+# --force deploys, fast-forwards, and labels the build with the new commit, by
+# its tag when it has one: a lightweight tag too, which describe skips without --tags.
+git tag v9.9.9 origin/main
 PLAYING=1 bash deploy/deploy.sh --force > "$work/out" 2>&1 || fail "--force failed: $(cat "$work/out")"
-head=$(git rev-parse --short HEAD)
 [ "$(git log --oneline | wc -l | tr -d ' ')" = 2 ] || fail "did not fast-forward"
-grep -q "compose build VCRX_VERSION=$head" "$work/docker.log" || fail "build not labelled $head: $(cat "$work/docker.log")"
+grep -q "compose build VCRX_VERSION=v9.9.9 " "$work/docker.log" || fail "build not labelled v9.9.9: $(cat "$work/docker.log")"
 grep -q "smoke ran" "$work/out" || fail "smoke test not run"
 # --force still dry-runs the new image's migrations: offline, as the server's
 # user, on the live config folder, after the build and before the restart.

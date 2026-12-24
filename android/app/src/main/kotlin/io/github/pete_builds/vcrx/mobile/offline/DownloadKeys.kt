@@ -38,6 +38,4 @@ object DownloadKeys {
         key.startsWith(EPISODE) -> key.removePrefix(EPISODE).toLongOrNull()?.let(::episodePath)
         else -> null
     }
-
-    fun isAudio(key: String): Boolean = key.startsWith(TRACK) || key.startsWith(BOOK_FILE) || key.startsWith(EPISODE)
 }

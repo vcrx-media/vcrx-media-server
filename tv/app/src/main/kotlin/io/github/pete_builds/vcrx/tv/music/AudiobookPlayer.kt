@@ -227,10 +227,6 @@ class AudiobookPlayer private constructor(private val context: Context, private 
         _state.value = AudiobookState(speed = speed)
     }
 
-    fun clearMessage() {
-        _state.value = _state.value.copy(message = null)
-    }
-
     private val listener = object : Player.Listener {
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) convertedOffsetMs = 0L
