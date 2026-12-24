@@ -20,7 +20,7 @@ For every server deploy and every TV APK. A box is ticked only when the step ran
       (the `release` workflow refuses a tag they do not match).
 - [ ] The release is a tag on `main` (`git tag vX.Y.Z && git push origin vX.Y.Z`) and its `release` workflow
       passed: the image is on ghcr.io for linux/amd64 and linux/arm64, labelled with the version, with an SBOM and
-      build provenance, and its `Image pulls without a login` job passed (a server pulls without a login; a new package starts private).
+      build provenance, and its `Image pulls without a login` job passed, and then `latest` and the `X.Y` tag moved to it (a server pulls without a login; a new package starts private).
 - [ ] The version running now is noted, so there is something to go back to.
 - [ ] A migration is coming: the pre-migration backup will be written to `data/config/backups`; there is free space
       for another copy of the database.
