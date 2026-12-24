@@ -167,7 +167,7 @@ paths:
         no username, password or email. A device invite covers 3 devices in the 7 days after it was made (or
         until it expires, if sooner), and a lent tape's covers one; each device's access ends when the invite
         expires, whenever it joined. A device still signed in that joined with the same device invite signs in again as itself and
-        spends nothing. An unknown, used up, closed, revoked or expired invite is refused with invalid_invite, the
+        spends nothing; the session it came with ends. An unknown, used up, closed, revoked or expired invite is refused with invalid_invite, the
         same answer for each, and wrong invites are limited per address like wrong passwords. The device sees only
         the invite's scope, never the profile picker. With cookie set, the X-VCRX-Client header is required.
       security: []

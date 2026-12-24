@@ -300,6 +300,14 @@ func TestOpeningTheLinkAgainSpendsNothing(t *testing.T) {
 		if r := f.do("GET", "/api/v1/me", out.Token, nil); r.code != 200 {
 			t.Fatalf("its new session: %d", r.code)
 		}
+		// The new session takes the old one's place.
+		wantError(t, "the session it came with", f.do("GET", "/api/v1/me", "", nil, cookie...), 401, "unauthorized")
+		var sessions int
+		_ = f.db.QueryRow(`SELECT COUNT(*) FROM auth_sessions WHERE user_id = ?`, d.userID).Scan(&sessions)
+		if sessions != 1 {
+			t.Fatalf("the device holds %d sessions, want 1", sessions)
+		}
+		cookie[1] = cookieName + "=" + out.Token
 	}
 	if got := f.listDevices(); len(got) != 1 || got[d.id].DevicesUsed != 1 {
 		t.Fatalf("after five more opens: %+v, want one device", got)
@@ -311,9 +319,13 @@ func TestOpeningTheLinkAgainSpendsNothing(t *testing.T) {
 			t.Fatalf("%s: %d", name, r.code)
 		}
 	}
-	if r := f.do("POST", "/api/v1/invites/redeem", "", body, cookie...); r.code != 200 {
-		t.Errorf("a joined browser with a used up link: %d", r.code)
+	again := f.do("POST", "/api/v1/invites/redeem", "", body, cookie...)
+	if again.code != 200 {
+		t.Fatalf("a joined browser with a used up link: %d", again.code)
 	}
+	var now struct{ Token string }
+	again.json(t, &now)
+	cookie[1] = cookieName + "=" + now.Token
 	other := f.invite(nil)
 	for who, tok := range map[string]string{"another invite's device": other.token, "an account": f.friendTok, "an admin": f.adminTok, "nobody": ""} {
 		wantError(t, who, f.do("POST", "/api/v1/invites/redeem", tok, map[string]any{"invite": d.secret}), 401, "invalid_invite")
@@ -323,6 +335,29 @@ func TestOpeningTheLinkAgainSpendsNothing(t *testing.T) {
 		t.Fatalf("revoke: %d", r.code)
 	}
 	wantError(t, "the revoked browser", f.do("POST", "/api/v1/invites/redeem", "", body, cookie...), 401, "invalid_invite")
+}
+
+// A cookie without the client header may be another site's doing, so it does
+// not count as the joined browser: its session is neither used nor ended.
+func TestReopeningByCookieNeedsTheClientHeader(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	d := f.invite(nil)
+	r := f.do("POST", "/api/v1/invites/redeem", "", map[string]any{"invite": d.secret}, "Cookie", cookieName+"="+d.token)
+	var out struct{ Device struct{ ID int64 } }
+	r.json(t, &out)
+	if r.code != 200 || out.Device.ID == d.id {
+		t.Errorf("no header: %d device %d, want a new device, as for a stranger with the link", r.code, out.Device.ID)
+	}
+	if r := f.do("GET", "/api/v1/me", d.token, nil); r.code != 200 {
+		t.Errorf("the browser's own session after it: %d", r.code)
+	}
+	// Control: with the header, it is the same device.
+	r = f.do("POST", "/api/v1/invites/redeem", "", map[string]any{"invite": d.secret}, "Cookie", cookieName+"="+d.token, csrfHeader, "web")
+	r.json(t, &out)
+	if r.code != 200 || out.Device.ID != d.id {
+		t.Errorf("with the header: %d device %d, want %d", r.code, out.Device.ID, d.id)
+	}
 }
 
 // Every link that does not work gets the same answer, byte for byte, so

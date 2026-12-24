@@ -2390,7 +2390,7 @@ async function inviteLoop(s, evaluate, getExceptions, setExceptions) {
       // and the next one is refused.
       const redeem = (credentials) => fetch("/api/v1/invites/redeem", { method: "POST", credentials,
         headers: { "X-VCRX-Client": "web", "Content-Type": "application/json" },
-        body: JSON.stringify({ invite: ${JSON.stringify(minted.url.split("/").pop())}, device: { name: "Spare browser" } }) })
+        body: JSON.stringify({ invite: ${JSON.stringify(minted.url.split("/").pop())}, cookie: true, device: { name: "Spare browser" } }) })
         .then(async (r) => ({ status: r.status, used: ((await r.json()).device || {}).devices_used }));
       const replay = [await redeem("same-origin"), await redeem("omit"), await redeem("omit"), await redeem("omit")];
       const avatarBtn = !document.getElementById("nav-profile").hidden;
@@ -2463,6 +2463,7 @@ async function inviteLoop(s, evaluate, getExceptions, setExceptions) {
     if (asked.why) fail("invite", asked.why);
     else {
       if (!/Ask the owner for a new link/.test(asked.err)) fail("invite", `a used up link told a signed-out browser "${asked.err}" on ${asked.hash}`);
+      if (asked.hash !== "#/") fail("invite", `a refused link stayed in the address bar: ${asked.hash}`);
       if (/\b(null|undefined|NaN)\b/.test(asked.page)) fail("invite", `the invite page shows junk: ${asked.page}`);
       if (!/Pair with a phone/.test(asked.page)) fail("invite", `the invite page does not say how a TV signs in: ${asked.page}`);
     }

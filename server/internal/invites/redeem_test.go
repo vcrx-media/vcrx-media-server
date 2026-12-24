@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"sync"
 	"testing"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/pete-builds/vcrx-media-server/server/internal/auth"
 	"github.com/pete-builds/vcrx-media-server/server/internal/db"
+	"github.com/pete-builds/vcrx-media-server/server/internal/policy"
 )
 
 // clock is a time the test moves by hand.
@@ -265,5 +267,83 @@ func TestRevokingOneDeviceClosesTheLinkOnly(t *testing.T) {
 	_ = s.DB.QueryRow(`SELECT redeemed_at FROM device_tokens WHERE id = ?`, d.ID).Scan(&seen)
 	if seen.Valid {
 		t.Error("a refused redeem marked the invite redeemed")
+	}
+}
+
+// Every device of an invite may do exactly what the first may, whatever the
+// scope: converting stays off, and no limit stays no limit.
+func TestLaterDevicesGetTheSameScope(t *testing.T) {
+	s, c := newStore(t)
+	ctx := context.Background()
+	for _, sc := range []Scope{
+		{LibraryIDs: []int64{3}, AllowTranscode: false, MaxResolution: "720p"},
+		{LibraryIDs: []int64{1, 2, 3}, AllowTranscode: true},
+		{LibraryIDs: []int64{2}, AllowTranscode: false},
+	} {
+		sc.ExpiresAt = c.t.Add(30 * day).UnixMilli()
+		_, secret, err := s.Mint(ctx, "owner", "Mark", sc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var first policy.Policy
+		for i, ip := range []string{"192.168.1.1", "192.168.1.2", "192.168.1.3"} {
+			d, err := s.Redeem(ctx, secret, auth.Device{Name: "Phone"}, ip)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(d.Scope, sc) {
+				t.Errorf("device %d has scope %+v, want %+v", i+1, d.Scope, sc)
+			}
+			if d.LastIP == nil || *d.LastIP != ip {
+				t.Errorf("device %d joined from %v, want %s", i+1, d.LastIP, ip)
+			}
+			// What the server enforces, not only what the list shows.
+			p, err := policy.Load(ctx, s.DB, d.UserID, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			p.UserID, p.AsOf = 0, 0
+			if i == 0 {
+				first = p
+			} else if !reflect.DeepEqual(p, first) {
+				t.Errorf("device %d is held to %+v, the first to %+v", i+1, p, first)
+			}
+		}
+	}
+}
+
+// An invite cancelled before migration 0033 has only revoked_at to say so: no
+// window, nothing used.
+func TestInviteCancelledBeforeTheUpgradeStaysShut(t *testing.T) {
+	s, c := newStore(t)
+	ctx := context.Background()
+	d, secret, err := s.Mint(ctx, "owner", "Mark", c.scope(30*day))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB.Exec(`UPDATE device_tokens SET max_devices = 1, redeem_until = NULL, revoked_at = ? WHERE id = ?`, c.t.UnixMilli(), d.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Redeem(ctx, secret, auth.Device{}, ""); !errors.Is(err, ErrInvalid) {
+		t.Errorf("a cancelled invite from before the upgrade: %v", err)
+	}
+	// Control: the same row, not cancelled, still works once.
+	if _, err := s.DB.Exec(`UPDATE device_tokens SET revoked_at = NULL WHERE id = ?`, d.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Redeem(ctx, secret, auth.Device{}, ""); err != nil {
+		t.Errorf("a live invite from before the upgrade: %v", err)
+	}
+	if _, err := s.Redeem(ctx, secret, auth.Device{}, ""); !errors.Is(err, ErrInvalid) {
+		t.Errorf("its second use: %v", err)
+	}
+}
+
+// A paired TV is one device of one, with no link to be open.
+func TestPairedTVCountsAsOneDevice(t *testing.T) {
+	s, c := newStore(t)
+	d, err := s.Approve(context.Background(), "owner", "Den TV", c.scope(30*day), auth.Device{Name: "TV"})
+	if err != nil || d.DevicesUsed != 1 || d.DevicesAllowed != 1 || d.InviteOpenUntil != nil {
+		t.Errorf("a paired TV: %+v %v, want 1 of 1 and no open link", d, err)
 	}
 }

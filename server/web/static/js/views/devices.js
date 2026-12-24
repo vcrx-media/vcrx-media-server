@@ -222,24 +222,36 @@ export async function inviteView({ match }) {
   const root = h("div", { class: "picker invite-page" });
   const err = h("p", { class: "form-error", role: "alert" });
   const join = h("button", { class: "btn btn-primary", type: "button" }, "Join");
+  // The link may still sign devices in, so it leaves the address bar and this
+  // tab's back and forward. The browser's own history list may keep it.
+  const dropLink = () => history.replaceState(null, "", location.pathname + "#/");
+  const home = h("a", { class: "btn", href: "#/" }, "Go to Home");
+  home.addEventListener("click", (e) => {
+    e.preventDefault();
+    dropLink();
+    go("/");
+  });
   join.addEventListener("click", async () => {
     join.disabled = true;
     err.textContent = "";
     try {
       const out = await api("/invites/redeem", { method: "POST", body: { invite: secret, device: device(), cookie: true } });
-      // The secret still signs devices in; keep it out of history and the address bar.
-      history.replaceState(null, "", location.pathname + "#/");
+      dropLink();
       await signedIn();
       // A lent tape's card opens on its movie.
       go(out.loan && out.loan.item_id ? `/item/${out.loan.item_id}` : "/");
     } catch (e) {
-      if (state.me && e instanceof ApiError && e.code === "invalid_invite") {
-        history.replaceState(null, "", location.pathname + "#/");
-        toast("That invite link does not work, but you are already signed in.");
-        go("/");
+      err.textContent = e instanceof ApiError ? e.message : "Could not reach the server.";
+      if (e instanceof ApiError && e.code === "invalid_invite") {
+        dropLink();
+        join.remove();
+        if (state.me) {
+          toast("That invite link does not work, but you are already signed in.");
+          go("/");
+        }
         return;
       }
-      err.textContent = e instanceof ApiError ? e.message : "Could not reach the server.";
+      // Too many tries, or no answer: the link may work later, so it stays.
       join.disabled = false;
     }
   });
@@ -249,7 +261,7 @@ export async function inviteView({ match }) {
     h("p", { class: "muted" }, `${server.name || "A VCRX server"} has invited this device. Join to watch what it shares with you: `,
       "no account, no password."),
     ...(state.me ? [h("p", { class: "faint" }, `This browser is signed in as ${state.me.display_name || state.me.username}. Joining signs it in as the invited device instead.`)] : []),
-    h("div", { class: "actions" }, join, state.me ? h("a", { class: "btn", href: "#/" }, "Go to Home") : null),
+    h("div", { class: "actions" }, join, state.me ? home : null),
     err,
     h("p", { class: "faint" }, "Watching on a TV? Do not type this link there. Open VCRX on the TV, choose “Pair with a phone”, ",
       "and ask the owner to approve the code it shows."));

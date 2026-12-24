@@ -101,8 +101,8 @@ func (s *Server) redeemInvite(w http.ResponseWriter, r *http.Request) {
 	}
 	dev := req.Device.device()
 	secret := clip(req.Invite, 128)
-	d, again, err := s.rejoin(r, secret, ip)
-	if err == nil && !again {
+	d, old, err := s.rejoin(r, secret, ip)
+	if err == nil && old == 0 {
 		d, err = s.Invites.Redeem(r.Context(), secret, dev, ip)
 	}
 	if errors.Is(err, invites.ErrInvalid) {
@@ -120,6 +120,12 @@ func (s *Server) redeemInvite(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.internal(w, r, err)
 		return
+	}
+	if old != 0 {
+		// The new session takes the old one's place, as a profile switch's does.
+		if err := s.Auth.Logout(r.Context(), old); err != nil {
+			s.Log.Warn("invite opened again: old session not ended", "err", err)
+		}
 	}
 	s.Log.Info("login", "user", sess.User.Username, "device_token", d.ID, "name", d.Name, "ip", ip, "device", dev.Name,
 		"client", dev.Client, "method", "invite")
@@ -144,21 +150,26 @@ func (s *Server) redeemInvite(w http.ResponseWriter, r *http.Request) {
 }
 
 // rejoin is the invited device already signed in on this request, when it
-// joined with this same invite. The route is public, so the session is read
+// joined with this same invite, and that session's id (0 when it is not). The
+// route is public, so the session is read
 // here; a cookie counts only with the client header, as on every other write.
-func (s *Server) rejoin(r *http.Request, secret, ip string) (invites.Device, bool, error) {
+func (s *Server) rejoin(r *http.Request, secret, ip string) (invites.Device, int64, error) {
 	tok, viaCookie := sessionToken(r)
 	if tok == "" || (viaCookie && r.Header.Get(csrfHeader) == "") {
-		return invites.Device{}, false, nil
+		return invites.Device{}, 0, nil
 	}
 	sess, err := s.Auth.Authenticate(r.Context(), tok, ip)
 	if errors.Is(err, auth.ErrInvalidToken) || (err == nil && sess.TokenID == 0) {
-		return invites.Device{}, false, nil
+		return invites.Device{}, 0, nil
 	}
 	if err != nil {
-		return invites.Device{}, false, err
+		return invites.Device{}, 0, err
 	}
-	return s.Invites.Rejoin(r.Context(), secret, sess.TokenID)
+	d, ok, err := s.Invites.Rejoin(r.Context(), secret, sess.TokenID)
+	if err != nil || !ok {
+		return invites.Device{}, 0, err
+	}
+	return d, sess.ID, nil
 }
 
 func pairKey(kind, ip string) string { return "pair-" + kind + ":" + auth.IPKey(ip) }
