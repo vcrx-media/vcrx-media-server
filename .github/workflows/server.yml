@@ -45,6 +45,8 @@ jobs:
         run: ../scripts/release-archives_test.sh
       - name: Homebrew formula takes the release's own checksum
         run: ../scripts/release-formula_test.sh
+      - name: A release moves 0.x and latest forward only
+        run: ../scripts/release-tags_test.sh
       - name: Shipped migrations only ever grow (the check, then the check against the base branch)
         working-directory: .
         env:

@@ -20,7 +20,7 @@ For every server deploy and every TV APK. A box is ticked only when the step ran
       (the `release` workflow refuses a tag they do not match).
 - [ ] The release is a tag on `main` (`git tag vX.Y.Z && git push origin vX.Y.Z`) and its `release` workflow
       passed: the image is on ghcr.io for linux/amd64 and linux/arm64, labelled with the version, with an SBOM and
-      build provenance, and its `Image pulls without a login` job passed, and then `latest` and the `X.Y` tag moved to it (a server pulls without a login; a new package starts private).
+      build provenance, and its `Image pulls without a login` job passed, and then `latest` and the `X.Y` tag moved to it. Neither moves backwards: if a higher `vX.Y.Z` tag exists that was never published and never will be, delete that tag and run the `Move the 0.x and latest tags` job again (a server pulls without a login; a new package starts private).
 - [ ] The release text names both image platforms, `linux/amd64` and `linux/arm64`: the Synology guide tells owners
       of ARM models to look for `linux/arm64` there.
 - [ ] The release page holds the server downloads and their `SHA256SUMS.txt` (the workflow attaches them). **Append
