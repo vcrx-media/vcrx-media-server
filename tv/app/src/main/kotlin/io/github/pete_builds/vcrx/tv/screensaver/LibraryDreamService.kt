@@ -1,8 +1,11 @@
 package io.github.pete_builds.vcrx.tv.screensaver
 
+import android.animation.Animator
+import android.animation.Keyframe
 import android.animation.ObjectAnimator
 import android.animation.PropertyValuesHolder
 import android.graphics.Color
+import android.os.SystemClock
 import android.service.dreams.DreamService
 import android.view.Gravity
 import android.view.View
@@ -35,6 +38,7 @@ import kotlinx.coroutines.launch
  */
 class LibraryDreamService : DreamService() {
     private var scope: CoroutineScope? = null
+    private var titleMotion: Animator? = null
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
@@ -67,6 +71,7 @@ class LibraryDreamService : DreamService() {
     override fun onDreamingStopped() {
         scope?.cancel()
         scope = null
+        titleMotion?.cancel()
         super.onDreamingStopped()
     }
 
@@ -74,13 +79,22 @@ class LibraryDreamService : DreamService() {
         var n = 0
         while (true) {
             val session = session(graph)
-            val slides = if (session == null) emptyList() else load(graph)
+            val rights = if (session == null) null else ask(graph)
+            val slides = if (rights?.allowed == true) load(graph) else emptyList()
             val deck = Motion.Deck(slides, Random.Default)
+            var askedAt = SystemClock.elapsedRealtime()
+            var changed = false
             var misses = 0
             var shown = 0
-            // The list and the profile's rights are asked again after a while.
+            // The list is loaded again after a while, or when the rights change.
             while (shown < SLIDES_PER_LOAD && misses < MISSES && session(graph) == session) {
                 val slide = deck.next() ?: break
+                // A refused session shows here: the answer is then no answer.
+                if (misses > 0 || ScreensaverRules.due(SystemClock.elapsedRealtime(), askedAt)) {
+                    changed = ask(graph) != rights
+                    if (changed) break
+                    askedAt = SystemClock.elapsedRealtime()
+                }
                 if (present(graph, slide, n, pictures[n % 2], pictures[(n + 1) % 2], title)) {
                     n++
                     shown++
@@ -90,11 +104,12 @@ class LibraryDreamService : DreamService() {
                     misses++
                 }
             }
-            if (shown == 0 || misses >= MISSES || session(graph) != session) {
+            if (changed || shown == 0 || misses >= MISSES || session(graph) != session) {
                 // Nothing to show, or no longer whose it was: black.
+                titleMotion?.cancel()
                 (pictures + title).forEach { it.animate().cancel(); it.alpha = 0f }
                 pictures.forEach { it.setImageDrawable(null) }
-                delay(RETRY_MS)
+                if (!changed) delay(RETRY_MS)
             }
         }
     }
@@ -104,13 +119,17 @@ class LibraryDreamService : DreamService() {
         return graph.settings.serverUrl?.let { RoomRules.tag("$it\u0000$token") }
     }
 
-    private suspend fun load(graph: AppGraph): List<Slide> = try {
+    /** The user's rights, or null when the server gives no answer or refuses the session. */
+    private suspend fun ask(graph: AppGraph): Rights? = try {
         val me = graph.api.me()
-        if (!ScreensaverRules.allowed(me, RoomRules.household(me) { graph.api.profiles().profiles })) {
-            emptyList()
-        } else {
-            val libraries = graph.api.libraries().filter { it.kind == "movie" || it.kind == "show" }.take(LIBRARIES)
-            ScreensaverRules.slides(libraries.flatMap { graph.api.libraryItems(it.id, "added", "desc", PER_LIBRARY, 0).items })
+        ScreensaverRules.rights(me, RoomRules.household(me) { graph.api.profiles().profiles })
+    } catch (e: ApiException) {
+        null
+    }
+
+    private suspend fun load(graph: AppGraph): List<Slide> = try {
+        ScreensaverRules.gather(graph.api.libraries(), Random.Default) {
+            graph.api.libraryItems(it, "added", "desc", PER_LIBRARY, 0).items
         }
     } catch (e: ApiException) {
         emptyList()
@@ -153,7 +172,7 @@ class LibraryDreamService : DreamService() {
     private fun place(title: TextView, text: String, corner: Motion.Corner, width: Int, height: Int) {
         val left = corner == Motion.Corner.TOP_LEFT || corner == Motion.Corner.BOTTOM_LEFT
         val top = corner == Motion.Corner.TOP_LEFT || corner == Motion.Corner.TOP_RIGHT
-        title.animate().cancel()
+        titleMotion?.cancel()
         title.alpha = 0f
         title.text = text
         title.translationX = 0f
@@ -164,14 +183,18 @@ class LibraryDreamService : DreamService() {
             val down = (height * MARGIN).toInt()
             setMargins(across, down, across, down)
         }
-        // It fades in, then keeps creeping towards the middle while it is up.
-        title.animate()
-            .alpha(TITLE_ALPHA)
-            .translationX(width * SLIP * if (left) 1 else -1)
-            .translationY(height * SLIP * if (top) 1 else -1)
-            .setInterpolator(LinearInterpolator())
-            .setDuration(SLIDE_MS)
-            .start()
+        // It keeps creeping towards the middle while it is up, fading in and out.
+        val fade = ScreensaverRules.titleFade(SLIDE_MS, FADE_MS, TITLE_ALPHA).map { Keyframe.ofFloat(it.at, it.alpha) }
+        titleMotion = ObjectAnimator.ofPropertyValuesHolder(
+            title,
+            PropertyValuesHolder.ofKeyframe(View.ALPHA, *fade.toTypedArray()),
+            PropertyValuesHolder.ofFloat(View.TRANSLATION_X, 0f, width * SLIP * if (left) 1 else -1),
+            PropertyValuesHolder.ofFloat(View.TRANSLATION_Y, 0f, height * SLIP * if (top) 1 else -1),
+        ).apply {
+            duration = SLIDE_MS
+            interpolator = LinearInterpolator()
+            start()
+        }
     }
 
     private companion object {
@@ -182,7 +205,6 @@ class LibraryDreamService : DreamService() {
         const val RETRY_MS = 5 * 60_000L
         const val SLIDES_PER_LOAD = 90
         const val MISSES = 3
-        const val LIBRARIES = 4
         const val PER_LIBRARY = 200
         const val PICTURE_ALPHA = 0.85f
         const val TITLE_ALPHA = 0.7f

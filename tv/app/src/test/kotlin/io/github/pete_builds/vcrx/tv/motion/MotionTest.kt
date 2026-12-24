@@ -31,18 +31,6 @@ class MotionTest {
     }
 
     @Test
-    fun `a wandering box keeps moving inside the screen`() {
-        var before = -1f
-        for (second in 0L..600L) {
-            val at = Motion.wander(second * 1000, span = 1920f, box = 400f, perSecond = 23f, start = 100f)
-            assertTrue(at in 0f..1520f)
-            assertNotEquals(before, at)
-            before = at
-        }
-        assertEquals(0f, Motion.wander(9_000, span = 100f, box = 400f, perSecond = 23f, start = 0f))
-    }
-
-    @Test
     fun `every picture comes before any comes again, and none twice running`() {
         repeat(50) { seed ->
             val deck = Motion.Deck(listOf(1, 2, 3, 4), Random(seed))

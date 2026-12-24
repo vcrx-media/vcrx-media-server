@@ -1,6 +1,5 @@
 package io.github.pete_builds.vcrx.tv.motion
 
-import kotlin.math.abs
 import kotlin.random.Random
 
 /**
@@ -24,17 +23,6 @@ object Motion {
         val height = if (Math.floorMod(n / 2, 2) == 0) 1f else -1f
         val pan = 0.02f
         return Drift(1.06f, 1.14f, -pan * side, pan * side, -pan * height, pan * height)
-    }
-
-    /**
-     * Where a small box sits after [elapsedMs] of crossing a [span] wide room at
-     * [perSecond], turning back at each end. [box] is its own size.
-     */
-    fun wander(elapsedMs: Long, span: Float, box: Float, perSecond: Float, start: Float): Float {
-        val room = span - box
-        if (room <= 0f) return 0f
-        val along = (start + elapsedMs / 1000.0 * perSecond) % (2.0 * room)
-        return (room - abs(along - room)).toFloat()
     }
 
     /**
