@@ -606,7 +606,8 @@ func serve() error {
 	if users, err := authStore.CountUsers(ctx); err == nil && users == 0 {
 		log.Warn("no users yet: open the web app from this server's local network to create the admin. From a command line: " +
 			"with Docker, `docker compose exec vcrx vcrx user add -username <name> -admin`; " +
-			"with the Linux download, `sudo -u vcrx sh -c 'set -a; . /etc/vcrx/vcrx.env; /usr/local/bin/vcrx user add -username <name> -admin'`")
+			"with the Linux download, `sudo -u vcrx sh -c 'set -a; . /etc/vcrx/vcrx.env; /usr/local/bin/vcrx user add -username <name> -admin'`; " +
+			"with Homebrew, `vcrx user add -username <name> -admin`")
 	}
 
 	if cfg.ScanOnStartup {
