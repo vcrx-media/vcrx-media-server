@@ -1,5 +1,5 @@
 import { api, artUrl } from "../api.js";
-import { h, icon, runtime, clock, size, bitrate, episodeCode, toast, fadeImg, cardArt, when, hours } from "../dom.js";
+import { h, icon, runtime, clock, size, bitrate, episodeCode, toast, fadeImg, card, cardArt, when, hours } from "../dom.js";
 import { go, state } from "../app.js";
 import { versionTools } from "./versions.js";
 import { markerEditor } from "./markers.js";
@@ -7,6 +7,7 @@ import { extraActions, extrasSection } from "./extras.js";
 import { downloadedSubtitles } from "./subtitle-admin.js";
 import { dueDate, returnButton } from "./lend.js";
 import { applyWash } from "../wash.js";
+import { scroller } from "./home.js";
 
 // The details page for a movie, show, season or episode.
 export async function itemView({ match, params }) {
@@ -30,7 +31,7 @@ export async function itemView({ match, params }) {
   // down past the hero the way they do on Google TV.
   const wash = h("div", { class: "page-wash", "aria-hidden": "true" });
   const el = h("div", { class: "item-page" }, wash, hero(item, wash), fixOpen ? fix : null, children ? childrenSection(item, children.items || []) : null,
-    extrasSection(item), castSection(item), playable ? techFacts(item) : null,
+    extrasSection(item), castSection(item), relatedRow(item), playable ? techFacts(item) : null,
     subs, tools, markers, fixOpen ? null : fix, history ? historySection(item, history) : null);
   return { el, title: item.kind === "episode" ? `${item.show_title || ""} ${episodeCode(item)}`.trim() : item.title, hero: true };
 }
@@ -301,6 +302,21 @@ function techFacts(item) {
     toggle.setAttribute("aria-expanded", String(!panel.hidden));
   });
   return h("section", { class: "section" }, h("h2", {}, "Details"), rows.length ? list(rows) : null, toggle, panel);
+}
+
+// relatedRow is a movie's or a show's "Related" row. The page does not wait
+// for it: the row is filled when the titles arrive, and with none, or when the
+// request fails, there is no row.
+function relatedRow(item) {
+  if (item.kind !== "movie" && item.kind !== "show") return null;
+  const slot = h("div", { class: "related-slot" });
+  api(`/items/${item.id}/related`).then(({ items }) => {
+    if (!items.length) return;
+    slot.append(h("section", { class: "section row related", "aria-label": "Related" },
+      h("div", { class: "row-head" }, h("h2", {}, "Related")),
+      scroller(h("div", { class: "strip" }, items.map((i) => card(i))), "Related")));
+  }).catch(() => {});
+  return slot;
 }
 
 function childrenSection(item, children) {

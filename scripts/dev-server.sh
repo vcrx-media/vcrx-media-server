@@ -435,6 +435,7 @@ cd "$repo/server"
 go build -tags vcrxdev -o "$dir/vcrx" ./cmd/vcrx
 # Capture first: under pipefail, grep -q exiting at its first match would
 # SIGPIPE the lister and fail the check once there is more than one user.
+"$dir/vcrx" migrate > /dev/null
 users="$("$dir/vcrx" user list 2> /dev/null || true)"
 if ! grep -qw dev <<< "$users"; then
   echo devpassword | "$dir/vcrx" user add -username dev -admin

@@ -23,7 +23,7 @@ What VCRX lacks most is maturity rather than features. In this order:
 
 ## Asked for (Pete, 2026-11-30)
 
-### 1. A quick splash animation when the app opens
+### 1. ~~A quick splash animation when the app opens~~ (built in #271)
 
 **Asked (2026-12-24):** a short VCRX splash animation when the app loads. This replaces the first ask, a new loading animation: **the blinking cursor stays** as the sign that movies and shows are loading.
 
@@ -31,7 +31,7 @@ What VCRX lacks most is maturity rather than features. In this order:
 
 **Shape of the work:** the TV app first, then the phone. One short animation of the VCRX name on black, about a second, in the brand's phosphor green, played only on a cold start. It never adds waiting: Home loads behind it, and it ends when its second is up, with the usual cursor if Home is not ready yet. A tap or key press skips it, and reduced motion shows a still frame. One idea for the look is a VCR tracking line that settles into `VCRX`. Leave `LoadingCursor`, the web's `.load-cursor` and `NoSpinnerTest` as they are.
 
-### 2. Related movies on each movie
+### 2. ~~Related movies on each movie~~ (built in #268)
 
 **Asked:** related titles on every movie page. **Widened 2026-12-24:** on every TV show page too, below the title, in the web app and the Android apps.
 
@@ -39,7 +39,7 @@ What VCRX lacks most is maturity rather than features. In this order:
 
 **Shape of the work:** server first, then the web, TV and phone apps. A "More like this" row built only from titles in the library (never a title the server does not have), in this order: the rest of its TMDb collection, then TMDb's recommendations for it filtered to owned titles (fetched during enrichment and stored as ids, so the page makes no TMDb call; check enrichment does not already fetch them), then the local score. Reuse `becauseYouWatched`'s scoring with the page's title as the anchor rather than writing a second one, so the two rows never disagree about what is alike. It goes through the same access policy as every other list, so a restricted profile never sees a title it cannot open, and the access walk in `server/internal/api/access_test.go` covers the new route. Shows get the same row in the same slice, holding shows only.
 
-### 3. A 16x9 thumbnail on the "Up next" countdown
+### 3. ~~A 16x9 thumbnail on the "Up next" countdown~~ (built in #272; the corner card over the credits is left)
 
 **Asked:** the next episode's widescreen thumbnail on the countdown screen.
 
@@ -196,7 +196,7 @@ Each fix comes with a test that fails before it. The rest of the scan's findings
 
 ## Asked for earlier (Pete, 2026-11-03)
 
-### 7. Invites per person, not per device
+### 7. ~~Invites per person, not per device~~ (built in #270)
 
 **Asked:** "save this for later". An invite link should cover the person it was sent to, not only the first browser that opens it.
 

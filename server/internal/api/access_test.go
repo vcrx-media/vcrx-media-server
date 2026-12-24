@@ -61,7 +61,7 @@ var publicRoutes = map[string]string{
 	"POST /api/v1/setup":       "first-run setup: makes the first admin while no account exists, LAN only; TestSetup* cover it, no titles",
 	"POST /api/v1/hooks/arr":   "Radarr and Sonarr webhooks, token-guarded, start scans and return no titles",
 	// Invited devices: TestInvite* and TestPairing* cover each.
-	"POST /api/v1/invites/redeem": "spends an invite and signs the device in; returns its scope, no titles",
+	"POST /api/v1/invites/redeem": "spends one of an invite's devices and signs it in; returns its scope, no titles",
 	"POST /api/v1/pair":           "a TV asks to pair and gets a code to show; no titles",
 	"POST /api/v1/pair/poll":      "a TV asks whether it was approved; returns its session, no titles",
 	// Friends' servers: TestFederation* and TestLinkedServer* cover it.
@@ -394,6 +394,12 @@ func newWalkFixture(t *testing.T) *walkFixture {
 	exec(`INSERT INTO people (tmdb_id, name, profile_path, cache_path, updated_at) VALUES (5, 'Walk Actor', '/face.jpg', ?, ?)`, face, now)
 	for _, id := range []int64{w.vaultMovie, w.horrorMovie, w.ratedMovie, w.horrorShow, f.showID} {
 		exec(`INSERT INTO item_tags (item_id, kind, value, person_id) VALUES (?, 'actor', 'Walk Actor', 5)`, id)
+	}
+
+	// One director for the visible film and show and the hidden titles, so
+	// each would be in the other's Related row.
+	for _, id := range []int64{f.movieID, f.showID, w.vaultMovie, w.horrorMovie, w.ratedMovie, w.horrorShow} {
+		exec(`INSERT INTO item_tags (item_id, kind, value) VALUES (?, 'director', 'Walk Director')`, id)
 	}
 
 	coll := func(name string, items ...int64) int64 {
@@ -838,6 +844,7 @@ func (w *walkFixture) videoProbes(sessions []string, adminSession string) []prob
 	for _, id := range hiddenItems {
 		ps = append(ps,
 			at("GET /api/v1/items/{item_id}", id),
+			at("GET /api/v1/items/{item_id}/related", id),
 			at("PUT /api/v1/items/{item_id}/watched", id).with(map[string]any{"played": true}),
 			at("DELETE /api/v1/items/{item_id}/progress", id))
 	}
@@ -938,6 +945,8 @@ func (w *walkFixture) videoProbes(sessions []string, adminSession string) []prob
 		at("GET /api/v1/items/{item_id}", f.movieID).hides("film.2160p", `"4K"`),
 		at("GET /api/v1/items/{item_id}", f.showID).hides(`"child_count":2`),
 		at("GET /api/v1/items/{item_id}/children", f.showID).hides("Season 2"),
+		at("GET /api/v1/items/{item_id}/related", f.movieID).hides("Zebra Vault", "Zebra Night", "Zebra Rated"),
+		at("GET /api/v1/items/{item_id}/related", f.showID).hides("Zebra Street"),
 		// Home's See all: a library's row lists only what the friend may see,
 		// a row in a library they lose is gone, and a row named after a
 		// hidden title does not exist for them.
@@ -1079,7 +1088,13 @@ func (w *walkFixture) become(kind string) {
 		}
 		w.friendID, w.friendTok = p.ID, out.Token
 	case "token":
-		d := w.invite(map[string]any{"name": "Walker's TV", "library_ids": []int64{w.movies, w.tv, w.vault}, "allow_transcode": true})
+		// The second device of an invite, whose principal and scope are made
+		// when it joins rather than when the invite is minted.
+		first := w.invite(map[string]any{"name": "Walker's TV", "library_ids": []int64{w.movies, w.tv, w.vault}, "allow_transcode": true})
+		d, r := w.phoneNamed(first.secret, "Second")
+		if r.code != 200 || d.userID == first.userID {
+			w.t.Fatalf("the invite's second device: %d %s", r.code, r.body)
+		}
 		w.friendID, w.friendTok = d.userID, d.token
 	case "peer":
 		l := w.linkServer(map[string]any{"name": "Walker's server", "library_ids": []int64{w.movies, w.tv, w.vault}, "allow_transcode": true})

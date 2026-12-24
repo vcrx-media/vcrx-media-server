@@ -37,7 +37,8 @@ export async function api(path, { method = "GET", body, raw, signal, keepalive }
   const data = isJSON ? await r.json().catch(() => null) : null;
   if (!r.ok) {
     if (r.status === 401 && data && data.error === "loan_ended") onRewind(data);
-    else if (r.status === 401 && !path.startsWith("/auth/")) onSignedOut();
+    // A refused invite is about the link, not about this browser's session.
+    else if (r.status === 401 && !path.startsWith("/auth/") && !(data && data.error === "invalid_invite")) onSignedOut();
     throw new ApiError(r.status, data && data.error, data && data.message);
   }
   return data;

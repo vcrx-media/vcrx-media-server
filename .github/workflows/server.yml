@@ -3,9 +3,9 @@ name: server
 on:
   push:
     branches: [main]
-    paths: ["server/**", "Dockerfile", ".dockerignore", "deploy/**", "scripts/**", ".github/workflows/server.yml"]
+    paths: ["server/**", "Dockerfile", ".dockerignore", "deploy/**", "scripts/**", "packaging/**", ".github/workflows/server.yml"]
   pull_request:
-    paths: ["server/**", "Dockerfile", ".dockerignore", "deploy/**", "scripts/**", ".github/workflows/server.yml"]
+    paths: ["server/**", "Dockerfile", ".dockerignore", "deploy/**", "scripts/**", "packaging/**", ".github/workflows/server.yml"]
 
 permissions:
   contents: read
@@ -39,6 +39,12 @@ jobs:
         run: web/check-js.sh
       - name: Deploy script refuses mid-stream and labels the build
         run: ../deploy/deploy_test.sh
+      - name: Linux installer keeps settings and data, and backs up before an update
+        run: ../packaging/linux/install_test.sh
+      - name: Release downloads hold the right binaries and checksums
+        run: ../scripts/release-archives_test.sh
+      - name: A release moves 0.x and latest forward only
+        run: ../scripts/release-tags_test.sh
       - name: Shipped migrations only ever grow (the check, then the check against the base branch)
         working-directory: .
         env:
@@ -84,6 +90,7 @@ jobs:
           docker run --rm vcrx-media-server:ci version
           docker run --rm --entrypoint ffprobe vcrx-media-server:ci -version | head -1
           docker compose -f deploy/compose.yaml config -q
+          docker compose -f packaging/synology/compose.yaml config -q
           # The container keeps its memory and process limits, and VCRX_CPUS reaches it.
           docker compose -f deploy/compose.yaml config --format json |
             jq -e '.services.vcrx | (.mem_limit | tonumber) >= 1073741824 and .pids_limit > 0' > /dev/null
@@ -94,14 +101,10 @@ jobs:
           VCRX_RENDER_GID=993 docker compose -f deploy/compose.yaml -f deploy/compose.intel.yaml config --format json |
             jq -e '.services.vcrx | (.devices | length) == 1 and .devices[0].permissions == "rw" and .group_add == ["993"] and .cap_drop == ["ALL"] and .privileged != true
               and .environment.VCRX_TRANSCODE_DEVICE == "/dev/dri/renderD128"' > /dev/null
-          # An amd64 image has Intel's driver, any other has nothing from non-free; every ffmpeg has the encoder, the filters and the options hwaccel.go uses.
+          # This amd64 image has Intel's driver, and its ffmpeg has the encoder, the filters and the options hwaccel.go uses.
+          # (release-check.yml checks that the arm64 image has nothing from non-free.)
           docker run --rm --entrypoint sh vcrx-media-server:ci -ec '
-            if [ "$(dpkg --print-architecture)" = amd64 ]; then
-              test -f /usr/lib/x86_64-linux-gnu/dri/iHD_drv_video.so
-            else
-              if grep -q non-free /etc/apt/sources.list.d/debian.sources; then exit 1; fi
-              test -z "$(find / -xdev -name iHD_drv_video.so)"
-            fi
+            test -f /usr/lib/x86_64-linux-gnu/dri/iHD_drv_video.so
             ffmpeg -hide_banner -h encoder=h264_vaapi > /tmp/enc; ffmpeg -hide_banner -h filter=scale_vaapi > /tmp/scale
             ffmpeg -hide_banner -filters > /tmp/filters
             for o in low_power rc_mode VBR; do grep -qw -- "$o" /tmp/enc || { echo "h264_vaapi lacks $o"; exit 1; }; done

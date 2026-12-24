@@ -31,4 +31,28 @@ gate 0 "$(run server pull_request completed failure 2026-12-10T01:00:00Z 7)" "$(
 gate 1 "$(run server pull_request completed success 2026-12-10T01:00:00Z 7)" "$(run server pull_request completed failure 2026-12-10T02:00:00Z 7)" "$(run secrets pull_request completed success 2026-12-10T01:00:00Z)"
 # The same workflow by push and by pull request: both count.
 gate 1 "$(run tv push completed failure 2026-12-10T01:00:00Z 9)" "$(run tv pull_request completed success 2026-12-10T01:00:00Z 9)" "$(run secrets pull_request completed success 2026-12-10T01:00:00Z)"
+# A workflow that also runs on every branch push runs twice for each commit of a
+# pull request, so every push trigger names its branches or its tags. A trigger
+# written as a list or a single word cannot, so it counts as unfiltered.
+unfiltered() {
+  awk '/^on:.*push/ || /^ *- push *$/ { bad = 1 }
+       /^[^ #]/ { if (push) bad = 1; push = 0 }
+       /^  [a-z_]+:/ { if (push) bad = 1; push = ($1 == "push:") }
+       push && /^    (branches|tags):/ { push = 0 }
+       END { exit !(bad || push) }' "$1"
+}
+sample=$(mktemp "${TMPDIR:-/tmp}/ci-gate.XXXXXX")
+trap 'rm -f "$sample"' EXIT
+for on in 'on:\n  push:\n    paths: [a]\n  pull_request:\n' 'on:\n  push:\n    paths: [a]\npermissions:\n' \
+  'on:\n  push:\n' 'on: [push, pull_request]\n' 'on: push\n' 'on:\n  - push\n'; do
+  printf '%b' "$on" > "$sample"
+  unfiltered "$sample" || fail "not seen as unfiltered: $on"
+done
+for on in 'on:\n  push:\n    branches: [main]\n    paths: [a]\npermissions:\n' 'on:\n  push:\n    tags:\n      - v1\n' 'on:\n  pull_request:\n'; do
+  printf '%b' "$on" > "$sample"
+  ! unfiltered "$sample" || fail "seen as unfiltered: $on"
+done
+for workflow in "$here"/../.github/workflows/*.yml; do
+  ! unfiltered "$workflow" || fail "$(basename "$workflow"): push has no branches or tags filter"
+done
 echo "ci-gate_test: ok"

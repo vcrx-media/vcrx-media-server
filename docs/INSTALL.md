@@ -5,6 +5,8 @@ Everything about the server after the README's quick start: users and access, th
 ## Run the server
 Needs Docker with Compose on a Linux host that can read your media.
 
+Without Docker, on a Linux computer with systemd: [INSTALL-LINUX.md](INSTALL-LINUX.md). On a Synology NAS: [SYNOLOGY.md](SYNOLOGY.md).
+
 ```bash
 git clone https://github.com/vcrx-media/vcrx-media-server.git
 cd vcrx-media-server/deploy
