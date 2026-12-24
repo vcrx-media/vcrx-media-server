@@ -30,6 +30,33 @@ func TestLastSkipsWhatIsNotAFinishedCopy(t *testing.T) {
 	}
 }
 
+func TestTheNewestCopyIsServedAndOnlyOlderOnesGo(t *testing.T) {
+	dir := t.TempDir()
+	prefix := filepath.Join(dir, "poster-"+Hash("a"))
+	var copies []string
+	for i, v := range []string{"one", "two", "three"} {
+		p := prefix + "-" + Hash(v) + ".jpg"
+		if err := os.WriteFile(p, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		at := time.Now().Add(time.Duration(i-3) * time.Hour)
+		if err := os.Chtimes(p, at, at); err != nil {
+			t.Fatal(err)
+		}
+		copies = append(copies, p)
+	}
+	if got := Last(prefix); got != copies[2] {
+		t.Fatalf("Last = %s, want the newest %s", got, copies[2])
+	}
+	// Superseding by the middle one leaves what was rendered after it.
+	Supersede(prefix, copies[1])
+	for i, want := range []bool{false, true, true} {
+		if _, err := os.Stat(copies[i]); (err == nil) != want {
+			t.Errorf("copy %d: kept %v, want %v", i, err == nil, want)
+		}
+	}
+}
+
 // stall starts maxStats lookups under root that do not answer until the
 // returned func is called, which waits for them all to finish.
 func stall(t *testing.T, c *Cache, root string) (answer func()) {
