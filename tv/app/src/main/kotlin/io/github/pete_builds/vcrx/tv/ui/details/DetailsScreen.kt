@@ -81,6 +81,7 @@ import io.github.pete_builds.vcrx.tv.AppGraph
 import io.github.pete_builds.vcrx.tv.graph
 import io.github.pete_builds.vcrx.details.Fact
 import io.github.pete_builds.vcrx.net.ApiException
+import io.github.pete_builds.vcrx.net.relatedItems
 import io.github.pete_builds.vcrx.net.Item
 import io.github.pete_builds.vcrx.net.Version
 import io.github.pete_builds.vcrx.tv.settings.ResumeMode
@@ -124,6 +125,13 @@ class DetailsViewModel(private val graph: AppGraph, private val itemId: Long) : 
     /** Each episode's full details, fetched once it has had focus, for its date, directors and cast. */
     val episodeDetails = mutableStateMapOf<Long, Item>()
 
+    /** The Related row, fetched after the page; empty is no row. */
+    var related by mutableStateOf<List<Item>>(emptyList())
+        private set
+
+    /** The related title opened from this page, whose card takes focus on the way back. */
+    var openedRelated: Long? = null
+
     var versionId by mutableStateOf<Long?>(null)
     var actionError by mutableStateOf<String?>(null)
         private set
@@ -161,10 +169,16 @@ class DetailsViewModel(private val graph: AppGraph, private val itemId: Long) : 
                 if (quiet) focusedId?.let { id -> runCatching { episodeDetails[id] = graph.api.item(id) } }
                 state = LoadState.Ready(item)
                 loadedAt = SystemClock.elapsedRealtime()
+                if (related.isEmpty()) loadRelated(item)
             } catch (e: ApiException) {
                 if (!quiet || state !is LoadState.Ready) state = LoadState.Failed(e)
             }
         }
+    }
+
+    private fun loadRelated(item: Item) {
+        val id = relatedIdOf(item) ?: return
+        viewModelScope.launch { related = graph.api.relatedItems(id) }
     }
 
     fun refreshIfStale() {
@@ -260,6 +274,8 @@ private fun Details(item: Item, vm: DetailsViewModel, rowScroll: BringIntoViewSp
     val technicalButton = remember { FocusRequester() }
     CloseTechnicalOnBack(technical, technicalButton)
     ThemeMusic(item)
+    // Back from a related title: its card takes focus, not Play.
+    val returning = remember { vm.openedRelated != null }
 
     // The rows inside the page keep the TV's own sideways scrolling.
     val keepRowScroll: @Composable (@Composable () -> Unit) -> Unit = { content ->
@@ -354,11 +370,12 @@ private fun Details(item: Item, vm: DetailsViewModel, rowScroll: BringIntoViewSp
                     }
                 }
             }
-            // The rest in the web page's order: extras, cast, then Details.
+            // The rest in the web page's order: extras, cast, Related, then Details.
             if (item.extras.isNotEmpty()) {
                 item(key = "extras") { keepRowScroll { ExtrasRow(item, PAGE_EDGE) } }
             }
             if (item.cast.isNotEmpty() || item.crew.isNotEmpty()) item(key = "cast") { keepRowScroll { CastRow(item) } }
+            if (vm.related.isNotEmpty()) item(key = "related") { keepRowScroll { RelatedRow(vm) } }
             val facts = webFacts(item)
             if (facts.about.isNotEmpty()) item(key = "facts") { FactsList(facts.about) }
             if (facts.file.isNotEmpty()) item(key = TECHNICAL) {
@@ -367,7 +384,7 @@ private fun Details(item: Item, vm: DetailsViewModel, rowScroll: BringIntoViewSp
         }
     }
 
-    LaunchedEffect(item.id) { runCatching { primaryFocus.requestFocus() } }
+    LaunchedEffect(item.id) { if (!returning) runCatching { primaryFocus.requestFocus() } }
 
     if (pickVersion) {
         VersionPicker(item.versions, vm.versionId ?: item.versions.first().id, onPick = {

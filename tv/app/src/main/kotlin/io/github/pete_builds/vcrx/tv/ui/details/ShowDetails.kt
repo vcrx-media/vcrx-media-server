@@ -71,7 +71,7 @@ internal val SHOW_KINDS = setOf("show", "season", "episode")
  * City screen, 2026-11-03): the seasons as pills along the top; the show's name,
  * then the focused episode's title, facts, plot and director; a sideways strip
  * of the season's episodes as wide stills; the episode's buttons under it; then
- * Cast & Crew. Moving along the strip changes what the header says.
+ * Cast & Crew and the Related row. Moving along the strip changes what the header says.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -127,6 +127,7 @@ internal fun ShowDetails(item: Item, vm: DetailsViewModel, rowScroll: BringIntoV
             // The focused episode's cast (its guests, then the show's) once known, else the show's.
             val people = episode?.takeIf { it.cast.isNotEmpty() || it.crew.isNotEmpty() } ?: item
             if (people.cast.isNotEmpty() || people.crew.isNotEmpty()) item(key = "cast") { keepRowScroll { CastRow(people) } }
+            if (vm.related.isNotEmpty()) item(key = "related") { keepRowScroll { RelatedRow(vm) } }
             val facts = episode?.let { webFacts(it) } ?: DetailFacts()
             if (facts.about.isNotEmpty()) item(key = "facts") { FactsList(facts.about) }
             if (facts.file.isNotEmpty()) item(key = TECHNICAL) {

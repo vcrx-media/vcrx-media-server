@@ -117,7 +117,7 @@ List `overlays` under a library in `vcrx.yaml` and the server draws badges onto 
 
 All three take `position`: `top_left`, `top_right`, `bottom_left` or `bottom_right`. Badges are VCRX's own lettering, not copies of third-party logos. Kometa's `ribbon` default draws on IMDb Top 250 and Rotten Tomatoes lists that VCRX has no source for, so VCRX's ribbon is a rule on the IMDb rating and vote count instead.
 
-**Related:** a movie page and a show page have a Related row of titles from your own library, of the same kind: the rest of the film series first, in release order, then titles sharing a director, lead actors or genres, nearest in year and best rated first. At most 20, only titles the profile may open, and no row when nothing is related. The web app, the TV app and the phone app all have it.
+**Related:** a movie page and a show page have a Related row of titles from your own library, of the same kind: the rest of the film series first, in release order, then titles sharing a director, lead actors or genres, nearest in year and best rated first. At most 20, only titles the profile may open, and no row when nothing is related. The web app, the TV app and the phone app all have it; on the TV a season or episode page has the show's row, since it has the show's layout.
 
 **Technical details:** a movie or episode page shows its credits, studio, country, release date and ratings; each file's name, video, audio, subtitles and size are behind a Technical details button, closed until you press it. The web app, the TV app and the phone app all have it; on the TV, Back closes it before leaving the page.
 

@@ -28,6 +28,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -44,6 +45,7 @@ import io.github.pete_builds.vcrx.details.fileFacts
 import io.github.pete_builds.vcrx.mobile.R
 import io.github.pete_builds.vcrx.mobile.graph
 import io.github.pete_builds.vcrx.net.Item
+import io.github.pete_builds.vcrx.net.relatedItems
 import io.github.pete_builds.vcrx.mobile.offline.DownloadEligibility
 import io.github.pete_builds.vcrx.mobile.offline.DownloadKeys
 import io.github.pete_builds.vcrx.mobile.player.VideoPlayerActivity
@@ -69,6 +71,10 @@ private fun Details(item: Item, children: List<Item>, onItem: (Long) -> Unit) {
     val me by graph.me.collectAsState()
     val online by graph.online.collectAsState()
     val downloads by graph.downloads.entries.collectAsState()
+    // Fetched after the page is up; empty is no row.
+    val related by produceState(emptyList<Item>(), item.id) {
+        if (item.kind == "movie" || item.kind == "show") value = api.relatedItems(item.id)
+    }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
         item {
             val art = when {
@@ -145,9 +151,18 @@ private fun Details(item: Item, children: List<Item>, onItem: (Long) -> Unit) {
                 }
             }
         }
+        if (related.isNotEmpty()) {
+            item(key = "related-header") { RowHeader("Related") }
+            item(key = "related") {
+                LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    items(related, key = { it.id }) { r -> PosterCard(r, api.cardArt(r), onClick = { onItem(r.id) }) }
+                }
+            }
+        }
         val files = fileFacts(item)
         if (files.isNotEmpty()) {
-            item { TechnicalDetails(item.id, files) }
+            // Keyed, so the row arriving above it does not close it.
+            item(key = "technical") { TechnicalDetails(item.id, files) }
         }
     }
 }
