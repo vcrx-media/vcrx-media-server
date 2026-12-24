@@ -49,6 +49,7 @@ Open `http://<server>:3750/` in a browser. It is part of the server: no separate
 
 `android/` is a separate Gradle project (`io.github.pete_builds.vcrx.mobile`), built the same way as the TV app (a pinned Docker image, `android/build-apk.sh`, its own signing key) and checked by `.github/workflows/android.yml`. [android/README.md](../android/README.md) has the details.
 
+- **Opening:** a cold start from the app's icon plays a one-second splash, a tracking line that settles the VCRX name on black, in this app and the TV's. Home loads behind it; a tap or a key press ends it. With animations off on the device it is a still frame for half a second.
 - **Sign in:** a server address (plain http to a public host asks first), username and password, password-free on trusted networks, "Who's watching?" with PINs, or **Open an invite link** with the link Settings > Devices copies. An invited device streams and never sees a Download button.
 - **Watch:** Home rows, libraries, details with seasons, episodes and cast, search. The phone sends the decoders it really has, so the server plays the file directly or converts it as it does for the TV; resume, playback events, Skip Intro and Skip Credits, subtitles, picture in picture.
 - **Music:** albums, artists, a queue, shuffle, and background playback with notification and lock screen controls.

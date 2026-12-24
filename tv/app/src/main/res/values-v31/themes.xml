@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Android 12 draws its own splash before the app's (ColdStartSplash): plain
+         black with no icon, so the two read as one and no second logo shows. -->
+    <style name="Theme.App" parent="Base.Theme.App">
+        <item name="android:windowSplashScreenBackground">@color/brand_black</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@android:color/transparent</item>
+    </style>
+</resources>
