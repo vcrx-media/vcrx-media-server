@@ -1,6 +1,6 @@
 package io.github.pete_builds.vcrx.tv.ui.browse
 
-import io.github.pete_builds.vcrx.tv.net.Library
+import io.github.pete_builds.vcrx.net.Library
 
 /**
  * Which places the rail keeps under More: podcasts, the audiobook libraries,

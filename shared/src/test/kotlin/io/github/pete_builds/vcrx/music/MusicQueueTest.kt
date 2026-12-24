@@ -1,4 +1,4 @@
-package io.github.pete_builds.vcrx.tv.music
+package io.github.pete_builds.vcrx.music
 
 import kotlin.random.Random
 import org.junit.Assert.assertEquals

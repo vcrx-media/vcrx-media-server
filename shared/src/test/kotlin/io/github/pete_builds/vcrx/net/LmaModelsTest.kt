@@ -1,4 +1,4 @@
-package io.github.pete_builds.vcrx.tv.net
+package io.github.pete_builds.vcrx.net
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -13,7 +13,7 @@ class LmaModelsTest {
     fun meFlag() {
         val on = json.decodeFromString(User.serializer(), """{"id":1,"username":"a","live_music_archive":true}""")
         assertTrue(on.liveMusicArchive)
-        // An older server says nothing: the rail leaves Live Music out.
+        // An older server says nothing: the app leaves Live Music out.
         assertFalse(json.decodeFromString(User.serializer(), """{"id":1,"username":"a"}""").liveMusicArchive)
     }
 

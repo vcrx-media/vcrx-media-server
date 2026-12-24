@@ -1,6 +1,6 @@
 package io.github.pete_builds.vcrx.tv.music
 
-import io.github.pete_builds.vcrx.tv.net.PodcastEpisode
+import io.github.pete_builds.vcrx.net.PodcastEpisode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue

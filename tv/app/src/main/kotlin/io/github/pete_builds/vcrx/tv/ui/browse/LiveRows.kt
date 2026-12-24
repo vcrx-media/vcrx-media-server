@@ -1,6 +1,6 @@
 package io.github.pete_builds.vcrx.tv.ui.browse
 
-import io.github.pete_builds.vcrx.tv.net.LiveChannel
+import io.github.pete_builds.vcrx.net.LiveChannel
 
 /** One row of channel cards on the IPTV screen. */
 data class LiveRow(val id: String, val title: String, val channels: List<LiveChannel>)

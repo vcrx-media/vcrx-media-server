@@ -1,4 +1,4 @@
-package io.github.pete_builds.vcrx.mobile.data
+package io.github.pete_builds.vcrx.data
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse

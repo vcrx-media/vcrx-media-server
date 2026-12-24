@@ -1,6 +1,6 @@
-package io.github.pete_builds.vcrx.tv.data
+package io.github.pete_builds.vcrx.data
 
-import io.github.pete_builds.vcrx.tv.net.ApiException
+import io.github.pete_builds.vcrx.net.ApiException
 import java.io.IOException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse

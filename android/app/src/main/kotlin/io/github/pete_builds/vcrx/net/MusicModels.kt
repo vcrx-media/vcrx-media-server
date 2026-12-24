@@ -1,6 +1,6 @@
 // Wire types for the music routes in server/api/openapi.yaml (/api/v1/music/...).
 // As in Models.kt, optional fields default so a newer server never breaks decoding.
-package io.github.pete_builds.vcrx.mobile.net
+package io.github.pete_builds.vcrx.net
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable

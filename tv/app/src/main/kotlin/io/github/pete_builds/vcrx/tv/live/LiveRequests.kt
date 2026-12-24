@@ -1,6 +1,6 @@
 package io.github.pete_builds.vcrx.tv.live
 
-import io.github.pete_builds.vcrx.tv.net.LiveWatch
+import io.github.pete_builds.vcrx.net.LiveWatch
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred

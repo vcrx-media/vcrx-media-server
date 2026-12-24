@@ -1,8 +1,8 @@
-package io.github.pete_builds.vcrx.tv.caps
+package io.github.pete_builds.vcrx.caps
 
-import io.github.pete_builds.vcrx.tv.net.AudioCodecCapability
-import io.github.pete_builds.vcrx.tv.net.Capabilities
-import io.github.pete_builds.vcrx.tv.net.VideoCodecCapability
+import io.github.pete_builds.vcrx.net.AudioCodecCapability
+import io.github.pete_builds.vcrx.net.Capabilities
+import io.github.pete_builds.vcrx.net.VideoCodecCapability
 
 /** One decoder as MediaCodecList describes it, reduced to what the contract needs. */
 data class DecoderInfo(

@@ -1,4 +1,4 @@
-package io.github.pete_builds.vcrx.mobile.net
+package io.github.pete_builds.vcrx.net
 
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody

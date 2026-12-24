@@ -1,4 +1,4 @@
-package io.github.pete_builds.vcrx.tv.net
+package io.github.pete_builds.vcrx.net
 
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.Json

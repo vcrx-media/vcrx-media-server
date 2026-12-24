@@ -1,6 +1,6 @@
 @file:Suppress("InlinedApi")
 
-package io.github.pete_builds.vcrx.tv.caps
+package io.github.pete_builds.vcrx.caps
 
 import android.media.MediaCodecInfo.CodecProfileLevel as P
 

@@ -1,7 +1,7 @@
-package io.github.pete_builds.vcrx.tv.net
+package io.github.pete_builds.vcrx.net
 
-import io.github.pete_builds.vcrx.tv.data.SettingsStore
-import io.github.pete_builds.vcrx.tv.data.TokenStore
+import io.github.pete_builds.vcrx.data.SettingsStore
+import io.github.pete_builds.vcrx.data.TokenStore
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Interceptor
 import okhttp3.Response

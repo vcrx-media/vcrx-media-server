@@ -1,6 +1,6 @@
-package io.github.pete_builds.vcrx.tv.caps
+package io.github.pete_builds.vcrx.caps
 
-import io.github.pete_builds.vcrx.tv.net.Capabilities
+import io.github.pete_builds.vcrx.net.Capabilities
 import io.github.pete_builds.vcrx.tv.settings.Preferences
 
 /**

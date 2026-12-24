@@ -1,10 +1,10 @@
-package io.github.pete_builds.vcrx.tv.data
+package io.github.pete_builds.vcrx.data
 
 import android.content.Context
 import android.util.Log
-import io.github.pete_builds.vcrx.tv.net.ApiException
-import io.github.pete_builds.vcrx.tv.net.ServerApi
-import io.github.pete_builds.vcrx.tv.net.PlaybackEvent
+import io.github.pete_builds.vcrx.net.ApiException
+import io.github.pete_builds.vcrx.net.ServerApi
+import io.github.pete_builds.vcrx.net.PlaybackEvent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay

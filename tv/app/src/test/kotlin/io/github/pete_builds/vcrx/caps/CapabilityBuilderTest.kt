@@ -1,9 +1,9 @@
-package io.github.pete_builds.vcrx.tv.caps
+package io.github.pete_builds.vcrx.caps
 
 import android.media.MediaCodecInfo.CodecProfileLevel as P
-import io.github.pete_builds.vcrx.tv.net.ApiJson
-import io.github.pete_builds.vcrx.tv.net.AudioCodecCapability
-import io.github.pete_builds.vcrx.tv.net.Capabilities
+import io.github.pete_builds.vcrx.net.ApiJson
+import io.github.pete_builds.vcrx.net.AudioCodecCapability
+import io.github.pete_builds.vcrx.net.Capabilities
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse

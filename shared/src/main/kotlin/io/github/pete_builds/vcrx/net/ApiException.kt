@@ -1,4 +1,4 @@
-package io.github.pete_builds.vcrx.tv.net
+package io.github.pete_builds.vcrx.net
 
 import java.io.IOException
 import kotlinx.serialization.json.Json
@@ -68,6 +68,6 @@ const val LOAN_ENDED = "loan_ended"
 /** The error code of a 503 from a converted stream when every slot is taken. */
 const val BUSY = "busy"
 
-/** Shown for [BUSY], on the TV's own terms: nothing is wrong, the server is full. */
+/** Shown for [BUSY], on the app's own terms: nothing is wrong, the server is full. */
 const val BUSY_MESSAGE =
     "The server is converting as many streams as it allows right now. Try again in a minute, or stop playback on another screen."

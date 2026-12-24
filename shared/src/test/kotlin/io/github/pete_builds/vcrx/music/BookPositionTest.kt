@@ -1,6 +1,6 @@
-package io.github.pete_builds.vcrx.tv.music
+package io.github.pete_builds.vcrx.music
 
-import io.github.pete_builds.vcrx.tv.net.AudiobookChapter
+import io.github.pete_builds.vcrx.net.AudiobookChapter
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test

@@ -1,4 +1,4 @@
-package io.github.pete_builds.vcrx.tv.net
+package io.github.pete_builds.vcrx.net
 
 // The Live Music Archive routes, as extensions so the screens live in their
 // own files, as MusicApi does. Every id is archive.org's and goes in as a

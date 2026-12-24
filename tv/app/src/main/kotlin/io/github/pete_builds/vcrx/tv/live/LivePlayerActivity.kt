@@ -44,8 +44,8 @@ import androidx.media3.ui.PlayerView
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import io.github.pete_builds.vcrx.tv.graph
-import io.github.pete_builds.vcrx.tv.net.LiveChannel
-import io.github.pete_builds.vcrx.tv.net.LiveProvider
+import io.github.pete_builds.vcrx.net.LiveChannel
+import io.github.pete_builds.vcrx.net.LiveProvider
 import io.github.pete_builds.vcrx.tv.ui.components.Label
 import io.github.pete_builds.vcrx.tv.ui.components.LoadingCursor
 import io.github.pete_builds.vcrx.tv.ui.theme.Accent

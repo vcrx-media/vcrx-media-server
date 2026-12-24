@@ -1,8 +1,8 @@
 package io.github.pete_builds.vcrx.mobile.auto
 
-import io.github.pete_builds.vcrx.mobile.net.MusicAlbum
-import io.github.pete_builds.vcrx.mobile.net.MusicArtist
-import io.github.pete_builds.vcrx.mobile.net.MusicTrack
+import io.github.pete_builds.vcrx.net.MusicAlbum
+import io.github.pete_builds.vcrx.net.MusicArtist
+import io.github.pete_builds.vcrx.net.MusicTrack
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull

@@ -5,7 +5,7 @@ import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
-import io.github.pete_builds.vcrx.tv.caps.CodecNames
+import io.github.pete_builds.vcrx.caps.CodecNames
 import java.util.Locale
 
 /** Human names for audio and subtitle tracks in the track pickers. */

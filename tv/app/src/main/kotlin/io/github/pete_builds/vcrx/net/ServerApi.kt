@@ -1,4 +1,4 @@
-package io.github.pete_builds.vcrx.tv.net
+package io.github.pete_builds.vcrx.net
 
 import java.io.IOException
 import kotlin.coroutines.resume

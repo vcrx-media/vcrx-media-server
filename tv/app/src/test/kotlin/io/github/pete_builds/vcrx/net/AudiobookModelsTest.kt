@@ -1,4 +1,4 @@
-package io.github.pete_builds.vcrx.tv.net
+package io.github.pete_builds.vcrx.net
 
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals

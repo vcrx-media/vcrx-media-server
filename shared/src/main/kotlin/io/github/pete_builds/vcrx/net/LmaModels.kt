@@ -1,8 +1,8 @@
 // Wire types for the Live Music Archive routes in server/api/openapi.yaml
 // (/api/v1/lma/...). As in Models.kt, optional fields default so a newer server
 // never breaks decoding; a server without the archive never sends any of this
-// (User.liveMusicArchive stays false and the rail leaves it out).
-package io.github.pete_builds.vcrx.tv.net
+// (User.liveMusicArchive stays false and the app leaves it out).
+package io.github.pete_builds.vcrx.net
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable

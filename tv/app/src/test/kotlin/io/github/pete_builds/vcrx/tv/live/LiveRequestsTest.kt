@@ -1,6 +1,6 @@
 package io.github.pete_builds.vcrx.tv.live
 
-import io.github.pete_builds.vcrx.tv.net.LiveWatch
+import io.github.pete_builds.vcrx.net.LiveWatch
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest

@@ -1,4 +1,4 @@
-package io.github.pete_builds.vcrx.mobile.net
+package io.github.pete_builds.vcrx.net
 
 import io.github.pete_builds.vcrx.mobile.music.Opml
 import okhttp3.MediaType.Companion.toMediaType

@@ -1,10 +1,10 @@
-package io.github.pete_builds.vcrx.mobile.data
+package io.github.pete_builds.vcrx.data
 
 import android.content.Context
 import android.os.Build
 import android.provider.Settings
 import io.github.pete_builds.vcrx.mobile.BuildConfig
-import io.github.pete_builds.vcrx.mobile.net.Device
+import io.github.pete_builds.vcrx.net.Device
 
 /** Who is asking, as sent with login. The server records it in activity history. */
 object DeviceInfo {

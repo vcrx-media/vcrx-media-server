@@ -1,5 +1,5 @@
 // Wire types for invited devices and TV pairing in server/api/openapi.yaml.
-package io.github.pete_builds.vcrx.tv.net
+package io.github.pete_builds.vcrx.net
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable

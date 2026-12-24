@@ -1,11 +1,11 @@
 package io.github.pete_builds.vcrx.tv.player
 
-import io.github.pete_builds.vcrx.tv.net.ApiException
-import io.github.pete_builds.vcrx.tv.net.BUSY_MESSAGE
-import io.github.pete_builds.vcrx.tv.net.PlaybackSession
-import io.github.pete_builds.vcrx.tv.net.httpError
-import io.github.pete_builds.vcrx.tv.net.isBusy
-import io.github.pete_builds.vcrx.tv.net.streamRefusal
+import io.github.pete_builds.vcrx.net.ApiException
+import io.github.pete_builds.vcrx.net.BUSY_MESSAGE
+import io.github.pete_builds.vcrx.net.PlaybackSession
+import io.github.pete_builds.vcrx.net.httpError
+import io.github.pete_builds.vcrx.net.isBusy
+import io.github.pete_builds.vcrx.net.streamRefusal
 import kotlinx.serialization.json.Json
 
 /**

@@ -1,9 +1,9 @@
 package io.github.pete_builds.vcrx.tv.player
 
-import io.github.pete_builds.vcrx.tv.net.ApiJson
-import io.github.pete_builds.vcrx.tv.net.BeforeClip
-import io.github.pete_builds.vcrx.tv.net.BeforeResponse
-import io.github.pete_builds.vcrx.tv.net.PlaybackSettings
+import io.github.pete_builds.vcrx.net.ApiJson
+import io.github.pete_builds.vcrx.net.BeforeClip
+import io.github.pete_builds.vcrx.net.BeforeResponse
+import io.github.pete_builds.vcrx.net.PlaybackSettings
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue

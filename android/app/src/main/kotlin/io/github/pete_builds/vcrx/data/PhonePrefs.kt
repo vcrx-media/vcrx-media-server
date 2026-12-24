@@ -1,10 +1,10 @@
-package io.github.pete_builds.vcrx.mobile.data
+package io.github.pete_builds.vcrx.data
 
 import android.content.Context
-import io.github.pete_builds.vcrx.mobile.net.ApiJson
-import io.github.pete_builds.vcrx.mobile.net.Library
-import io.github.pete_builds.vcrx.mobile.net.MusicAlbum
-import io.github.pete_builds.vcrx.mobile.net.User
+import io.github.pete_builds.vcrx.net.ApiJson
+import io.github.pete_builds.vcrx.net.Library
+import io.github.pete_builds.vcrx.net.MusicAlbum
+import io.github.pete_builds.vcrx.net.User
 import kotlinx.serialization.builtins.ListSerializer
 
 /** The phone's own choices and the little it keeps for offline starts. Never the token. */

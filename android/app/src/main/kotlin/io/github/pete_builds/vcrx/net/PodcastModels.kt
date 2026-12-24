@@ -1,7 +1,7 @@
 // Wire types for the podcast routes in server/api/openapi.yaml (/api/v1/podcasts/...).
 // As in Models.kt, optional fields default so a newer server never breaks decoding,
 // and an older server without podcasts never sends any of this (User.podcasts stays false).
-package io.github.pete_builds.vcrx.mobile.net
+package io.github.pete_builds.vcrx.net
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable

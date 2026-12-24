@@ -1,8 +1,8 @@
 package io.github.pete_builds.vcrx.tv.ui.browse
 
-import io.github.pete_builds.vcrx.tv.net.CollectionInfo
-import io.github.pete_builds.vcrx.tv.net.HomeRow
-import io.github.pete_builds.vcrx.tv.net.Item
+import io.github.pete_builds.vcrx.net.CollectionInfo
+import io.github.pete_builds.vcrx.net.HomeRow
+import io.github.pete_builds.vcrx.net.Item
 
 /**
  * The rows a movie library opens on, as a TV library does ([ShowRows]) (Pete,

@@ -23,8 +23,8 @@ import androidx.lifecycle.viewModelScope
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import io.github.pete_builds.vcrx.tv.AppGraph
-import io.github.pete_builds.vcrx.tv.net.ApiException
-import io.github.pete_builds.vcrx.tv.net.CollectionResponse
+import io.github.pete_builds.vcrx.net.ApiException
+import io.github.pete_builds.vcrx.net.CollectionResponse
 import io.github.pete_builds.vcrx.tv.ui.LocalAppActions
 import io.github.pete_builds.vcrx.tv.ui.browse.POSTER_COLUMNS
 import io.github.pete_builds.vcrx.tv.ui.components.EmptyView

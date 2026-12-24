@@ -1,12 +1,12 @@
 package io.github.pete_builds.vcrx.mobile.auto
 
-import io.github.pete_builds.vcrx.mobile.net.AudiobookBook
-import io.github.pete_builds.vcrx.mobile.net.Library
-import io.github.pete_builds.vcrx.mobile.net.MusicAlbum
-import io.github.pete_builds.vcrx.mobile.net.MusicArtist
-import io.github.pete_builds.vcrx.mobile.net.Podcast
-import io.github.pete_builds.vcrx.mobile.net.PodcastEpisode
-import io.github.pete_builds.vcrx.mobile.net.User
+import io.github.pete_builds.vcrx.net.AudiobookBook
+import io.github.pete_builds.vcrx.net.Library
+import io.github.pete_builds.vcrx.net.MusicAlbum
+import io.github.pete_builds.vcrx.net.MusicArtist
+import io.github.pete_builds.vcrx.net.Podcast
+import io.github.pete_builds.vcrx.net.PodcastEpisode
+import io.github.pete_builds.vcrx.net.User
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue

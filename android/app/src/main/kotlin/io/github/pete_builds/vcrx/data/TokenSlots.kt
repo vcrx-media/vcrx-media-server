@@ -1,4 +1,4 @@
-package io.github.pete_builds.vcrx.mobile.data
+package io.github.pete_builds.vcrx.data
 
 /**
  * The slots [TokenStore] keeps tokens in, as names. Pure, so the rules are unit

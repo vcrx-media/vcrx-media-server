@@ -1,6 +1,6 @@
-package io.github.pete_builds.vcrx.tv.music
+package io.github.pete_builds.vcrx.music
 
-import io.github.pete_builds.vcrx.tv.net.AudiobookChapter
+import io.github.pete_builds.vcrx.net.AudiobookChapter
 
 /**
  * A book's position math, kept apart from the player so it is plain Kotlin

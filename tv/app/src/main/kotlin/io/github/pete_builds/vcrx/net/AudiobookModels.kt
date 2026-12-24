@@ -2,7 +2,7 @@
 // (/api/v1/audiobooks/...). Times are seconds from the start of the whole
 // book, across its files. As in Models.kt, optional fields default so a
 // newer server never breaks decoding.
-package io.github.pete_builds.vcrx.tv.net
+package io.github.pete_builds.vcrx.net
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable

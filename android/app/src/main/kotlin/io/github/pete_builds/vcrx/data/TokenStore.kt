@@ -1,4 +1,4 @@
-package io.github.pete_builds.vcrx.mobile.data
+package io.github.pete_builds.vcrx.data
 
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec

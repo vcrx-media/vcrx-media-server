@@ -1,4 +1,4 @@
-package io.github.pete_builds.vcrx.tv.net
+package io.github.pete_builds.vcrx.net
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse

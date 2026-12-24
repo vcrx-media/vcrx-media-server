@@ -1,4 +1,4 @@
-package io.github.pete_builds.vcrx.tv.caps
+package io.github.pete_builds.vcrx.caps
 
 import android.content.Context
 import android.hardware.display.DisplayManager
@@ -15,7 +15,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
 import androidx.media3.decoder.ffmpeg.FfmpegLibrary
 import androidx.media3.exoplayer.audio.AudioCapabilities
-import io.github.pete_builds.vcrx.tv.net.Capabilities
+import io.github.pete_builds.vcrx.net.Capabilities
 
 /**
  * Reads what this device can actually play: decoders from MediaCodecList, HDR from

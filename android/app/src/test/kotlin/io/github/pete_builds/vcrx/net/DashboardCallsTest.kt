@@ -1,4 +1,4 @@
-package io.github.pete_builds.vcrx.mobile.net
+package io.github.pete_builds.vcrx.net
 
 import kotlinx.coroutines.runBlocking
 import okhttp3.MediaType.Companion.toMediaType

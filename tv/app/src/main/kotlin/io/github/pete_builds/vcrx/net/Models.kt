@@ -1,7 +1,7 @@
 // Wire types for server/api/openapi.yaml, the contract between the server and every
 // client. Field names follow the spec; fields the spec marks optional default here
 // so an older or newer server never breaks decoding.
-package io.github.pete_builds.vcrx.tv.net
+package io.github.pete_builds.vcrx.net
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable

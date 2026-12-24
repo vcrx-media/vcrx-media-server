@@ -7,10 +7,10 @@ import androidx.media3.common.text.Cue
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.extractor.text.SubtitleParser
 import androidx.media3.extractor.text.webvtt.WebvttParser
-import io.github.pete_builds.vcrx.tv.net.ApiException
-import io.github.pete_builds.vcrx.tv.net.ServerApi
-import io.github.pete_builds.vcrx.tv.net.SubtitleAnswer
-import io.github.pete_builds.vcrx.tv.net.SubtitleSource
+import io.github.pete_builds.vcrx.net.ApiException
+import io.github.pete_builds.vcrx.net.ServerApi
+import io.github.pete_builds.vcrx.net.SubtitleAnswer
+import io.github.pete_builds.vcrx.net.SubtitleSource
 import io.github.pete_builds.vcrx.tv.settings.Languages
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay

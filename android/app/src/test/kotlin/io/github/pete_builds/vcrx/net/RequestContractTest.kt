@@ -1,4 +1,4 @@
-package io.github.pete_builds.vcrx.mobile.net
+package io.github.pete_builds.vcrx.net
 
 import java.io.File
 import kotlinx.serialization.ExperimentalSerializationApi
@@ -147,7 +147,10 @@ class RequestContractTest {
      */
     @Test
     fun everyEncodedBodyIsListed() {
-        val sources = listOf("ServerApi.kt", "MusicApi.kt", "AudiobookApi.kt", "PodcastApi.kt").map { File("src/main/kotlin/io/github/pete_builds/vcrx/mobile/net/$it").readText() }
+        val sources = listOf("ServerApi.kt", "MusicApi.kt", "AudiobookApi.kt", "PodcastApi.kt").map { name ->
+            // Unit tests run from the module directory. The app is its own source and shared/.
+            listOf("src/main", "../../shared/src/main").map { File("$it/kotlin/io/github/pete_builds/vcrx/net/$name") }.first { it.isFile }.readText()
+        }
         val sent = sources.flatMap { source ->
             // ServerApi.post(path, body, serializer): the path is a literal, unlike OkHttp's post(EMPTY_BODY).
             Regex("""(?:post|put)\("[^"\n]*",[^\n]*?,\s*(\w+)\.serializer\(\)\)""").findAll(source).map { it.groupValues[1] } +

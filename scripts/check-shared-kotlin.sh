@@ -5,32 +5,8 @@
 # scripts/check-shared-kotlin_test.sh proves it can fail.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
-# Copies that are still to move into shared/, by path below the app's package.
+# Copies left in place: the players keep their own files. Paths are below the app's package.
 known='
-caps/CapabilityBuilder.kt
-caps/CodecNames.kt
-data/EventRetryTest.kt
-data/PlaybackEventSender.kt
-data/SettingsStore.kt
-dlna/HomeNetworkAccessTest.kt
-music/BookPositionTest.kt
-music/MusicQueue.kt
-music/MusicQueueTest.kt
-net/ApiErrorTest.kt
-net/ApiException.kt
-net/ApiJson.kt
-net/AuthInterceptor.kt
-net/CleartextWarningTest.kt
-net/ConvertedModelsTest.kt
-net/InviteModels.kt
-net/LmaApi.kt
-net/ModelsTest.kt
-net/MusicApi.kt
-net/MusicModelsTest.kt
-net/ProfileModels.kt
-net/ServerAddress.kt
-net/ServerAddressTest.kt
-net/StaleUnauthorizedTest.kt
 player/ConvertedStreamTest.kt
 player/PlaybackReporter.kt
 player/PlaybackReporterTest.kt

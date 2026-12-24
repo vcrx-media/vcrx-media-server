@@ -1,4 +1,4 @@
-package io.github.pete_builds.vcrx.tv.net
+package io.github.pete_builds.vcrx.net
 
 import java.util.concurrent.Executors
 import kotlinx.coroutines.asCoroutineDispatcher

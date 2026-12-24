@@ -1,6 +1,7 @@
 package io.github.pete_builds.vcrx.mobile.music
 
-import io.github.pete_builds.vcrx.mobile.net.AudiobookChapter
+import io.github.pete_builds.vcrx.music.BookPosition
+import io.github.pete_builds.vcrx.net.AudiobookChapter
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
