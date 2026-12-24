@@ -159,17 +159,13 @@ class DetailsFactsTest {
     }
 
     @Test
-    fun backMovesFocusToTheButtonOnlyFromInsideTheDetails() {
+    fun backClosesTheDetailsOnlyWhileFocusIsInThem() {
         val panel = TechnicalPanel()
-        var moved = 0
-        panel.open = true
-        panel.close { moved++ }
-        assertEquals(false, panel.open)
-        assertEquals("focus up at Play stays there", 0, moved)
-        panel.open = true
         panel.hasFocus = true
-        panel.close { moved++ }
-        assertEquals(false, panel.open)
-        assertEquals(1, moved)
+        assertEquals("on the button, closed: Back leaves the page", false, panel.catchesBack)
+        panel.open = true
+        assertEquals(true, panel.catchesBack)
+        panel.hasFocus = false
+        assertEquals("focus up at Play: Back leaves the page", false, panel.catchesBack)
     }
 }
