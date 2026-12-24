@@ -693,13 +693,23 @@ func (s *Server) peerStartPlayback(w http.ResponseWriter, r *http.Request) {
 	body := map[string]any{
 		"session_id": out.SessionID, "decision": out.Decision, "reason": reason, "item_id": req.ItemID, "version": version,
 		"stream": stream, "subtitles": subs(out.Subtitles, false), "webvtt_subtitles": subs(out.WebVTTSubtitles, true),
-		"resume_position_ms": max(0, out.ResumePositionMs), "heartbeat_interval_ms": min(max(out.HeartbeatIntervalMs, 5000), 120000),
+		"resume_position_ms": withinFilm(out.ResumePositionMs, version.DurationMs), "heartbeat_interval_ms": min(max(out.HeartbeatIntervalMs, 5000), 120000),
 		"peer": peerRef{p.ID, p.Name},
 	}
 	s.peerSessions.put(ps)
 	s.Log.Info("playback start from a friend's server", "user", info(r).Session.User.Username, "peer", p.ID, "item", req.ItemID,
 		"session", out.SessionID, "decision", out.Decision)
 	peerWrite(w, http.StatusCreated, body)
+}
+
+// withinFilm is a peer's resume position held to the film: at most its length,
+// or a week where the peer gave none, as for any length it names.
+func withinFilm(at int64, durationMs *int64) int64 {
+	limit := int64(7 * 24 * time.Hour / time.Millisecond)
+	if durationMs != nil {
+		limit = *durationMs
+	}
+	return min(max(at, 0), limit)
 }
 
 func res(v federation.Version) int {
