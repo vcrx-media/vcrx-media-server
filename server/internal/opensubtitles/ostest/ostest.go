@@ -1,7 +1,8 @@
 // Package ostest is an httptest stand-in for the OpenSubtitles REST API,
 // answering from fixture JSON in the documented shapes. Tests use it so that
-// nothing ever calls the real API: Client returns a client whose transport
-// refuses every host but the stand-in.
+// nothing ever calls the real API: Client returns a client whose API transport
+// refuses every host but the stand-in, and whose download guard lets the
+// stand-in's own loopback address through.
 package ostest
 
 import (
@@ -17,6 +18,7 @@ import (
 	"testing"
 
 	"github.com/pete-builds/vcrx-media-server/server/internal/opensubtitles"
+	"github.com/pete-builds/vcrx-media-server/server/internal/podcasts"
 )
 
 //go:embed testdata/*.json
@@ -55,6 +57,8 @@ type Server struct {
 	Down, RateLimit bool
 	// LinkStatus, when set, is what every download link answers.
 	LinkStatus int
+	// LinkRedirect, when set, is where every download link redirects.
+	LinkRedirect string
 	// NoIDResults makes id searches find nothing, so the title stage runs.
 	NoIDResults bool
 	// LoginCount and the request log are for assertions.
@@ -74,7 +78,7 @@ func New(t *testing.T) *Server {
 // BaseURL is the API base to give a Client.
 func (s *Server) BaseURL() string { return s.URL + "/api/v1" }
 
-// Client returns an opensubtitles client pointed at the stand-in. Its HTTP
+// Client returns an opensubtitles client pointed at the stand-in. Its API
 // transport fails any request to another host, so a wrong base URL can never
 // reach the real API from a test.
 func (s *Server) Client(user, pass string) *opensubtitles.Client {
@@ -82,6 +86,7 @@ func (s *Server) Client(user, pass string) *opensubtitles.Client {
 	c.BaseURL = s.BaseURL()
 	c.MinInterval = 1
 	host := strings.TrimPrefix(s.URL, "http://")
+	c.Guard = podcasts.Guard{AllowHosts: []string{host}}
 	inner := s.Server.Client().Transport
 	c.HTTP = &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
 		if r.URL.Host != host {
@@ -123,8 +128,12 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 
 	if strings.HasPrefix(r.URL.Path, "/files/") {
 		s.mu.Lock()
-		status := s.LinkStatus
+		status, to := s.LinkStatus, s.LinkRedirect
 		s.mu.Unlock()
+		if to != "" {
+			http.Redirect(w, r, to, http.StatusFound)
+			return
+		}
 		if status != 0 {
 			http.Error(w, "link failed", status)
 			return

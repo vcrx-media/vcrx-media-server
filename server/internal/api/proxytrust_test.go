@@ -109,3 +109,20 @@ func TestReadyzDetailIsLANOnly(t *testing.T) {
 		}
 	}
 }
+
+// A bad backup is named to the LAN and changes neither the status nor the
+// code, which deploy.sh reads as a failed deploy.
+func TestReadyzReportsBackupWithoutFailing(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.srv.BackupState = func() string { return "failed: open /mnt/secret: disk full" }
+	f.h = f.srv.Handler()
+	lan := f.do("GET", "/readyz", "", nil)
+	if lan.code != 200 || !strings.Contains(string(lan.body), `"status":"ok"`) || !strings.Contains(string(lan.body), `"backup":"failed: `) {
+		t.Errorf("LAN: %d %s", lan.code, lan.body)
+	}
+	off := f.do("GET", "/readyz", "", nil, "RemoteAddr", "8.8.8.8:1")
+	if off.code != 200 || strings.TrimSpace(string(off.body)) != `{"status":"ok"}` {
+		t.Errorf("off the LAN: %d %s", off.code, off.body)
+	}
+}

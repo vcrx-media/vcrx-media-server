@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/pete-builds/vcrx-media-server/server/internal/opensubtitles"
+	"github.com/pete-builds/vcrx-media-server/server/internal/podcasts"
 )
 
 // The automatic fetch looks for each preferred language once per version,
@@ -122,7 +123,9 @@ func (s *Service) AutoPass(ctx context.Context) (int, error) {
 			if rerr := s.recordAttempt(ctx, c, "link_failed"); rerr != nil {
 				return fetched, rerr
 			}
-			if link.Transient {
+			// A refused address is usually this server's network (NAT64, a
+			// VPN or DNS filter), so every other file would be refused too.
+			if link.Transient || podcasts.Refused(err) {
 				return fetched, err
 			}
 			continue
