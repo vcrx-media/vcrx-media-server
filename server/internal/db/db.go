@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -257,7 +258,7 @@ func Backup(ctx context.Context, conn *sql.DB, dir, tag string) (string, error) 
 		return "", err
 	}
 	sweepPartials(dir)
-	dest := filepath.Join(dir, fmt.Sprintf("vcrx-%s-%s.db", tag, backupClock().UTC().Format("20060102T150405Z")))
+	dest := filepath.Join(dir, fmt.Sprintf("vcrx-%s-%s.db", tag, backupClock().UTC().Format(backupStamp)))
 	tmp, err := os.CreateTemp(dir, ".vcrx-"+tag+"-*"+partialSuffix)
 	if err != nil {
 		return "", err
@@ -380,14 +381,31 @@ func integrityCheck(ctx context.Context, path string) error {
 	return nil
 }
 
+// backupStamp is the UTC time in a backup's name.
+const backupStamp = "20060102T150405Z"
+
+// BackupTime is when the backup with tag at path was taken, by its name. It
+// is false for any name Backup does not give: such a file is somebody's own.
+func BackupTime(path, tag string) (time.Time, bool) {
+	stamp, tagged := strings.CutPrefix(filepath.Base(path), "vcrx-"+tag+"-")
+	stamp, isDB := strings.CutSuffix(stamp, ".db")
+	at, err := time.Parse(backupStamp, stamp)
+	return at, tagged && isDB && err == nil
+}
+
 // Prune deletes all but the newest keep backups with tag in dir, and returns
 // how many it removed. Backups with other tags are left alone, so a
-// pre-migrate-vN copy survives until a newer pre-migrate-vN replaces it.
+// pre-migrate-vN copy survives until a newer pre-migrate-vN replaces it, and
+// so are files BackupTime does not know, which are not counted either.
 func Prune(dir, tag string, keep int) (int, error) {
 	matches, err := filepath.Glob(filepath.Join(dir, "vcrx-"+tag+"-*.db"))
 	if err != nil {
 		return 0, err
 	}
+	matches = slices.DeleteFunc(matches, func(m string) bool {
+		_, ok := BackupTime(m, tag)
+		return !ok
+	})
 	// The timestamp in the name sorts in time order.
 	sort.Strings(matches)
 	removed := 0

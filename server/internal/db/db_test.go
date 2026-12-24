@@ -319,3 +319,30 @@ func TestBackupChecksTheCopy(t *testing.T) {
 		t.Fatalf("a copy that failed the check was kept: %v", left)
 	}
 }
+
+// A file Backup did not name, such as a copy somebody kept, is neither counted
+// nor deleted, whether it sorts before or after the real backups.
+func TestPruneLeavesOtherNames(t *testing.T) {
+	dir := t.TempDir()
+	others := []string{
+		"vcrx-pre-migrate-v5-20260901T010000Z-keep.db", "vcrx-pre-migrate-v5-old.db", "vcrx-pre-migrate-v5-zz.db",
+	}
+	older, newest := "vcrx-pre-migrate-v5-20261001T010000Z.db", "vcrx-pre-migrate-v5-20261002T010000Z.db"
+	for _, n := range append([]string{older, newest}, others...) {
+		if err := os.WriteFile(filepath.Join(dir, n), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	removed, err := Prune(dir, "pre-migrate-v5", 1)
+	if err != nil || removed != 1 {
+		t.Fatalf("removed %d, %v", removed, err)
+	}
+	for _, n := range append([]string{newest}, others...) {
+		if _, err := os.Stat(filepath.Join(dir, n)); err != nil {
+			t.Errorf("%s: %v", n, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, older)); err == nil {
+		t.Errorf("%s was kept", older)
+	}
+}
