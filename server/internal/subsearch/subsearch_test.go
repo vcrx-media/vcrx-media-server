@@ -493,3 +493,39 @@ func TestAutoPassRecordsFailedLinks(t *testing.T) {
 		}
 	}
 }
+
+// refusing answers every download with a quota refusal that names no reset.
+type refusing struct {
+	Provider
+	asked int
+}
+
+func (r *refusing) LastQuota() opensubtitles.Quota { return opensubtitles.Quota{} }
+
+func (r *refusing) Download(context.Context, int64) (opensubtitles.File, error) {
+	r.asked++
+	return opensubtitles.File{}, &opensubtitles.QuotaError{}
+}
+
+func TestAutoPassPausesADayAfterAQuotaRefusal(t *testing.T) {
+	e := newEnv(t)
+	p := &refusing{Provider: e.svc.Provider}
+	e.svc.Provider = p
+	if err := e.svc.InitAuto(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	e.movie("The Film", "tt1234567", 200_000)
+	var qe *opensubtitles.QuotaError
+	for _, step := range []struct {
+		later time.Duration
+		asked int
+	}{{0, 1}, {time.Hour, 1}, {22 * time.Hour, 1}, {2 * time.Hour, 2}} {
+		e.now = e.now.Add(step.later)
+		if _, err := e.svc.AutoPass(context.Background()); !errors.As(err, &qe) {
+			t.Fatalf("after %s: %v, want a QuotaError", step.later, err)
+		}
+		if p.asked != step.asked {
+			t.Fatalf("after %s: %d downloads asked for, want %d", step.later, p.asked, step.asked)
+		}
+	}
+}
