@@ -101,10 +101,15 @@ jobs:
           IMAGE: ghcr.io/${{ github.repository }}@${{ steps.build.outputs.digest }}
         run: |
           set -euo pipefail
-          for platform in linux/amd64 linux/arm64; do
-            got=$(docker run --rm --platform "$platform" "$IMAGE" version)
-            echo "$platform: $got"
-            grep -qF "$REF_NAME" <<< "$got" || { echo "::error::the $platform image reports '$got', not $REF_NAME"; exit 1; }
+          # Each platform by its own digest: Docker's classic image store holds
+          # one image per digest, so it cannot run the index twice.
+          index=$(docker buildx imagetools inspect --raw "$IMAGE")
+          for arch in amd64 arm64; do
+            digest=$(jq -r --arg arch "$arch" '.manifests[]? | select(.platform.os == "linux" and .platform.architecture == $arch) | .digest' <<< "$index")
+            [ -n "$digest" ] || { echo "::error::the build holds no linux/$arch image"; exit 1; }
+            got=$(docker run --rm --platform "linux/$arch" "${IMAGE%@*}@$digest" version)
+            echo "linux/$arch: $got"
+            grep -qF "$REF_NAME" <<< "$got" || { echo "::error::the linux/$arch image reports '$got', not $REF_NAME"; exit 1; }
           done
 
   # deploy.sh pulls releases on the server without a registry login. The
@@ -126,17 +131,19 @@ jobs:
           set -euo pipefail
           docker logout ghcr.io > /dev/null 2>&1 || true
           ref="$IMAGE:${REF_NAME#v}"
+          private() {
+            echo "::error::$ref cannot be pulled without a login, so deploy.sh on a server cannot pull it either. Make the package public: github.com/orgs/${GITHUB_REPOSITORY_OWNER}/packages/container/${GITHUB_REPOSITORY#*/}/settings, Change visibility. Then re-run this job."
+            exit 1
+          }
+          # The tag, as deploy.sh pulls it; then each platform by its own
+          # digest, which works with either of Docker's image stores.
+          docker pull "$ref" || private
+          index=$(docker buildx imagetools inspect --raw "$ref")
           for arch in amd64 arm64; do
-            docker pull --platform "linux/$arch" "$ref" || {
-              echo "::error::$ref ($arch) cannot be pulled without a login, so deploy.sh on a server cannot pull it either. Make the package public: github.com/orgs/${GITHUB_REPOSITORY_OWNER}/packages/container/${GITHUB_REPOSITORY#*/}/settings, Change visibility. Then re-run this job."
-              exit 1
-            }
+            digest=$(jq -r --arg arch "$arch" '.manifests[]? | select(.platform.os == "linux" and .platform.architecture == $arch) | .digest' <<< "$index")
+            [ -n "$digest" ] || { echo "::error::$ref holds no linux/$arch image"; exit 1; }
+            docker pull --platform "linux/$arch" "$IMAGE@$digest" || private
           done
-          # A tag with one architecture can answer a pull for the other with
-          # what it has, so ask the registry what the tag holds.
-          docker buildx imagetools inspect --raw "$ref" |
-            jq -e '[.manifests[]?.platform | select(.os == "linux") | .architecture] | contains(["amd64", "arm64"])' > /dev/null ||
-            { echo "::error::$ref does not hold both linux/amd64 and linux/arm64"; exit 1; }
 
   # 0.x and latest move only now: a release that fails a check above leaves
   # them on the last good one. This copies the tag's index as it is, so the
