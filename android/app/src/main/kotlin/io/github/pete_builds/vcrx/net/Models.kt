@@ -237,16 +237,6 @@ data class ItemPage(
 @Serializable
 data class ItemsResponse(val items: List<Item> = emptyList())
 
-/** One genre or decade and how many visible titles carry it. */
-@Serializable
-data class FilterCount(val value: String, val count: Int = 0)
-
-@Serializable
-data class LibraryFilters(
-    val genres: List<FilterCount> = emptyList(),
-    val decades: List<FilterCount> = emptyList(),
-)
-
 /**
  * One Home row. The server decides which rows exist and their order (the
  * user's Home layout); the app draws whatever comes. [id] is stable and is the
@@ -384,7 +374,7 @@ data class PlaybackSession(
     @SerialName("subtitle_offset_ms") val subtitleOffsetMs: Long = 0,
     /** Intro and credits, for Skip Intro and Skip Credits (player/SkipMarkers.kt). */
     val markers: List<Marker> = emptyList(),
-    /** This user's choice: button, auto or off. Set with [ServerApi.setPlaybackSettings]. */
+    /** This user's choice: button, auto or off. Set on the web. */
     @SerialName("skip_markers") val skipMarkers: String = PlaybackSettings.BUTTON,
 )
 

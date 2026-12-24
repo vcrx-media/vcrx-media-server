@@ -25,9 +25,6 @@ data class DetailsRoute(val itemId: Long, val fromContinue: Boolean = false)
 @Serializable
 data class CollectionRoute(val collectionId: Long, val name: String)
 
-@Serializable
-object AboutRoute
-
 /** "Who's watching?", the household profile picker. */
 @Serializable
 object ProfilesRoute
@@ -57,8 +54,6 @@ class AppActions(private val nav: NavController, private val activity: Activity)
     fun openDetails(itemId: Long, fromContinue: Boolean = false) = nav.navigate(DetailsRoute(itemId, fromContinue))
 
     fun openCollection(collectionId: Long, name: String) = nav.navigate(CollectionRoute(collectionId, name))
-
-    fun openAbout() = nav.navigate(AboutRoute) { launchSingleTop = true }
 
     fun openSettings(page: String) = nav.navigate(SettingsRoute(page)) { launchSingleTop = true }
 
