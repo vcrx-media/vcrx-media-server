@@ -36,6 +36,7 @@ case "$1" in
   is-active) [ "${FAIL:-}" != start ] && [ -f "$STATE/running" ] || exit 3 ;;
   stop) [ "${FAIL:-}" = stop ] && exit 1; rm -f "$STATE/running" ;;
   disable) [ "${FAIL:-}" = stop ] && exit 1; rm -f "$STATE/running" ;;
+  daemon-reload) [ "${FAIL:-}" != reload ] || exit 1 ;;
   start | restart) : > "$STATE/running" ;;
 esac
 exit 0
@@ -67,6 +68,15 @@ if [ "$cmd" = cp ] && [ "\${FAIL:-}" = disk ]; then echo "cp: No space left on d
 PATH=/usr/bin:/bin exec $cmd "\$@"
 S
 done
+# mv fails for the program or for the unit when the test says so.
+cat > "$stub/mv" << 'S'
+#!/bin/sh
+for last in "$@"; do :; done
+case "${FAIL:-}:$last" in
+  mvbin:*/bin/vcrx | mvunit:*/vcrx.service) echo "mv: cannot move to $last" >&2; exit 1 ;;
+esac
+PATH=/usr/bin:/bin exec mv "$@"
+S
 cat > "$stub/runuser" << 'S'
 #!/bin/sh
 shift 3 # -u vcrx --
@@ -194,6 +204,25 @@ has "systemctl start vcrx.service"
 [ "$("$root/usr/local/bin/vcrx" version)" = v1.1.0 ] || fail "the binary changed after a failed update"
 [ "$(find "$root/var/lib/vcrx/backups" -mindepth 1 -maxdepth 1 | wc -l)" = "$before" ] || fail "half a backup was left"
 
+# The program could not be replaced: the old one is still there, and starts.
+: > "$LOG"
+FAIL=mvbin refused "The old version is running again"
+[ -f "$STATE/running" ] || fail "the server was left stopped"
+[ "$("$root/usr/local/bin/vcrx" version)" = v1.1.0 ] || fail "the binary changed though mv failed"
+[ ! -e "$root/usr/local/bin/vcrx.new" ] || fail "vcrx.new was left behind"
+
+# Once the program is replaced, a failure must not say the old one runs.
+for broken in mvunit reload; do
+  : > "$LOG"
+  : > "$STATE/running"
+  FAIL=$broken refused "the new version is installed but did not start"
+  if grep -q "old version is running" "$work/out"; then fail "$broken: claimed the old version runs"; fi
+  hasnt "systemctl start vcrx.service"
+done
+release v1.1.0
+EXPECT_PORT=4000 ok
+release v1.2.0
+
 # A binary that does not run on this computer is never installed.
 : > "$LOG"
 FAIL=binary refused "does not run here"
@@ -216,8 +245,9 @@ refused "not /var/lib/vcrx"
 hasnt "systemctl stop"
 /bin/cp "$work/env.good" "$root/etc/vcrx/vcrx.env"
 
-# A service that does not come up is an error, not a success.
+# A service that does not come up is an error that says how to go back.
 FAIL=start refused "did not answer"
+grep -q "Go back to an older version.*$root/var/lib/vcrx/backups/pre-update-" "$work/out" || fail "no way back was named"
 
 : > "$LOG"
 ok --uninstall

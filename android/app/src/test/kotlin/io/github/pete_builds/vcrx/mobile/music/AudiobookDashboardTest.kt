@@ -1,8 +1,8 @@
 package io.github.pete_builds.vcrx.mobile.music
 
 import io.github.pete_builds.vcrx.mobile.music.AudiobookDashboard.Group
-import io.github.pete_builds.vcrx.mobile.net.AudiobookBook
-import io.github.pete_builds.vcrx.mobile.net.AudiobookFacet
+import io.github.pete_builds.vcrx.net.AudiobookBook
+import io.github.pete_builds.vcrx.net.AudiobookFacet
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test

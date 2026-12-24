@@ -1,7 +1,7 @@
 package io.github.pete_builds.vcrx.mobile.offline
 
 import androidx.media3.exoplayer.offline.Download
-import io.github.pete_builds.vcrx.mobile.net.User
+import io.github.pete_builds.vcrx.net.User
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue

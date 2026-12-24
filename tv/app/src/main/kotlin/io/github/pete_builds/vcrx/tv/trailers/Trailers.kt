@@ -3,7 +3,7 @@
 // only wire it to the screen and to Android.
 package io.github.pete_builds.vcrx.tv.trailers
 
-import io.github.pete_builds.vcrx.tv.net.Trailer
+import io.github.pete_builds.vcrx.net.Trailer
 import io.github.pete_builds.vcrx.tv.settings.Preferences
 import io.github.pete_builds.vcrx.tv.settings.TrailerMode
 

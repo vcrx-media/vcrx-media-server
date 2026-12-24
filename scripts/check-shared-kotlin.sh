@@ -5,32 +5,9 @@
 # scripts/check-shared-kotlin_test.sh proves it can fail.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
-# Copies that are still to move into shared/, by path below the app's package.
+# Copies left in place: the players keep their own files. Each is held the same in
+# both apps. Paths are below the app's package.
 known='
-caps/CapabilityBuilder.kt
-caps/CodecNames.kt
-data/EventRetryTest.kt
-data/PlaybackEventSender.kt
-data/SettingsStore.kt
-dlna/HomeNetworkAccessTest.kt
-music/BookPositionTest.kt
-music/MusicQueue.kt
-music/MusicQueueTest.kt
-net/ApiErrorTest.kt
-net/ApiException.kt
-net/ApiJson.kt
-net/AuthInterceptor.kt
-net/CleartextWarningTest.kt
-net/ConvertedModelsTest.kt
-net/InviteModels.kt
-net/LmaApi.kt
-net/ModelsTest.kt
-net/MusicApi.kt
-net/MusicModelsTest.kt
-net/ProfileModels.kt
-net/ServerAddress.kt
-net/ServerAddressTest.kt
-net/StaleUnauthorizedTest.kt
 player/ConvertedStreamTest.kt
 player/PlaybackReporter.kt
 player/PlaybackReporterTest.kt
@@ -41,16 +18,20 @@ while IFS= read -r -d '' f; do
 done < <(git ls-files -z --cached --others --exclude-standard -- 'tv/*.kt' 'android/*.kt' 'shared/*.kt')
 [ "${#files[@]}" -gt 0 ] || { echo "check-shared-kotlin: found no Kotlin files" >&2; exit 2; }
 known="$known" awk '
-  BEGIN { n = split(ENVIRON["known"], k, /[ \n]+/); for (i = 1; i <= n; i++) skip[k[i]] = 1 }
+  BEGIN { n = split(ENVIRON["known"], k, /[ \n]+/); for (i = 1; i <= n; i++) if (k[i] != "") listed[k[i]] = 1 }
   /^(package|import) / || /^[ \t\r]*$/ { next }
   { body[FILENAME] = body[FILENAME] $0 "\n" }
   END {
     for (i = 1; i < ARGC; i++) {
       f = ARGV[i]; b = body[f]; rel = f
       sub(/.*\/pete_builds\/vcrx\/((tv|mobile)\/)?/, "", rel)
-      if (b == "" || rel in skip) continue
+      if (b == "") continue
+      if (rel in listed) { if (rel in first && first[rel] == b) same[rel] = 1; else first[rel] = b; continue }
       if (b in seen) { print "check-shared-kotlin: " f " is a copy of " seen[b] "; keep one, in shared/src"; bad = 1 }
       else seen[b] = f
+    }
+    for (rel in listed) if (!(rel in same)) {
+      print "check-shared-kotlin: " rel " is no longer the same in both apps; change both copies, or move it to shared/src and take it off the list"; bad = 1
     }
     exit bad
   }' "${files[@]}" >&2

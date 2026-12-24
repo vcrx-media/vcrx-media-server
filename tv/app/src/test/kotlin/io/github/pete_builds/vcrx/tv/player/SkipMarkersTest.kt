@@ -1,9 +1,9 @@
 package io.github.pete_builds.vcrx.tv.player
 
-import io.github.pete_builds.vcrx.tv.net.ApiJson
-import io.github.pete_builds.vcrx.tv.net.Marker
-import io.github.pete_builds.vcrx.tv.net.PlaybackSession
-import io.github.pete_builds.vcrx.tv.net.PlaybackSettings
+import io.github.pete_builds.vcrx.net.ApiJson
+import io.github.pete_builds.vcrx.net.Marker
+import io.github.pete_builds.vcrx.net.PlaybackSession
+import io.github.pete_builds.vcrx.net.PlaybackSettings
 import io.github.pete_builds.vcrx.tv.settings.SkipIntroMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse

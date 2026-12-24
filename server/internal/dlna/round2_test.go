@@ -129,6 +129,16 @@ func TestUpdateIDFollowsTheLibraries(t *testing.T) {
 	if !strings.Contains(w.Body.String(), "<UpdateID>"+second+"</UpdateID>") {
 		t.Errorf("Browse's UpdateID is not %s: %s", second, w.Body.String())
 	}
+	// A rename changes what a shared library's folder is called.
+	if _, err := f.db.Exec(`UPDATE libraries SET name = 'Films' WHERE id = ?`, libMovies); err != nil {
+		t.Fatal(err)
+	}
+	f.s.Changed()
+	renamed := updateID()
+	if renamed == second {
+		t.Fatalf("a renamed shared library left SystemUpdateID at %s", second)
+	}
+	second = renamed
 	// A change in a library DLNA does not share is none of its clients' business.
 	if _, err := f.db.Exec(`UPDATE items SET updated_at = 99 WHERE id = ?`, privateItem); err != nil {
 		t.Fatal(err)

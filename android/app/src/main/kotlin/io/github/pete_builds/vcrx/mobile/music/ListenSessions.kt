@@ -5,8 +5,8 @@ import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.ResolvingDataSource
-import io.github.pete_builds.vcrx.mobile.net.ApiException
-import io.github.pete_builds.vcrx.mobile.net.User
+import io.github.pete_builds.vcrx.net.ApiException
+import io.github.pete_builds.vcrx.net.User
 import io.github.pete_builds.vcrx.mobile.offline.DownloadEligibility
 import java.io.IOException
 import java.net.URLEncoder

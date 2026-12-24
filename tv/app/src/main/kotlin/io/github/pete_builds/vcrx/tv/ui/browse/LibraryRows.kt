@@ -1,7 +1,7 @@
 package io.github.pete_builds.vcrx.tv.ui.browse
 
-import io.github.pete_builds.vcrx.tv.net.HomeRow
-import io.github.pete_builds.vcrx.tv.net.Item
+import io.github.pete_builds.vcrx.net.HomeRow
+import io.github.pete_builds.vcrx.net.Item
 
 /**
  * A library page's rows as they are collected ([ShowRows], [MovieRows]): each

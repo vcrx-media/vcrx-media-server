@@ -1,6 +1,6 @@
 package io.github.pete_builds.vcrx.tv.player
 
-import io.github.pete_builds.vcrx.tv.net.PlaybackEvent
+import io.github.pete_builds.vcrx.net.PlaybackEvent
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test

@@ -58,8 +58,8 @@ import io.github.pete_builds.vcrx.tv.AppGraph
 import io.github.pete_builds.vcrx.tv.graph
 import io.github.pete_builds.vcrx.tv.live.LivePlayerActivity
 import io.github.pete_builds.vcrx.tv.live.LiveTv
-import io.github.pete_builds.vcrx.tv.net.ApiException
-import io.github.pete_builds.vcrx.tv.net.LiveChannel
+import io.github.pete_builds.vcrx.net.ApiException
+import io.github.pete_builds.vcrx.net.LiveChannel
 import io.github.pete_builds.vcrx.tv.ui.components.EmptyView
 import io.github.pete_builds.vcrx.tv.ui.components.FrameCard
 import io.github.pete_builds.vcrx.tv.ui.components.Label

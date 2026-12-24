@@ -36,10 +36,10 @@ import androidx.tv.material3.Text
 import io.github.pete_builds.vcrx.tv.AppGraph
 import io.github.pete_builds.vcrx.tv.graph
 import io.github.pete_builds.vcrx.tv.music.MusicPlayer
-import io.github.pete_builds.vcrx.tv.net.ApiException
-import io.github.pete_builds.vcrx.tv.net.MusicAlbumDetail
-import io.github.pete_builds.vcrx.tv.net.albumCoverUrl
-import io.github.pete_builds.vcrx.tv.net.musicAlbum
+import io.github.pete_builds.vcrx.net.ApiException
+import io.github.pete_builds.vcrx.net.MusicAlbumDetail
+import io.github.pete_builds.vcrx.net.albumCoverUrl
+import io.github.pete_builds.vcrx.net.musicAlbum
 import io.github.pete_builds.vcrx.tv.ui.components.BrandButton
 import io.github.pete_builds.vcrx.tv.ui.components.BrandRow
 import io.github.pete_builds.vcrx.tv.ui.components.Label

@@ -29,7 +29,7 @@ import io.github.pete_builds.vcrx.discovery.NEARBY_DEVICES_NEEDED
 import io.github.pete_builds.vcrx.discovery.openAppSettings
 import io.github.pete_builds.vcrx.discovery.rememberLocalNetworkAccess
 import io.github.pete_builds.vcrx.mobile.graph
-import io.github.pete_builds.vcrx.mobile.net.ServerAddress
+import io.github.pete_builds.vcrx.net.ServerAddress
 
 /**
  * Android 17's Nearby devices permission in front of [content] (#191). With

@@ -72,11 +72,11 @@ import io.github.pete_builds.vcrx.mobile.R
 import io.github.pete_builds.vcrx.dlna.DlnaMediaSourceFactory
 import io.github.pete_builds.vcrx.dlna.DlnaUri
 import io.github.pete_builds.vcrx.mobile.graph
-import io.github.pete_builds.vcrx.mobile.net.ApiException
-import io.github.pete_builds.vcrx.mobile.net.PlaybackRequest
-import io.github.pete_builds.vcrx.mobile.net.PlaybackSession
-import io.github.pete_builds.vcrx.mobile.net.SubtitleAnswer
-import io.github.pete_builds.vcrx.mobile.net.SubtitleSource
+import io.github.pete_builds.vcrx.net.ApiException
+import io.github.pete_builds.vcrx.net.PlaybackRequest
+import io.github.pete_builds.vcrx.net.PlaybackSession
+import io.github.pete_builds.vcrx.net.SubtitleAnswer
+import io.github.pete_builds.vcrx.net.SubtitleSource
 import io.github.pete_builds.vcrx.mobile.offline.DownloadKeys
 import io.github.pete_builds.vcrx.mobile.offline.OfflineProgress
 import io.github.pete_builds.vcrx.mobile.offline.OfflineProgressQueue

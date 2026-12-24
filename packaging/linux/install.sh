@@ -95,7 +95,7 @@ fi
 
 # stopped: the running server was stopped and nothing has replaced it yet.
 # partial: a database copy that is not complete.
-stopped=0 partial=""
+stopped=0 partial="" saved=""
 stage=$(mktemp -d "${TMPDIR:-/tmp}/vcrx.XXXXXX")
 # shellcheck disable=SC2329 # the EXIT trap calls it
 finish() {
@@ -115,7 +115,8 @@ finish() {
 trap finish EXIT
 chmod 755 "$stage"
 install -m 755 "$here/vcrx" "$stage/vcrx"
-new=$("$stage/vcrx" version) || die "this binary does not run here; download the archive for $(uname -m)"
+new=$("$stage/vcrx" version) ||
+  die "this binary does not run here. Check the download is for $(uname -m); if ${TMPDIR:-/tmp} is mounted noexec, run: sudo TMPDIR=/var/tmp ./install.sh"
 
 made=0
 if ! id vcrx > /dev/null 2>&1; then
@@ -157,7 +158,7 @@ if [ -f "$data/vcrx.db" ]; then
     if [ -f "$f" ]; then runuser -u vcrx -- cp -p "$f" "$partial/"; fi
   done
   say "copied the database to $partial"
-  partial=""
+  saved="$partial" partial=""
 fi
 # A folder that is already there keeps its owner and mode.
 for dir in "$(dirname "$bin")" "$(dirname "$unit")"; do
@@ -166,12 +167,14 @@ done
 # Both are written in full before either replaces the old one.
 install -m 755 "$stage/vcrx" "$bin.new"
 install -m 644 "$here/vcrx.service" "$unit.new"
-stopped=0
 mv -f "$bin.new" "$bin"
-mv -f "$unit.new" "$unit"
-systemctl daemon-reload
-systemctl enable --quiet vcrx.service
-systemctl restart vcrx.service
+# The old program is gone from here on, so nothing starts it again.
+stopped=0
+not_started() { die "the new version is installed but did not start: journalctl -u vcrx -n 50"; }
+mv -f "$unit.new" "$unit" || not_started
+systemctl daemon-reload || not_started
+systemctl enable --quiet vcrx.service || not_started
+systemctl restart vcrx.service || not_started
 
 # The settings file says where to ask. The check runs as vcrx, like the server.
 healthy() {
@@ -186,4 +189,7 @@ for _ in $(seq 1 "${VCRX_WAIT:-30}"); do
   fi
   sleep 1
 done
+if [ -n "$saved" ]; then
+  say "to go back, see \"Go back to an older version\" in docs/INSTALL-LINUX.md; the database from before this update is in $saved" >&2
+fi
 die "$new did not answer. See: journalctl -u vcrx -n 50"
