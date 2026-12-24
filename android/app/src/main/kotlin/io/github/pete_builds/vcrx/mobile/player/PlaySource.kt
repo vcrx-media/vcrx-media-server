@@ -15,7 +15,7 @@ enum class PlaySource {
 /**
  * The phone's playback choices. Pure, so each is unit tested. Whether the file
  * plays directly or converted is the server's call, from the capabilities this
- * phone sends ([io.github.pete_builds.vcrx.mobile.caps.CapabilityProbe]).
+ * phone sends ([io.github.pete_builds.vcrx.caps.CapabilityProbe]).
  */
 object PhonePlaybackPolicy {
     /**

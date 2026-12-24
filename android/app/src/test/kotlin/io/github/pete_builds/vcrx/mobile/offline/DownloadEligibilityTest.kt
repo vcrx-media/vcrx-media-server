@@ -1,8 +1,8 @@
 package io.github.pete_builds.vcrx.mobile.offline
 
-import io.github.pete_builds.vcrx.mobile.net.Item
-import io.github.pete_builds.vcrx.mobile.net.User
-import io.github.pete_builds.vcrx.mobile.net.Version
+import io.github.pete_builds.vcrx.net.Item
+import io.github.pete_builds.vcrx.net.User
+import io.github.pete_builds.vcrx.net.Version
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull

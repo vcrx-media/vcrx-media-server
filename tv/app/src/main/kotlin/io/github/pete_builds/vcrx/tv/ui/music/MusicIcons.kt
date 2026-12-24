@@ -6,6 +6,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathBuilder
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.unit.dp
+import io.github.pete_builds.vcrx.music.Repeat
 
 /** The music player's icons on the 24 unit grid, as AppIcons draws the others. */
 object MusicIcons {

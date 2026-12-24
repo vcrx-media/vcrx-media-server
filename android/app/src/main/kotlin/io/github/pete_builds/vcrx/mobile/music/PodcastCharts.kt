@@ -1,9 +1,9 @@
 package io.github.pete_builds.vcrx.mobile.music
 
-import io.github.pete_builds.vcrx.mobile.net.PodcastCategories
-import io.github.pete_builds.vcrx.mobile.net.PodcastCategory
-import io.github.pete_builds.vcrx.mobile.net.PodcastChartShow
-import io.github.pete_builds.vcrx.mobile.net.User
+import io.github.pete_builds.vcrx.net.PodcastCategories
+import io.github.pete_builds.vcrx.net.PodcastCategory
+import io.github.pete_builds.vcrx.net.PodcastChartShow
+import io.github.pete_builds.vcrx.net.User
 
 /**
  * The rules of the Podcasts screen's Popular rows and its category picker,

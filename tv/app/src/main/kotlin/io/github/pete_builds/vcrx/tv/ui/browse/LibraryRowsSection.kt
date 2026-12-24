@@ -27,10 +27,10 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.viewModelScope
 import io.github.pete_builds.vcrx.tv.AppGraph
-import io.github.pete_builds.vcrx.tv.net.ApiException
-import io.github.pete_builds.vcrx.tv.net.HomeRow
-import io.github.pete_builds.vcrx.tv.net.Item
-import io.github.pete_builds.vcrx.tv.net.Library
+import io.github.pete_builds.vcrx.net.ApiException
+import io.github.pete_builds.vcrx.net.HomeRow
+import io.github.pete_builds.vcrx.net.Item
+import io.github.pete_builds.vcrx.net.Library
 import io.github.pete_builds.vcrx.tv.ui.components.BrandButton
 import io.github.pete_builds.vcrx.tv.ui.components.CardShape
 import io.github.pete_builds.vcrx.tv.ui.components.EmptyView

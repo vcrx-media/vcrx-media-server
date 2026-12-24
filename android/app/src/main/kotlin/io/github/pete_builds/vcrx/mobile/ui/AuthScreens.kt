@@ -41,19 +41,19 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import io.github.pete_builds.vcrx.mobile.R
-import io.github.pete_builds.vcrx.mobile.data.DeviceInfo
+import io.github.pete_builds.vcrx.data.DeviceInfo
 import io.github.pete_builds.vcrx.discovery.NEARBY_DEVICES_NEEDED
 import io.github.pete_builds.vcrx.discovery.ServerDiscovery
 import io.github.pete_builds.vcrx.discovery.rememberFoundServers
 import io.github.pete_builds.vcrx.discovery.rememberLocalNetworkAccess
 import io.github.pete_builds.vcrx.mobile.graph
-import io.github.pete_builds.vcrx.mobile.net.ApiException
-import io.github.pete_builds.vcrx.mobile.net.AutoLoginRequest
-import io.github.pete_builds.vcrx.mobile.net.LoginRequest
-import io.github.pete_builds.vcrx.mobile.net.Profile
-import io.github.pete_builds.vcrx.mobile.net.RedeemRequest
-import io.github.pete_builds.vcrx.mobile.net.ServerAddress
-import io.github.pete_builds.vcrx.mobile.net.SwitchRequest
+import io.github.pete_builds.vcrx.net.ApiException
+import io.github.pete_builds.vcrx.net.AutoLoginRequest
+import io.github.pete_builds.vcrx.net.LoginRequest
+import io.github.pete_builds.vcrx.net.Profile
+import io.github.pete_builds.vcrx.net.RedeemRequest
+import io.github.pete_builds.vcrx.net.ServerAddress
+import io.github.pete_builds.vcrx.net.SwitchRequest
 import io.github.pete_builds.vcrx.mobile.offline.InviteLink
 import kotlinx.coroutines.launch
 

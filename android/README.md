@@ -86,15 +86,17 @@ VCRX then shows in the car's app launcher. Browse Continue listening, Music, Aud
 ## Layout
 
 ```
+android/app/src/main/kotlin/io/github/pete_builds/vcrx/
+  net/       ServerApi and the answers it reads, as this app needs them
+  caps/      decoder probe
+  data/      token store (Keystore AES-GCM), device name, the phone's own choices
+  music/     a place in a book across its files and chapters
 android/app/src/main/kotlin/io/github/pete_builds/vcrx/mobile/
-  net/       the TV's API layer, copied: OkHttp, kotlinx.serialization, ServerApi
-  caps/      decoder probe and the capabilities sent with every play request
-  data/      token store (Keystore AES-GCM), settings, playback event sender
   player/    VideoPlayerActivity, converted stream timeline, reporter, skip markers, WebVTT
   offline/   downloads, download service, offline progress queue, invite links
-  music/     listen sessions, a book's timeline (files and chapters), podcast skips and speeds
+  music/     listen sessions, a book's timeline, podcast skips and speeds
   auto/      MediaLibraryService for music, books, episodes and Android Auto, browse tree, artwork provider
   ui/        Compose screens
 ```
 
-`shared/src/` at the repo root holds the Kotlin this app and the TV app both compile, so a fix there reaches both: `dlna/`, the DLNA client for Home network, and `discovery/`, which finds servers on the local network. `net/`, `caps/` and parts of `data/`, `music/` and `player/` are still copies of the TV's files with the package renamed. `scripts/check-shared-kotlin.sh` fails CI on a new copy.
+`shared/src/` at the repo root holds the Kotlin this app and the TV app both compile, so a fix there reaches both: `dlna/` (the DLNA client for Home network), `discovery/` (finds servers on the local network), and the parts of `net/`, `caps/`, `data/` and `music/` that are the same in both. Shared code calls `ServerApi`, `TokenStore` and the models by one name, so each app keeps its own versions of those in the same packages, `io.github.pete_builds.vcrx.*`. `player/PlaybackReporter.kt` is still a copy of the TV's. `scripts/check-shared-kotlin.sh` fails CI on a new copy.

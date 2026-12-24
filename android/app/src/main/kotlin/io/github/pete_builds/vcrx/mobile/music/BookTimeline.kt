@@ -1,6 +1,7 @@
 package io.github.pete_builds.vcrx.mobile.music
 
-import io.github.pete_builds.vcrx.mobile.net.AudiobookChapter
+import io.github.pete_builds.vcrx.music.BookPosition
+import io.github.pete_builds.vcrx.net.AudiobookChapter
 
 /** One file of a book as the player holds it: where it starts in the book, its length, and whether it seeks in place. */
 data class BookSpan(val fileId: Long, val startS: Double, val durationS: Double, val seekable: Boolean = true)

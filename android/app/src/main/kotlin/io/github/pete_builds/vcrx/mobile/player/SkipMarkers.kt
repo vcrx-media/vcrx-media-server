@@ -1,7 +1,7 @@
 package io.github.pete_builds.vcrx.mobile.player
 
-import io.github.pete_builds.vcrx.mobile.net.Marker
-import io.github.pete_builds.vcrx.mobile.net.PlaybackSettings
+import io.github.pete_builds.vcrx.net.Marker
+import io.github.pete_builds.vcrx.net.PlaybackSettings
 
 /**
  * What the Skip button would do now: its label, where it seeks, whether it goes

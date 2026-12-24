@@ -2,7 +2,7 @@
 // the rules are unit tested without a TV.
 package io.github.pete_builds.vcrx.tv.player
 
-import io.github.pete_builds.vcrx.tv.net.BeforeClip
+import io.github.pete_builds.vcrx.net.BeforeClip
 
 object BeforeMovie {
     /**

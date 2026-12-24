@@ -1,6 +1,6 @@
 package io.github.pete_builds.vcrx.mobile.offline
 
-import io.github.pete_builds.vcrx.mobile.net.ApiException
+import io.github.pete_builds.vcrx.net.ApiException
 import java.io.IOException
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals

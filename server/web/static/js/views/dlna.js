@@ -4,7 +4,7 @@ import { h, toast, errorBox } from "../dom.js";
 // DLNA: TVs, consoles, VLC and Kodi on the home network browse and play the
 // libraries ticked here, with no VCRX app. Admin only; the server enforces it.
 
-const kinds = { movie: "Movies", show: "TV", music: "Music", audiobook: "Audiobooks" };
+const kinds = { movie: "Movies", show: "TV Shows", music: "Music", audiobook: "Audiobooks" };
 
 export async function dlnaTab(body) {
   let st;

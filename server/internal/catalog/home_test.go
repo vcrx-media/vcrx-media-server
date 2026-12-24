@@ -488,6 +488,12 @@ func TestHomeRowContents(t *testing.T) {
 	}
 	// Recently added TV: one card per show, with its new episodes counted.
 	tv := rowByID(rows, "recently_added_tv:"+fmt.Sprint(f.tv))
+	if tv.Title != "Recently Added TV Shows" {
+		t.Errorf("recently added TV title = %q", tv.Title)
+	}
+	if !slices.ContainsFunc(HomeSlots, func(s RowSlot) bool { return s.Title == "Recently Added TV Shows" }) {
+		t.Error("Customize Home does not offer Recently Added TV Shows")
+	}
 	if got := titles(tv); !slices.Equal(got[:3], []string{"Atlas Bay", "Birch Road", "Cedar Point"}) {
 		t.Errorf("recently added TV = %v", got)
 	}

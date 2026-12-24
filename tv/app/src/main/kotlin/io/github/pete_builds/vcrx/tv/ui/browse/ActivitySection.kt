@@ -27,9 +27,9 @@ import androidx.lifecycle.viewModelScope
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import io.github.pete_builds.vcrx.tv.AppGraph
-import io.github.pete_builds.vcrx.tv.net.ApiException
-import io.github.pete_builds.vcrx.tv.net.NowPlaying
-import io.github.pete_builds.vcrx.tv.net.NowSession
+import io.github.pete_builds.vcrx.net.ApiException
+import io.github.pete_builds.vcrx.net.NowPlaying
+import io.github.pete_builds.vcrx.net.NowSession
 import io.github.pete_builds.vcrx.tv.ui.components.BrandButton
 import io.github.pete_builds.vcrx.tv.ui.components.EmptyView
 import io.github.pete_builds.vcrx.tv.ui.components.Label
