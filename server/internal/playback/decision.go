@@ -272,7 +272,8 @@ func h264Cap(caps Capabilities) *VideoCodecCap {
 // limit), under its bitrate limit, and tone mapped to SDR when the source is
 // HDR and the client reports no HDR at all.
 func TranscodeVideo(v catalog.Version, caps Capabilities) remux.Video {
-	out := remux.Video{SrcWidth: int(n(v.Width)), SrcHeight: int(n(v.Height)), MaxWidth: caps.MaxWidth, MaxHeight: caps.MaxHeight,
+	out := remux.Video{SrcWidth: int(n(v.Width)), SrcHeight: int(n(v.Height)),
+		Codec: strings.ToLower(s(v.VideoCodec)), BitDepth: int(n(v.BitDepth)), MaxWidth: caps.MaxWidth, MaxHeight: caps.MaxHeight,
 		MaxBitrate: caps.MaxBitrate}
 	if c := h264Cap(caps); c != nil {
 		if c.MaxWidth > 0 {
