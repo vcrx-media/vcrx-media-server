@@ -73,7 +73,7 @@ docker buildx build --target ffmpeg-ext --output type=local,dest=tv/ffmpeg/ext t
 
 ### CI
 
-`.github/workflows/tv.yml` runs `./gradlew :app:lintDebug :app:testDebugUnitTest :app:assembleDebug` inside the `check` stage of the same Dockerfile, on pushes and pull requests that touch `tv/`. Docker layers (SDK, FFmpeg extension, Gradle dependencies) are cached in the Actions cache, so a warm run only redoes the Gradle tasks. Run the same check locally:
+`.github/workflows/tv.yml` runs `./gradlew :app:lintDebug :app:testDebugUnitTest :app:assembleDebug` inside the `check` stage of the same Dockerfile, on pull requests (and pushes to main) that touch `tv/`, `shared/` or `server/api/openapi.yaml`. Docker layers (SDK, FFmpeg extension, Gradle dependencies) are cached in the Actions cache, so a warm run only redoes the Gradle tasks. Run the same check locally:
 
 ```sh
 docker buildx build --target check --output type=cacheonly tv

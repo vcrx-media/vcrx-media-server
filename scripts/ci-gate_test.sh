@@ -31,4 +31,13 @@ gate 0 "$(run server pull_request completed failure 2026-12-10T01:00:00Z 7)" "$(
 gate 1 "$(run server pull_request completed success 2026-12-10T01:00:00Z 7)" "$(run server pull_request completed failure 2026-12-10T02:00:00Z 7)" "$(run secrets pull_request completed success 2026-12-10T01:00:00Z)"
 # The same workflow by push and by pull request: both count.
 gate 1 "$(run tv push completed failure 2026-12-10T01:00:00Z 9)" "$(run tv pull_request completed success 2026-12-10T01:00:00Z 9)" "$(run secrets pull_request completed success 2026-12-10T01:00:00Z)"
+# A workflow that also runs on every branch push runs twice for each commit of a
+# pull request, so every push trigger names its branches or its tags.
+unfiltered() {
+  awk '/^[^ #]/ { push = 0 } /^  [a-z_]+:/ { if (push) bad = 1; push = ($1 == "push:") }
+       push && /^    (branches|tags):/ { push = 0 } END { exit !(bad || push) }' "$1"
+}
+for workflow in "$here"/../.github/workflows/*.yml; do
+  ! unfiltered "$workflow" || fail "$(basename "$workflow"): push has no branches or tags filter"
+done
 echo "ci-gate_test: ok"
