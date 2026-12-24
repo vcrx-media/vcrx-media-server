@@ -14,7 +14,7 @@ Each item says what was asked, what exists today, and the shape of the work, so 
 
 What VCRX lacks most is maturity rather than features. In this order:
 
-1. ~~Fix the bugs from the 2026-12-24 scan (item 16)~~ (done).
+1. ~~Fix the bugs from the 2026-12-24 scan~~ (the five listed in item 16 are fixed).
 2. ~~Hardware transcoding on Intel graphics (item 17)~~ (built in #262; measuring the real host is left).
 3. **Playback tests with real files** (item 18): Dolby Vision, 4K HDR and surround sound on a real TV.
 4. ~~An ARM image and a Linux installer (item 19)~~ (built; not yet published from a real tag).
@@ -162,7 +162,9 @@ Also asked the same day: item 1 above, changed to a splash animation, and items 
 
 **Shape of the work:** TV, using the routes the web app already uses.
 
-### 16. ~~Bugs from the 2026-12-24 scan~~ (fixed)
+### 16. Bugs from the 2026-12-24 scan (the five below are fixed)
+
+The rest of the scan's findings are tracked outside this repository until they are fixed.
 
 - A finished film came back when a paused device was closed: #251.
 - Saved posters needed the NAS: #249.
@@ -203,11 +205,15 @@ Found while building or reviewing the items above. None loses data; most need an
 **Players**
 
 - Web: the "Playback failed" box stays after a seek that then works.
+- Web: after leaving in the middle of a subtitle switch, its message can still show on the next page.
+- Phone: a seek while a converted film is paused starts it.
+- Phone: Home pressed while a converted stream loads closes the player instead of opening the small window.
 - Phone: after a failed seek the error shows while the old stream plays on.
 - Phone: a text subtitle picked before the first stream opens is replaced by the forced one.
 - Phone: a drag on the music slider is not reset when the song changes under it.
 - A drawn-in picture subtitle on a narrow phone video is small; nobody has looked at one.
 - TV: the screen does not go black while a dialog is open, so one left open for hours of music is a still picture.
+- TV: the IPTV guide's cache should drop what was used longest ago.
 
 **Lists**
 
@@ -219,8 +225,6 @@ Found while building or reviewing the items above. None loses data; most need an
 - Automatic subtitles: two refused files in one pass pause it for a day even when a download between them worked. Count again from zero after one that works, and test that the second refusal pauses.
 - Automatic subtitles: a used-up quota is logged on every pass, not once.
 - A failed ffmpeg run keeps its size guess for ten minutes.
-- The IPTV guide cache should drop what was used longest ago.
-- Reopening a session could leave the token out of its answer when the caller uses the cookie.
 
 **Code**
 
