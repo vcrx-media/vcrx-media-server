@@ -1,14 +1,14 @@
 package io.github.pete_builds.vcrx.mobile.offline
 
 import android.content.Context
-import io.github.pete_builds.vcrx.mobile.net.ApiJson
-import io.github.pete_builds.vcrx.mobile.net.AudiobookDetail
-import io.github.pete_builds.vcrx.mobile.net.PodcastEpisode
-import io.github.pete_builds.vcrx.mobile.net.PodcastProgressRequest
-import io.github.pete_builds.vcrx.mobile.net.ServerApi
-import io.github.pete_builds.vcrx.mobile.net.podcastSetPlayed
-import io.github.pete_builds.vcrx.mobile.net.podcastSetProgress
-import io.github.pete_builds.vcrx.mobile.net.saveAudiobookProgress
+import io.github.pete_builds.vcrx.net.ApiJson
+import io.github.pete_builds.vcrx.net.AudiobookDetail
+import io.github.pete_builds.vcrx.net.PodcastEpisode
+import io.github.pete_builds.vcrx.net.PodcastProgressRequest
+import io.github.pete_builds.vcrx.net.ServerApi
+import io.github.pete_builds.vcrx.net.podcastSetPlayed
+import io.github.pete_builds.vcrx.net.podcastSetProgress
+import io.github.pete_builds.vcrx.net.saveAudiobookProgress
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.KSerializer
@@ -136,7 +136,7 @@ class OfflineAudioStore(context: Context) {
     companion object {
         /**
          * Saves [place] on the server: a book's place (finished at the end), or an
-         * episode's place, or played once it reached the end. Throws [io.github.pete_builds.vcrx.mobile.net.ApiException].
+         * episode's place, or played once it reached the end. Throws [io.github.pete_builds.vcrx.net.ApiException].
          */
         suspend fun send(api: ServerApi, place: ListenPlace) {
             when {

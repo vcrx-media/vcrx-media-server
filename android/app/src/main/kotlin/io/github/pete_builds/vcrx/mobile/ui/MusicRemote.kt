@@ -22,8 +22,8 @@ import io.github.pete_builds.vcrx.mobile.auto.AudioKind
 import io.github.pete_builds.vcrx.mobile.auto.BrowseId
 import io.github.pete_builds.vcrx.mobile.auto.Commands
 import io.github.pete_builds.vcrx.mobile.auto.PlaybackService
-import io.github.pete_builds.vcrx.mobile.dlna.DlnaEntry
-import io.github.pete_builds.vcrx.mobile.music.BookPosition
+import io.github.pete_builds.vcrx.dlna.DlnaEntry
+import io.github.pete_builds.vcrx.music.BookPosition
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.guava.await
 

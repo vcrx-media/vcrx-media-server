@@ -22,10 +22,10 @@ class NoSolidGreenButtonTest {
 
     @Test
     fun noControlFillsWithTheFullGreen() {
-        // Unit tests run from the module directory.
-        val src = File("src/main")
-        assertTrue("source not found from ${File(".").absolutePath}", src.isDirectory)
-        val found = src.walk().filter { it.isFile && it.extension == "kt" }.flatMap { f -> offenders(f.readLines(), f.path) }.toList()
+        // Unit tests run from the module directory. The app is its own source and shared/.
+        val src = listOf(File("src/main"), File("../../shared/src/main"))
+        assertTrue("source not found from ${File(".").absolutePath}", src.all { it.isDirectory })
+        val found = src.asSequence().flatMap { it.walk() }.filter { it.isFile && it.extension == "kt" }.flatMap { f -> offenders(f.readLines(), f.path) }.toList()
         assertEquals("solid green control fills found:\n" + found.joinToString("\n"), emptyList<String>(), found)
     }
 

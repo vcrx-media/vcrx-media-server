@@ -1,7 +1,7 @@
 package io.github.pete_builds.vcrx.tv.ui.browse
 
-import io.github.pete_builds.vcrx.tv.net.HomeRow
-import io.github.pete_builds.vcrx.tv.net.Item
+import io.github.pete_builds.vcrx.net.HomeRow
+import io.github.pete_builds.vcrx.net.Item
 
 /**
  * What Home draws from the server's rows, kept free of Compose so it can be

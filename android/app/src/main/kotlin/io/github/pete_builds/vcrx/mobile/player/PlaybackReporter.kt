@@ -1,6 +1,6 @@
 package io.github.pete_builds.vcrx.mobile.player
 
-import io.github.pete_builds.vcrx.mobile.net.PlaybackEvent
+import io.github.pete_builds.vcrx.net.PlaybackEvent
 
 /**
  * Turns player observations into the contract's playback events, each sent once

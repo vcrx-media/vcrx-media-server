@@ -40,8 +40,8 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import io.github.pete_builds.vcrx.tv.graph
-import io.github.pete_builds.vcrx.tv.net.Extra
-import io.github.pete_builds.vcrx.tv.net.Item
+import io.github.pete_builds.vcrx.net.Extra
+import io.github.pete_builds.vcrx.net.Item
 import io.github.pete_builds.vcrx.tv.trailers.LaunchResult
 import io.github.pete_builds.vcrx.tv.trailers.TrailerSettings
 import io.github.pete_builds.vcrx.tv.trailers.launchYouTube

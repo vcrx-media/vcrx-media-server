@@ -3,10 +3,10 @@
 package io.github.pete_builds.vcrx.tv.live
 
 import android.view.KeyEvent
-import io.github.pete_builds.vcrx.tv.net.ApiException
-import io.github.pete_builds.vcrx.tv.net.LiveChannel
-import io.github.pete_builds.vcrx.tv.net.LiveProgram
-import io.github.pete_builds.vcrx.tv.net.LiveProvider
+import io.github.pete_builds.vcrx.net.ApiException
+import io.github.pete_builds.vcrx.net.LiveChannel
+import io.github.pete_builds.vcrx.net.LiveProgram
+import io.github.pete_builds.vcrx.net.LiveProvider
 
 object LiveTv {
     /** What a remote key does in the live player. */

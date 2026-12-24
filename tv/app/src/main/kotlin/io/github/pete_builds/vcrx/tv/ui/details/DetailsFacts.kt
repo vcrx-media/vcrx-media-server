@@ -3,9 +3,9 @@
 // clients read the same. Pure, so unit tests cover it without a TV.
 package io.github.pete_builds.vcrx.tv.ui.details
 
-import io.github.pete_builds.vcrx.tv.net.Item
-import io.github.pete_builds.vcrx.tv.net.Track
-import io.github.pete_builds.vcrx.tv.net.Version
+import io.github.pete_builds.vcrx.net.Item
+import io.github.pete_builds.vcrx.net.Track
+import io.github.pete_builds.vcrx.net.Version
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeParseException
