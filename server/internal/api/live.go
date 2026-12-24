@@ -648,19 +648,22 @@ func (s *Server) liveWatchStream(w http.ResponseWriter, r *http.Request) {
 	}
 	run := r.PathValue("run")
 	was, small := info(r).Policy, s.Live.Streams.IsSmall(t.Channel, run)
-	allowed := func() (ok bool) {
-		defer func() {
-			if !ok { // off the pull now, not after a minute without requests
-				_ = s.Live.Streams.Leave(t.Channel, run, viewer(r))
-			}
-		}()
+	allowed := func() bool {
 		// Read again: this one request can last for hours.
 		pol, err := policy.Load(r.Context(), s.DB, was.UserID, was.IsAdmin)
-		if err != nil || small && !maySplitScreen(pol) {
+		if err != nil {
 			return false
 		}
-		_, err = s.Live.Store.WatchTarget(r.Context(), t.Channel, pol.CanWatchLive())
-		return err == nil
+		if !small || maySplitScreen(pol) {
+			_, err = s.Live.Store.WatchTarget(r.Context(), t.Channel, pol.CanWatchLive())
+			if !errors.Is(err, live.ErrNotFound) {
+				return err == nil
+			}
+		}
+		// Refused, not a failed read or a closed connection: off the pull
+		// now, not after a minute without requests.
+		_ = s.Live.Streams.Leave(t.Channel, run, viewer(r))
+		return false
 	}
 	// Headers go out with the first bytes, once the pull has some.
 	hw := &lazyHeaders{w: w}
