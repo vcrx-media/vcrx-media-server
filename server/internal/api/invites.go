@@ -77,8 +77,10 @@ func limited(w http.ResponseWriter, l *auth.Limiter, key, what string) bool {
 func inviteKey(ip string) string { return "invite:" + auth.IPKey(ip) }
 
 // redeemInvite spends one of an invite's devices and signs the caller in as it.
-// A device that already joined with this invite signs in again as itself, so a
-// friend who keeps the link as a bookmark does not use it up.
+// A device that already joined with this invite stays signed in as itself, so a
+// friend who keeps the link as a bookmark does not use it up. It keeps the very
+// session it came with: one that replaced it could be lost with the answer, and
+// a used up link would not let the device back in.
 func (s *Server) redeemInvite(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Invite string     `json:"invite"`
@@ -101,8 +103,9 @@ func (s *Server) redeemInvite(w http.ResponseWriter, r *http.Request) {
 	}
 	dev := req.Device.device()
 	secret := clip(req.Invite, 128)
-	d, old, err := s.rejoin(r, secret, ip)
-	if err == nil && old == 0 {
+	d, token, sess, err := s.rejoin(r, secret, ip)
+	again := token != ""
+	if err == nil && !again {
 		d, err = s.Invites.Redeem(r.Context(), secret, dev, ip)
 	}
 	if errors.Is(err, invites.ErrInvalid) {
@@ -116,19 +119,14 @@ func (s *Server) redeemInvite(w http.ResponseWriter, r *http.Request) {
 		s.internal(w, r, err)
 		return
 	}
-	token, sess, err := s.Auth.SignInDevice(r.Context(), d.UserID, d.ID, d.Scope.ExpiresAt, dev, ip)
-	if err != nil {
-		s.internal(w, r, err)
-		return
-	}
-	if old != 0 {
-		// The new session takes the old one's place, as a profile switch's does.
-		if err := s.Auth.Logout(r.Context(), old); err != nil {
-			s.Log.Warn("invite opened again: old session not ended", "err", err)
+	if !again {
+		if token, sess, err = s.Auth.SignInDevice(r.Context(), d.UserID, d.ID, d.Scope.ExpiresAt, dev, ip); err != nil {
+			s.internal(w, r, err)
+			return
 		}
 	}
 	s.Log.Info("login", "user", sess.User.Username, "device_token", d.ID, "name", d.Name, "ip", ip, "device", dev.Name,
-		"client", dev.Client, "method", "invite")
+		"client", dev.Client, "method", "invite", "again", again)
 	// A lent tape's device is told "Be kind, rewind." when the loan is over,
 	// which needs its session known to the loan.
 	var loan *meLoan
@@ -150,26 +148,26 @@ func (s *Server) redeemInvite(w http.ResponseWriter, r *http.Request) {
 }
 
 // rejoin is the invited device already signed in on this request, when it
-// joined with this same invite, and that session's id (0 when it is not). The
-// route is public, so the session is read
-// here; a cookie counts only with the client header, as on every other write.
-func (s *Server) rejoin(r *http.Request, secret, ip string) (invites.Device, int64, error) {
+// joined with this same invite, with its session and that session's token ("" when
+// it is not). The route is public, so the session is read here; a cookie counts
+// only with the client header, as on every other write.
+func (s *Server) rejoin(r *http.Request, secret, ip string) (invites.Device, string, auth.Session, error) {
 	tok, viaCookie := sessionToken(r)
 	if tok == "" || (viaCookie && r.Header.Get(csrfHeader) == "") {
-		return invites.Device{}, 0, nil
+		return invites.Device{}, "", auth.Session{}, nil
 	}
 	sess, err := s.Auth.Authenticate(r.Context(), tok, ip)
 	if errors.Is(err, auth.ErrInvalidToken) || (err == nil && sess.TokenID == 0) {
-		return invites.Device{}, 0, nil
+		return invites.Device{}, "", auth.Session{}, nil
 	}
 	if err != nil {
-		return invites.Device{}, 0, err
+		return invites.Device{}, "", auth.Session{}, err
 	}
 	d, ok, err := s.Invites.Rejoin(r.Context(), secret, sess.TokenID)
 	if err != nil || !ok {
-		return invites.Device{}, 0, err
+		return invites.Device{}, "", auth.Session{}, err
 	}
-	return d, sess.ID, nil
+	return d, tok, sess, nil
 }
 
 func pairKey(kind, ip string) string { return "pair-" + kind + ":" + auth.IPKey(ip) }

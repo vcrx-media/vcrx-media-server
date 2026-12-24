@@ -166,9 +166,9 @@ paths:
         Spend one of an invite's devices (from its link or QR code) and sign this device in as its own principal:
         no username, password or email. A device invite covers 3 devices in the 7 days after it was made (or
         until it expires, if sooner), and a lent tape's covers one; each device's access ends when the invite
-        expires, whenever it joined. A device still signed in that joined with the same device invite signs in again as itself and
-        spends nothing; the session it came with ends. An unknown, used up, closed, revoked or expired invite is refused with invalid_invite, the
-        same answer for each, and wrong invites are limited per address like wrong passwords. The device sees only
+        expires, whenever it joined. A device still signed in that joined with the same device invite spends
+        nothing: the answer is that device with the session it came with, token included, even once the invite is
+        used up. An unknown, used up, closed, revoked or expired invite is refused with invalid_invite, the same answer for each, and wrong invites are limited per address like wrong passwords. The device sees only
         the invite's scope, never the profile picker. With cookie set, the X-VCRX-Client header is required.
       security: []
       requestBody:

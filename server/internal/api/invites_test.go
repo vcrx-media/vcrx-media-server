@@ -15,9 +15,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/pete-builds/vcrx-media-server/server/internal/auth"
 	"github.com/pete-builds/vcrx-media-server/server/internal/invites"
 )
 
@@ -279,53 +281,95 @@ func TestLeavingClosesTheInvite(t *testing.T) {
 	wantError(t, "the link after leaving", f.redeem(d.secret), 401, "invalid_invite")
 }
 
+// sessionsOf counts a principal's live sessions.
+func (f *fixture) sessionsOf(userID int64) int {
+	f.t.Helper()
+	var n int
+	if err := f.db.QueryRow(`SELECT COUNT(*) FROM auth_sessions WHERE user_id = ?`, userID).Scan(&n); err != nil {
+		f.t.Fatal(err)
+	}
+	return n
+}
+
+// reopen opens d's link again in d's own browser, as the web page does.
+func (f *fixture) reopen(d invited) (invited, resp) {
+	f.t.Helper()
+	r := f.do("POST", "/api/v1/invites/redeem", "", map[string]any{"invite": d.secret, "cookie": true, "device": map[string]string{"name": "Pixel"}},
+		"Cookie", cookieName+"="+d.token, csrfHeader, "web")
+	var out struct {
+		Token  string
+		User   struct{ ID int64 }
+		Device struct{ ID int64 }
+	}
+	if r.code == 200 {
+		r.json(f.t, &out)
+		if !strings.HasPrefix(r.hdr.Get("Set-Cookie"), cookieName+"="+out.Token+";") {
+			f.t.Errorf("the cookie %q is not the answer's session", r.hdr.Get("Set-Cookie"))
+		}
+	}
+	return invited{id: out.Device.ID, userID: out.User.ID, secret: d.secret, token: out.Token}, r
+}
+
 // A browser that opens its link again is the same device, not another: it
-// spends nothing, and no other session counts as having joined.
+// spends nothing, and no other session counts as having joined. However often
+// it does, and whether or not its answers arrive, it stays signed in: on a used
+// up invite and past the window too, where the link would not let it back in.
 func TestOpeningTheLinkAgainSpendsNothing(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	d := f.invite(nil)
-	body := map[string]any{"invite": d.secret, "cookie": true, "device": map[string]string{"name": "Pixel"}}
-	cookie := []string{"Cookie", cookieName + "=" + d.token, csrfHeader, "web"}
-	for range 5 {
-		r := f.do("POST", "/api/v1/invites/redeem", "", body, cookie...)
-		var out struct {
-			Token  string
-			Device struct{ ID int64 }
+	alive := func(what, tok string) {
+		t.Helper()
+		if r := f.do("GET", "/api/v1/me", tok, nil); r.code != 200 {
+			t.Fatalf("%s: %d %s", what, r.code, r.body)
 		}
-		r.json(t, &out)
-		if r.code != 200 || out.Device.ID != d.id {
-			t.Fatalf("the same browser again: %d %s", r.code, r.body)
-		}
-		if r := f.do("GET", "/api/v1/me", out.Token, nil); r.code != 200 {
-			t.Fatalf("its new session: %d", r.code)
-		}
-		// The new session takes the old one's place.
-		wantError(t, "the session it came with", f.do("GET", "/api/v1/me", "", nil, cookie...), 401, "unauthorized")
-		var sessions int
-		_ = f.db.QueryRow(`SELECT COUNT(*) FROM auth_sessions WHERE user_id = ?`, d.userID).Scan(&sessions)
-		if sessions != 1 {
-			t.Fatalf("the device holds %d sessions, want 1", sessions)
-		}
-		cookie[1] = cookieName + "=" + out.Token
 	}
+	again := func(what string) {
+		t.Helper()
+		// Every answer but the last is lost: the browser still holds d.token.
+		for range 10 {
+			got, r := f.reopen(d)
+			if r.code != 200 || got.id != d.id || got.userID != d.userID {
+				t.Fatalf("%s: %d %s", what, r.code, r.body)
+			}
+			alive(what+", the answer's session", got.token)
+			alive(what+", the session it came with", d.token)
+		}
+		if n := f.sessionsOf(d.userID); n > 2 {
+			t.Fatalf("%s: the device holds %d sessions, want at most 2", what, n)
+		}
+	}
+	again("one device used")
 	if got := f.listDevices(); len(got) != 1 || got[d.id].DevicesUsed != 1 {
-		t.Fatalf("after five more opens: %+v, want one device", got)
+		t.Fatalf("after ten more opens: %+v, want one device, 1 used", got)
 	}
-	// Used up, the link still answers the browsers that joined with it, and
-	// nobody else: not another invite's device, an account, or a stranger.
+	var others []invited
 	for _, name := range []string{"Safari", "Laptop"} {
-		if _, r := f.phoneNamed(d.secret, name); r.code != 200 {
+		o, r := f.phoneNamed(d.secret, name)
+		if r.code != 200 {
 			t.Fatalf("%s: %d", name, r.code)
 		}
+		others = append(others, o)
 	}
-	again := f.do("POST", "/api/v1/invites/redeem", "", body, cookie...)
-	if again.code != 200 {
-		t.Fatalf("a joined browser with a used up link: %d", again.code)
+	again("a used up invite")
+	if _, err := f.db.Exec(`UPDATE device_tokens SET redeem_until = 1 WHERE id = ?`, d.id); err != nil {
+		t.Fatal(err)
 	}
-	var now struct{ Token string }
-	again.json(t, &now)
-	cookie[1] = cookieName + "=" + now.Token
+	again("past the window")
+	// Past the window with devices left, too.
+	if _, err := f.db.Exec(`UPDATE device_tokens SET devices_used = 1 WHERE id = ?`, d.id); err != nil {
+		t.Fatal(err)
+	}
+	again("past the window, devices left")
+	if got := f.listDevices(); len(got) != 3 || got[d.id].DevicesUsed != 1 {
+		t.Errorf("devices: %+v, want the three and nothing spent", got)
+	}
+	for _, o := range others {
+		alive("another device of the invite", o.token)
+		if n := f.sessionsOf(o.userID); n != 1 {
+			t.Errorf("another device of the invite holds %d sessions, want 1", n)
+		}
+	}
 	other := f.invite(nil)
 	for who, tok := range map[string]string{"another invite's device": other.token, "an account": f.friendTok, "an admin": f.adminTok, "nobody": ""} {
 		wantError(t, who, f.do("POST", "/api/v1/invites/redeem", tok, map[string]any{"invite": d.secret}), 401, "invalid_invite")
@@ -334,7 +378,68 @@ func TestOpeningTheLinkAgainSpendsNothing(t *testing.T) {
 	if r := f.do("DELETE", fmt.Sprintf("/api/v1/admin/devices/%d", d.id), f.adminTok, nil); r.code != 200 {
 		t.Fatalf("revoke: %d", r.code)
 	}
-	wantError(t, "the revoked browser", f.do("POST", "/api/v1/invites/redeem", "", body, cookie...), 401, "invalid_invite")
+	_, r := f.reopen(d)
+	wantError(t, "the revoked browser", r, 401, "invalid_invite")
+}
+
+// Two tabs of one browser opening the link at the same moment: whichever
+// answer it keeps works, so does the session it had, and nothing is spent.
+func TestReopeningTwiceAtOnce(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	d := f.invite(nil)
+	for range 10 {
+		var wg sync.WaitGroup
+		tokens := make([]string, 2)
+		start := make(chan struct{})
+		for i := range tokens {
+			wg.Go(func() {
+				<-start
+				got, r := f.reopen(d)
+				if r.code != 200 || got.id != d.id {
+					t.Errorf("reopen: %d %s", r.code, r.body)
+				}
+				tokens[i] = got.token
+			})
+		}
+		close(start)
+		wg.Wait()
+		for _, tok := range append(tokens, d.token) {
+			if r := f.do("GET", "/api/v1/me", tok, nil); r.code != 200 {
+				t.Fatalf("a session the browser may hold: %d", r.code)
+			}
+		}
+	}
+	if got := f.listDevices(); len(got) != 1 || got[d.id].DevicesUsed != 1 {
+		t.Errorf("devices: %+v, want one, 1 used", got)
+	}
+}
+
+// Revoking a device and leaving on it end every session it has.
+func TestRevokeAndLeaveEndEverySession(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	for _, how := range []string{"revoke", "leave"} {
+		d := f.invite(nil)
+		second, _, err := f.srv.Auth.SignInDevice(context.Background(), d.userID, d.id, time.Now().Add(time.Hour).UnixMilli(), auth.Device{}, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n := f.sessionsOf(d.userID); n != 2 {
+			t.Fatalf("%s: %d sessions to start with, want 2", how, n)
+		}
+		if how == "revoke" {
+			f.do("DELETE", fmt.Sprintf("/api/v1/admin/devices/%d", d.id), f.adminTok, nil)
+		} else {
+			f.do("POST", "/api/v1/auth/logout", d.token, nil)
+		}
+		for _, tok := range []string{d.token, second} {
+			wantError(t, how, f.do("GET", "/api/v1/me", tok, nil), 401, "unauthorized")
+		}
+		if n := f.sessionsOf(d.userID); n != 0 {
+			t.Errorf("%s left %d sessions", how, n)
+		}
+	}
 }
 
 // A cookie without the client header may be another site's doing, so it does
