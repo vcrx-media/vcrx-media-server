@@ -803,10 +803,12 @@ func (q *homeQuery) becauseYouWatched(arg string) (*builtRow, error) {
 	if err != nil {
 		return nil, err
 	}
-	ids, err := q.ranked(`WITH `+finishedCTE+`, `+alikeCTE+`
+	// Every candidate in one pass: the ranking is too costly to run again for
+	// each page of titles a restricted profile may not see.
+	ids, err := q.rankedOnce(`WITH `+finishedCTE+`, `+alikeCTE+`
 		SELECT i.id FROM s JOIN items i ON i.id = s.id
 		WHERE s.score >= `+strconv.Itoa(minAlikeScore)+` AND i.parent_id IS NULL AND i.kind = ? AND `+q.libCond+` AND i.id NOT IN (SELECT top FROM finished)
-		ORDER BY s.score DESC, `+scoreOf+` IS NULL, `+scoreOf+` DESC, i.sort_title COLLATE NOCASE, i.id LIMIT ? OFFSET ?`,
+		ORDER BY s.score DESC, `+scoreOf+` IS NULL, `+scoreOf+` DESC, i.sort_title COLLATE NOCASE, i.id`,
 		q.user, anchor, anchor, anchor, kind, sqlArgs(q.libArgs))
 	if err != nil {
 		return nil, err
