@@ -750,10 +750,28 @@ func (q *homeQuery) recentAnchors() ([]int64, error) {
 		WHERE i.parent_id IS NULL AND `+q.cond+` ORDER BY finished.last DESC LIMIT 6`, append([]any{q.user}, q.args...)...)
 }
 
-// becauseYouWatched: titles of the same kind sharing the most with the anchor
-// (a director counts three, a franchise four, each shared genre or lead actor
-// one), none of them already finished. The anchor itself must be visible, so
-// its title never leaks through the row's name.
+// alikeCTE scores every other title by what it shares with an anchor: a
+// director counts three, a film series four, each shared genre or lead actor
+// one. s holds id, score and series (in the anchor's series). Because You
+// Watched and a page's Related row both rank by it. Takes the anchor id three
+// times.
+const alikeCTE = `a AS (SELECT kind, value FROM item_tags WHERE item_id = ? AND (kind IN ('genre', 'director') OR (kind = 'actor' AND position < 8))),
+	m AS (
+		SELECT t.item_id AS id, CASE t.kind WHEN 'director' THEN 3 ELSE 1 END AS pts, 0 AS series
+		FROM a JOIN item_tags t ON t.kind = a.kind AND t.value = a.value
+		WHERE t.item_id <> ? AND (t.kind <> 'actor' OR t.position < 8)
+		UNION ALL
+		SELECT c.id, 4, 1 FROM items an JOIN items c ON c.tmdb_collection_id = an.tmdb_collection_id AND c.id <> an.id
+		WHERE an.id = ? AND an.tmdb_collection_id IS NOT NULL),
+	s AS (SELECT id, SUM(pts) AS score, MAX(series) AS series FROM m GROUP BY id)`
+
+// minAlikeScore is the least two titles must share to be called alike: one
+// genre in common is not enough.
+const minAlikeScore = 2
+
+// becauseYouWatched: titles of the same kind sharing the most with the anchor,
+// none of them already finished. The anchor itself must be visible, so its
+// title never leaks through the row's name.
 func (q *homeQuery) becauseYouWatched(arg string) (*builtRow, error) {
 	anchor, err := strconv.ParseInt(arg, 10, 64)
 	if err != nil {
@@ -768,18 +786,9 @@ func (q *homeQuery) becauseYouWatched(arg string) (*builtRow, error) {
 	if err != nil {
 		return nil, err
 	}
-	ids, err := q.ranked(`WITH `+finishedCTE+`,
-		a AS (SELECT kind, value FROM item_tags WHERE item_id = ? AND (kind IN ('genre', 'director') OR (kind = 'actor' AND position < 8))),
-		m AS (
-			SELECT t.item_id AS id, CASE t.kind WHEN 'director' THEN 3 ELSE 1 END AS pts
-			FROM a JOIN item_tags t ON t.kind = a.kind AND t.value = a.value
-			WHERE t.item_id <> ? AND (t.kind <> 'actor' OR t.position < 8)
-			UNION ALL
-			SELECT c.id, 4 FROM items an JOIN items c ON c.tmdb_collection_id = an.tmdb_collection_id AND c.id <> an.id
-			WHERE an.id = ? AND an.tmdb_collection_id IS NOT NULL),
-		s AS (SELECT id, SUM(pts) AS score FROM m GROUP BY id)
+	ids, err := q.ranked(`WITH `+finishedCTE+`, `+alikeCTE+`
 		SELECT i.id FROM s JOIN items i ON i.id = s.id
-		WHERE s.score >= 2 AND i.parent_id IS NULL AND i.kind = ? AND `+q.libCond+` AND i.id NOT IN (SELECT top FROM finished)
+		WHERE s.score >= `+strconv.Itoa(minAlikeScore)+` AND i.parent_id IS NULL AND i.kind = ? AND `+q.libCond+` AND i.id NOT IN (SELECT top FROM finished)
 		ORDER BY s.score DESC, `+scoreOf+` IS NULL, `+scoreOf+` DESC, i.sort_title COLLATE NOCASE, i.id LIMIT ? OFFSET ?`,
 		q.user, anchor, anchor, anchor, kind, sqlArgs(q.libArgs))
 	if err != nil {

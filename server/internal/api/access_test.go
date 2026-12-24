@@ -396,6 +396,12 @@ func newWalkFixture(t *testing.T) *walkFixture {
 		exec(`INSERT INTO item_tags (item_id, kind, value, person_id) VALUES (?, 'actor', 'Walk Actor', 5)`, id)
 	}
 
+	// One director for the visible film and show and the hidden titles, so
+	// each would be in the other's Related row.
+	for _, id := range []int64{f.movieID, f.showID, w.vaultMovie, w.horrorMovie, w.ratedMovie, w.horrorShow} {
+		exec(`INSERT INTO item_tags (item_id, kind, value) VALUES (?, 'director', 'Walk Director')`, id)
+	}
+
 	coll := func(name string, items ...int64) int64 {
 		id := exec(`INSERT INTO collections (library_id, slug, name, sort_title, source, updated_at) VALUES (?, ?, ?, ?, 'auto', ?)`,
 			w.movies, strings.ToLower(strings.ReplaceAll(name, " ", "-")), name, name, now)
@@ -838,6 +844,7 @@ func (w *walkFixture) videoProbes(sessions []string, adminSession string) []prob
 	for _, id := range hiddenItems {
 		ps = append(ps,
 			at("GET /api/v1/items/{item_id}", id),
+			at("GET /api/v1/items/{item_id}/related", id),
 			at("PUT /api/v1/items/{item_id}/watched", id).with(map[string]any{"played": true}),
 			at("DELETE /api/v1/items/{item_id}/progress", id))
 	}
@@ -938,6 +945,8 @@ func (w *walkFixture) videoProbes(sessions []string, adminSession string) []prob
 		at("GET /api/v1/items/{item_id}", f.movieID).hides("film.2160p", `"4K"`),
 		at("GET /api/v1/items/{item_id}", f.showID).hides(`"child_count":2`),
 		at("GET /api/v1/items/{item_id}/children", f.showID).hides("Season 2"),
+		at("GET /api/v1/items/{item_id}/related", f.movieID).hides("Zebra Vault", "Zebra Night", "Zebra Rated"),
+		at("GET /api/v1/items/{item_id}/related", f.showID).hides("Zebra Street"),
 		// Home's See all: a library's row lists only what the friend may see,
 		// a row in a library they lose is gone, and a row named after a
 		// hidden title does not exist for them.

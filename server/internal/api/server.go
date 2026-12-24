@@ -249,6 +249,7 @@ func (s *Server) Routes() []route {
 		{"GET", "/api/v1/items/{item_id}", signedIn, s.item},
 		{"GET", "/api/v1/items/{item_id}/children", signedIn, s.itemChildren},
 		{"GET", "/api/v1/items/{item_id}/before", signedIn, s.beforeMovie},
+		{"GET", "/api/v1/items/{item_id}/related", signedIn, s.relatedItems},
 		{"GET", "/api/v1/preroll", signedIn, s.prerollFile},
 		{"HEAD", "/api/v1/preroll", signedIn, s.prerollFile},
 		{"PUT", "/api/v1/items/{item_id}/watched", signedIn, s.setWatched},

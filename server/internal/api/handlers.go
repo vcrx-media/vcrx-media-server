@@ -441,6 +441,20 @@ func (s *Server) itemChildren(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
+func (s *Server) relatedItems(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r, "item_id")
+	if !ok {
+		return
+	}
+	ri := info(r)
+	items, err := s.Catalog.Related(r.Context(), ri.Policy, ri.Session.User.ID, id)
+	if err != nil {
+		s.notFoundOr(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
 func (s *Server) setWatched(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(w, r, "item_id")
 	if !ok {
