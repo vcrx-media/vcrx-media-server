@@ -418,7 +418,7 @@ func TestAutoFetchOncePerNewVersionWithBackoff(t *testing.T) {
 			t.Fatalf("after waiting %s: attempts %d -> %d", wait, before, after)
 		}
 	}
-	if a, done, res := attempt(); a != MaxAutoAttempts || !done || res != "gave_up" {
+	if a, done, res := attempt(); a != MaxAutoAttempts || !done || res != "none" {
 		t.Fatalf("final: %d %v %s", a, done, res)
 	}
 	e.now = e.now.Add(365 * 24 * time.Hour)
@@ -497,6 +497,7 @@ func TestAutoPassRecordsFailedLinks(t *testing.T) {
 // refusing answers every download with a quota refusal that names no reset.
 type refusing struct {
 	Provider
+	reset time.Time
 	asked int
 }
 
@@ -504,7 +505,27 @@ func (r *refusing) LastQuota() opensubtitles.Quota { return opensubtitles.Quota{
 
 func (r *refusing) Download(context.Context, int64) (opensubtitles.File, error) {
 	r.asked++
-	return opensubtitles.File{}, &opensubtitles.QuotaError{}
+	return opensubtitles.File{}, &opensubtitles.QuotaError{Quota: opensubtitles.Quota{ResetAt: r.reset}}
+}
+
+func TestAutoPassPausesUntilTheNamedReset(t *testing.T) {
+	e := newEnv(t)
+	p := &refusing{Provider: e.svc.Provider, reset: e.now.Add(2 * time.Hour)}
+	e.svc.Provider = p
+	if err := e.svc.InitAuto(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	e.movie("The Film", "tt1234567", 200_000)
+	for _, step := range []struct {
+		later time.Duration
+		asked int
+	}{{0, 1}, {time.Hour, 1}, {time.Hour, 2}} {
+		e.now = e.now.Add(step.later)
+		_, _ = e.svc.AutoPass(context.Background())
+		if p.asked != step.asked {
+			t.Fatalf("after %s: %d downloads asked for, want %d", step.later, p.asked, step.asked)
+		}
+	}
 }
 
 func TestAutoPassPausesADayAfterAQuotaRefusal(t *testing.T) {
@@ -527,5 +548,128 @@ func TestAutoPassPausesADayAfterAQuotaRefusal(t *testing.T) {
 		if p.asked != step.asked {
 			t.Fatalf("after %s: %d downloads asked for, want %d", step.later, p.asked, step.asked)
 		}
+	}
+}
+
+// A refused key or password says nothing about a file: the pass stops, counts
+// no try and asks no more for a day.
+func TestAutoPassStopsOnRefusedCredentials(t *testing.T) {
+	for _, c := range []struct{ name, key, password string }{
+		{"wrong key", "stale-key", "secret"},
+		{"wrong password", "fixture-api-key", "stale"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newEnv(t)
+			client := e.fake.Client("viewer", c.password)
+			client.APIKey = c.key
+			e.svc.Provider = client
+			if err := e.svc.InitAuto(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			e.movie("The Film", "tt1234567", 200_000)
+			e.movie("Another Film", "tt7654321", 200_000)
+			if _, err := e.svc.AutoPass(context.Background()); !errors.Is(err, opensubtitles.ErrRefused) {
+				t.Fatalf("pass: %v, want ErrRefused", err)
+			}
+			if n := e.count(`SELECT COUNT(*) FROM subtitle_fetch_attempts`); n != 0 {
+				t.Fatalf("%d tries counted for refused credentials", n)
+			}
+			requests := len(e.fake.Requests())
+			e.now = e.now.Add(time.Hour)
+			if _, err := e.svc.AutoPass(context.Background()); !errors.Is(err, opensubtitles.ErrRefused) || len(e.fake.Requests()) != requests {
+				t.Fatalf("an hour later: %v, %d more requests", err, len(e.fake.Requests())-requests)
+			}
+		})
+	}
+}
+
+// An older version counted a refused key as a failed try. Those are forgotten
+// once; the others are kept, also the ones that have given up.
+func TestOldErrorsAreForgottenOnce(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	_, v := e.movie("The Film", "tt1234567", 200_000)
+	record := func() {
+		// "gave_up" is a row from before the last result was kept.
+		for _, result := range []string{"error", "link_failed", "none", "downloaded", "gave_up"} {
+			for range MaxAutoAttempts {
+				if err := e.svc.recordAttempt(ctx, candidate{v, result}, result); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+	}
+	left := func() string {
+		var got string
+		if err := e.db.QueryRow(`SELECT group_concat(language, ' ' ORDER BY language) FROM subtitle_fetch_attempts`).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	record()
+	if err := e.svc.InitAuto(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := left(); got != "downloaded gave_up link_failed none" {
+		t.Fatalf("left %q, want all but the error", got)
+	}
+	record()
+	if err := e.svc.InitAuto(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := left(); got != "downloaded error gave_up link_failed none" {
+		t.Fatalf("a later start left %q", got)
+	}
+}
+
+// oneFile finds one subtitle per film, numbered by the film, and refuses the
+// download of the films listed.
+type oneFile struct {
+	Provider
+	refused map[int64]bool
+}
+
+func (o *oneFile) Search(_ context.Context, q opensubtitles.Query) ([]opensubtitles.Result, error) {
+	if q.IMDbID == 0 {
+		return nil, nil
+	}
+	return []opensubtitles.Result{{FileID: q.IMDbID, FileName: "a.srt", Language: "en", HashMatch: true}}, nil
+}
+
+func (o *oneFile) Download(_ context.Context, id int64) (opensubtitles.File, error) {
+	if o.refused[id] {
+		return opensubtitles.File{}, opensubtitles.ErrDownloadRefused
+	}
+	return opensubtitles.File{Name: "a.srt", Content: []byte(ostest.Content)}, nil
+}
+
+func TestOneRefusedFileDoesNotStopTheRest(t *testing.T) {
+	for _, c := range []struct {
+		name             string
+		refused          map[int64]bool
+		fetched, counted int
+		stops            bool
+	}{
+		{"one refused", map[int64]bool{1000001: true}, 2, 1, false},
+		{"two refused", map[int64]bool{1000001: true, 1000002: true}, 0, 1, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newEnv(t)
+			ctx := context.Background()
+			e.svc.Provider = &oneFile{Provider: e.svc.Provider, refused: c.refused}
+			if err := e.svc.InitAuto(ctx); err != nil {
+				t.Fatal(err)
+			}
+			e.movie("Film One", "tt1000001", 200_000)
+			e.movie("Film Two", "tt1000002", 200_000)
+			e.movie("Film Three", "tt1000003", 200_000)
+			n, err := e.svc.AutoPass(ctx)
+			if n != c.fetched || errors.Is(err, opensubtitles.ErrDownloadRefused) != c.stops {
+				t.Fatalf("pass: %d, %v; want %d fetched, stopped %v", n, err, c.fetched, c.stops)
+			}
+			if got := e.count(`SELECT COUNT(*) FROM subtitle_fetch_attempts WHERE last_result = 'refused'`); got != c.counted {
+				t.Fatalf("%d refused tries counted, want %d", got, c.counted)
+			}
+		})
 	}
 }

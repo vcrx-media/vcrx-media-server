@@ -45,10 +45,10 @@ import io.github.pete_builds.vcrx.net.MusicQueueRequest
 import io.github.pete_builds.vcrx.net.MusicTrack
 import io.github.pete_builds.vcrx.net.PlaybackEvent
 import io.github.pete_builds.vcrx.net.PodcastEpisode
+import io.github.pete_builds.vcrx.net.allAudiobooks
 import io.github.pete_builds.vcrx.net.audiobook
 import io.github.pete_builds.vcrx.net.audiobookListen
 import io.github.pete_builds.vcrx.net.audiobookQueue
-import io.github.pete_builds.vcrx.net.audiobooks
 import io.github.pete_builds.vcrx.net.audiobooksInProgress
 import io.github.pete_builds.vcrx.net.lmaShow
 import io.github.pete_builds.vcrx.net.musicAlbum
@@ -60,8 +60,8 @@ import io.github.pete_builds.vcrx.net.musicListen
 import io.github.pete_builds.vcrx.net.musicQueue
 import io.github.pete_builds.vcrx.net.podcastEpisode
 import io.github.pete_builds.vcrx.net.podcastNewEpisodes
-import io.github.pete_builds.vcrx.net.podcastShow
 import io.github.pete_builds.vcrx.net.podcasts
+import io.github.pete_builds.vcrx.net.wholePodcastShow
 import io.github.pete_builds.vcrx.mobile.offline.DownloadGroups
 import io.github.pete_builds.vcrx.mobile.offline.DownloadKeys
 import io.github.pete_builds.vcrx.mobile.offline.DownloadMeta
@@ -649,7 +649,7 @@ class PlaybackService : MediaLibraryService() {
                 BrowseTree.ALBUMS -> musicLibrary()?.let { BrowseTree.albums(app.api.musicAlbums(it, "title", null, limit = 500).albums) }.orEmpty()
                 BrowseTree.ARTISTS -> musicLibrary()?.let { BrowseTree.artists(app.api.musicArtists(it, limit = 500).artists) }.orEmpty()
                 BrowseTree.AUDIOBOOKS -> {
-                    val all = app.libraries.value.filter { it.kind == Features.KIND_AUDIOBOOK }.flatMap { app.api.audiobooks(it.id).books }
+                    val all = app.libraries.value.filter { it.kind == Features.KIND_AUDIOBOOK }.flatMap { app.api.allAudiobooks(it.id, keepRead = true) }
                     BrowseTree.books(app.api.audiobooksInProgress(), all)
                 }
                 BrowseTree.PODCASTS -> if (f.podcasts) BrowseTree.podcasts(app.api.podcasts()) else emptyList()
@@ -667,7 +667,7 @@ class PlaybackService : MediaLibraryService() {
                 }
                 BrowseTree.chapters(detail.id, detail.chapters, detail.hasCover)
             }
-            is BrowseId.Show -> BrowseTree.episodes(app.api.podcastShow(id.podcastId).episodes, withShow = false)
+            is BrowseId.Show -> BrowseTree.episodes(app.api.wholePodcastShow(id.podcastId, keepRead = true).episodes, withShow = false)
             else -> emptyList()
         }
     }
@@ -685,7 +685,7 @@ class PlaybackService : MediaLibraryService() {
             }.getOrDefault(emptyList())
         }.orEmpty()
         val books = if (f.audiobooks) {
-            app.libraries.value.filter { it.kind == Features.KIND_AUDIOBOOK }.flatMap { lib -> runCatching { app.api.audiobooks(lib.id).books }.getOrDefault(emptyList()) }
+            app.libraries.value.filter { it.kind == Features.KIND_AUDIOBOOK }.flatMap { lib -> runCatching { app.api.allAudiobooks(lib.id, keepRead = true) }.getOrDefault(emptyList()) }
         } else {
             emptyList()
         }
@@ -738,7 +738,10 @@ class PlaybackService : MediaLibraryService() {
                 first is BrowseId.DownloadedBook -> offlineBook(first.bookId, null) ?: Resolved(emptyList(), 0)
                 first is BrowseId.Episode -> episodeQueue(first.episodeId)
                 // A show asked for by name (a voice request) plays its newest unplayed episode.
-                first is BrowseId.Show -> BrowseTree.showEpisodeToPlay(app.api.podcastShow(first.podcastId).episodes)
+                // The server lists newest first, so the first unplayed one read is the one to play.
+                first is BrowseId.Show -> BrowseTree.showEpisodeToPlay(
+                    app.api.wholePodcastShow(first.podcastId, keepRead = true) { read -> read.any { !it.played } }.episodes,
+                )
                     ?.let { episodeQueue(it.id) } ?: Resolved(emptyList(), 0)
                 first is BrowseId.DownloadedEpisode -> offlineEpisode(first.episodeId) ?: Resolved(emptyList(), 0)
                 first is BrowseId.LmaTrack -> lmaQueue(app.api.lmaShow(first.showId), first.n)

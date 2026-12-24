@@ -25,8 +25,8 @@ import io.github.pete_builds.vcrx.tv.music.AudiobookPlayer
 import io.github.pete_builds.vcrx.net.ApiException
 import io.github.pete_builds.vcrx.net.AudiobookBook
 import io.github.pete_builds.vcrx.net.Library
+import io.github.pete_builds.vcrx.net.allAudiobooks
 import io.github.pete_builds.vcrx.net.audiobookCoverUrl
-import io.github.pete_builds.vcrx.net.audiobooks
 import io.github.pete_builds.vcrx.net.inProgress
 import io.github.pete_builds.vcrx.tv.ui.browse.BrowseFocus
 import io.github.pete_builds.vcrx.tv.ui.browse.itemFocus
@@ -66,7 +66,7 @@ class AudiobookSectionViewModel(private val graph: AppGraph, private val library
         state = LoadState.Loading
         job = viewModelScope.launch {
             state = try {
-                LoadState.Ready(graph.api.audiobooks(libraryId, sort.key).books)
+                LoadState.Ready(graph.api.allAudiobooks(libraryId, sort.key))
             } catch (e: ApiException) {
                 LoadState.Failed(e)
             }
