@@ -1443,6 +1443,23 @@ paths:
                   device: { $ref: "#/components/schemas/InvitedDevice" }
                   streams_stopped: { type: integer }
         "404": { $ref: "#/components/responses/Error" }
+  /api/v1/admin/devices/{device_id}/close-link:
+    post:
+      operationId: adminCloseInviteLink
+      summary: >-
+        Stop the invite this device came from taking new devices. Every device that already joined with it stays
+        signed in. Closing a closed link changes nothing. An invite nobody has joined with answers 409
+        invite_unused; cancel it with DELETE instead.
+      parameters:
+        - { name: device_id, in: path, required: true, schema: { type: integer } }
+      responses:
+        "200":
+          description: Closed
+          content:
+            application/json:
+              schema: { type: object, required: [device], properties: { device: { $ref: "#/components/schemas/InvitedDevice" } } }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
   /api/v1/admin/loans:
     get:
       operationId: adminListLoans
@@ -4307,7 +4324,7 @@ components:
         client: { type: [string, "null"] }
         devices_used: { type: integer, description: "How many devices have joined with the invite this one came from, e.g. 1 of 3." }
         devices_allowed: { type: integer, description: "How many devices that invite covers: 3 for a device invite, 1 for a lent tape, a server invite, a paired TV or an invite made before this was added." }
-        invite_open_until: { type: [integer, "null"], description: "When that invite's link stops taking new devices, in Unix milliseconds; null once it takes no more (used up, closed by a revoke, or past its window)." }
+        invite_open_until: { type: [integer, "null"], description: "When that invite's link stops taking new devices, in Unix milliseconds; null once it takes no more (used up, closed by an admin or a revoke, or past its window)." }
     Peer:
       type: object
       description: A friend's server this one has linked to. Its token never leaves this server.
