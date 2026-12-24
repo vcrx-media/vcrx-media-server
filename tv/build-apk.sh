@@ -79,6 +79,7 @@ docker buildx build \
   --progress=plain \
   --target apk \
   --build-context openapi="$tv_dir/../server/api" \
+  --build-context shared="$tv_dir/../shared" \
   --secret id=release_keystore,src="$keystore" \
   --secret id=release_keystore_pass,src="$pass_file" \
   --build-arg VERSION_CODE="$version_code" \
