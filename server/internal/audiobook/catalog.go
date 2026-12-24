@@ -237,10 +237,10 @@ func (c *Catalog) Books(ctx context.Context, pol policy.Policy, userID, libraryI
 		where += " AND (p.user_id IS NULL OR (p.finished = 0 AND p.position_s = 0))"
 	}
 	order := map[string]string{
-		"author": "b.author_sort COLLATE NOCASE, b.series COLLATE NOCASE, b.series_index, b.sort_title COLLATE NOCASE",
-		"series": "b.series IS NULL, b.series COLLATE NOCASE, b.series_index, b.sort_title COLLATE NOCASE",
+		"author": "b.author_sort COLLATE NOCASE, b.series COLLATE NOCASE, b.series_index, b.sort_title COLLATE NOCASE, b.id",
+		"series": "b.series IS NULL, b.series COLLATE NOCASE, b.series_index, b.sort_title COLLATE NOCASE, b.id",
 		"added":  "b.added_at DESC, b.id DESC",
-		"recent": "p.updated_at IS NULL, p.updated_at DESC, b.sort_title COLLATE NOCASE",
+		"recent": "p.updated_at IS NULL, p.updated_at DESC, b.sort_title COLLATE NOCASE, b.id",
 	}[q.Sort]
 	if order == "" {
 		order = "b.sort_title COLLATE NOCASE, b.id"

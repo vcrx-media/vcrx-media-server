@@ -72,9 +72,9 @@ import io.github.pete_builds.vcrx.net.podcastProgress
 import io.github.pete_builds.vcrx.net.podcastSearch
 import io.github.pete_builds.vcrx.net.podcastSetCategories
 import io.github.pete_builds.vcrx.net.podcastSetPlayed
-import io.github.pete_builds.vcrx.net.podcastShow
 import io.github.pete_builds.vcrx.net.podcastSubscribe
 import io.github.pete_builds.vcrx.net.podcasts
+import io.github.pete_builds.vcrx.net.wholePodcastShow
 import io.github.pete_builds.vcrx.tv.ui.browse.BrowseFocus
 import io.github.pete_builds.vcrx.tv.ui.browse.PODCASTS
 import io.github.pete_builds.vcrx.tv.ui.browse.inFrontNow
@@ -925,16 +925,19 @@ fun newBadge(count: Int): String? = if (count > 0) "$count new" else null
 class PodcastShowViewModel(private val graph: AppGraph, private val podcastId: Long) : ViewModel() {
     var state by mutableStateOf<LoadState<PodcastShowResponse>>(LoadState.Loading)
         private set
+    private var job: Job? = null
 
     init {
         load()
     }
 
     fun load(quiet: Boolean = false) {
+        // A long show takes several requests: an older load must not finish last.
+        job?.cancel()
         if (!quiet) state = LoadState.Loading
-        viewModelScope.launch {
+        job = viewModelScope.launch {
             state = try {
-                LoadState.Ready(graph.api.podcastShow(podcastId))
+                LoadState.Ready(graph.api.wholePodcastShow(podcastId))
             } catch (e: ApiException) {
                 if (quiet && state is LoadState.Ready) state else LoadState.Failed(e)
             }

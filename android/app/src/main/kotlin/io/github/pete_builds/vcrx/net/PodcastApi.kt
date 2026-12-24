@@ -16,6 +16,21 @@ suspend fun ServerApi.podcasts(): List<Podcast> = get("/api/v1/podcasts", Podcas
 suspend fun ServerApi.podcastShow(podcastId: Long, limit: Int = 200, offset: Int = 0): PodcastShowResponse =
     get("/api/v1/podcasts/shows/$podcastId?limit=$limit&offset=$offset", PodcastShowResponse.serializer())
 
+/** A show with every episode: the server gives at most 200 at a time. */
+suspend fun ServerApi.wholePodcastShow(
+    podcastId: Long,
+    keepRead: Boolean = false,
+    enough: (List<PodcastEpisode>) -> Boolean = { false },
+): PodcastShowResponse {
+    var first: PodcastShowResponse? = null
+    val episodes = allPages({ it.id }, keepRead, enough) { offset ->
+        val page = podcastShow(podcastId, limit = 200, offset = offset)
+        if (first == null) first = page
+        page.episodes to page.total
+    }
+    return checkNotNull(first).copy(episodes = episodes)
+}
+
 suspend fun ServerApi.podcastEpisode(episodeId: Long): PodcastEpisode =
     get("/api/v1/podcasts/episodes/$episodeId", PodcastEpisodeResponse.serializer()).episode
 

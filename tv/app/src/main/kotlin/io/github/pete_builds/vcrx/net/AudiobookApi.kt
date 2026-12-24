@@ -9,8 +9,12 @@ private val JSON = "application/json; charset=utf-8".toMediaType()
 // The audiobook routes, as extensions so the audiobook screens live in their
 // own files. Same transport, errors and 401 handling as every other call.
 
-suspend fun ServerApi.audiobooks(libraryId: Long, sort: String = "title", limit: Int = 200): AudiobookPage =
-    get("/api/v1/audiobooks/libraries/$libraryId/books?sort=$sort&limit=$limit", AudiobookPage.serializer())
+suspend fun ServerApi.audiobooks(libraryId: Long, sort: String = "title", limit: Int = 500, offset: Int = 0): AudiobookPage =
+    get("/api/v1/audiobooks/libraries/$libraryId/books?sort=$sort&limit=$limit&offset=$offset", AudiobookPage.serializer())
+
+/** Every book of the library: the server gives at most 500 at a time. */
+suspend fun ServerApi.allAudiobooks(libraryId: Long, sort: String = "title"): List<AudiobookBook> =
+    allPages({ it.id }) { offset -> audiobooks(libraryId, sort, offset = offset).let { it.books to it.total } }
 
 suspend fun ServerApi.audiobook(bookId: Long): AudiobookDetail =
     get("/api/v1/audiobooks/books/$bookId", AudiobookDetail.serializer())
