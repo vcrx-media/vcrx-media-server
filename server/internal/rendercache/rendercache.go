@@ -5,7 +5,9 @@
 // A copy is "<prefix>-<version>.jpg". The caller's prefix is everything that
 // decides who may see the copy and how it looks (the original's path, the
 // width, the badges); the version is the original's size and modification time.
-// A copy is only ever found again under the exact prefix it was made with.
+// A copy is only ever found again under the exact prefix it was made with. A
+// newer copy under a prefix replaces the older ones; nothing else removes a
+// copy of a picture that is still in the library.
 package rendercache
 
 import (
@@ -167,21 +169,60 @@ func answers(root string) bool {
 // Last is the newest copy made under prefix, or "".
 func Last(prefix string) string {
 	dir, base := filepath.Split(prefix)
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return ""
-	}
+	// Nothing is dropped, so this only lists.
+	files, _ := Sweep(dir, func(fs.FileInfo) bool { return false })
 	var best string
 	var newest time.Time
-	for _, e := range entries {
-		version, ok := strings.CutPrefix(e.Name(), base+"-")
-		// The exact length keeps out a half-written "<copy>.tmp.jpg".
-		if !ok || len(version) != hashLen+len(".jpg") || !strings.HasSuffix(version, ".jpg") {
-			continue
-		}
-		if fi, err := e.Info(); err == nil && fi.Mode().IsRegular() && (best == "" || fi.ModTime().After(newest)) {
-			best, newest = filepath.Join(dir, e.Name()), fi.ModTime()
+	for _, fi := range files {
+		if isCopy(base, fi.Name()) && (best == "" || fi.ModTime().After(newest)) {
+			best, newest = filepath.Join(dir, fi.Name()), fi.ModTime()
 		}
 	}
 	return best
+}
+
+// isCopy reports whether name is a finished copy under the prefix base. The
+// exact length keeps out a half-written "<copy>.tmp.jpg".
+func isCopy(base, name string) bool {
+	version, ok := strings.CutPrefix(name, base+"-")
+	return ok && len(version) == hashLen+len(".jpg") && strings.HasSuffix(version, ".jpg")
+}
+
+// Supersede deletes the copies under prefix older than keep, which was just
+// rendered, and their failure markers. Only older ones, so two renders of a
+// changing original cannot delete each other's.
+func Supersede(prefix, keep string) {
+	kept, err := os.Stat(keep)
+	if err != nil {
+		return
+	}
+	dir, base := filepath.Split(prefix)
+	_, _ = Sweep(dir, func(fi fs.FileInfo) bool {
+		return isCopy(base, strings.TrimSuffix(fi.Name(), ".fail")) && fi.ModTime().Before(kept.ModTime())
+	})
+}
+
+// Sweep deletes the regular files in dir that drop picks and returns the rest.
+// A dir that does not exist is empty; one that cannot be read is an error.
+func Sweep(dir string, drop func(fs.FileInfo) bool) ([]fs.FileInfo, error) {
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var kept []fs.FileInfo
+	for _, e := range entries {
+		fi, err := e.Info()
+		if err != nil || !fi.Mode().IsRegular() {
+			continue
+		}
+		if drop(fi) {
+			_ = os.Remove(filepath.Join(dir, fi.Name()))
+			continue
+		}
+		kept = append(kept, fi)
+	}
+	return kept, nil
 }
