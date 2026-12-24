@@ -456,15 +456,18 @@ func TestAutoPassOffline(t *testing.T) {
 
 // A download whose link fails has already spent quota. The pass records the
 // attempt (with backoff) so the next passes do not spend again; a 4xx moves
-// on to the next file, a 5xx stops the pass.
+// on to the next file, while a 5xx or an address the guard refuses stops the
+// pass.
 func TestAutoPassRecordsFailedLinks(t *testing.T) {
 	for _, c := range []struct {
 		status   int
+		redirect string
 		stops    bool
 		attempts int
-	}{{410, false, 2}, {503, true, 1}} {
+	}{{status: 404, attempts: 2}, {status: 410, attempts: 2}, {status: 503, stops: true, attempts: 1},
+		{redirect: "http://127.0.0.1:1/x", stops: true, attempts: 1}} {
 		e := newEnv(t)
-		e.fake.LinkStatus = c.status
+		e.fake.LinkStatus, e.fake.LinkRedirect = c.status, c.redirect
 		if err := e.svc.InitAuto(context.Background()); err != nil {
 			t.Fatal(err)
 		}
