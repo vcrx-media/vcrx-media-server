@@ -34,7 +34,7 @@ class FriendPlaybackTest {
         assertEquals("Playback from Robin's server was stopped.", stopped.message)
         assertEquals(Phase.Refused("Robin's server will not play this here."), phaseFor(ApiException.Http(403, "refused", words), robin))
         assertTrue((phaseFor(ApiException.Http(503, "busy", words), robin) as Phase.Failed).busy)
-        assertEquals("Robin's server could not play this (HTTP 404).", (phaseFor(ApiException.Http(404, "x", words), robin) as Phase.Failed).message)
+        assertEquals("This is not available to you from Robin's server.", (phaseFor(ApiException.Http(404, "x", words), robin) as Phase.Failed).message)
         assertEquals("Robin's server could not play this.", (phaseFor(ApiException.BadResponse(words), robin) as Phase.Failed).message)
         val body = """{"error":"session_terminated","message":"$words"}""".toByteArray()
         assertEquals("Playback from Robin's server was stopped.", streamFailure(410, body, ApiJson, robin).message)
@@ -42,6 +42,29 @@ class FriendPlaybackTest {
         assertEquals("Robin's server will not play this here.", streamFailure(403, refused, ApiJson, robin).message)
         assertEquals("Robin's server could not show this (HTTP 410).", friendError(ApiException.Http(410, "x", words), robin.name).message)
         assertFalse(friendError(ApiException.BadResponse(words), robin.name).message.orEmpty().contains(words))
+    }
+
+    @Test
+    fun aFriendThisServerCannotReachIsSaidToBeNotAnswering() {
+        val off = ApiException.Http(502, "peer_offline", "down")
+        val said = "Robin's server is not answering right now."
+        assertEquals(said, (phaseFor(off, robin) as Phase.Failed).message)
+        assertEquals(said, streamFailure(502, """{"error":"peer_offline","message":"down"}""".toByteArray(), ApiJson, robin).message)
+        assertEquals(said, friendError(off, robin.name).message)
+        assertEquals("Robin's server could not show this (HTTP 502).", friendError(ApiException.Http(502, "peer_bad_answer", "x"), robin.name).message)
+    }
+
+    @Test
+    fun thisServersOwnRefusalsAreNotBlamedOnTheFriend() {
+        for ((status, code, said) in listOf(
+            Triple(502, "peer_unlinked", "Robin's server has ended the link with this server."),
+            Triple(502, "peer_token_unreadable", "The link to Robin's server cannot be used. Ask this server's admin."),
+            Triple(404, "not_found", "This is not available to you from Robin's server."),
+        )) {
+            val error = ApiException.Http(status, code, "words")
+            assertEquals(said, (phaseFor(error, robin) as Phase.Failed).message)
+            assertEquals(said, friendError(error, robin.name).message)
+        }
     }
 
     @Test

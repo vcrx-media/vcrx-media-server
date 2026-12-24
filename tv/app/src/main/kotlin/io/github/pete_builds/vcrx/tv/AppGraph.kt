@@ -6,6 +6,7 @@ import android.content.res.Resources
 import android.os.Build
 import android.os.SystemClock
 import coil3.ImageLoader
+import coil3.SingletonImageLoader
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.crossfade
 import io.github.pete_builds.vcrx.data.PlaybackEventSender
@@ -125,6 +126,8 @@ class AppGraph(context: Context) {
         val client = friendImageClient(httpClient)
         ImageLoader.Builder(appContext)
             .components { add(OkHttpNetworkFetcherFactory(callFactory = { client })) }
+            // The app's one memory cache: a second would take a second share of a small TV's memory.
+            .memoryCache { SingletonImageLoader.get(appContext).memoryCache }
             .diskCache(null)
             .crossfade(true)
             .build()

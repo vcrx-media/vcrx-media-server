@@ -23,10 +23,11 @@ import kotlinx.serialization.json.Json
  * on a friend's server is saved with that server, so a stop sent after the app
  * was killed still reaches it.
  *
- * Friends' events go in a lane of their own, so a friend that does not answer
- * never delays this server's. There only the newest progress report waits, a
- * stop is retried a few times a run (it stays saved for the next launch), and a
- * 400 is final.
+ * Each friend's events go in a lane of their own, so a friend that does not
+ * answer never delays this server's or another friend's. A lane holds only so
+ * much: a stop replaces everything waiting for its session, and only the newest
+ * progress report waits. A friend's stop is retried a few times a run and a 400
+ * is final. Each friend's saved stops are limited in number and age.
  */
 class PlaybackEventSender internal constructor(
     private val store: PendingStore,
@@ -35,6 +36,7 @@ class PlaybackEventSender internal constructor(
     private val peerOf: (String) -> Long?,
     /** A test passes a shorter wait. */
     private val backoffMs: (attempt: Int) -> Long = EventRetry::backoffMs,
+    private val now: () -> Long = System::currentTimeMillis,
     private val post: suspend (sessionId: String, event: PlaybackEvent, peerId: Long?) -> Unit,
 ) {
     constructor(context: Context, api: ServerApi, json: Json, scope: CoroutineScope, friends: FriendSessions? = null) : this(
@@ -53,34 +55,47 @@ class PlaybackEventSender internal constructor(
     @Volatile
     var onStopSent: (() -> Unit)? = null
 
-    /** Friends' events waiting, in order; guarded by itself. */
-    private val friendWaiting = ArrayDeque<Queued>()
-    private val friendWork = Channel<Unit>(Channel.CONFLATED)
+    /** Each friend's events waiting, in order, while something is sending them; guarded by itself. */
+    private val friendLanes = HashMap<Long, ArrayDeque<Queued>>()
 
     init {
         scope.launch {
             for (item in queue) deliver(item)
         }
-        scope.launch {
-            for (signal in friendWork) {
-                while (true) deliver(synchronized(friendWaiting) { friendWaiting.removeFirstOrNull() } ?: break)
-            }
-        }
     }
 
     private fun enqueue(item: Queued) {
-        if (item.peerId == null) {
+        val peerId = item.peerId
+        if (peerId == null) {
             queue.trySend(item)
             return
         }
-        synchronized(friendWaiting) {
-            // A newer position makes a waiting progress report pointless.
-            if (item.event.type == "progress" || item.event.type == "stop") {
-                friendWaiting.removeAll { it.sessionId == item.sessionId && it.event.type == "progress" }
+        val idle = synchronized(friendLanes) {
+            val running = friendLanes[peerId]
+            val lane = running ?: ArrayDeque<Queued>().also { friendLanes[peerId] = it }
+            when (item.event.type) {
+                // The stop says where it ended: nothing before it is worth sending.
+                "stop" -> lane.removeAll { it.sessionId == item.sessionId }
+                "progress" -> lane.removeAll { it.sessionId == item.sessionId && it.event.type == "progress" }
             }
-            friendWaiting.addLast(item)
+            lane.addLast(item)
+            while (lane.size > FRIEND_WAITING) {
+                // A stop dropped from here is still saved.
+                lane.removeAt(lane.indexOfFirst { it.event.type != "stop" }.coerceAtLeast(0))
+            }
+            running == null
         }
-        friendWork.trySend(Unit)
+        if (idle) scope.launch { drain(peerId) }
+    }
+
+    /** Sends a friend's waiting events until there are none. */
+    private suspend fun drain(peerId: Long) {
+        while (true) {
+            val next = synchronized(friendLanes) {
+                friendLanes[peerId]?.removeFirstOrNull().also { if (it == null) friendLanes.remove(peerId) }
+            } ?: return
+            deliver(next)
+        }
     }
 
     fun send(sessionId: String, event: PlaybackEvent) {
@@ -91,6 +106,7 @@ class PlaybackEventSender internal constructor(
 
     /** Re-queues stop events that never reached the server. */
     fun flushPending() {
+        pruneFriendStops()
         for ((key, value) in store.all()) {
             val pending = runCatching { json.decodeFromString(Pending.serializer(), value) }.getOrNull()
             if (pending == null) {
@@ -102,9 +118,23 @@ class PlaybackEventSender internal constructor(
     }
 
     private fun persist(sessionId: String, event: PlaybackEvent, peerId: Long?): String {
-        val key = "$sessionId:${System.currentTimeMillis()}"
+        val key = "$sessionId:${now()}"
         store.put(key, json.encodeToString(Pending.serializer(), Pending(sessionId, event, peerId)))
+        if (peerId != null) pruneFriendStops()
         return key
+    }
+
+    /** Forgets friends' stops past their number or age. This server's own are all kept. */
+    private fun pruneFriendStops() {
+        store.all().mapNotNull { (key, value) ->
+            val peerId = runCatching { json.decodeFromString(Pending.serializer(), value) }.getOrNull()?.peerId
+            // The key ends with when it was saved.
+            peerId?.let { Triple(it, key, key.substringAfterLast(':').toLongOrNull() ?: 0L) }
+        }.groupBy { it.first }.values.forEach { stops ->
+            stops.sortedByDescending { it.third }.forEachIndexed { index, (_, key, savedAt) ->
+                if (index >= FRIEND_SAVED || now() - savedAt > FRIEND_SAVED_MS) store.remove(key)
+            }
+        }
     }
 
     private suspend fun deliver(item: Queued) {
@@ -150,6 +180,9 @@ class PlaybackEventSender internal constructor(
     private companion object {
         const val TAG = "PlaybackEvents"
         const val FRIEND_RETRIES = 3
+        const val FRIEND_WAITING = 16
+        const val FRIEND_SAVED = 20
+        const val FRIEND_SAVED_MS = 24 * 60 * 60 * 1000L
     }
 }
 
