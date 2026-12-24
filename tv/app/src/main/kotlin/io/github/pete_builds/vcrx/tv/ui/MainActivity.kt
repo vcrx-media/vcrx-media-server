@@ -138,6 +138,7 @@ class MainActivity : ComponentActivity() {
             // The latest press wins: one still waiting for the server is given up.
             graph.cardInbox.ready.filterNotNull().collectLatest { graph.cardInbox.take()?.let { press -> open(press, nav, actions) } }
         }
+        KeepScreenOnWhileMusicPlays()
         val musicNav = remember(nav) { MusicNav(nav) }
         val bookNav = remember(nav) { AudiobookNav(nav) }
         CompositionLocalProvider(LocalAppActions provides actions, LocalMusicNav provides musicNav, LocalAudiobookNav provides bookNav) {
