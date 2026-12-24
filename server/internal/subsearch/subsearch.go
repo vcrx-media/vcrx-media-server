@@ -58,9 +58,13 @@ type Service struct {
 	offered map[offerKey]offer
 	recent  map[string]recentSearch
 	kick    chan struct{}
-	// quotaPause is when the automatic fetch may ask again after the
-	// provider refused for its quota. Only the pass reads and writes it.
-	quotaPause time.Time
+	// Account names the provider credentials in use, see AccountID. InitAuto
+	// forgets the failed tries made with other ones.
+	Account string
+	// The automatic fetch asks nothing before pauseUntil, after the provider
+	// refused for pauseWhy. Only the pass reads and writes them.
+	pauseUntil time.Time
+	pauseWhy   error
 }
 
 type offerKey struct{ version, file int64 }

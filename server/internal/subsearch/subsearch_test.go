@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -527,5 +528,70 @@ func TestAutoPassPausesADayAfterAQuotaRefusal(t *testing.T) {
 		if p.asked != step.asked {
 			t.Fatalf("after %s: %d downloads asked for, want %d", step.later, p.asked, step.asked)
 		}
+	}
+}
+
+// A refused key or password says nothing about a file: the pass stops, counts
+// no try and asks no more for a day.
+func TestAutoPassStopsOnRefusedCredentials(t *testing.T) {
+	for _, c := range []struct{ name, key, password string }{
+		{"wrong key", "stale-key", "secret"},
+		{"wrong password", "fixture-api-key", "stale"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newEnv(t)
+			client := e.fake.Client("viewer", c.password)
+			client.APIKey = c.key
+			e.svc.Provider = client
+			if err := e.svc.InitAuto(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			e.movie("The Film", "tt1234567", 200_000)
+			e.movie("Another Film", "tt7654321", 200_000)
+			if _, err := e.svc.AutoPass(context.Background()); !errors.Is(err, opensubtitles.ErrRefused) {
+				t.Fatalf("pass: %v, want ErrRefused", err)
+			}
+			if n := e.count(`SELECT COUNT(*) FROM subtitle_fetch_attempts`); n != 0 {
+				t.Fatalf("%d tries counted for refused credentials", n)
+			}
+			requests := len(e.fake.Requests())
+			e.now = e.now.Add(time.Hour)
+			if _, err := e.svc.AutoPass(context.Background()); !errors.Is(err, opensubtitles.ErrRefused) || len(e.fake.Requests()) != requests {
+				t.Fatalf("an hour later: %v, %d more requests", err, len(e.fake.Requests())-requests)
+			}
+		})
+	}
+}
+
+func TestNewCredentialsForgetFailedTries(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	_, v := e.movie("The Film", "tt1234567", 200_000)
+	for i, result := range []string{"error", "gave_up", "link_failed", "downloaded", "none"} {
+		e.exec(`INSERT INTO subtitle_fetch_attempts (version_id, language, attempts, done, last_result, next_attempt_at, updated_at)
+			VALUES (?, ?, 4, 1, ?, 0, 0)`, v, fmt.Sprint("l", i), result)
+	}
+	tries := func() int { return e.count(`SELECT COUNT(*) FROM subtitle_fetch_attempts`) }
+
+	e.svc.Account = AccountID("key", "viewer", "old")
+	if err := e.svc.InitAuto(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := tries(); n != 3 {
+		t.Fatalf("%d tries left, want the link, download and nothing-found ones", n)
+	}
+	e.exec(`UPDATE subtitle_fetch_attempts SET last_result = 'error' WHERE last_result = 'none'`)
+	if err := e.svc.InitAuto(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := tries(); n != 3 {
+		t.Fatalf("the same credentials forgot tries: %d left", n)
+	}
+	e.svc.Account = AccountID("key", "viewer", "new")
+	if err := e.svc.InitAuto(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := tries(); n != 2 {
+		t.Fatalf("new credentials left %d tries, want 2", n)
 	}
 }

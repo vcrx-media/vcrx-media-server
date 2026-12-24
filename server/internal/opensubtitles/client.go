@@ -37,6 +37,8 @@ var (
 	ErrNoAccount = errors.New("opensubtitles: downloads need a username and password")
 	// ErrUnavailable means the service could not be reached or failed on its side.
 	ErrUnavailable = errors.New("opensubtitles: service unavailable")
+	// ErrRefused means the API key or the account was refused (401 or 403).
+	ErrRefused = errors.New("opensubtitles: the key or account was refused")
 )
 
 // RateLimitError means OpenSubtitles asked us to slow down. Until is when the
@@ -218,6 +220,11 @@ func (e *apiError) Error() string {
 		return fmt.Sprintf("opensubtitles: %d: %s", e.Status, e.Message)
 	}
 	return fmt.Sprintf("opensubtitles: HTTP %d", e.Status)
+}
+
+// Is makes a 401 or 403 answer match ErrRefused.
+func (e *apiError) Is(target error) bool {
+	return target == ErrRefused && (e.Status == http.StatusUnauthorized || e.Status == http.StatusForbidden)
 }
 
 // do sends one request and decodes a JSON answer into out. auth adds the
