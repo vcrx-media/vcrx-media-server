@@ -255,6 +255,20 @@ func TestPictureSubtitleBurnedIn(t *testing.T) {
 				t.Run(fmt.Sprintf("%s from %d ms hls=%v", c.name, at.ms, hls), func(t *testing.T) {
 					out := burned(t, s, burnOptions(c.path, c.sub, 320, 180, at.ms), hls)
 					shown(t, lit(t, ff, out, c.x, c.y), at.want...)
+					if t.Failed() && c.sub.Sidecar == "" {
+						order, _ := exec.Command(fp, "-v", "error", "-show_entries", "packet=stream_index,pts_time,duration_time", "-of", "csv=p=0", c.path).Output()
+						audio, lines := "", []string{}
+						for _, l := range strings.Fields(string(order)) {
+							switch p := strings.Split(l, ","); p[0] {
+							case "1":
+								audio = p[1]
+							case "2":
+								lines = append(lines, l+" after audio "+audio)
+							}
+						}
+						t.Log("subtitle packets in file order:", lines)
+						t.Log("canvas", burnOptions(c.path, c.sub, 320, 180, at.ms).Video.Subtitle.CanvasWidth, s.args(burnOptions(c.path, c.sub, 320, 180, at.ms)))
+					}
 					for i, on := range lit(t, ff, out, c.x, 40) {
 						if on {
 							t.Fatalf("frame %d is lit outside the box", i)
