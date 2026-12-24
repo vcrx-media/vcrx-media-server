@@ -34,11 +34,15 @@ cat > "$stub/systemctl" << 'S'
 echo "systemctl $*" >> "$LOG"
 case "$1" in
   is-active)
-    case "${FAIL:-}" in start | dead | loop) exit 3 ;; esac
+    case "${FAIL:-}" in start | dead | loop | byhand) exit 3 ;; esac
     [ -f "$STATE/running" ] || exit 3 ;;
   is-failed) [ "${FAIL:-}" = dead ] || exit 1 ;;
   # A crash loop has restarted once more each time it is asked.
   show)
+    case "$*" in *ActiveState*)
+      if [ "${FAIL:-}" = byhand ]; then echo inactive; else echo activating; fi
+      exit 0 ;;
+    esac
     n=0
     [ "${FAIL:-}" != loop ] || { n=$(($(cat "$STATE/restarts" 2> /dev/null || echo 0) + 1)); echo "$n" > "$STATE/restarts"; }
     echo "$n" ;;
@@ -315,6 +319,11 @@ for broken in loop dead; do
   if grep -q "no answer after" "$work/out"; then fail "$broken: waited to the limit"; fi
   [ "$(grep -c 'systemctl is-failed' "$LOG")" -le 3 ] || fail "$broken: did not stop early"
 done
+# Somebody stops the service during the wait: said, and no hour of waiting.
+: > "$LOG"
+FAIL=byhand refused "vcrx.service was stopped before"
+if grep -q "no answer after" "$work/out"; then fail "a stopped service: waited to the limit"; fi
+[ "$(grep -c 'systemctl is-failed' "$LOG")" -le 1 ] || fail "a stopped service: did not stop at once"
 release v1.2.0
 
 # A binary that does not run on this computer is never installed.
