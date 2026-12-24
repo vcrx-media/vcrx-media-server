@@ -62,6 +62,7 @@ import io.github.pete_builds.vcrx.tv.live.GuideCursor
 import io.github.pete_builds.vcrx.tv.live.GuideKey
 import io.github.pete_builds.vcrx.tv.live.LivePlayerActivity
 import io.github.pete_builds.vcrx.tv.live.LiveTv
+import io.github.pete_builds.vcrx.tv.live.OkPress
 import io.github.pete_builds.vcrx.tv.ui.browse.LiveRows
 import io.github.pete_builds.vcrx.tv.ui.components.BrandButton
 import io.github.pete_builds.vcrx.tv.ui.components.BrandDialog
@@ -241,7 +242,7 @@ private fun Grid(vm: GuideViewModel) {
     val focused = if (cursor.onGroups) null else Guide.focused(cursor, now, zone, vm.line)
     val channel = vm.channels.getOrNull(cursor.row)
     var details by remember { mutableStateOf<Pair<LiveChannel, GuideCell>?>(null) }
-    var okDown by remember { mutableStateOf(false) }
+    val ok = remember { OkPress() }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
     // The now line moves, what has ended drops off, and old reads are renewed.
@@ -271,10 +272,7 @@ private fun Grid(vm: GuideViewModel) {
                     return@onKeyEvent true
                 }
                 // OK acts on release, so the press does not carry into what it opens.
-                if (down) {
-                    okDown = true
-                } else if (okDown) {
-                    okDown = false
+                if (ok.released(down, event.nativeKeyEvent.repeatCount)) {
                     when (Guide.action(focused, vm.now)) {
                         GuideAction.Tune -> channel?.let(watch)
                         GuideAction.Details -> if (channel != null && focused != null) details = channel to focused
@@ -319,7 +317,15 @@ private fun Grid(vm: GuideViewModel) {
                         Box(Modifier.width(gridWidth).fillMaxHeight()) {
                             for (cell in remember(c.id, cursor.view, version) { vm.cache.line(c.id, cursor.view, to) }) {
                                 val inFocus = here && cursor.at >= cell.start && cursor.at < cell.stop
-                                Cell(cell, x(cell.start), x(cell.stop) - x(cell.start), inFocus, early = (cell.program?.start ?: cell.start) < cursor.view)
+                                val early = (cell.program?.start ?: cell.start) < cursor.view
+                                Cell(cell, x(cell.start), x(cell.stop) - x(cell.start), inFocus && cell.program != null, early)
+                                if (inFocus && cell.program == null) {
+                                    val (from, until) = Guide.lit(cell, cursor.at, zone)
+                                    Box(
+                                        Modifier.offset(x = x(from)).width(x(until) - x(from)).fillMaxHeight().padding(1.dp)
+                                            .background(AccentTint.copy(alpha = 0.5f), Shapes.Chip).border(FocusStroke, Accent, Shapes.Chip),
+                                    )
+                                }
                             }
                         }
                     }

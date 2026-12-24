@@ -272,6 +272,45 @@ class GuideTest {
     }
 
     @Test
+    fun aServerThatSendsTheWholeLineupNeverPushesOutWhatWasAskedFor() {
+        val cache = GuideCache(capacity = 50)
+        val everything = (1L..200L).associateWith { data[0] }
+        // Two blocks of hours, one read after the other.
+        val wanted = cache.wanted(lineup, 0, 6, GuideCache.chunk(view) + GuideCache.CHUNK_MS - Guide.SLOT_MS, now)
+        assertEquals(2, wanted.size)
+        for (request in wanted) {
+            cache.begin(request)
+            cache.loaded(request, everything, now)
+        }
+        assertEquals(emptyList<GuideRequest>(), cache.wanted(lineup, 0, 6, GuideCache.chunk(view) + GuideCache.CHUNK_MS - Guide.SLOT_MS, now))
+        // With room, what came unasked is kept.
+        val roomy = GuideCache()
+        roomy.loaded(wanted.first(), everything, now)
+        assertEquals(emptyList<GuideRequest>(), roomy.wanted(lineup, 150, 6, view, now).filter { it.from == wanted.first().from })
+    }
+
+    @Test
+    fun aKeyHeldFromElsewhereDoesNotPressOk() {
+        val ok = OkPress()
+        // Held since the group bar: only repeats arrive, then the release.
+        assertEquals(false, ok.released(down = true, repeat = 1))
+        assertEquals(false, ok.released(down = false, repeat = 0))
+        assertEquals(false, ok.released(down = true, repeat = 0))
+        assertEquals(false, ok.released(down = true, repeat = 3))
+        assertEquals(true, ok.released(down = false, repeat = 0))
+        assertEquals(false, ok.released(down = false, repeat = 0))
+    }
+
+    @Test
+    fun onlyTheHalfHourInFocusOfAGapIsLit() {
+        val gap = GuideCell(t("2027-05-10T20:10"), t("2027-05-10T23:00"), GuideCell.Kind.Gap)
+        assertEquals(gap.start to t("2027-05-10T20:30"), Guide.lit(gap, t("2027-05-10T20:10"), zone))
+        assertEquals(t("2027-05-10T21:00") to t("2027-05-10T21:30"), Guide.lit(gap, t("2027-05-10T21:00"), zone))
+        val film = GuideCell(t("2027-05-10T20:00"), t("2027-05-10T22:00"), GuideCell.Kind.Programme, p("Film", "2027-05-10T20:00", "2027-05-10T22:00"))
+        assertEquals(film.start to film.stop, Guide.lit(film, t("2027-05-10T21:00"), zone))
+    }
+
+    @Test
     fun aFailedReadShowsAndIsTriedAgain() {
         val cache = GuideCache()
         val req = cache.wanted(lineup, 0, 6, view, now).single()

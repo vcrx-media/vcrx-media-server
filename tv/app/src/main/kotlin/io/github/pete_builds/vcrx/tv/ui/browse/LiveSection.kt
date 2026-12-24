@@ -258,6 +258,11 @@ fun LiveSection(focus: BrowseFocus) {
         // Each row's scroll, by row id, so a card can be brought into view from outside its row.
         val rowStates = vm.rowStates
         val focused = remember { FocusedCard() }
+        // Coming from the rail, only the first card takes the handover: a saved
+        // sideways scroll would leave it out of the row, so the row starts over.
+        LaunchedEffect(focus.toContent) {
+            if (focus.toContent && focus.restoreItemId == null) rowStates[rows.firstOrNull()?.id]?.requestScrollToItem(0)
+        }
         // A reload can move the focused card (Back from the player puts its
         // channel first in Recently Watched): bring it back into view.
         LaunchedEffect(rows) {

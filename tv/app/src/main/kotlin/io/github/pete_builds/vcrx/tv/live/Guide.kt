@@ -148,6 +148,19 @@ object Guide {
         return line.cells(cursor.row, from, cursor.at + REACH_MS).firstOrNull { cursor.at >= it.start && cursor.at < it.stop }
     }
 
+    /**
+     * The stretch of [cell] that is lit while the cursor is at [at]: all of a
+     * programme, and the half hour in focus of a stretch with none, so each
+     * press across it shows.
+     */
+    fun lit(cell: GuideCell, at: Long, zone: ZoneId): Pair<Long, Long> =
+        if (cell.program != null) {
+            cell.start to cell.stop
+        } else {
+            val slot = slot(at, zone)
+            maxOf(cell.start, slot) to minOf(cell.stop, slot + SLOT_MS)
+        }
+
     fun action(cell: GuideCell?, now: Long): GuideAction = when {
         cell == null -> GuideAction.None
         cell.kind == GuideCell.Kind.Failed -> GuideAction.Retry
@@ -232,6 +245,23 @@ object Guide {
     }
 }
 
+/**
+ * OK acts on release, and only of a press that began on the grid: the repeats of
+ * a key held since the group bar do not start one.
+ */
+class OkPress {
+    private var began = false
+
+    /** Takes one key event; true when it releases a press that began here. */
+    fun released(down: Boolean, repeat: Int): Boolean {
+        if (down) {
+            if (repeat == 0) began = true
+            return false
+        }
+        return began.also { began = false }
+    }
+}
+
 /** One read of the guide: these channels, from [from] for one chunk. */
 data class GuideRequest(val channels: List<Long>, val from: Long) {
     val to: Long get() = from + GuideCache.CHUNK_MS
@@ -288,17 +318,27 @@ class GuideCache(private val capacity: Int = 3000) {
 
     /**
      * Takes the server's answer. A channel asked for and not in it has nothing;
-     * one in it that was not asked for (an older server sends them all) is kept too.
+     * one in it that was not asked for (an older server sends them all) is kept
+     * only while there is room, so it never pushes out what was asked for.
      */
     fun loaded(request: GuideRequest, answer: Map<Long, List<LiveProgram>>, now: Long) {
-        for (id in (request.channels + answer.keys).distinct()) {
-            val key = Key(id, request.from)
-            val e = entries.remove(key) ?: Entry()
-            entries[key] = e
+        fun take(id: Long, e: Entry) {
             e.programs = answer[id].orEmpty()
             e.loadedAt = now
             e.failedAt = null
             e.pending = false
+        }
+        for (id in answer.keys - request.channels.toSet()) {
+            val key = Key(id, request.from)
+            val e = entries[key] ?: if (entries.size < capacity) entry(key) else continue
+            take(id, e)
+        }
+        // Last in, so the last to be dropped.
+        for (id in request.channels) {
+            val key = Key(id, request.from)
+            val e = entries.remove(key) ?: Entry()
+            entries[key] = e
+            take(id, e)
         }
         val old = entries.entries.iterator()
         while (entries.size > capacity && old.hasNext()) if (!old.next().value.pending) old.remove()
