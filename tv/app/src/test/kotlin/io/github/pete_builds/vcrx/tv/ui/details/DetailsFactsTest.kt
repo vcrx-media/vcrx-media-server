@@ -1,5 +1,6 @@
 package io.github.pete_builds.vcrx.tv.ui.details
 
+import io.github.pete_builds.vcrx.details.Fact
 import io.github.pete_builds.vcrx.net.ApiJson
 import io.github.pete_builds.vcrx.net.Item
 import io.github.pete_builds.vcrx.net.WatchState
@@ -122,12 +123,7 @@ class DetailsFactsTest {
     }
 
     @Test
-    fun sizesClocksAndRuntimesReadAsOnTheWeb() {
-        assertEquals("7.0 GB", fileSize(7_505_064_572))
-        assertEquals("350 MB", fileSize(367_001_600))
-        assertEquals("", fileSize(0))
-        assertEquals("12.3 Mbps", bitrate(12_300_000))
-        assertEquals("640 kbps", bitrate(640_000))
+    fun clocksAndRuntimesReadAsOnTheWeb() {
         assertEquals("4:05", webClock(245_000))
         assertEquals("1:02:03", webClock(3_723_000))
         assertEquals("45 min", webRuntime(2_700_000))
@@ -160,5 +156,20 @@ class DetailsFactsTest {
         assertNull(releaseDate(null))
         assertNull(releaseDate("2001"))
         assertNull(releaseDate("not a date"))
+    }
+
+    @Test
+    fun backMovesFocusToTheButtonOnlyFromInsideTheDetails() {
+        val panel = TechnicalPanel()
+        var moved = 0
+        panel.open = true
+        panel.close { moved++ }
+        assertEquals(false, panel.open)
+        assertEquals("focus up at Play stays there", 0, moved)
+        panel.open = true
+        panel.hasFocus = true
+        panel.close { moved++ }
+        assertEquals(false, panel.open)
+        assertEquals(1, moved)
     }
 }

@@ -1,11 +1,12 @@
-package io.github.pete_builds.vcrx.mobile.ui
+package io.github.pete_builds.vcrx.details
 
-import io.github.pete_builds.vcrx.mobile.net.Item
-import io.github.pete_builds.vcrx.mobile.net.Track
-import io.github.pete_builds.vcrx.mobile.net.Version
+import io.github.pete_builds.vcrx.net.Item
+import io.github.pete_builds.vcrx.net.Track
+import io.github.pete_builds.vcrx.net.Version
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.Locale
 
 class FileFactsTest {
     private val version = Version(
@@ -39,6 +40,25 @@ class FileFactsTest {
         val facts = fileFacts(movie.copy(versions = listOf(version, bare)))
         assertEquals(Fact("Version 2 Size", "640 kbps"), facts.last())
         assertEquals(listOf("Version 2 File", "Version 2 Video", "Version 2 Size"), facts.takeLast(3).map { it.label })
+    }
+
+    @Test
+    fun sizesAndBitratesReadAsOnTheWeb() {
+        assertEquals("7.0 GB", fileSize(7_505_064_572))
+        // No decimal from ten up, and a point whatever the device's language.
+        assertEquals("12 GB", fileSize(13_207_024_435))
+        assertEquals("350 MB", fileSize(367_001_600))
+        assertEquals("", fileSize(0))
+        assertEquals("12.3 Mbps", bitrate(12_300_000))
+        assertEquals("640 kbps", bitrate(640_000))
+        val before = Locale.getDefault()
+        try {
+            Locale.setDefault(Locale.GERMANY)
+            assertEquals("7.0 GB", fileSize(7_505_064_572))
+            assertEquals("12.3 Mbps", bitrate(12_300_000))
+        } finally {
+            Locale.setDefault(before)
+        }
     }
 
     @Test

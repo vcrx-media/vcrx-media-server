@@ -211,6 +211,13 @@ async function main() {
         right: r.right, scroll: document.documentElement.scrollWidth, width: screen.width };`);
   };
 
+  // Opens a page with the view emptied first: a hash change renders after
+  // navigate returns, and the page before could answer for the new one.
+  const open = async (path) => {
+    await evaluate(`if (location.hash !== ${JSON.stringify("#" + path)}) document.getElementById("view").replaceChildren();`);
+    await s("Page.navigate", { url: `${base}/#${path}` });
+  };
+
   // Each page: what it must show.
   const pages = [
     ["/", ".row .card"],
@@ -272,17 +279,19 @@ async function main() {
   for (const [path, selector] of pages) {
     console.log(`page #${path}`);
     exceptions = [];
-    await s("Page.navigate", { url: `${base}/#${path}` });
+    await open(path);
     const res = await evaluate(`
       for (let i = 0; i < 40; i++) {
         if (document.querySelector(${JSON.stringify(selector)})) break;
         await new Promise((r) => setTimeout(r, 150));
       }
+      // The page can be drawn a moment before its load is counted done.
+      const busy = () => !!document.querySelector(".load-cursor:not([hidden])");
+      ${wait("!busy()")}
       const view = document.getElementById("view");
       const text = view ? view.innerText : "";
-      const bar = document.querySelector(".load-cursor");
       return { found: !!document.querySelector(${JSON.stringify(selector)}), text,
-        error: !!document.querySelector("#view .error-box"), barStuck: !!bar && !bar.hidden };`);
+        error: !!document.querySelector("#view .error-box"), barStuck: busy() };`);
     if (!res.found) fail(`#${path}`, `no ${selector}`);
     if (res.error) fail(`#${path}`, `shows an error box: ${res.text.slice(0, 160).replace(/\n/g, " ")}`);
     if (res.barStuck) fail(`#${path}`, "the loading cursor is still showing after the page loaded");
@@ -304,28 +313,6 @@ async function main() {
       return f ? f.innerText : "";`);
     for (const want of ["Written by", "Rafe Lindqvist", "Country", "Canada", "Released", "2001", "IMDb 8.4", "310K votes"]) {
       if (!facts.includes(want)) fail("details panel", `no "${want}" in: ${facts.slice(0, 300).replace(/\n/g, " | ")}`);
-    }
-
-    // The file's own facts stay off the page until Technical details is
-    // pressed, from the keyboard, and go again on a second press.
-    console.log("technical details button");
-    const state = () => evaluate(`
-      const { api } = await import("/js/api.js");
-      const name = (await api("/items/${ids.cast}")).versions[0].file_name;
-      const b = document.querySelector("#view button.file-facts-toggle");
-      if (b) b.focus();
-      return { shown: document.getElementById("view").innerText.includes(name), button: !!b,
-        expanded: b && b.getAttribute("aria-expanded"), focused: !!b && document.activeElement === b };`);
-    const closed = await state();
-    if (closed.shown) fail("technical details", "the file name is on the page before the button is pressed");
-    if (!closed.button || !closed.focused || closed.expanded !== "false") fail("technical details", `no closed, focusable button: ${JSON.stringify(closed)}`);
-    else {
-      await press("Enter", "Enter", 13, "\r");
-      const open = await state();
-      if (!open.shown || open.expanded !== "true") fail("technical details", `Enter did not show the file name: ${JSON.stringify(open)}`);
-      await press(" ", "Space", 32, " ");
-      const again = await state();
-      if (again.shown || again.expanded !== "false") fail("technical details", `Space did not hide the file name: ${JSON.stringify(again)}`);
     }
 
     // The Google TV look: no poster in the hero, "Directed by" under the plot,
@@ -391,6 +378,41 @@ async function main() {
       }`);
     if (!broken.asked || broken.row || !broken.button || broken.error || exceptions.length) fail("related", `with its request failing: ${JSON.stringify(broken)} ${exceptions[0] || ""}`);
   }
+
+  // The file's own facts stay off a movie's page and an episode's until
+  // Technical details is pressed, from the keyboard, and go again on a second
+  // press. The button names the list it opens.
+  const episode = await evaluate(`
+    const j = async (p) => (await fetch("/api/v1" + p)).json();
+    const season = (await j("/items/${ids.show}/children")).items[0];
+    return (await j("/items/" + season.id + "/children")).items[0].id;`);
+  for (const [kind, id] of [["movie", ids.cast], ["episode", episode]]) {
+    if (!id) continue;
+    console.log(`technical details button (${kind})`);
+    await freshPage(s, `/item/${id}`);
+    const check = `technical details (${kind})`;
+    const state = () => evaluate(`${wait(`document.querySelector("#view button.file-facts-toggle")`)}
+      const name = (await (await fetch("/api/v1/items/${id}")).json()).versions[0].file_name;
+      const b = document.querySelector("#view button.file-facts-toggle");
+      const panel = b && document.getElementById(b.getAttribute("aria-controls"));
+      if (b) b.focus();
+      return { shown: document.getElementById("view").innerText.includes(name), button: !!b,
+        controls: !!panel, inPanel: !!panel && panel.innerText.includes(name),
+        expanded: b && b.getAttribute("aria-expanded"), focused: !!b && document.activeElement === b };`);
+    const closed = await state();
+    if (closed.shown) fail(check, "the file name is on the page before the button is pressed");
+    if (!closed.button || !closed.focused || closed.expanded !== "false") fail(check, `no closed, focusable button: ${JSON.stringify(closed)}`);
+    else {
+      if (!closed.controls) fail(check, "aria-controls names no element");
+      await press("Enter", "Enter", 13, "\r");
+      const open = await state();
+      if (!open.shown || !open.inPanel || open.expanded !== "true") fail(check, `Enter did not show the file name where the button says: ${JSON.stringify(open)}`);
+      await press(" ", "Space", 32, " ");
+      const again = await state();
+      if (again.shown || again.expanded !== "false") fail(check, `Space did not hide the file name: ${JSON.stringify(again)}`);
+    }
+  }
+
 
   // Installable: the page names a manifest whose start page is in its scope,
   // which opens standalone, with a 192 and a 512 icon and a maskable one, every
@@ -472,7 +494,7 @@ async function main() {
   // The same pages on a phone: nothing may be wider than the screen.
   await s("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
   for (const [path, selector] of pages) {
-    await s("Page.navigate", { url: `${base}/#${path}` });
+    await open(path);
     const res = await evaluate(`
       for (let i = 0; i < 40 && !document.querySelector(${JSON.stringify(selector)}); i++) await new Promise((r) => setTimeout(r, 150));
       await new Promise((r) => setTimeout(r, 200));

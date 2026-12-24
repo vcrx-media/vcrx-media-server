@@ -164,11 +164,6 @@ func TestAChangedOriginalStillGivesANewPicture(t *testing.T) {
 	if second == first {
 		t.Fatal("a changed poster served the old copy")
 	}
-	// The newest copy is the one kept for when the share goes.
-	old := time.Now().Add(-time.Hour)
-	if err := os.Chtimes(first, old, old); err != nil {
-		t.Fatal(err)
-	}
 	rename(t, sh.root, sh.root+".away")
 	if got := sh.must(t, all, "poster"); got != second {
 		t.Fatalf("share down: %s, want the last copy %s", got, second)

@@ -79,6 +79,7 @@ import androidx.tv.material3.Text
 import coil3.compose.AsyncImage
 import io.github.pete_builds.vcrx.tv.AppGraph
 import io.github.pete_builds.vcrx.tv.graph
+import io.github.pete_builds.vcrx.details.Fact
 import io.github.pete_builds.vcrx.net.ApiException
 import io.github.pete_builds.vcrx.net.Item
 import io.github.pete_builds.vcrx.net.Version
@@ -255,9 +256,9 @@ private fun Details(item: Item, vm: DetailsViewModel, rowScroll: BringIntoViewSp
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val headerReveal = remember { BringIntoViewRequester() }
-    var technical by remember(item.id) { mutableStateOf(false) }
+    val technical = remember(item.id) { TechnicalPanel() }
     val technicalButton = remember { FocusRequester() }
-    CloseTechnicalOnBack(technical, list, technicalButton) { technical = false }
+    CloseTechnicalOnBack(technical, technicalButton)
     ThemeMusic(item)
 
     // The rows inside the page keep the TV's own sideways scrolling.
@@ -361,7 +362,7 @@ private fun Details(item: Item, vm: DetailsViewModel, rowScroll: BringIntoViewSp
             val facts = webFacts(item)
             if (facts.about.isNotEmpty()) item(key = "facts") { FactsList(facts.about) }
             if (facts.file.isNotEmpty()) item(key = TECHNICAL) {
-                TechnicalDetails(facts.file, technical, technicalButton) { technical = !technical }
+                TechnicalDetails(facts.file, technical, technicalButton)
             }
         }
     }
@@ -488,26 +489,41 @@ private fun FactRow(fact: Fact) {
 /** The technical details' place in the page's list. */
 internal const val TECHNICAL = "technical"
 
+/** Whether the technical details are open, and whether focus is in them or on their button. */
+internal class TechnicalPanel {
+    var open by mutableStateOf(false)
+    var hasFocus = false
+
+    /** Closes them, calling [toButton] first when focus would otherwise go with them. */
+    inline fun close(toButton: () -> Unit) {
+        if (hasFocus) toButton()
+        open = false
+    }
+}
+
 /**
  * The file's own facts behind a button at the foot of the page, opening in
  * place. Each fact takes focus, so the D-pad steps through a long list, and
  * opening puts focus on the first.
  */
 @Composable
-internal fun TechnicalDetails(facts: List<Fact>, open: Boolean, button: FocusRequester, onToggle: () -> Unit) {
+internal fun TechnicalDetails(facts: List<Fact>, panel: TechnicalPanel, button: FocusRequester) {
     val first = remember { FocusRequester() }
     var opening by remember { mutableStateOf(false) }
-    Column(Modifier.padding(horizontal = PAGE_EDGE - 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(
+        Modifier.padding(horizontal = PAGE_EDGE - 12.dp).onFocusChanged { panel.hasFocus = it.hasFocus },
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
         BrandButton(
             "Technical details",
             onClick = {
-                opening = !open
-                onToggle()
+                panel.open = !panel.open
+                opening = panel.open
             },
             modifier = Modifier.padding(start = 12.dp, bottom = 8.dp).focusRequester(button)
-                .semantics { stateDescription = if (open) "Expanded" else "Collapsed" },
+                .semantics { stateDescription = if (panel.open) "Expanded" else "Collapsed" },
         )
-        if (open) {
+        if (panel.open) {
             facts.forEachIndexed { i, fact ->
                 FrameCard(onClick = {}, quiet = true, modifier = Modifier.fillMaxWidth().then(if (i == 0) Modifier.focusRequester(first) else Modifier)) {
                     Box(Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) { FactRow(fact) }
@@ -523,16 +539,11 @@ internal fun TechnicalDetails(facts: List<Fact>, open: Boolean, button: FocusReq
     }
 }
 
-/** Back closes open technical details before it leaves the page, with focus back on their button. */
+/** Back closes open technical details before it leaves the page. Focus moves to their button only from inside them. */
 @Composable
-internal fun CloseTechnicalOnBack(open: Boolean, list: LazyListState, button: FocusRequester, close: () -> Unit) {
-    val scope = rememberCoroutineScope()
-    BackHandler(enabled = open) {
-        scope.launch {
-            if (list.layoutInfo.visibleItemsInfo.none { it.key == TECHNICAL }) list.scrollToItem(list.layoutInfo.totalItemsCount - 1)
-            runCatching { button.requestFocus() }
-            close()
-        }
+internal fun CloseTechnicalOnBack(panel: TechnicalPanel, button: FocusRequester) {
+    BackHandler(enabled = panel.open) {
+        panel.close { runCatching { button.requestFocus() } }
     }
 }
 
