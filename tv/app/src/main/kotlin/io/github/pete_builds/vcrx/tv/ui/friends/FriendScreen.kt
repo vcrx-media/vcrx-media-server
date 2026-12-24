@@ -80,7 +80,7 @@ private class FriendViewModel(private val graph: AppGraph, private val peerId: L
         viewModelScope.launch {
             state = try {
                 val item = graph.api.peerItem(peerId, itemId)
-                val children = if (item.kind == "show" || item.kind == "season") graph.api.peerChildren(peerId, itemId) else emptyList()
+                val children = if (item.kind == "show" || item.kind == "season") Friends.tidy(graph.api.peerChildren(peerId, itemId)) else emptyList()
                 LoadState.Ready(FriendPage(item, children))
             } catch (e: ApiException) {
                 LoadState.Failed(e)
@@ -140,7 +140,7 @@ private fun Page(vm: FriendViewModel, page: FriendPage, peerId: Long, peerName: 
                 Row(Modifier.padding(start = 48.dp, top = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     BrandButton(
                         "Play",
-                        onClick = { actions.playFriend(peerId, item.id, version?.id, item.title) },
+                        onClick = { actions.playFriend(peerId, item.id, Friends.asked(item.versions, vm.versionId), item.title) },
                         modifier = Modifier.focusRequester(first),
                         primary = true,
                     )

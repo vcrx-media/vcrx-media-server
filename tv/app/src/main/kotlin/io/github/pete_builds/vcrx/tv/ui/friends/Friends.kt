@@ -1,11 +1,31 @@
 // How friends' titles are worded and placed. Pure, so it is unit tested.
 package io.github.pete_builds.vcrx.tv.ui.friends
 
+import io.github.pete_builds.vcrx.net.Item
 import io.github.pete_builds.vcrx.net.Peer
 import io.github.pete_builds.vcrx.net.PeerTitle
+import io.github.pete_builds.vcrx.net.PeersHome
 import io.github.pete_builds.vcrx.net.Version
 
 object Friends {
+    /**
+     * A friend's lists with repeats dropped: their ids key the rows on screen,
+     * and a row that holds a key twice crashes.
+     */
+    fun tidy(home: PeersHome): PeersHome =
+        PeersHome(home.peers.distinctBy { it.id }, home.items.distinctBy { it.peerId to it.id })
+
+    fun tidy(children: List<Item>): List<Item> = children.distinctBy { it.id }
+
+    /** A card's key in its row. */
+    fun key(t: PeerTitle): String = "${t.peerId}:${t.id}"
+
+    /**
+     * The version to ask for: the one the person picked, else none, so the
+     * server chooses one this TV can play directly. [best] is for display only.
+     */
+    fun asked(versions: List<Version>, picked: Long?): Long? = picked?.takeIf { id -> versions.any { it.id == id } }
+
     /** Where a friend's title lives, as the web says it: "on Mark's server, 4K". */
     fun source(peerName: String, resolution: String?): String =
         "on $peerName" + resolution?.takeIf { it.isNotBlank() }?.let { ", $it" }.orEmpty()
@@ -32,7 +52,7 @@ object Friends {
 
     fun focusId(t: PeerTitle): Long = focusId(t.peerId, t.id)
 
-    /** The version Play starts: the highest resolution the viewer was given, as the web picks. */
+    /** The version the page describes while none is picked: the highest resolution the viewer was given. */
     fun best(versions: List<Version>): Version? = versions.maxByOrNull { RESOLUTIONS.indexOf(it.resolution) }
 
     private val RESOLUTIONS = listOf("SD", "480p", "576p", "720p", "1080p", "4K", "8K")

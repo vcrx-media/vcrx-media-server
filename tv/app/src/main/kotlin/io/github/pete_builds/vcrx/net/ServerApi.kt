@@ -207,10 +207,14 @@ class ServerApi(
         return session
     }
 
-    suspend fun postEvent(sessionId: String, event: PlaybackEvent) {
-        val base = apiBase(friendSessions[sessionId])
+    /** [peerId]: the friend's server the session is on; the sender keeps it for a stop sent later. */
+    suspend fun postEvent(sessionId: String, event: PlaybackEvent, peerId: Long? = friendSessions[sessionId]) {
+        val base = apiBase(peerId)
         send<Unit>(post("$base/playback/sessions/$sessionId/events", event, PlaybackEvent.serializer()), null)
     }
+
+    /** The friend's server a session was started on, or null for this server's own. */
+    fun peerOf(sessionId: String): Long? = friendSessions[sessionId]
 
     /** Sessions open on friends' servers, by session id. */
     private val friendSessions = ConcurrentHashMap<String, Long>()

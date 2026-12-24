@@ -1,6 +1,9 @@
 package io.github.pete_builds.vcrx.tv.ui.friends
 
+import io.github.pete_builds.vcrx.net.Item
 import io.github.pete_builds.vcrx.net.Peer
+import io.github.pete_builds.vcrx.net.PeerTitle
+import io.github.pete_builds.vcrx.net.PeersHome
 import io.github.pete_builds.vcrx.net.Version
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -40,6 +43,30 @@ class FriendsTest {
         assertEquals(2L, Friends.best(versions)?.id)
         assertEquals(3L, Friends.best(versions.takeLast(1))?.id)
         assertNull(Friends.best(emptyList()))
+    }
+
+    @Test
+    fun aServerThatRepeatsItselfGivesNoRowAKeyTwice() {
+        val t = PeerTitle(7, "movie", "The Paper Kite", peerId = 1, peerName = "Robin's server")
+        val home = Friends.tidy(
+            PeersHome(listOf(Peer(1, "Robin's server"), Peer(1, "Robin's server")), listOf(t, t, t.copy(peerId = 2), t.copy(id = 8))),
+        )
+        assertEquals(1, home.peers.size)
+        assertEquals(listOf("1:7", "2:7", "1:8"), home.items.map(Friends::key))
+        val child = Item(id = 3, kind = "season", title = "Season 1")
+        assertEquals(listOf(3L, 4L), Friends.tidy(listOf(child, child, child.copy(id = 4))).map { it.id })
+        // Ids no database would give still make keys of their own.
+        val huge = listOf(t.copy(id = 1L shl 40), t.copy(id = Long.MAX_VALUE), t.copy(id = -1))
+        assertEquals(3, huge.map(Friends::key).toSet().size)
+    }
+
+    @Test
+    fun playNamesAVersionOnlyWhenThePersonPickedOne() {
+        val versions = listOf(Version(1, resolution = "1080p"), Version(2, resolution = "4K"))
+        assertNull(Friends.asked(versions, null))
+        assertEquals(1L, Friends.asked(versions, 1))
+        // A version that has gone since it was picked.
+        assertNull(Friends.asked(versions, 9))
     }
 
     @Test

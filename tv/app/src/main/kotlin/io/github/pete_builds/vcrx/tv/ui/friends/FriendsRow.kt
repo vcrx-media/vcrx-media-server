@@ -83,7 +83,7 @@ fun FriendsRow(
                     contentPadding = PaddingValues(horizontal = 24.dp),
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    items(home.items, key = { Friends.focusId(it) }) { t ->
+                    items(home.items, key = { Friends.key(it) }) { t ->
                         val id = Friends.focusId(t)
                         Column(Modifier.width(CARD_WIDTH)) {
                             FrameCard(

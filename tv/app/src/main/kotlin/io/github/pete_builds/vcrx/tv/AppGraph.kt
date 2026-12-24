@@ -8,6 +8,8 @@ import coil3.ImageLoader
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.crossfade
 import io.github.pete_builds.vcrx.data.PlaybackEventSender
+import io.github.pete_builds.vcrx.net.PlaybackEvent
+import io.github.pete_builds.vcrx.data.FriendSessions
 import io.github.pete_builds.vcrx.data.PreferencesStore
 import io.github.pete_builds.vcrx.data.ProfilePrefs
 import io.github.pete_builds.vcrx.data.SettingsStore
@@ -124,7 +126,14 @@ class AppGraph(context: Context) {
         if (rewound != null) rewindState.value = rewound else signedOutEvents.tryEmit(Unit)
     }
 
-    val playbackEvents = PlaybackEventSender(context, api, json, appScope)
+    val playbackEvents = PlaybackEventSender(
+        context, api, json, appScope,
+        friends = object : FriendSessions {
+            override fun peerOf(sessionId: String): Long? = api.peerOf(sessionId)
+
+            override suspend fun post(peerId: Long, sessionId: String, event: PlaybackEvent) = api.postEvent(sessionId, event, peerId)
+        },
+    )
 
     /** IPTV watch and leave requests, in order across every player screen (see [LiveRequests]). */
     val liveRequests = LiveRequests(appScope, { id, small -> api.liveWatch(id, small) }, { id, run -> api.liveLeave(id, run) })
