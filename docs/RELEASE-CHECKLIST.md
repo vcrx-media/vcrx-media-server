@@ -18,6 +18,8 @@ For every server deploy and every TV APK. A box is ticked only when the step ran
       deliberate choice).
 - [ ] `appVersionName` in `tv/gradle.properties` and `android/gradle.properties` is the new version, merged before the tag
       (the `release` workflow refuses a tag they do not match).
+- [ ] Before the tag, the last `android` and `tv` runs on `main` are green, not cancelled: a tag does not run them,
+      and `build-apk.sh` runs the unit tests but not lint.
 - [ ] The release is a tag on `main` (`git tag vX.Y.Z && git push origin vX.Y.Z`) and its `release` workflow
       passed: the image is on ghcr.io for linux/amd64 and linux/arm64, labelled with the version, with an SBOM and
       build provenance, and its `Image pulls without a login` job passed, and then `latest` and the `X.Y` tag moved to it. Neither moves backwards: if a higher `vX.Y.Z` tag exists that was never published and never will be, delete that tag and run the `Move the 0.x and latest tags` job again (a server pulls without a login; a new package starts private).
@@ -31,6 +33,8 @@ For every server deploy and every TV APK. A box is ticked only when the step ran
       `gh release upload vX.Y.Z vcrx-*.apk SHA256SUMS.txt --clobber`.
       After any re-run of the `GitHub release` job, append the app checksums again: the action replaces
       `SHA256SUMS.txt` with the server downloads alone.
+- [ ] The Mac install points at the release: `scripts/release-formula.sh vX.Y.Z`, then commit
+      `Formula/vcrx.rb` in a pull request and merge it.
 - [ ] The version running now is noted, so there is something to go back to.
 - [ ] A migration is coming: the pre-migration backup will be written to `data/config/backups`; there is free space
       for another copy of the database.

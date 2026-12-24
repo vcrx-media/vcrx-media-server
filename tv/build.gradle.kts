@@ -15,3 +15,19 @@ plugins {
     alias(libs.plugins.kotlin.compose) apply false
     alias(libs.plugins.kotlin.serialization) apply false
 }
+
+// Downloads every library and plugin jar the build files name, for the deps stage
+// of the Dockerfile. `dependencies` reads only their metadata, which left each CI
+// run to fetch the jars again. Not lenient: a failed download must fail the layer,
+// not leave a cached layer with a jar missing.
+allprojects {
+    tasks.register("fetchDependencies") {
+        doLast {
+            configurations.filter { it.isCanBeResolved }.forEach { configuration ->
+                configuration.incoming.artifactView {
+                    componentFilter { it is ModuleComponentIdentifier }
+                }.files.files
+            }
+        }
+    }
+}

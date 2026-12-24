@@ -55,7 +55,7 @@ There is no FFmpeg stage. Phones decode AAC, MP3, FLAC, Opus and Vorbis in hardw
 
 ### CI
 
-`.github/workflows/android.yml` runs `./gradlew :app:lintDebug :app:testDebugUnitTest :app:assembleDebug` inside the `check` stage of `android/Dockerfile` on pushes and pull requests that touch `android/`, `shared/` or `server/api/openapi.yaml`, plus `android/build-apk_test.sh`. Run the same check locally from the repo root:
+`.github/workflows/android.yml` runs `./gradlew :app:lintDebug :app:testDebugUnitTest :app:assembleDebug` inside the `check` stage of `android/Dockerfile` on pull requests (and pushes to main) that touch `android/`, `shared/` or `server/api/openapi.yaml`, plus `android/build-apk_test.sh`. Run the same check locally from the repo root:
 
 ```sh
 docker buildx build --platform linux/amd64 --target check \
