@@ -7,6 +7,8 @@
 #
 # Running it again is the update: settings files are never overwritten, and the
 # database is copied to the data folder's backups before the new version starts.
+# The service user owns the data and cache folders, so root never writes, copies
+# or chowns inside them: that runs as vcrx, which a planted link cannot fool.
 # VCRX_ROOT prefixes every path, for install_test.sh.
 set -euo pipefail
 
@@ -41,8 +43,17 @@ if [ "$uninstall" = 1 ]; then
   rm -rf "$cache"
   systemctl daemon-reload
   if [ "$delete" = 1 ]; then
+    # Only the user this script created is removed with the data.
+    ours=0
+    [ -f "$etc/made-the-user" ] && ours=1
     rm -rf "$etc" "$data"
-    if id vcrx > /dev/null 2>&1; then userdel vcrx; fi
+    if id vcrx > /dev/null 2>&1; then
+      if [ "$ours" = 1 ]; then
+        userdel vcrx
+      else
+        say "kept the user vcrx, which was there before the install"
+      fi
+    fi
     say "removed, with its settings and database"
   else
     say "removed. Settings stay in $etc and the database in $data."
@@ -70,19 +81,54 @@ case "$encoders" in
   *) say "warning: this ffmpeg has no libx264, so the server cannot convert video" ;;
 esac
 
+# A setting from vcrx.env, read as text: the file is never run by root.
+setting() {
+  [ -f "$etc/vcrx.env" ] || return 0
+  sed -n "s/^$1=//p" "$etc/vcrx.env" | tail -n 1 | tr -d "\"' \r"
+}
+# The backup and the dry run know one data folder.
+if [ -f "$etc/vcrx.env" ]; then
+  dir=$(setting VCRX_CONFIG_DIR)
+  [ "${dir%/}" = /var/lib/vcrx ] ||
+    die "VCRX_CONFIG_DIR in $etc/vcrx.env is '$dir', not /var/lib/vcrx. This script backs up and checks only that folder, so it changed nothing. Put the line back and move the data there."
+fi
+
+# stopped: the running server was stopped and nothing has replaced it yet.
+# partial: a database copy that is not complete.
+stopped=0 partial=""
 stage=$(mktemp -d "${TMPDIR:-/tmp}/vcrx.XXXXXX")
-trap 'rm -rf "$stage"' EXIT
+# shellcheck disable=SC2329 # the EXIT trap calls it
+finish() {
+  status=$?
+  trap - EXIT
+  rm -rf "$stage" "$bin.new" "$unit.new"
+  if [ -n "$partial" ]; then runuser -u vcrx -- rm -rf "$partial" || true; fi
+  if [ "$stopped" = 1 ]; then
+    if systemctl start vcrx.service; then
+      say "the update failed. The old version is running again; see the error above." >&2
+    else
+      say "the update failed, and the old version did not start: journalctl -u vcrx -n 50" >&2
+    fi
+  fi
+  exit "$status"
+}
+trap finish EXIT
 chmod 755 "$stage"
 install -m 755 "$here/vcrx" "$stage/vcrx"
 new=$("$stage/vcrx" version) || die "this binary does not run here; download the archive for $(uname -m)"
 
+made=0
 if ! id vcrx > /dev/null 2>&1; then
   shell=$(command -v nologin || echo /usr/sbin/nologin)
   useradd --system --user-group --no-create-home --home-dir /var/lib/vcrx --shell "$shell" vcrx
+  made=1
   say "created the system user vcrx"
 fi
 install -d -m 750 -o root -g vcrx "$etc"
-install -d -m 750 -o vcrx -g vcrx "$data" "$data/backups" "$cache"
+[ "$made" = 0 ] || : > "$etc/made-the-user"
+# Their parents are root's. What is inside them is vcrx's to make.
+install -d -m 750 -o vcrx -g vcrx "$data" "$cache"
+runuser -u vcrx -- mkdir -p -m 750 "$data/backups"
 for f in vcrx.env vcrx.yaml; do
   if [ -e "$etc/$f" ]; then
     say "kept $etc/$f"
@@ -99,32 +145,39 @@ if [ -f "$data/vcrx.db" ]; then
     die "$new cannot use this database; nothing was changed and the old version is still running"
 fi
 if [ -f "$unit" ]; then
-  systemctl stop vcrx.service
+  running=0
+  if systemctl is-active --quiet vcrx.service; then running=1; fi
+  systemctl stop vcrx.service || die "could not stop vcrx.service; nothing was changed"
+  stopped=$running
 fi
 if [ -f "$data/vcrx.db" ]; then
   # Stopped, so the files are a consistent set.
-  backup=$(mktemp -d "$data/backups/pre-update-$(date -u +%Y%m%dT%H%M%SZ).XXXXXX")
+  partial=$(runuser -u vcrx -- mktemp -d "$data/backups/pre-update-$(date -u +%Y%m%dT%H%M%SZ).XXXXXX")
   for f in "$data/vcrx.db" "$data/vcrx.db-wal" "$data/vcrx.db-shm"; do
-    if [ -f "$f" ]; then cp -p "$f" "$backup/"; fi
+    if [ -f "$f" ]; then runuser -u vcrx -- cp -p "$f" "$partial/"; fi
   done
-  chown -R vcrx:vcrx "$backup"
-  say "copied the database to $backup"
+  say "copied the database to $partial"
+  partial=""
 fi
-install -d -m 755 "$(dirname "$bin")" "$(dirname "$unit")"
-install -m 755 "$stage/vcrx" "$bin"
-install -m 644 "$here/vcrx.service" "$unit"
+# A folder that is already there keeps its owner and mode.
+for dir in "$(dirname "$bin")" "$(dirname "$unit")"; do
+  [ -d "$dir" ] || install -d -m 755 "$dir"
+done
+# Both are written in full before either replaces the old one.
+install -m 755 "$stage/vcrx" "$bin.new"
+install -m 644 "$here/vcrx.service" "$unit.new"
+stopped=0
+mv -f "$bin.new" "$bin"
+mv -f "$unit.new" "$unit"
 systemctl daemon-reload
 systemctl enable --quiet vcrx.service
 systemctl restart vcrx.service
 
-# The settings file says which port to ask.
+# The settings file says where to ask. The check runs as vcrx, like the server.
 healthy() {
-  (
-    set -a
-    # shellcheck source=/dev/null
-    . "$etc/vcrx.env"
-    "$bin" healthcheck
-  ) > /dev/null 2>&1
+  runuser -u vcrx -- env VCRX_CONFIG_DIR="$data" VCRX_CONFIG_FILE="$etc/vcrx.yaml" \
+    VCRX_PORT="$(setting VCRX_PORT)" VCRX_BIND="$(setting VCRX_BIND)" \
+    "$bin" healthcheck > /dev/null 2>&1
 }
 for _ in $(seq 1 "${VCRX_WAIT:-30}"); do
   if systemctl is-active --quiet vcrx.service && healthy; then

@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # Tests packaging/linux/install.sh with stand-ins for the system commands,
 # under a throwaway root: it must refuse without ffmpeg, never overwrite a
-# settings file or the database, back the database up before an update, stop
-# before changing anything when the new version cannot open it, and keep the
-# data on uninstall unless told otherwise. Run: packaging/linux/install_test.sh
+# settings file or the database, back the database up before an update while the
+# server is stopped, stop before changing anything when the new version cannot
+# open it, start the old version again when an update fails, work in vcrx's
+# folders only as vcrx, and keep the data on uninstall unless told otherwise.
+# Run: packaging/linux/install_test.sh
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 work=$(mktemp -d "${TMPDIR:-/tmp}/vcrx.XXXXXX")
@@ -26,28 +28,50 @@ cat > "$stub/userdel" << 'S'
 #!/bin/sh
 echo "userdel $*" >> "$LOG"; rm -f "$STATE/user"
 S
+# $STATE/running is there while the service runs.
 cat > "$stub/systemctl" << 'S'
 #!/bin/sh
 echo "systemctl $*" >> "$LOG"
-[ "$1" = is-active ] && [ "${FAIL:-}" = start ] && exit 3
+case "$1" in
+  is-active) [ "${FAIL:-}" != start ] && [ -f "$STATE/running" ] || exit 3 ;;
+  stop) [ "${FAIL:-}" = stop ] && exit 1; rm -f "$STATE/running" ;;
+  disable) [ "${FAIL:-}" = stop ] && exit 1; rm -f "$STATE/running" ;;
+  start | restart) : > "$STATE/running" ;;
+esac
 exit 0
 S
-# No root here: owners and groups are dropped, everything else is kept.
+# No root here: owners and groups are logged and dropped, the rest is kept.
 cat > "$stub/install" << 'S'
 #!/usr/bin/env bash
-args=()
+args=() owner=- group=-
+all="$*"
 while [ $# -gt 0 ]; do
-  case "$1" in -o | -g) shift 2 ;; *) args+=("$1"); shift ;; esac
+  case "$1" in
+    -o) owner="$2"; shift 2 ;;
+    -g) group="$2"; shift 2 ;;
+    *) args+=("$1"); shift ;;
+  esac
 done
+echo "install as=${AS:-root} owner=$owner group=$group :: $all" >> "$LOG"
 PATH=/usr/bin:/bin exec install "${args[@]}"
 S
-cat > "$stub/chown" << 'S'
+# cp, mktemp, mkdir and chown say who ran them and whether the server was up.
+for cmd in cp mktemp mkdir chown; do
+  cat > "$stub/$cmd" << S
 #!/bin/sh
-echo "chown $*" >> "$LOG"
+state=stopped
+[ -f "\$STATE/running" ] && state=running
+echo "$cmd as=\${AS:-root} server=\$state \$*" >> "\$LOG"
+[ "$cmd" = chown ] && exit 0
+if [ "$cmd" = cp ] && [ "\${FAIL:-}" = disk ]; then echo "cp: No space left on device" >&2; exit 1; fi
+PATH=/usr/bin:/bin exec $cmd "\$@"
 S
+done
 cat > "$stub/runuser" << 'S'
 #!/bin/sh
 shift 3 # -u vcrx --
+AS=vcrx
+export AS
 exec "$@"
 S
 cat > "$stub/ffmpeg" << 'S'
@@ -66,9 +90,9 @@ release() { # version
   cat > "$work/release/vcrx" << S
 #!/bin/sh
 case "\$1" in
-  version) echo $1 ;;
+  version) [ "\${FAIL:-}" != binary ] || exit 126; echo $1 ;;
   healthcheck) [ "\${VCRX_PORT:-}" = "\${EXPECT_PORT:-3750}" ] ;;
-  migrate-check) echo "migrate-check \$*" >> "\$LOG"; [ "\${FAIL:-}" != dryrun ] ;;
+  migrate-check) echo "migrate-check as=\${AS:-root} \$*" >> "\$LOG"; [ "\${FAIL:-}" != dryrun ] ;;
 esac
 S
   chmod +x "$work/release/vcrx"
@@ -111,6 +135,12 @@ hasnt "migrate-check"
 [ -x "$root/usr/local/bin/vcrx" ] || fail "no binary"
 [ -f "$root/etc/systemd/system/vcrx.service" ] || fail "no unit"
 [ -f "$root/etc/vcrx/vcrx.env" ] && [ -f "$root/etc/vcrx/vcrx.yaml" ] || fail "no settings files"
+# The settings belong to root, readable by the service and nobody else.
+for f in vcrx.env vcrx.yaml; do
+  has "install as=root owner=root group=vcrx :: .*$f $root/etc/vcrx/$f\$"
+  [ -z "$(find "$root/etc/vcrx/$f" -perm -004)" ] || fail "$f is readable by everyone"
+done
+[ -z "$(find "$root/etc/vcrx" -maxdepth 0 -perm -004)" ] || fail "the settings folder is readable by everyone"
 grep -q "v1.0.0 is running" "$work/out" || fail "no success message"
 
 # An update: the owner's settings stay, the database is copied first.
@@ -118,6 +148,9 @@ sed 's/^VCRX_PORT=.*/VCRX_PORT=4000/' "$root/etc/vcrx/vcrx.env" > "$work/env" &&
 echo "server_name: Mine" > "$root/etc/vcrx/vcrx.yaml"
 echo database > "$root/var/lib/vcrx/vcrx.db"
 echo journal > "$root/var/lib/vcrx/vcrx.db-wal"
+# A line root must never run, and a system folder with its own mode.
+echo "touch $work/ran-as-root" >> "$root/etc/vcrx/vcrx.env"
+chmod 775 "$root/usr/local/bin"
 release v1.1.0
 : > "$LOG"
 EXPECT_PORT=4000 ok
@@ -128,8 +161,19 @@ copy=$(find "$root/var/lib/vcrx/backups" -name vcrx.db)
 [ "$(cat "$copy")" = database ] || fail "no backup of the database"
 [ "$(cat "$(dirname "$copy")/vcrx.db-wal")" = journal ] || fail "the journal was not backed up"
 hasnt useradd
-has "migrate-check"
+has "migrate-check as=vcrx "
 has "systemctl stop vcrx.service"
+[ ! -e "$work/ran-as-root" ] || fail "vcrx.env was run as a script"
+[ -n "$(find "$root/usr/local/bin" -maxdepth 0 -perm -020)" ] || fail "the mode of an existing /usr/local/bin was changed"
+# The database is copied as vcrx, with the server stopped.
+[ "$(grep -c "^cp as=vcrx server=stopped .*/var/lib/vcrx/vcrx.db" "$LOG")" = 2 ] || fail "the database was not copied as vcrx with the server stopped"
+hasnt "^cp as=root"
+hasnt "^cp .*server=running"
+has "^mktemp as=vcrx .*/var/lib/vcrx/backups/pre-update-"
+# Root changes nothing inside vcrx's folders.
+hasnt "^chown"
+hasnt "^install as=root .* $root/var/lib/vcrx/"
+hasnt "^mkdir as=root .*$root/var/lib/vcrx/"
 [ "$(grep -n migrate-check "$LOG" | cut -d: -f1)" -lt "$(grep -n 'systemctl stop' "$LOG" | cut -d: -f1)" ] ||
   fail "the old server was stopped before the dry run"
 [ "$("$root/usr/local/bin/vcrx" version)" = v1.1.0 ] || fail "the binary was not updated"
@@ -140,6 +184,37 @@ release v1.2.0
 FAIL=dryrun refused "nothing was changed"
 hasnt "systemctl stop"
 [ "$("$root/usr/local/bin/vcrx" version)" = v1.1.0 ] || fail "the binary changed after a failed dry run"
+
+# An update that fails with the server stopped starts the old one again.
+: > "$LOG"
+before=$(find "$root/var/lib/vcrx/backups" -mindepth 1 -maxdepth 1 | wc -l)
+FAIL=disk refused "The old version is running again"
+has "systemctl start vcrx.service"
+[ -f "$STATE/running" ] || fail "the server was left stopped"
+[ "$("$root/usr/local/bin/vcrx" version)" = v1.1.0 ] || fail "the binary changed after a failed update"
+[ "$(find "$root/var/lib/vcrx/backups" -mindepth 1 -maxdepth 1 | wc -l)" = "$before" ] || fail "half a backup was left"
+
+# A binary that does not run on this computer is never installed.
+: > "$LOG"
+FAIL=binary refused "does not run here"
+hasnt "systemctl stop"
+[ "$("$root/usr/local/bin/vcrx" version)" = v1.1.0 ] || fail "a binary that does not run was installed"
+
+# A server that will not stop is left as it is, by an update and by an uninstall.
+: > "$LOG"
+FAIL=stop refused "nothing was changed"
+[ "$("$root/usr/local/bin/vcrx" version)" = v1.1.0 ] || fail "the binary changed though the server did not stop"
+FAIL=stop refused "nothing was removed" --uninstall --delete-data
+[ -f "$root/var/lib/vcrx/vcrx.db" ] && [ -f "$root/usr/local/bin/vcrx" ] && [ -f "$root/etc/systemd/system/vcrx.service" ] ||
+  fail "uninstall went on though the server did not stop"
+
+# A data folder the script does not know is not skipped over.
+cp "$root/etc/vcrx/vcrx.env" "$work/env.good"
+sed 's|^VCRX_CONFIG_DIR=.*|VCRX_CONFIG_DIR=/srv/elsewhere|' "$work/env.good" > "$root/etc/vcrx/vcrx.env"
+: > "$LOG"
+refused "not /var/lib/vcrx"
+hasnt "systemctl stop"
+/bin/cp "$work/env.good" "$root/etc/vcrx/vcrx.env"
 
 # A service that does not come up is an error, not a success.
 FAIL=start refused "did not answer"
@@ -153,4 +228,14 @@ hasnt userdel
 ok --uninstall --delete-data
 has "userdel vcrx"
 [ ! -e "$root/var/lib/vcrx" ] && [ ! -e "$root/etc/vcrx" ] || fail "--delete-data left data"
+
+# A user vcrx that was there before the install stays.
+rm -rf "$root"
+: > "$STATE/user"
+: > "$LOG"
+ok
+hasnt useradd
+ok --uninstall --delete-data
+hasnt userdel
+[ ! -e "$root/var/lib/vcrx" ] || fail "--delete-data left the data"
 echo "install_test: ok"
