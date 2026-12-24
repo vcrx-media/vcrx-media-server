@@ -26,9 +26,9 @@ import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import io.github.pete_builds.vcrx.mobile.AppGraph
-import io.github.pete_builds.vcrx.mobile.dlna.DlnaMediaSourceFactory
-import io.github.pete_builds.vcrx.mobile.dlna.DlnaUri
-import io.github.pete_builds.vcrx.mobile.dlna.HomeNetworkAccess
+import io.github.pete_builds.vcrx.dlna.DlnaMediaSourceFactory
+import io.github.pete_builds.vcrx.dlna.DlnaUri
+import io.github.pete_builds.vcrx.dlna.HomeNetworkAccess
 import io.github.pete_builds.vcrx.mobile.graph
 import io.github.pete_builds.vcrx.mobile.music.BookSeek
 import io.github.pete_builds.vcrx.mobile.music.BookSpan

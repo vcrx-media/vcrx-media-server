@@ -55,11 +55,11 @@ There is no FFmpeg stage. Phones decode AAC, MP3, FLAC, Opus and Vorbis in hardw
 
 ### CI
 
-`.github/workflows/android.yml` runs `./gradlew :app:lintDebug :app:testDebugUnitTest :app:assembleDebug` inside the `check` stage of `android/Dockerfile` on pushes and pull requests that touch `android/` or `server/api/openapi.yaml`, plus `android/build-apk_test.sh`. Run the same check locally from the repo root:
+`.github/workflows/android.yml` runs `./gradlew :app:lintDebug :app:testDebugUnitTest :app:assembleDebug` inside the `check` stage of `android/Dockerfile` on pushes and pull requests that touch `android/`, `shared/` or `server/api/openapi.yaml`, plus `android/build-apk_test.sh`. Run the same check locally from the repo root:
 
 ```sh
 docker buildx build --platform linux/amd64 --target check \
-  --build-context openapi=server/api -o type=cacheonly android
+  --build-context openapi=server/api --build-context shared=shared -o type=cacheonly android
 ```
 
 The unit tests are plain JVM tests of the logic that decides things: the token slots, download eligibility (an invited device gets none), the offline progress queues and their sync (video, and the place in books and episodes), the play source and start position, WebVTT cues, invite links, which destinations show (audiobooks from the library kinds, podcasts from `/me`, never on an invited device), a book's position across its files and chapters, the Android Auto browse tree, every request body against `server/api/openapi.yaml`, and every audiobook and podcast answer field against it too.
@@ -94,8 +94,7 @@ android/app/src/main/kotlin/io/github/pete_builds/vcrx/mobile/
   offline/   downloads, download service, offline progress queue, invite links
   music/     listen sessions, a book's timeline (files and chapters), podcast skips and speeds
   auto/      MediaLibraryService for music, books, episodes and Android Auto, browse tree, artwork provider
-  dlna/      DLNA client for Home network: SSDP, descriptions, Browse and DIDL-Lite, address rules (the TV's, copied)
   ui/        Compose screens
 ```
 
-`net/`, `caps/`, `dlna/` and parts of `data/` and `player/` are copies of the TV's files with the package renamed. A shared module would be tidier; it waits until the TV's layout settles.
+`shared/src/` at the repo root holds the Kotlin this app and the TV app both compile, so a fix there reaches both: `dlna/`, the DLNA client for Home network. `net/`, `caps/` and parts of `data/`, `discovery/`, `music/` and `player/` are still copies of the TV's files with the package renamed. `scripts/check-shared-kotlin.sh` fails CI on a new copy.

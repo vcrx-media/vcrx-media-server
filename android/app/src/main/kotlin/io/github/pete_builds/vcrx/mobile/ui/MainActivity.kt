@@ -61,7 +61,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import io.github.pete_builds.vcrx.mobile.R
 import io.github.pete_builds.vcrx.mobile.auto.Features
-import io.github.pete_builds.vcrx.mobile.dlna.HomeNetworkAccess
+import io.github.pete_builds.vcrx.dlna.HomeNetworkAccess
 import io.github.pete_builds.vcrx.mobile.graph
 
 class MainActivity : ComponentActivity() {

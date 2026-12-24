@@ -79,6 +79,9 @@ type Server struct {
 	MarkerHours markers.Hours
 	// LibraryRoots lists roots for the readiness check.
 	LibraryRoots func(ctx context.Context) (map[string]string, error)
+	// BackupState says how the nightly database backup is doing, "ok" or what
+	// is wrong, for the readiness check.
+	BackupState func() string
 
 	// SmartCollections reports the YAML collection definitions and their builds.
 	SmartCollections *collections.SmartBuilder

@@ -133,15 +133,154 @@ func TestNightlyBackupOncePerDay(t *testing.T) {
 		t.Fatal(err)
 	}
 	backups := filepath.Join(dir, "backups")
+	nightly := &nightlyBackup{dir: backups}
 	for i := 0; i < 2; i++ {
 		if i > 0 {
 			time.Sleep(1100 * time.Millisecond) // backup names carry the second
 		}
-		maybeNightlyBackup(ctx, log, conn, backups, time.Now())
+		nightly.maybe(ctx, log, conn, time.Now())
 	}
 	got, _ := filepath.Glob(filepath.Join(backups, "vcrx-nightly-*.db"))
 	if len(got) != 1 {
 		t.Fatalf("nightlies after two runs on one day = %v, want 1", got)
+	}
+}
+
+// What /readyz says about the backups: a new or just restarted server is fine,
+// a missed day or a failed try is named, and the next good backup clears it.
+func TestNightlyBackupState(t *testing.T) {
+	dir := t.TempDir()
+	conn, err := db.Open(filepath.Join(dir, "vcrx.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	ctx := context.Background()
+	if _, err := db.Migrate(ctx, conn, "", log); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	backups := filepath.Join(dir, "backups")
+	b := &nightlyBackup{dir: backups, started: now}
+	want := func(step string, at time.Time, prefix string) {
+		t.Helper()
+		if got := b.state(at); !strings.HasPrefix(got, prefix) {
+			t.Fatalf("%s: %q, want %q", step, got, prefix)
+		}
+	}
+	want("new install", now.Add(9*time.Minute), "ok")
+	want("an hour up and still none", now.Add(2*time.Hour), "overdue: there is no nightly backup")
+
+	if err := os.Mkdir(backups, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	old := filepath.Join(backups, "vcrx-nightly-"+now.Add(-72*time.Hour).Format("20060102T150405Z")+".db")
+	if err := os.WriteFile(old, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	want("restarted after days off", now.Add(9*time.Minute), "ok")
+	want("the old one was not replaced", now.Add(2*time.Hour), "overdue: the newest nightly backup is from ")
+
+	// A file where the folder belongs makes the backup fail.
+	b.dir = filepath.Join(dir, "blocked")
+	if err := os.WriteFile(b.dir, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b.maybe(ctx, log, conn, now)
+	want("failed try, at once", now.Add(time.Minute), "failed: ")
+
+	b.dir = backups
+	b.maybe(ctx, log, conn, now)
+	want("next good backup", now.Add(2*time.Hour), "ok")
+	want("a day later, not yet late", now.Add(25*time.Hour), "ok")
+	want("a day missed", now.Add(27*time.Hour), "overdue: ")
+
+	// The clock was wrong when a backup was taken, or is wrong now.
+	b.started = now
+	ahead := filepath.Join(backups, "vcrx-nightly-"+now.Add(72*time.Hour).Format("20060102T150405Z")+".db")
+	if err := os.WriteFile(ahead, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	want("dated days ahead, even just started", now.Add(time.Minute), "future: the newest nightly backup is dated ")
+	want("within a day ahead", now.Add(49*time.Hour), "ok")
+}
+
+// A file that only looks like a nightly backup neither stands in for one nor
+// stops the next one being taken.
+func TestNightlyIgnoresStrayNames(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Date(2026, 11, 1, 5, 0, 0, 0, time.UTC)
+	b := &nightlyBackup{dir: dir, started: now.Add(-2 * time.Hour)}
+	write := func(name string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("vcrx-nightly-old.db")
+	if !nightlyDue(dir, now) {
+		t.Fatal("only a stray file: not due")
+	}
+	if got := b.state(now); got != "overdue: there is no nightly backup" {
+		t.Fatalf("only a stray file: %q", got)
+	}
+	write("vcrx-nightly-20261101T001000Z.db")
+	if nightlyDue(dir, now) {
+		t.Fatal("today's backup beside a stray file: due again")
+	}
+	if got := b.state(now); got != "ok" {
+		t.Fatalf("today's backup beside a stray file: %q", got)
+	}
+}
+
+// A nightly pass keeps seven real backups however many other files sit beside
+// them, and deletes none of those files.
+func TestNightlyPassWithStrayFiles(t *testing.T) {
+	dir := t.TempDir()
+	conn, err := db.Open(filepath.Join(dir, "vcrx.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	ctx := context.Background()
+	if _, err := db.Migrate(ctx, conn, "", log); err != nil {
+		t.Fatal(err)
+	}
+	backups := filepath.Join(dir, "backups")
+	if err := os.Mkdir(backups, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	write := func(name string) string {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(backups, name), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return name
+	}
+	now := time.Now().UTC()
+	var old, strays []string // old is newest first
+	for i := 1; i <= 7; i++ {
+		old = append(old, write("vcrx-nightly-"+now.AddDate(0, 0, -i).Format("20060102T150405Z")+".db"))
+	}
+	for _, s := range []string{"old", "copy", "before-upgrade", "1", "2", "x", "20200101T000000Z-keep"} {
+		strays = append(strays, write("vcrx-nightly-"+s+".db"))
+	}
+
+	(&nightlyBackup{dir: backups}).maybe(ctx, log, conn, now)
+
+	for _, n := range append(strays, old[:6]...) {
+		if _, err := os.Stat(filepath.Join(backups, n)); err != nil {
+			t.Errorf("gone: %v", err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(backups, old[6])); err == nil {
+		t.Errorf("the oldest of eight was kept: %s", old[6])
+	}
+	// Six old ones, tonight's and the seven other files.
+	if all, _ := filepath.Glob(filepath.Join(backups, "vcrx-nightly-*.db")); len(all) != 14 {
+		t.Errorf("left %d files: %v", len(all), all)
 	}
 }
 

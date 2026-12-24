@@ -22,6 +22,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/pete-builds/vcrx-media-server/server/internal/podcasts"
 )
 
 // DefaultBaseURL is the public API. Login may name another host for VIP
@@ -118,6 +120,9 @@ type Client struct {
 	// UserAgent names the app, which OpenSubtitles requires ("VCRX v1.2.3").
 	UserAgent string
 	HTTP      *http.Client
+	// Guard decides where a download link, and each redirect it answers with,
+	// may connect. The zero value allows public addresses only.
+	Guard podcasts.Guard
 	// MinInterval spaces requests; zero means 250 ms, under the API's
 	// documented limit of a few requests a second.
 	MinInterval time.Duration
@@ -593,9 +598,15 @@ func (c *Client) fetchLink(ctx context.Context, link string) ([]byte, int, error
 	if err != nil {
 		return nil, 0, err
 	}
+	if err := c.Guard.CheckURL(req.URL); err != nil {
+		return nil, 0, err
+	}
 	req.Header.Set("User-Agent", c.userAgent())
-	res, err := c.http().Do(req)
+	res, err := c.fileClient().Do(req)
 	if err != nil {
+		if podcasts.Refused(err) {
+			return nil, 0, err // asking again would be refused again
+		}
 		return nil, 0, fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
 	defer func() { _ = res.Body.Close() }()
@@ -610,6 +621,22 @@ func (c *Client) fetchLink(ctx context.Context, link string) ([]byte, int, error
 		return nil, res.StatusCode, errors.New("subtitle file larger than 5 MB")
 	}
 	return b, res.StatusCode, nil
+}
+
+// fileClient fetches download links through the guard, holding every redirect
+// to the same scheme rule as the link itself.
+func (c *Client) fileClient() *http.Client {
+	const timeout = 20 * time.Second
+	client := c.Guard.Client(timeout)
+	client.Timeout = timeout
+	guardRedirect := client.CheckRedirect
+	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if !c.linkScheme(req.URL.Scheme) {
+			return fmt.Errorf("%w: a redirect to %s", podcasts.ErrRefused, req.URL.Scheme)
+		}
+		return guardRedirect(req, via)
+	}
+	return client
 }
 
 // linkScheme accepts https, and plain http only when the API itself is plain

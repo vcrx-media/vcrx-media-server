@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/pete-builds/vcrx-media-server/server/internal/rendercache"
 )
 
 // Art fetches programme artwork (the guide's <icon src>) when a viewer first
@@ -286,8 +288,11 @@ func (a *Art) sweep() {
 	a.mu.Lock()
 	a.sweptWrites = 0
 	a.mu.Unlock()
-	entries, err := os.ReadDir(a.Dir)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+	isTemp := func(name string) bool { return strings.HasPrefix(name, ".logo-") }
+	kept, err := rendercache.Sweep(a.Dir, func(fi fs.FileInfo) bool {
+		return (imageExt(filepath.Ext(fi.Name())) || isTemp(fi.Name())) && time.Since(fi.ModTime()) >= artKeep
+	})
+	if err != nil {
 		// Unreadable now (#197): keep the count as it was and try again in a
 		// minute, rather than record an empty folder swept just now, which
 		// left the cap unenforced for an hour.
@@ -296,21 +301,9 @@ func (a *Art) sweep() {
 		a.mu.Unlock()
 		return
 	}
-	for _, e := range entries {
-		temp := strings.HasPrefix(e.Name(), ".logo-")
-		if !imageExt(filepath.Ext(e.Name())) && !temp {
-			continue
-		}
-		fi, err := e.Info()
-		if err != nil || !fi.Mode().IsRegular() {
-			continue
-		}
-		if time.Since(fi.ModTime()) >= artKeep {
-			_ = os.Remove(filepath.Join(a.Dir, e.Name()))
-			continue
-		}
-		if !temp {
-			files = append(files, file{e.Name(), fi.Size(), fi.ModTime()})
+	for _, fi := range kept {
+		if imageExt(filepath.Ext(fi.Name())) && !isTemp(fi.Name()) {
+			files = append(files, file{fi.Name(), fi.Size(), fi.ModTime()})
 			total += fi.Size()
 		}
 	}

@@ -55,6 +55,8 @@ FROM deps AS source
 # The server's API contract for RequestContractTest, at ../server/api as in the repo.
 # A named context: CI and build-apk.sh pass --build-context openapi=server/api.
 COPY --from=openapi openapi.yaml /server/api/openapi.yaml
+# The Kotlin both apps compile, at ../shared as in the repo (build context "shared").
+COPY --from=shared src/ /shared/src/
 COPY . .
 
 FROM source AS check
