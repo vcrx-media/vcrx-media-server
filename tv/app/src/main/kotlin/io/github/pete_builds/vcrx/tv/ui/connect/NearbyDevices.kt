@@ -22,10 +22,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
-import io.github.pete_builds.vcrx.tv.discovery.NEARBY_DEVICES_NEEDED
-import io.github.pete_builds.vcrx.tv.discovery.LocalNetworkAccess
-import io.github.pete_builds.vcrx.tv.discovery.openAppSettings
-import io.github.pete_builds.vcrx.tv.discovery.rememberLocalNetworkAccess
+import io.github.pete_builds.vcrx.discovery.NEARBY_DEVICES_NEEDED
+import io.github.pete_builds.vcrx.discovery.LocalNetworkAccess
+import io.github.pete_builds.vcrx.discovery.openAppSettings
+import io.github.pete_builds.vcrx.discovery.rememberLocalNetworkAccess
 import io.github.pete_builds.vcrx.tv.graph
 import io.github.pete_builds.vcrx.tv.net.ServerAddress
 import io.github.pete_builds.vcrx.tv.ui.components.BrandButton

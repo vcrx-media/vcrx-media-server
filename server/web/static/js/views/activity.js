@@ -37,6 +37,7 @@ async function nowTab(body) {
           tile("Direct play", now.direct_play),
           tile("Converting", now.converting),
           tile("Bandwidth", bitrate(now.bandwidth_bps) || "0")),
+        now.hardware ? h("p", { class: "muted" }, hardwareNote(now.hardware)) : null,
         now.sessions.length ? h("div", { class: "sessions" }, now.sessions.map((x) => sessionCard(x, draw, (v) => { editing = v; })))
           : now.stream_count ? null : h("div", { class: "empty" }, "Nothing is playing right now."),
         now.other_streams ? h("div", { class: "empty" }, unlistedNote(now.other_streams)) : null,
@@ -76,6 +77,12 @@ function unlistedNote(n) {
   return `${n} ${n === 1 ? "stream" : "streams"} with no card here. IPTV channels count while they are pulled and DLNA ` +
     "files while they are sent; podcasts, the Live Music Archive, friends' servers and files sent outside a session " +
     "(downloads, trailers, pre-rolls) count until five minutes after their last request.";
+}
+
+// hardwareNote says whether the graphics device the owner set converts video.
+function hardwareNote(hw) {
+  return hw.active ? `Video is converted on the graphics chip (${hw.device}).`
+    : `The graphics chip is not used, so video is converted on the processor: ${hw.reason}`;
 }
 
 function tile(k, v) {

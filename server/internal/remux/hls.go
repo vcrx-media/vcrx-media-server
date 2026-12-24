@@ -101,7 +101,6 @@ type HLS struct {
 type hlsJob struct {
 	session, run, dir string
 	cancel            context.CancelFunc
-	proc              *os.Process
 	// done closes when ffmpeg has exited and its slot is free; err and
 	// stderr are set before that.
 	done   chan struct{}
@@ -109,6 +108,12 @@ type hlsJob struct {
 	stderr strings.Builder
 
 	// Guarded by HLS.mu.
+	proc *os.Process
+	// starting is true while the graphics chip runs the stream and may still
+	// be replaced by the CPU; given is true once a player has the playlist,
+	// after which it may not.
+	starting, given bool
+
 	last   time.Time
 	asked  int // highest segment index requested, -1 before any
 	paused bool
@@ -190,9 +195,14 @@ func (h *HLS) Start(ctx context.Context, session string, o Options) (string, err
 		return "", fmt.Errorf("HLS directory: %w", err)
 	}
 	jctx, cancel := context.WithCancel(context.Background())
-	cmd := exec.CommandContext(jctx, h.svc.FFmpeg, h.svc.hlsArgs(o, j.dir)...)
-	cmd.Stderr = &limited{w: &j.stderr, n: 2000}
-	if err := cmd.Start(); err != nil {
+	start := func(o Options) (*exec.Cmd, error) {
+		cmd := exec.CommandContext(jctx, h.svc.FFmpeg, h.svc.hlsArgs(o, j.dir)...)
+		j.stderr.Reset()
+		cmd.Stderr = &limited{w: &j.stderr, n: 2000}
+		return cmd, cmd.Start()
+	}
+	cmd, err := start(o)
+	if err != nil {
 		cancel()
 		<-sem
 		// Only this run's folder: a racing seek's run may be live beside it.
@@ -201,9 +211,24 @@ func (h *HLS) Start(ctx context.Context, session string, o Options) (string, err
 		return "", fmt.Errorf("start ffmpeg: %w", err)
 	}
 	j.cancel, j.proc = cancel, cmd.Process
+	if j.starting = h.svc.hardwareFor(o) != nil; j.starting {
+		h.log.Info(onChipMsg, "session", session, "decode_on_chip", h.svc.hw.decodeArgs(*o.Video) != nil)
+	}
+	onChip := j.starting
 	started := time.Now()
 	go func() {
 		err := cmd.Wait()
+		if onChip && h.startOver(j, err != nil && jctx.Err() == nil) {
+			h.log.Warn(cpuRetry, "session", session, "err", err, "ffmpeg", strings.TrimSpace(j.stderr.String()))
+			o.cpuOnly = true
+			var cpu *exec.Cmd
+			if cpu, err = start(o); err == nil {
+				h.mu.Lock()
+				j.proc = cpu.Process
+				h.mu.Unlock()
+				err = cpu.Wait()
+			}
+		}
 		if jctx.Err() == nil && err != nil {
 			j.err = fmt.Errorf("ffmpeg after %s: %w: %s", time.Since(started).Round(time.Second), err, strings.TrimSpace(j.stderr.String()))
 			h.log.Warn("HLS stream failed", "session", session, "err", j.err)
@@ -226,6 +251,38 @@ func (h *HLS) Start(ctx context.Context, session string, o Options) (string, err
 		return "", errors.New("the server is shutting down")
 	}
 	return j.run, nil
+}
+
+// startOver ends the graphics chip's turn at a stream and reports whether the
+// CPU takes it over: the chip failed and no player has the playlist yet. The
+// failed run's files go first, so a player never gets them.
+func (h *HLS) startOver(j *hlsJob, failed bool) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	j.starting = false
+	if !failed || j.given {
+		return false
+	}
+	if err := errors.Join(os.RemoveAll(j.dir), os.MkdirAll(j.dir, 0o700)); err != nil {
+		h.log.Warn("clear HLS files", "session", j.session, "err", err)
+		return false
+	}
+	j.paused = false
+	return true
+}
+
+// giveable reads the playlist and marks it given if a player can have it now.
+// A run on the graphics chip ends its playlist when it fails too, so while one
+// is starting only a playlist with enough segments counts, not a short ended one.
+func (h *HLS) giveable(j *hlsJob) ([]byte, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	b, err := os.ReadFile(filepath.Join(j.dir, HLSPlaylist))
+	if err != nil || !playable(string(b)) || (j.starting && strings.Count(string(b), "#EXTINF") < hlsMinSegments) {
+		return nil, false
+	}
+	j.given = true
+	return b, true
 }
 
 // hlsArgs write the converted stream as an HLS EVENT playlist of fMP4
@@ -299,8 +356,7 @@ func (h *HLS) Playlist(ctx context.Context, session, run string) ([]byte, error)
 	}
 	deadline := time.Now().Add(h.Ready)
 	for {
-		b, err := os.ReadFile(filepath.Join(j.dir, HLSPlaylist))
-		if err == nil && playable(string(b)) {
+		if b, ok := h.giveable(j); ok {
 			return withStart(b), nil
 		}
 		select {
@@ -401,7 +457,7 @@ func (h *HLS) bound(j *hlsJob) {
 		return
 	}
 	h.mu.Lock()
-	asked, paused := j.asked, j.paused
+	asked, paused, proc := j.asked, j.paused, j.proc
 	h.mu.Unlock()
 	var bytes int64
 	newest := -1
@@ -437,11 +493,11 @@ func (h *HLS) bound(j *hlsJob) {
 	ahead := newest - asked
 	switch {
 	case !paused && ahead > 2 && (ahead >= h.Ahead || bytes >= h.MaxBytes):
-		if err := pauseProcess(j.proc); err == nil {
+		if err := pauseProcess(proc); err == nil {
 			h.setPaused(j, true)
 		}
 	case paused && (ahead <= 2 || (ahead <= h.Ahead/2 && bytes < h.MaxBytes)):
-		if err := resumeProcess(j.proc); err == nil {
+		if err := resumeProcess(proc); err == nil {
 			h.setPaused(j, false)
 		}
 	}

@@ -12,12 +12,6 @@ caps/CodecNames.kt
 data/EventRetryTest.kt
 data/PlaybackEventSender.kt
 data/SettingsStore.kt
-discovery/FoundServers.kt
-discovery/FoundServersTest.kt
-discovery/LocalNetwork.kt
-discovery/ResolveQueue.kt
-discovery/ResolveQueueTest.kt
-discovery/ServerDiscovery.kt
 dlna/HomeNetworkAccessTest.kt
 music/BookPositionTest.kt
 music/MusicQueue.kt
