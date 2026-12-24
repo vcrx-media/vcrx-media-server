@@ -184,6 +184,8 @@ Each fix comes with a test that fails before it. The rest of the scan's findings
 
 ### 19. ~~An ARM image and a Linux installer~~ (built in #266, #263, #264 with Synology, #265 with Mac)
 
+**Untested:** publishing from a real tag; the ARM image and the Linux download on real hardware, and `amd64` Linux natively; anything on a real Synology; `brew services start`, the macOS permission prompts and the Linux-built Mac program.
+
 **Today:** the released image is `linux/amd64` only, and Docker is the only documented way to run the server. The server builds for Linux, macOS and Windows on a developer's machine (checked 2026-12-24); only the Linux image is run.
 
 **Shape of the work:** first, publish the image for `linux/arm64` too, and start it on ARM in CI, not only build it. Then a Linux download: the binary with its checksum, a systemd service with its own user, ffmpeg from the system's packages, and a documented update that backs up the database first. Both are tested on every release. Unraid, Synology, Homebrew and Windows wait until someone asks.

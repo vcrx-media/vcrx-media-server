@@ -71,5 +71,9 @@ jobs:
           [ "$(docker image inspect --format '{{.Architecture}}' vcrx-media-server:ci)" = arm64 ]
           docker run --rm vcrx-media-server:ci version
           docker run --rm --entrypoint ffprobe vcrx-media-server:ci -version | head -1
+          # Intel's driver is for amd64 only: this image takes nothing from Debian non-free.
+          docker run --rm --entrypoint sh vcrx-media-server:ci -ec '
+            if grep -q non-free /etc/apt/sources.list.d/debian.sources; then exit 1; fi
+            test -z "$(find / -xdev -name iHD_drv_video.so)"'
           mkdir -p "$RUNNER_TEMP/live" && chmod 777 "$RUNNER_TEMP/live"
           docker run --rm --network none -v "$RUNNER_TEMP/live:/config" vcrx-media-server:ci migrate

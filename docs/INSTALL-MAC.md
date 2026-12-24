@@ -2,6 +2,8 @@
 
 For a Mac with Apple silicon and [Homebrew](https://brew.sh). It needs a release with a Mac download, and `Formula/vcrx.rb` in this repository; if `brew install` finds no `vcrx`, there is no such release yet.
 
+**Tested** with a separate, temporary Homebrew: install, run, upgrade and remove. **Not tried:** `brew services start` (starting at login), the macOS permission prompts described below, and the Mac program as a release builds it, on Linux.
+
 ## Install
 
 ```bash

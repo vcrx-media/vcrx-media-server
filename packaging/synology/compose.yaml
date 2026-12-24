@@ -7,8 +7,9 @@ services:
     # The version to run, from the releases page. To update, change it.
     image: ghcr.io/vcrx-media/vcrx-media-server:0.4.1 # CHANGE
     container_name: vcrx
-    # The DSM user that reads the media: its numbers from `id vcrx`.
-    user: "1026:100" # CHANGE
+    # The DSM user that reads the media: put its uid from `id vcrx` for SET_UID
+    # (100 is the gid of users). The project does not start until you do.
+    user: "SET_UID:100" # CHANGE
     # Host networking: the server sees each device's own address, which the
     # local-network-only settings depend on.
     network_mode: host
