@@ -116,6 +116,18 @@ func TestAFailedGuideReadKeepsTheGuide(t *testing.T) {
 	if err := r.RefreshGuide(ctx, src); err == nil {
 		t.Fatal("a sign-in page was read as a guide")
 	}
+	// A good programme, then one too large to hold: the whole read is refused.
+	served = `<tv>` + programme("news", "Half Read", guideAt, guideAt.Add(time.Hour)) +
+		`<programme><desc>` + strings.Repeat("x", 2*maxGuideEntryBytes) + `</desc></programme></tv>`
+	if err := r.RefreshGuide(ctx, src); err == nil || err.Error() != errGuideEntryTooLarge.Error() {
+		t.Fatalf("oversized entry: %v", err)
+	}
+	for name, body := range damaged(t, `<tv>`+programme("news", "Damaged", guideAt, guideAt.Add(time.Hour))+`</tv>`) {
+		served = string(body)
+		if err := r.RefreshGuide(ctx, src); err == nil {
+			t.Fatalf("gzip, %s: read as a good guide", name)
+		}
+	}
 	if _, err := s.DB.Exec(`UPDATE live_sources SET guide_url = 'http://127.0.0.1:1/epg.xml?key=s3cret' WHERE id = ?`, src); err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +139,7 @@ func TestAFailedGuideReadKeepsTheGuide(t *testing.T) {
 		t.Errorf("source %+v: want the old programme kept and a reason without the URL", sources[0])
 	}
 	g, _ := s.Guide(ctx, true, guideAt, guideAt.Add(time.Hour))
-	if len(g) != 1 || len(g[0].Programs) != 1 {
+	if len(g) != 1 || len(g[0].Programs) != 1 || g[0].Programs[0].Title != "Evening News" {
 		t.Errorf("guide after failed reads: %+v", g)
 	}
 }

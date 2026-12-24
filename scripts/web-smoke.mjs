@@ -209,6 +209,13 @@ async function main() {
         right: r.right, scroll: document.documentElement.scrollWidth, width: screen.width };`);
   };
 
+  // Opens a page with the view emptied first: a hash change renders after
+  // navigate returns, and the page before could answer for the new one.
+  const open = async (path) => {
+    await evaluate(`if (location.hash !== ${JSON.stringify("#" + path)}) document.getElementById("view").replaceChildren();`);
+    await s("Page.navigate", { url: `${base}/#${path}` });
+  };
+
   // Each page: what it must show.
   const pages = [
     ["/", ".row .card"],
@@ -270,17 +277,19 @@ async function main() {
   for (const [path, selector] of pages) {
     console.log(`page #${path}`);
     exceptions = [];
-    await s("Page.navigate", { url: `${base}/#${path}` });
+    await open(path);
     const res = await evaluate(`
       for (let i = 0; i < 40; i++) {
         if (document.querySelector(${JSON.stringify(selector)})) break;
         await new Promise((r) => setTimeout(r, 150));
       }
+      // The page can be drawn a moment before its load is counted done.
+      const busy = () => !!document.querySelector(".load-cursor:not([hidden])");
+      ${wait("!busy()")}
       const view = document.getElementById("view");
       const text = view ? view.innerText : "";
-      const bar = document.querySelector(".load-cursor");
       return { found: !!document.querySelector(${JSON.stringify(selector)}), text,
-        error: !!document.querySelector("#view .error-box"), barStuck: !!bar && !bar.hidden };`);
+        error: !!document.querySelector("#view .error-box"), barStuck: busy() };`);
     if (!res.found) fail(`#${path}`, `no ${selector}`);
     if (res.error) fail(`#${path}`, `shows an error box: ${res.text.slice(0, 160).replace(/\n/g, " ")}`);
     if (res.barStuck) fail(`#${path}`, "the loading cursor is still showing after the page loaded");
@@ -441,7 +450,7 @@ async function main() {
   // The same pages on a phone: nothing may be wider than the screen.
   await s("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
   for (const [path, selector] of pages) {
-    await s("Page.navigate", { url: `${base}/#${path}` });
+    await open(path);
     const res = await evaluate(`
       for (let i = 0; i < 40 && !document.querySelector(${JSON.stringify(selector)}); i++) await new Promise((r) => setTimeout(r, 150));
       await new Promise((r) => setTimeout(r, 200));
