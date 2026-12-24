@@ -1,6 +1,9 @@
 package io.github.pete_builds.vcrx.tv.player
 
 import androidx.annotation.OptIn
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -8,6 +11,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -23,12 +27,18 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -37,6 +47,8 @@ import androidx.media3.ui.PlayerView
 import androidx.media3.ui.SubtitleView
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
+import io.github.pete_builds.vcrx.tv.graph
+import io.github.pete_builds.vcrx.tv.ui.components.Artwork
 import io.github.pete_builds.vcrx.tv.ui.components.BrandButton
 import io.github.pete_builds.vcrx.tv.ui.components.BrandDialog
 import io.github.pete_builds.vcrx.tv.ui.components.AppIcons
@@ -49,6 +61,8 @@ import io.github.pete_builds.vcrx.tv.ui.components.MessageView
 import io.github.pete_builds.vcrx.tv.ui.components.episodeCode
 import io.github.pete_builds.vcrx.tv.ui.details.formatTime
 import io.github.pete_builds.vcrx.tv.ui.theme.Black
+import io.github.pete_builds.vcrx.tv.ui.theme.Gray
+import io.github.pete_builds.vcrx.tv.ui.theme.White
 import io.github.pete_builds.vcrx.tv.ui.theme.Graphite
 import io.github.pete_builds.vcrx.tv.ui.theme.Accent
 
@@ -73,16 +87,7 @@ fun PlayerScreen(controller: PlaybackController, onExit: () -> Unit) {
                     secondary = "Back" to onExit,
                 )
             }
-            is Phase.UpNext -> BlackField {
-                val next = phase.next
-                val name = listOfNotNull(episodeCode(next), next.title).joinToString("  ")
-                MessageView(
-                    "Up next",
-                    phase.secondsLeft?.let { "$name starts in $it s." } ?: name,
-                    primary = (if (phase.secondsLeft != null) "Play now" else "Play") to controller::playNext,
-                    secondary = "Back" to onExit,
-                )
-            }
+            is Phase.UpNext -> BlackField { UpNext(phase, onPlay = controller::playNext, onExit = onExit) }
             is Phase.AskResume -> BlackField {
                 MessageView(
                     "Resume?",
@@ -103,6 +108,86 @@ fun PlayerScreen(controller: PlaybackController, onExit: () -> Unit) {
         // What a subtitle press did, or that subtitles are being prepared; above the controls.
         controller.notice?.let { Notice(it) }
         controller.dialog?.let { TrackDialog(controller, it) }
+    }
+}
+
+/**
+ * The next episode: its picture with the countdown filling a bar under it, its
+ * code and title, a little of what happens, then Play now and Back. Everything
+ * has its height before the picture and the description arrive, so neither
+ * moves a button. Neither is waited for: the countdown runs on its own.
+ */
+@Composable
+private fun UpNext(phase: Phase.UpNext, onPlay: () -> Unit, onExit: () -> Unit) {
+    val next = phase.next
+    val api = LocalContext.current.graph.api
+    // The next episode's summary carries no description; its details do.
+    val overview by produceState<String?>(null, next.id) { value = runCatching { api.item(next.id).overview }.getOrNull() }
+    val focus = remember { FocusRequester() }
+    Column(
+        Modifier.fillMaxSize().padding(horizontal = 48.dp, vertical = 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Text("Up next", style = MaterialTheme.typography.headlineSmall, color = White)
+        Spacer(Modifier.height(12.dp))
+        // The server cuts a frame from the file for an episode with no picture of
+        // its own; if even that fails, the tile shows the episode's code.
+        Box(Modifier.size(width = PICTURE_WIDTH, height = PICTURE_WIDTH * 9 / 16)) {
+            Artwork(next.id, "thumb", true, episodeCode(next).orEmpty(), 780)
+        }
+        Spacer(Modifier.height(6.dp))
+        CountdownBar(phase.secondsLeft, phase.ofSeconds)
+        Spacer(Modifier.height(14.dp))
+        Column(Modifier.width(560.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                listOfNotNull(episodeCode(next), next.title).joinToString("  "),
+                style = MaterialTheme.typography.titleLarge,
+                color = White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                UpNextText.description(overview),
+                style = MaterialTheme.typography.bodyMedium,
+                color = Gray,
+                textAlign = TextAlign.Center,
+                minLines = 2,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Spacer(Modifier.height(16.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            BrandButton(if (phase.secondsLeft != null) "Play now" else "Play", onPlay, modifier = Modifier.focusRequester(focus), primary = true)
+            BrandButton("Back", onExit)
+        }
+    }
+    // Once, so a tick of the countdown never pulls focus off Back.
+    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+}
+
+private val PICTURE_WIDTH = 384.dp
+
+/** A thin green bar, as wide as the picture, that fills over the countdown; blank with auto-play off. */
+@Composable
+private fun CountdownBar(secondsLeft: Int?, ofSeconds: Int?) {
+    val filled = remember { Animatable(0f) }
+    val target = UpNextText.filled(secondsLeft, ofSeconds)
+    // Each second's step is drawn across that second, so the bar is full as the episode starts.
+    LaunchedEffect(target) { if (target != null) filled.animateTo(target, tween(1_000, easing = LinearEasing)) }
+    Box(Modifier.width(PICTURE_WIDTH).height(4.dp)) {
+        if (target != null) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(Graphite, RoundedCornerShape(2.dp))
+                    .semantics { contentDescription = "Starts in $secondsLeft seconds" },
+            ) {
+                Box(Modifier.fillMaxWidth(filled.value).fillMaxHeight().background(Accent, RoundedCornerShape(2.dp)))
+            }
+        }
     }
 }
 

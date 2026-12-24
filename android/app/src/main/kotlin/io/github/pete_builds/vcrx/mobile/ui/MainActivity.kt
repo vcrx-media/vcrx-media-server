@@ -1,11 +1,13 @@
 package io.github.pete_builds.vcrx.mobile.ui
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -51,6 +53,7 @@ import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.core.content.ContextCompat
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
@@ -63,21 +66,36 @@ import io.github.pete_builds.vcrx.mobile.R
 import io.github.pete_builds.vcrx.mobile.auto.Features
 import io.github.pete_builds.vcrx.dlna.HomeNetworkAccess
 import io.github.pete_builds.vcrx.mobile.graph
+import io.github.pete_builds.vcrx.splash.ColdStartSplash
 
 class MainActivity : ComponentActivity() {
     private val openRequest = mutableStateOf<String?>(null)
+    private lateinit var splash: ColdStartSplash
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         openRequest.value = intent?.getStringExtra(EXTRA_OPEN)
-        setContent { VcrxTheme { NearbyDevicesAtStart { App(openRequest.value) { openRequest.value = null } } } }
+        splash = ColdStartSplash.of(intent, savedInstanceState, request = openRequest.value != null)
+        setContent {
+            VcrxTheme {
+                NearbyDevicesAtStart { App(openRequest.value) { openRequest.value = null } }
+                splash.Cover(painterResource(R.drawable.brand_wordmark), stringResource(R.string.app_name), Brand.Green)
+            }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         openRequest.value = intent.getStringExtra(EXTRA_OPEN)
+        // A notification tapped during the splash goes straight to what it opens.
+        if (openRequest.value != null) splash.end()
     }
+
+    // The splash takes the key that ends it. Activity.dispatchKeyEvent is public API;
+    // androidx.core marks its override restricted, which lint reports.
+    @SuppressLint("RestrictedApi")
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean = splash.takes(event) || super.dispatchKeyEvent(event)
 
     companion object {
         const val EXTRA_OPEN = "open"

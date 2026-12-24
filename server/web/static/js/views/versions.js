@@ -10,7 +10,9 @@ export function versionTools(item) {
   const rows = versions.map((v) => h("div", { class: "version-row" },
     h("div", { class: "version-name" },
       h("strong", {}, versionName(v)),
-      h("div", { class: "faint" }, [v.file_name, size(v.size)].filter(Boolean).join(" · "))),
+      // With one version there is nothing to tell apart: its file is under
+      // Technical details.
+      versions.length > 1 ? h("div", { class: "faint" }, [v.file_name, size(v.size)].filter(Boolean).join(" · ")) : null),
     versions.length > 1 ? confirmButton("Split this version", "Split it off", async () => {
       const res = await api(`/admin/versions/${v.id}/split`, { method: "POST" });
       toast("Split into a movie of its own");
