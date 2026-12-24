@@ -19,9 +19,9 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.extractor.DefaultExtractorsFactory
 import io.github.pete_builds.vcrx.tv.AppGraph
 import io.github.pete_builds.vcrx.tv.caps.CapabilityProbe
-import io.github.pete_builds.vcrx.tv.dlna.DlnaEntry
-import io.github.pete_builds.vcrx.tv.dlna.DlnaMediaSourceFactory
-import io.github.pete_builds.vcrx.tv.dlna.DlnaUri
+import io.github.pete_builds.vcrx.dlna.DlnaEntry
+import io.github.pete_builds.vcrx.dlna.DlnaMediaSourceFactory
+import io.github.pete_builds.vcrx.dlna.DlnaUri
 import io.github.pete_builds.vcrx.tv.net.ApiException
 import io.github.pete_builds.vcrx.tv.net.Capabilities
 import io.github.pete_builds.vcrx.tv.net.LmaShow

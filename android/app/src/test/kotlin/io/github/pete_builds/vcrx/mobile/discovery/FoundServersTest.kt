@@ -1,6 +1,6 @@
 package io.github.pete_builds.vcrx.mobile.discovery
 
-import io.github.pete_builds.vcrx.mobile.dlna.LanHosts
+import io.github.pete_builds.vcrx.dlna.LanHosts
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse

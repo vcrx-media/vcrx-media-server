@@ -1,6 +1,6 @@
 package io.github.pete_builds.vcrx.mobile.discovery
 
-import io.github.pete_builds.vcrx.mobile.dlna.LanHosts
+import io.github.pete_builds.vcrx.dlna.LanHosts
 
 /**
  * One VCRX server found on the home network over mDNS (_vcrx._tcp): its
