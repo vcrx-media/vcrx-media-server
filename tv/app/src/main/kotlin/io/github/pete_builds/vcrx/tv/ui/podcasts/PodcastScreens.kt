@@ -925,14 +925,17 @@ fun newBadge(count: Int): String? = if (count > 0) "$count new" else null
 class PodcastShowViewModel(private val graph: AppGraph, private val podcastId: Long) : ViewModel() {
     var state by mutableStateOf<LoadState<PodcastShowResponse>>(LoadState.Loading)
         private set
+    private var job: Job? = null
 
     init {
         load()
     }
 
     fun load(quiet: Boolean = false) {
+        // A long show takes several requests: an older load must not finish last.
+        job?.cancel()
         if (!quiet) state = LoadState.Loading
-        viewModelScope.launch {
+        job = viewModelScope.launch {
             state = try {
                 LoadState.Ready(graph.api.wholePodcastShow(podcastId))
             } catch (e: ApiException) {
