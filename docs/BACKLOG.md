@@ -126,7 +126,7 @@ Also asked the same day: item 1 above, changed to a splash animation, and items 
 
 **Asked:** the guide grid left over from item 6.
 
-**Today:** the IPTV screen shows what is on now and next for each channel. There is no view of the evening ahead.
+**Today:** the IPTV screen shows what is on now and next for each channel. There is no view of the evening ahead in any app. The server already has the route for it, `GET /api/v1/live/guide`, so the work is in the clients.
 
 **Shape of the work:** TV first, then the web. Channels down the side and time across the top, opening on now, with the same groups and favourites as the IPTV screen. Choosing what is on now plays the channel; choosing something later shows its details. Load only the channels and hours on screen, since a guide can hold tens of thousands of programmes.
 
