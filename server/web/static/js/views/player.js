@@ -259,22 +259,25 @@ export async function playerView({ match, params }) {
   }
 
   // switchBurn plays on with picture subtitle trackId drawn in, or with none
-  // (0), then showing text subtitle textId if one is given.
-  let switching = false;
-  async function switchBurn(trackId, textId) {
-    if (switching || trackId === burned) return;
-    switching = true;
+  // (0), then showing text subtitle textId if one is given. One switch runs at
+  // a time; it resolves false when the server gave no new session.
+  let switching = null;
+  function switchBurn(trackId, textId) {
+    if (trackId !== burned) switching ||= replaceSession(trackId, textId);
+    return switching;
+  }
+  async function replaceSession(trackId, textId) {
     const at = started ? pos() : session.resume_position_ms || 0;
     const next = { ...body, version_id: session.version.id, start_position_ms: at, subtitle_track_id: trackId || undefined };
     let made;
     try {
       made = await api(`${base}/playback/sessions`, { method: "POST", body: next });
     } catch (e) {
-      switching = false;
+      switching = null;
       toast(e.message || "Subtitles could not be turned on.");
-      return;
+      return false;
     }
-    if (!shell.isConnected) return; // the viewer left while it was asked for
+    if (!shell.isConnected) return true; // the viewer left while it was asked for
     const q = new URLSearchParams(params);
     q.set("version", String(session.version.id));
     q.set("start", String(at));
@@ -285,13 +288,22 @@ export async function playerView({ match, params }) {
     else q.set("audio", String(audioIndex));
     handoff = { hash: `#${location.hash.slice(1).split("?")[0]}?${q}`, session: made, textId };
     location.replace(handoff.hash);
+    return true;
   }
   // A burned stream that never starts (every conversion slot taken) goes back
-  // to playing without the subtitle.
+  // to playing without the subtitle, and says playback failed if that cannot be
+  // had either.
   function burnFailed(why) {
     if (!burned || started) return false;
-    toast(why || "Those subtitles could not be turned on. The server may be converting as much as it allows.");
-    switchBurn(0);
+    const msg = why || "Those subtitles could not be turned on. The server may be converting as much as it allows.";
+    toast(msg);
+    switchBurn(0).then((ok) => {
+      if (ok || ended || !shell.isConnected) return;
+      report("error", { message: `web: a burned subtitle stream did not start, nor did playing without it: ${msg}` });
+      ended = true;
+      overlay.replaceChildren(errorBox("Playback failed", msg, h("button", { class: "btn", type: "button", onclick: back }, "Back")));
+      overlay.hidden = false;
+    });
     return true;
   }
 

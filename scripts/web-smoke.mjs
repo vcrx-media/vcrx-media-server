@@ -914,6 +914,39 @@ async function main() {
     if (!pic.ok) fail("picture subtitles", pic.why);
     else console.log(`  "${pic.label}" drawn in and turned off again`);
     if (exceptions.length) fail("picture subtitles", `threw: ${exceptions[0]}`);
+
+    // A burned stream that does not start, with the server then refusing to
+    // play without the subtitle too, must end in "Playback failed" and a
+    // report, not on the loading bar.
+    console.log(`subtitles: a picture subtitle that cannot start says so (#/play/${ids.direct})`);
+    exceptions = [];
+    await s("Page.navigate", { url: `${base}/#/` });
+    await sleep(500);
+    await s("Page.navigate", { url: `${base}/#/play/${ids.direct}?start=0` });
+    await evaluate(`${wait(`document.querySelector(".player video") && document.querySelector(".player video").currentTime > 1`)} return true;`);
+    let asked = 0, reported = false;
+    await net.intercept("*/api/v1/playback/sessions*", "Request", async (p) => {
+      const { url, method, postData = "" } = p.request;
+      const gone = () => net.fulfill(p, 503, { error: { code: "unavailable", message: "The server is away." } });
+      if (url.includes("/seek?")) return gone();
+      if (method === "POST" && url.endsWith("/playback/sessions") && ++asked > 1) return gone();
+      if (postData.includes("burned subtitle stream did not start")) reported = true;
+      await s("Fetch.continueRequest", { requestId: p.requestId });
+    });
+    const shown = await evaluate(`
+      const menu = document.querySelector('.player select[aria-label="Subtitles"]');
+      const o = [...menu.options].find((o) => o.value.startsWith("picture-"));
+      menu.value = o.value;
+      menu.dispatchEvent(new Event("change"));
+      ${wait(`document.querySelector(".player .error-box h2")`)}
+      const h = document.querySelector(".player .error-box h2");
+      return h ? h.textContent : "";`);
+    await sleep(300);
+    await net.stopIntercepting();
+    if (shown !== "Playback failed") fail("picture subtitles", `a burned stream and its fallback both failed, and the player shows "${shown}"`);
+    else if (!reported) fail("picture subtitles", "the failure was not reported");
+    else console.log("  the player says playback failed, and reports it");
+    if (exceptions.length) fail("picture subtitles", `threw: ${exceptions[0]}`);
   }
 
   // Subtitles: "Search for subtitles…" (the dev server's offline stub, never
