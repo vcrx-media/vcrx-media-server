@@ -21,7 +21,7 @@ defaults:
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30 # more than the tests' own limit below, so that go names the slow test
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -65,7 +65,8 @@ jobs:
           version: v2.12.2
           working-directory: server
       - name: Tests (race detector, includes the OpenAPI drift test)
-        run: go test -race -count=1 ./...
+        # internal/api takes 6 to 10 minutes here, and go stops a package at 10.
+        run: go test -race -count=1 -timeout 20m ./...
       - name: govulncheck
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.3.0 ./...
 
