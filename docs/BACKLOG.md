@@ -23,7 +23,7 @@ What VCRX lacks most is maturity rather than features. In this order:
 
 ## Asked for (Pete, 2026-11-30)
 
-### 1. A quick splash animation when the app opens
+### 1. ~~A quick splash animation when the app opens~~ (built in #271)
 
 **Asked (2026-12-24):** a short VCRX splash animation when the app loads. This replaces the first ask, a new loading animation: **the blinking cursor stays** as the sign that movies and shows are loading.
 
