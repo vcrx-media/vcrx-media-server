@@ -40,4 +40,21 @@ class MotionTest {
         }
         assertNull(Motion.Deck(emptyList<Int>(), Random(1)).next())
     }
+
+    @Test
+    fun `what left the list is never given again, what joined it is`() {
+        repeat(50) { seed ->
+            val deck = Motion.Deck(listOf(1, 2, 3, 4), Random(seed))
+            val first = deck.next()!!
+            deck.replace(listOf(1, 2, 5))
+            val rest = List(9) { deck.next()!! }
+            assertTrue(rest.all { it in listOf(1, 2, 5) })
+            assertTrue(5 in rest.take(3))
+            assertTrue(first !in rest.take(1))
+        }
+        val deck = Motion.Deck(listOf(1, 2), Random(1))
+        deck.next()
+        deck.replace(emptyList())
+        assertNull(deck.next())
+    }
 }

@@ -29,9 +29,20 @@ object Motion {
      * Gives [items] in a random order, all of them before any comes round
      * again, and never the same one twice running.
      */
-    class Deck<T>(private val items: List<T>, private val random: Random) {
+    class Deck<T>(items: List<T>, private val random: Random) {
+        private var items = items
         private val left = ArrayDeque<T>()
         private var last: T? = null
+
+        /** Takes a newer list: what left it is not given again, what joined it waits its turn with the rest. */
+        fun replace(newer: List<T>) {
+            if (left.isNotEmpty()) {
+                left.retainAll(newer.toSet())
+                val known = items.toSet()
+                newer.filter { it !in known }.forEach { left.add(random.nextInt(left.size + 1), it) }
+            }
+            items = newer
+        }
 
         fun next(): T? {
             if (items.isEmpty()) return null

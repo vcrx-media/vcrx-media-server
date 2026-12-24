@@ -8,7 +8,6 @@ import kotlin.random.Random
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -44,14 +43,17 @@ class ScreensaverRulesTest {
     }
 
     @Test
-    fun `rights are asked again every five minutes, and a change is a different answer`() {
+    fun `the list is loaded again every five minutes`() {
         assertFalse(ScreensaverRules.due(299_999, 0))
         assertTrue(ScreensaverRules.due(300_000, 0))
-        val before = ScreensaverRules.rights(me, listOf(Profile(2, "Sam")))
-        assertEquals(before, ScreensaverRules.rights(me, listOf(Profile(1, "Ada"), Profile(2, "Sam"))))
-        assertNotEquals(before, ScreensaverRules.rights(me, listOf(Profile(2, "Sam", hasPin = true))))
-        assertNotEquals(before, ScreensaverRules.rights(me, listOf(Profile(2, "Sam", kid = true))))
-        assertNotEquals(before, ScreensaverRules.rights(me.copy(contentLimited = true), listOf(Profile(2, "Sam"))))
+    }
+
+    @Test
+    fun `a picture stays up only while the newest list has it`() {
+        val shown = Slide(1, "Invented Film")
+        assertTrue(ScreensaverRules.stays(shown, listOf(Slide(2, "Invented Show"), shown)))
+        assertFalse(ScreensaverRules.stays(shown, listOf(Slide(2, "Invented Show"))))
+        assertFalse(ScreensaverRules.stays(shown, emptyList()))
     }
 
     private fun libraries(n: Int) = (1L..n).map { Library(it, "Invented $it", if (it % 2 == 0L) "show" else "movie") }

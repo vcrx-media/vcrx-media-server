@@ -9,9 +9,6 @@ import kotlin.random.Random
 /** One picture of the screensaver. */
 data class Slide(val itemId: Long, val title: String)
 
-/** What the server said about the signed-in user. A different answer means a new list. */
-data class Rights(val me: User, val own: Profile?, val allowed: Boolean)
-
 /** The opacity [alpha] at [at], a fraction of one picture's time. */
 data class Key(val at: Float, val alpha: Float)
 
@@ -29,11 +26,15 @@ object ScreensaverRules {
         return !own.hasPin
     }
 
-    fun rights(me: User, household: List<Profile>?) =
-        Rights(me, household?.firstOrNull { it.id == me.id }, allowed(me, household))
+    /**
+     * Rights and the list are asked again this often, for every profile: the
+     * app cannot see every limit a parent may tighten (a rating cap, an allow
+     * list, a hidden library), only the server's new answer shows them.
+     */
+    fun due(now: Long, loadedAt: Long): Boolean = now - loadedAt >= RELOAD_MS
 
-    /** Rights are asked again this often, and at once when a picture cannot be had. */
-    fun due(now: Long, askedAt: Long): Boolean = now - askedAt >= ASK_EVERY_MS
+    /** Whether the picture now up may stay: only while the newest list has it. */
+    fun stays(shown: Slide?, list: List<Slide>): Boolean = shown != null && shown in list
 
     /**
      * The pictures of up to [ENOUGH] film and show libraries that have any, taken
@@ -67,7 +68,7 @@ object ScreensaverRules {
     /** The width to ask the server for: the screen's, within what the server renders. */
     fun pictureWidth(screenWidth: Int): Int = screenWidth.coerceIn(32, 3840)
 
-    const val ASK_EVERY_MS = 5 * 60_000L
+    const val RELOAD_MS = 5 * 60_000L
     const val ENOUGH = 4
     const val MOST_ASKED = 12
 }

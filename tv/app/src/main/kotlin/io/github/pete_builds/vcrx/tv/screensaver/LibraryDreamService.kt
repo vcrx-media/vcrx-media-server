@@ -76,40 +76,45 @@ class LibraryDreamService : DreamService() {
     }
 
     private suspend fun show(graph: AppGraph, pictures: List<ImageView>, title: TextView) {
+        val deck = Motion.Deck(emptyList<Slide>(), Random.Default)
         var n = 0
+        var misses = 0
+        var shown: Slide? = null
+        var loadedAt: Long? = null
+        var loadedFor: String? = null
+
+        fun black() {
+            titleMotion?.cancel()
+            (pictures + title).forEach { it.animate().cancel(); it.alpha = 0f }
+            pictures.forEach { it.setImageDrawable(null) }
+            shown = null
+        }
+
         while (true) {
             val session = session(graph)
-            val rights = if (session == null) null else ask(graph)
-            val slides = if (rights?.allowed == true) load(graph) else emptyList()
-            val deck = Motion.Deck(slides, Random.Default)
-            var askedAt = SystemClock.elapsedRealtime()
-            var changed = false
-            var misses = 0
-            var shown = 0
-            // The list is loaded again after a while, or when the rights change.
-            while (shown < SLIDES_PER_LOAD && misses < MISSES && session(graph) == session) {
-                val slide = deck.next() ?: break
-                // A refused session shows here: the answer is then no answer.
-                if (misses > 0 || ScreensaverRules.due(SystemClock.elapsedRealtime(), askedAt)) {
-                    changed = ask(graph) != rights
-                    if (changed) break
-                    askedAt = SystemClock.elapsedRealtime()
-                }
-                if (present(graph, slide, n, pictures[n % 2], pictures[(n + 1) % 2], title)) {
-                    n++
-                    shown++
-                    misses = 0
-                    delay(SLIDE_MS)
-                } else {
-                    misses++
-                }
+            val since = loadedAt
+            // A picture that cannot be had may mean a refused session: ask at once.
+            if (since == null || misses > 0 || session != loadedFor || ScreensaverRules.due(SystemClock.elapsedRealtime(), since)) {
+                loadedAt = SystemClock.elapsedRealtime()
+                loadedFor = session
+                val slides = if (session == null) emptyList() else load(graph)
+                deck.replace(slides)
+                if (!ScreensaverRules.stays(shown, slides)) black()
             }
-            if (changed || shown == 0 || misses >= MISSES || session(graph) != session) {
-                // Nothing to show, or no longer whose it was: black.
-                titleMotion?.cancel()
-                (pictures + title).forEach { it.animate().cancel(); it.alpha = 0f }
-                pictures.forEach { it.setImageDrawable(null) }
-                if (!changed) delay(RETRY_MS)
+            val slide = deck.next()
+            if (slide == null || misses >= MISSES) {
+                // Nothing to show: black, and ask again later.
+                black()
+                misses = 0
+                loadedAt = null
+                delay(RETRY_MS)
+            } else if (present(graph, slide, n, pictures[n % 2], pictures[(n + 1) % 2], title)) {
+                shown = slide
+                n++
+                misses = 0
+                delay(SLIDE_MS)
+            } else {
+                misses++
             }
         }
     }
@@ -119,17 +124,15 @@ class LibraryDreamService : DreamService() {
         return graph.settings.serverUrl?.let { RoomRules.tag("$it\u0000$token") }
     }
 
-    /** The user's rights, or null when the server gives no answer or refuses the session. */
-    private suspend fun ask(graph: AppGraph): Rights? = try {
-        val me = graph.api.me()
-        ScreensaverRules.rights(me, RoomRules.household(me) { graph.api.profiles().profiles })
-    } catch (e: ApiException) {
-        null
-    }
-
+    /** What may be shown now. Empty when the server gives no answer or refuses any part of it. */
     private suspend fun load(graph: AppGraph): List<Slide> = try {
-        ScreensaverRules.gather(graph.api.libraries(), Random.Default) {
-            graph.api.libraryItems(it, "added", "desc", PER_LIBRARY, 0).items
+        val me = graph.api.me()
+        if (!ScreensaverRules.allowed(me, RoomRules.household(me) { graph.api.profiles().profiles })) {
+            emptyList()
+        } else {
+            ScreensaverRules.gather(graph.api.libraries(), Random.Default) {
+                graph.api.libraryItems(it, "added", "desc", PER_LIBRARY, 0).items
+            }
         }
     } catch (e: ApiException) {
         emptyList()
@@ -203,7 +206,6 @@ class LibraryDreamService : DreamService() {
         const val SLIDE_MS = 20_000L
         const val FADE_MS = 2_000L
         const val RETRY_MS = 5 * 60_000L
-        const val SLIDES_PER_LOAD = 90
         const val MISSES = 3
         const val PER_LIBRARY = 200
         const val PICTURE_ALPHA = 0.85f
