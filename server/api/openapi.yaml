@@ -3097,7 +3097,8 @@ paths:
         Watch a channel: starts its stream on the server, or joins the one already running (one pull per channel,
         shared by everyone watching it), and answers with VCRX's own HLS playlist for it, and records the channel in the
         caller's recently watched (GET /live/recent). The channel's stream URL is never sent. 404 without the IPTV grant or for a channel turned off; 409 streams_busy when the playlist's
-        max_streams or the server's live_tv.max_streams are all in use; 502 stream_refused for a stream on a private
+        max_streams or the server's live_tv.max_streams are all in use; 409 split_screen_busy when size=small needs a
+        conversion and max_transcodes of them already run; 502 stream_refused for a stream on a private
         address named by a playlist from the internet.
       parameters:
         - { name: channel_id, in: path, required: true, schema: { type: integer } }

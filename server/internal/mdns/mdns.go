@@ -90,6 +90,8 @@ type Service struct {
 	// backup share an id, so both advertise one name.
 	clashFrom netip.Addr
 	clashAt   time.Time
+	// clashLogged is when a clash was last logged, whoever it was from.
+	clashLogged time.Time
 
 	// Test seams, set only by this package's tests.
 	pick          func() ([]lan.Iface, error)
@@ -371,10 +373,14 @@ type Status struct {
 const clashShown = 24 * time.Hour
 
 // noteClash records another host advertising this server's name, and logs
-// it when the host is new or an hour has passed.
+// it at most once an hour, whichever host it is: the sender's address is not
+// proof of anything, so a new one must not buy a log line.
 func (s *Service) noteClash(from netip.Addr, now time.Time) {
 	s.mu.Lock()
-	log := from != s.clashFrom || now.Sub(s.clashAt) >= time.Hour
+	log := now.Sub(s.clashLogged) >= time.Hour
+	if log {
+		s.clashLogged = now
+	}
 	s.clashFrom, s.clashAt = from, now
 	s.mu.Unlock()
 	if log {

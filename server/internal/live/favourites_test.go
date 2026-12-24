@@ -262,3 +262,34 @@ func TestChannelsWithoutTvgIDSurviveANewStreamURL(t *testing.T) {
 		t.Errorf("favourites after the new password: %q", names(got))
 	}
 }
+
+// Gone rows are never deleted, so after one move each name has an old gone
+// row beside its current one. The next move must still carry the current row.
+func TestASecondNewStreamURLKeepsTheCurrentChannel(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := &Store{DB: newDB(t)}
+	src, err := s.EnsureSource(ctx, "Xtream", "https://playlists.example/x.m3u", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := func(pass string) {
+		t.Helper()
+		if err := s.Sync(ctx, src, []Entry{{Name: "Local 5", URL: "https://x.example/" + pass + "/5.ts"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read("current")
+	// The row a move left behind before moves were carried over.
+	if _, err := s.DB.ExecContext(ctx, `INSERT INTO channels (source_id, source_key, name, stream_url, gone, added_at, updated_at)
+		SELECT source_id, 'url:older', name, 'https://x.example/older/5.ts', 1, 0, 0 FROM channels`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB.ExecContext(ctx, `UPDATE channels SET enabled = 0 WHERE gone = 0`); err != nil {
+		t.Fatal(err)
+	}
+	read("next")
+	if got, err := s.Channels(ctx, true); err != nil || len(got) != 0 {
+		t.Errorf("a channel the admin turned off came back after the URL changed: %+v, %v", got, err)
+	}
+}

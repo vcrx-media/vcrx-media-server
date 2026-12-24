@@ -481,7 +481,7 @@ func serve() error {
 		return err
 	}
 	streams := &live.Streams{FFmpeg: cfg.FFmpegPath, Root: cfg.LiveStreamDir(), Log: log.With("component", "live"), MaxStreams: cfg.LiveMaxStreams(),
-		Shrink: pb.CanTranscode}
+		Shrink: pb.CanTranscode, MaxSmall: cfg.MaxTranscodes}
 	if err := os.MkdirAll(streams.Root, 0o700); err != nil {
 		return fmt.Errorf("live stream directory: %w", err)
 	}

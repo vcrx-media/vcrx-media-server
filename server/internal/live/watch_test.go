@@ -347,3 +347,29 @@ func TestSmallIsAPullOfItsOwn(t *testing.T) {
 		t.Errorf("without Shrink a small request must join the full pull: %v %s %s %d", err, a, b, plain.Running())
 	}
 }
+
+// Split-screen pulls are video conversions, so they have a cap of their own.
+// Joining one that runs, and full-size pulls, are not held to it.
+func TestSmallPullsAreCapped(t *testing.T) {
+	t.Parallel()
+	ff, url := testStream(t)
+	ctx := context.Background()
+	s := newStreams(t, ff)
+	s.Shrink, s.MaxSmall = true, 1
+	watch := func(channel int64, viewer string, small bool) error {
+		_, err := s.Watch(ctx, WatchRequest{Channel: channel, Source: 1, URL: url, Playlist: "/config/a.m3u", Viewer: viewer, Small: small})
+		return err
+	}
+	if err := watch(7, "tv", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := watch(8, "tv2", true); !errors.Is(err, ErrSmallBusy) {
+		t.Errorf("a second small pull past the cap: %v, want ErrSmallBusy", err)
+	}
+	if err := watch(7, "tv2", true); err != nil {
+		t.Errorf("joining the running small pull: %v", err)
+	}
+	if err := watch(8, "tv2", false); err != nil {
+		t.Errorf("a full pull beside it: %v", err)
+	}
+}

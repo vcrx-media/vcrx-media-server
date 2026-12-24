@@ -1,6 +1,7 @@
 package mdns
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -531,5 +532,26 @@ func TestReadsAndRepliesOnTheArrivalInterface(t *testing.T) {
 	}
 	if err := r.send(reply{b: []byte("lost"), to: to, out: 1 << 20}); err == nil {
 		t.Fatal("a reply out of an interface that does not exist was sent: the interface is not used")
+	}
+}
+
+// A clash is logged once an hour in all: forged answers from changing
+// addresses must not write a line each.
+func TestClashLogIsLimitedWhoeverSends(t *testing.T) {
+	t.Parallel()
+	r := testResponder(t)
+	var buf bytes.Buffer
+	r.svc.opt.Log = slog.New(slog.NewTextHandler(&buf, nil))
+	now := time.Now()
+	lines := func() int { return strings.Count(buf.String(), "another host advertises") }
+	for i := range 20 {
+		r.svc.noteClash(netip.AddrFrom4([4]byte{192, 0, 2, byte(60 + i%2)}), now.Add(time.Duration(i)*time.Second))
+	}
+	if n := lines(); n != 1 {
+		t.Errorf("20 clashes from two addresses in 20 s logged %d lines, want 1", n)
+	}
+	r.svc.noteClash(netip.MustParseAddr("192.0.2.60"), now.Add(time.Hour))
+	if n := lines(); n != 2 {
+		t.Errorf("an hour later: %d lines, want 2", n)
 	}
 }
