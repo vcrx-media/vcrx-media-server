@@ -195,6 +195,14 @@ export function drawNav() {
   drawTabs();
 }
 
+// redrawNav lists the libraries again after one's name changed, keeping the
+// current place lit.
+export async function redrawNav() {
+  state.libraries = (await api("/libraries")).libraries || [];
+  drawNav();
+  markNav(parseHash().path);
+}
+
 // drawTabs fills the phone's tab bar: Home, the first movie and the first TV
 // library (else the first two libraries), Search, and More, a sheet with every
 // other place. Five at most, so each tab stays a comfortable thumb's width.

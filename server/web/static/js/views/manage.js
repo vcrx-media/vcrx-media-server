@@ -1,6 +1,6 @@
 import { api } from "../api.js";
 import { h, when, toast, errorBox } from "../dom.js";
-import { state } from "../app.js";
+import { state, redrawNav } from "../app.js";
 
 // Server management for admins, like Plex's library and user settings. The
 // server allows these routes only to an admin on the local network.
@@ -13,12 +13,16 @@ export async function librariesTab(body) {
   // admin typed, where they are in the folders, and keyboard focus all stay.
   const top = h("div", {});
   const bottom = h("div", {});
+  // The id of the library whose name is being edited. The table is left alone
+  // meanwhile, so a redraw during a scan cannot take the field away.
+  let renaming = null;
   const draw = async () => {
     let libs, scans, unmatched, unplayable;
     try {
       [libs, scans, unmatched, unplayable] = await Promise.all([api("/admin/libraries"), api("/admin/scans?limit=15"),
         api("/admin/metadata/unmatched").catch(() => null), api("/admin/scans/unplayable").catch(() => null)]);
     } catch (e) {
+      renaming = null;
       top.replaceChildren(errorBox("Could not load libraries", e.message));
       bottom.replaceChildren();
       return;
@@ -28,7 +32,7 @@ export async function librariesTab(body) {
     if (running) timer = setTimeout(draw, 3000);
     const names = Object.fromEntries(libs.libraries.map((l) => [l.id, l.name]));
     // replaceChildren writes null as the text "null"; drop the empty sections.
-    top.replaceChildren(...[
+    if (renaming === null) top.replaceChildren(...[
       libs.libraries.length ? null : h("p", { class: "muted" }, "No libraries yet. Add your first one below."),
       libs.libraries.length && h("table", { class: "list" },
         h("thead", {}, h("tr", {}, ["Library", "Type", "Titles", "Folder", "Last scan", ""].map((c, i) => h("th", { class: i === 2 ? "num" : "" }, c)))),
@@ -44,13 +48,25 @@ export async function librariesTab(body) {
             }
             draw();
           });
+          const nameCell = h("td", {});
+          const rename = h("button", { class: "btn btn-small", type: "button" }, "Rename");
+          rename.addEventListener("click", () => {
+            if (renaming !== null) return;
+            renaming = l.id;
+            nameCell.replaceChildren(renameForm(l, async () => {
+              renaming = null;
+              await draw();
+            }));
+            nameCell.querySelector("input").select();
+          });
+          nameCell.append(h("a", { href: `#/library/${l.id}` }, l.name));
           return h("tr", {},
-            h("td", {}, h("a", { href: `#/library/${l.id}` }, l.name)),
-            h("td", {}, { movie: "Movies", show: "TV", music: "Music", audiobook: "Audiobooks" }[l.kind] || l.kind),
+            nameCell,
+            h("td", {}, { movie: "Movies", show: "TV Shows", music: "Music", audiobook: "Audiobooks" }[l.kind] || l.kind),
             h("td", { class: "num" }, l.item_count),
             h("td", { class: "faint" }, l.root_path),
             h("td", {}, scanSummary(l.last_scan)),
-            h("td", {}, btn));
+            h("td", {}, h("div", { class: "actions" }, btn, rename)));
         })))].filter(Boolean));
     bottom.replaceChildren(...[
       unmatchedSection(unmatched),
@@ -72,7 +88,37 @@ export async function librariesTab(body) {
   return () => clearTimeout(timer);
 }
 
-const KINDS = [["movie", "Movies"], ["show", "TV"], ["music", "Music"], ["audiobook", "Audiobooks"]];
+// The one field a library's name is changed with, in place of its name in the
+// table. A refusal shows under it and the field stays.
+function renameForm(lib, done) {
+  const input = h("input", { name: "name", required: true, maxlength: "100", autocomplete: "off", value: lib.name, "aria-label": `New name for ${lib.name}` });
+  const err = h("div", { class: "form-error", role: "alert" });
+  const save = h("button", { class: "btn btn-small btn-primary", type: "submit" }, "Save");
+  const cancel = h("button", { class: "btn btn-small", type: "button" }, "Cancel");
+  cancel.addEventListener("click", done);
+  const form = h("form", {}, h("div", { class: "field" }, input), h("div", { class: "actions" }, save, cancel), err);
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    err.textContent = "";
+    save.disabled = true;
+    try {
+      const out = await api(`/admin/libraries/${lib.id}/name`, { method: "PUT", body: { name: input.value } });
+      toast(`Renamed to ${out.name}`);
+      // The top bar and tab bar list libraries by name.
+      await redrawNav();
+      await done();
+    } catch (e2) {
+      err.textContent = e2.message;
+      save.disabled = false;
+    }
+  });
+  form.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") done();
+  });
+  return form;
+}
+
+const KINDS = [["movie", "Movies"], ["show", "TV Shows"], ["music", "Music"], ["audiobook", "Audiobooks"]];
 
 // Add a library: pick its type, walk to its folder under the media folders the
 // server was given, name it. The server starts its first scan straight away,
