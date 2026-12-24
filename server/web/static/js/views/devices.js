@@ -73,22 +73,33 @@ function inviteCard(out, onDone) {
   done.addEventListener("click", onDone);
   return h("div", { class: "panel invite-card" },
     h("h3", {}, `Invite for ${out.device.name}`),
-    h("p", { class: "muted" }, "Scan the code with the device's camera, or send it the link. It works once, on one device. ",
-      "This is the only time it is shown: VCRX keeps no copy."),
+    h("p", { class: "muted" }, `Scan the code with a device's camera, or send the link to the person it is for. It works on up to ${out.device.devices_allowed} devices `,
+      `until ${new Date(out.device.invite_open_until).toLocaleDateString()}: a phone and a laptop, say. This is the only time it is shown: VCRX keeps no copy.`),
+    h("p", { class: "muted" }, "For a TV, use Pair a TV below instead."),
     qrImage(out.qr_png, `QR code of the invite for ${out.device.name}`),
     h("div", { class: "invite-row" }, link, copy),
-    h("p", { class: "faint" }, out.device.summary, ` Expires ${new Date(out.device.scope.expires_at).toLocaleDateString()}.`),
+    h("p", { class: "faint" }, out.device.summary, ` Access ends ${new Date(out.device.scope.expires_at).toLocaleDateString()}.`),
     h("div", { class: "actions" }, done));
 }
 
 const stateNames = { pending: "Not used yet", active: "Active", revoked: "Revoked", expired: "Expired" };
+
+// inviteUse says how much of its invite is used: "1 of 3 devices, link open
+// until 3 January". A paired TV had no invite.
+function inviteUse(d) {
+  if (d.source !== "invite") return null;
+  const used = `${d.devices_used} of ${d.devices_allowed} ${d.devices_allowed === 1 ? "device" : "devices"}`;
+  return d.invite_open_until ? `${used}, link open until ${new Date(d.invite_open_until).toLocaleDateString()}` : `${used}, link closed`;
+}
 
 function deviceRow(d, redraw) {
   const live = d.state === "pending" || d.state === "active";
   const revoke = live ? h("button", { class: "btn btn-small btn-danger", type: "button" }, d.state === "pending" ? "Cancel invite" : "Revoke") : null;
   if (revoke) {
     revoke.addEventListener("click", async () => {
-      if (!confirm(`${d.state === "pending" ? "Cancel the invite for" : "Revoke"} ${d.name}? It stops working at once.`)) return;
+      const others = d.state === "active" && d.source === "invite" && d.devices_allowed > 1
+        ? " Its invite link takes no more devices. Any other device that joined with it stays signed in." : "";
+      if (!confirm(`${d.state === "pending" ? "Cancel the invite for" : "Revoke"} ${d.name}? It stops working at once.${others}`)) return;
       try {
         const r = await api(`/admin/devices/${d.id}`, { method: "DELETE" });
         toast(r.streams_stopped ? `Revoked ${d.name} and stopped its stream` : `Revoked ${d.name}`);
@@ -107,7 +118,7 @@ function deviceRow(d, redraw) {
       h("span", { class: "faint" }, d.source === "pairing" ? "Paired TV" : "Invite link"),
       revoke),
     h("p", { class: "user-summary" }, d.summary),
-    h("p", { class: "faint" }, [what, live ? seen : null,
+    h("p", { class: "faint" }, [what, inviteUse(d), live ? seen : null,
       d.state === "revoked" ? `Revoked ${when(d.revoked_at)}${d.revoked_by ? " by " + d.revoked_by : ""}` : `Expires ${when(d.scope.expires_at)}`]
       .filter(Boolean).join(" · ")));
 }
@@ -145,8 +156,9 @@ export async function devicesTab(body) {
   body.replaceChildren(
     h("section", { class: "section devices" },
       h("h2", {}, "Invite a device"),
-      h("p", { class: "muted" }, "An invite is the account: the device that opens it signs in with no username or password, ",
-        "sees only what you choose here, never the household's profiles, and can be revoked on its own. It has no download button: it gets a file only while it plays it."),
+      h("p", { class: "muted" }, "An invite is the account: a device that opens it signs in with no username or password, ",
+        "sees only what you choose here, never the household's profiles, and can be revoked on its own. It has no download button: it gets a file only while it plays it. ",
+        "One invite covers up to 3 of a person's devices in its first 7 days."),
       h("div", { class: "panel" }, form),
       minted),
     h("section", { class: "section" },
@@ -202,6 +214,8 @@ export async function pairView({ match }) {
 
 // #/invite/<secret>: the invited device. Joining replaces whatever this
 // browser was signed in as, so it asks first; a link preview never spends it.
+// A link that does not work sends a signed-in browser Home, and tells anyone
+// else to ask the owner: the server never says whether it once worked.
 export async function inviteView({ match }) {
   const secret = match[1];
   const server = state.server || {};
@@ -213,12 +227,18 @@ export async function inviteView({ match }) {
     err.textContent = "";
     try {
       const out = await api("/invites/redeem", { method: "POST", body: { invite: secret, device: device(), cookie: true } });
-      // The secret is spent; keep it out of history and the address bar.
+      // The secret still signs devices in; keep it out of history and the address bar.
       history.replaceState(null, "", location.pathname + "#/");
       await signedIn();
       // A lent tape's card opens on its movie.
       go(out.loan && out.loan.item_id ? `/item/${out.loan.item_id}` : "/");
     } catch (e) {
+      if (state.me && e instanceof ApiError && e.code === "invalid_invite") {
+        history.replaceState(null, "", location.pathname + "#/");
+        toast("That invite link does not work, but you are already signed in.");
+        go("/");
+        return;
+      }
       err.textContent = e instanceof ApiError ? e.message : "Could not reach the server.";
       join.disabled = false;
     }
@@ -227,8 +247,11 @@ export async function inviteView({ match }) {
     h("img", { class: "picker-mark", src: "img/wordmark.png", alt: "VCRX", width: "178", height: "36" }),
     h("h1", {}, "You're invited"),
     h("p", { class: "muted" }, `${server.name || "A VCRX server"} has invited this device. Join to watch what it shares with you: `,
-      "no account, no password. The invite works once."),
+      "no account, no password."),
     state.me ? h("p", { class: "faint" }, `This browser is signed in as ${state.me.display_name || state.me.username}. Joining signs it in as the invited device instead.`) : null,
-    join, err);
+    h("div", { class: "actions" }, join, state.me ? h("a", { class: "btn", href: "#/" }, "Go to Home") : null),
+    err,
+    h("p", { class: "faint" }, "Watching on a TV? Do not type this link there. Open VCRX on the TV, choose “Pair with a phone”, ",
+      "and ask the owner to approve the code it shows."));
   return { el: root, title: "Invite" };
 }

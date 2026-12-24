@@ -355,7 +355,7 @@ fun InviteScreen(onSignedIn: () -> Unit, onBack: () -> Unit) {
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     AuthFrame("Open an invite link") {
-        Text("Paste the invite link someone sent you. It works once, on one device, and this device can then stream but not download.", color = Brand.Muted)
+        Text("Paste the invite link someone sent you. This device can then stream but not download.", color = Brand.Muted)
         OutlinedTextField(text, { text = it }, label = { Text("Invite link") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         ErrorLine(error)
         BrandButton("Join", enabled = !busy && text.isNotBlank(), modifier = Modifier.fillMaxWidth(), onClick = {

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"image/png"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -179,33 +180,192 @@ func TestInviteSecretIsRandomHashedAndShownOnce(t *testing.T) {
 	}
 }
 
-// A redeemed invite link is single-use: a replay fails, and the first device
-// keeps working.
-func TestInviteRedeemIsSingleUse(t *testing.T) {
+// phoneNamed redeems secret from a browser with no session, as name.
+func (f *fixture) phoneNamed(secret, name string) (invited, resp) {
+	f.t.Helper()
+	r := f.do("POST", "/api/v1/invites/redeem", "", map[string]any{"invite": secret, "device": map[string]string{"name": name}})
+	var out struct {
+		Token  string
+		User   struct{ ID int64 }
+		Device struct{ ID int64 }
+	}
+	if r.code == 200 {
+		r.json(f.t, &out)
+	}
+	return invited{id: out.Device.ID, userID: out.User.ID, secret: secret, token: out.Token}, r
+}
+
+type listedDevice struct {
+	ID              int64
+	State           string
+	DeviceName      string `json:"device_name"`
+	DevicesUsed     int    `json:"devices_used"`
+	DevicesAllowed  int    `json:"devices_allowed"`
+	InviteOpenUntil *int64 `json:"invite_open_until"`
+}
+
+func (f *fixture) listDevices() map[int64]listedDevice {
+	f.t.Helper()
+	var list struct{ Devices []listedDevice }
+	f.do("GET", "/api/v1/admin/devices", f.adminTok, nil).json(f.t, &list)
+	out := map[int64]listedDevice{}
+	for _, d := range list.Devices {
+		out[d.ID] = d
+	}
+	return out
+}
+
+// An invite covers three of a person's devices. Each is a principal of its
+// own that Settings > Devices lists and revokes by itself; a fourth is refused
+// and the three keep working.
+func TestInviteCoversThreeDevices(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	id, secret, _ := f.mint(map[string]any{"library_ids": []int64{f.libraryID("Movies")}})
+	if d := f.listDevices()[id]; d.State != "pending" || d.DevicesUsed != 0 || d.DevicesAllowed != 3 || d.InviteOpenUntil == nil {
+		t.Fatalf("a fresh invite: %+v", d)
+	}
+	var in []invited
+	for i, name := range []string{"In-app browser", "Safari", "Laptop"} {
+		d, r := f.phoneNamed(secret, name)
+		if r.code != 200 {
+			t.Fatalf("%s: %d %s", name, r.code, r.body)
+		}
+		if got := f.listDevices()[d.id]; got.State != "active" || got.DeviceName != name || got.DevicesUsed != i+1 {
+			t.Errorf("%s in the list: %+v", name, got)
+		}
+		in = append(in, d)
+	}
+	if _, r := f.phoneNamed(secret, "Fourth"); r.code != 401 {
+		t.Fatalf("a fourth device: %d %s", r.code, r.body)
+	}
+	// Case, spaces and dashes do not make a used up invite new.
+	wantError(t, "used up, reformatted", f.redeem(strings.ToUpper(secret[:8])+"-"+secret[8:]), 401, "invalid_invite")
+	if n := len(f.listDevices()); n != 3 {
+		t.Errorf("%d devices listed, want 3", n)
+	}
+	me := func(d invited) int { return f.do("GET", "/api/v1/me", d.token, nil).code }
+	for _, d := range in {
+		var libs struct{ Libraries []struct{ Name string } }
+		f.do("GET", "/api/v1/libraries", d.token, nil).json(t, &libs)
+		if len(libs.Libraries) != 1 || libs.Libraries[0].Name != "Movies" {
+			t.Errorf("device %d sees %+v, want Movies only", d.id, libs)
+		}
+	}
+	// Revoking the first, whose row the invite was minted as, signs out no other.
+	if r := f.do("DELETE", fmt.Sprintf("/api/v1/admin/devices/%d", in[0].id), f.adminTok, nil); r.code != 200 {
+		t.Fatalf("revoke: %d", r.code)
+	}
+	if a, b, c := me(in[0]), me(in[1]), me(in[2]); a != 401 || b != 200 || c != 200 {
+		t.Errorf("after revoking the first: %d %d %d, want 401 200 200", a, b, c)
+	}
+	if r := f.do("DELETE", fmt.Sprintf("/api/v1/admin/devices/%d", in[1].id), f.adminTok, nil); r.code != 200 {
+		t.Fatalf("revoke: %d", r.code)
+	}
+	if b, c := me(in[1]), me(in[2]); b != 401 || c != 200 {
+		t.Errorf("after revoking the second: %d %d, want 401 200", b, c)
+	}
+}
+
+// A device that gives its invite up needs a new one to come back, as
+// Settings on it says, though its invite had devices left.
+func TestLeavingClosesTheInvite(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	d := f.invite(nil)
-	var me struct {
-		Kind        string `json:"kind"`
-		DisplayName string `json:"display_name"`
-		IsAdmin     bool   `json:"is_admin"`
+	if r := f.do("POST", "/api/v1/auth/logout", d.token, nil); r.code != 204 {
+		t.Fatalf("logout: %d", r.code)
 	}
-	r := f.do("GET", "/api/v1/me", d.token, nil)
-	r.json(t, &me)
-	if r.code != 200 || me.Kind != "token" || me.DisplayName != "Mark's TV" || me.IsAdmin {
-		t.Fatalf("me as the device: %d %s", r.code, r.body)
+	wantError(t, "the link after leaving", f.redeem(d.secret), 401, "invalid_invite")
+}
+
+// A browser that opens its link again is the same device, not another: it
+// spends nothing, and no other session counts as having joined.
+func TestOpeningTheLinkAgainSpendsNothing(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	d := f.invite(nil)
+	body := map[string]any{"invite": d.secret, "cookie": true, "device": map[string]string{"name": "Pixel"}}
+	cookie := []string{"Cookie", cookieName + "=" + d.token, csrfHeader, "web"}
+	for range 5 {
+		r := f.do("POST", "/api/v1/invites/redeem", "", body, cookie...)
+		var out struct {
+			Token  string
+			Device struct{ ID int64 }
+		}
+		r.json(t, &out)
+		if r.code != 200 || out.Device.ID != d.id {
+			t.Fatalf("the same browser again: %d %s", r.code, r.body)
+		}
+		if r := f.do("GET", "/api/v1/me", out.Token, nil); r.code != 200 {
+			t.Fatalf("its new session: %d", r.code)
+		}
 	}
-	wantError(t, "replayed invite", f.redeem(d.secret), 401, "invalid_invite")
-	// Case, spaces and dashes do not make a used invite new.
-	wantError(t, "replayed invite, reformatted", f.redeem(strings.ToUpper(d.secret[:8])+"-"+d.secret[8:]), 401, "invalid_invite")
-	if r := f.do("GET", "/api/v1/me", d.token, nil); r.code != 200 {
-		t.Fatalf("the first device after a replay: %d", r.code)
+	if got := f.listDevices(); len(got) != 1 || got[d.id].DevicesUsed != 1 {
+		t.Fatalf("after five more opens: %+v, want one device", got)
 	}
-	wantError(t, "made-up invite", f.redeem(strings.Repeat("a", 32)), 401, "invalid_invite")
-	var redeemed int
-	_ = f.db.QueryRow(`SELECT COUNT(*) FROM device_tokens WHERE redeemed_at IS NOT NULL`).Scan(&redeemed)
-	if redeemed != 1 {
-		t.Fatalf("%d redeemed tokens, want 1", redeemed)
+	// Used up, the link still answers the browsers that joined with it, and
+	// nobody else: not another invite's device, an account, or a stranger.
+	for _, name := range []string{"Safari", "Laptop"} {
+		if _, r := f.phoneNamed(d.secret, name); r.code != 200 {
+			t.Fatalf("%s: %d", name, r.code)
+		}
+	}
+	if r := f.do("POST", "/api/v1/invites/redeem", "", body, cookie...); r.code != 200 {
+		t.Errorf("a joined browser with a used up link: %d", r.code)
+	}
+	other := f.invite(nil)
+	for who, tok := range map[string]string{"another invite's device": other.token, "an account": f.friendTok, "an admin": f.adminTok, "nobody": ""} {
+		wantError(t, who, f.do("POST", "/api/v1/invites/redeem", tok, map[string]any{"invite": d.secret}), 401, "invalid_invite")
+	}
+	// Revoked, its old session opens nothing.
+	if r := f.do("DELETE", fmt.Sprintf("/api/v1/admin/devices/%d", d.id), f.adminTok, nil); r.code != 200 {
+		t.Fatalf("revoke: %d", r.code)
+	}
+	wantError(t, "the revoked browser", f.do("POST", "/api/v1/invites/redeem", "", body, cookie...), 401, "invalid_invite")
+}
+
+// Every link that does not work gets the same answer, byte for byte, so
+// nobody learns whether one ever existed; and the log never holds a secret.
+func TestInviteRefusalsAreAlikeAndNeverLogged(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	var logged bytes.Buffer
+	f.srv.Log = slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	_, spent, _ := f.mint(nil)
+	for range 3 {
+		if r := f.redeem(spent); r.code != 200 {
+			t.Fatalf("redeem: %d", r.code)
+		}
+	}
+	revokedID, revoked, _ := f.mint(nil)
+	f.do("DELETE", fmt.Sprintf("/api/v1/admin/devices/%d", revokedID), f.adminTok, nil)
+	closedID, closed, _ := f.mint(nil)
+	if _, err := f.db.Exec(`UPDATE device_tokens SET redeem_until = 1 WHERE id = ?`, closedID); err != nil {
+		t.Fatal(err)
+	}
+	expiredID, expired, _ := f.mint(nil)
+	if _, err := f.db.Exec(`UPDATE device_tokens SET expires_at = 1 WHERE id = ?`, expiredID); err != nil {
+		t.Fatal(err)
+	}
+	_, server, _ := f.mintServerInvite(nil)
+	unknown := f.redeem(strings.Repeat("a", 32))
+	wantError(t, "a link that never existed", unknown, 401, "invalid_invite")
+	secrets := map[string]string{"used up": spent, "revoked": revoked, "past its window": closed, "expired": expired, "a server's": server}
+	for what, secret := range secrets {
+		r := f.redeem(secret)
+		if r.code != unknown.code || !bytes.Equal(r.body, unknown.body) || fmt.Sprint(r.hdr) != fmt.Sprint(unknown.hdr) {
+			t.Errorf("%s: %d %v %s, want the answer of a link that never existed: %d %v %s", what, r.code, r.hdr, r.body, unknown.code, unknown.hdr, unknown.body)
+		}
+	}
+	out := strings.ToLower(logged.String())
+	if !strings.Contains(out, "invite refused") || !strings.Contains(out, "method=invite") {
+		t.Fatalf("the log recorded no redeems, so this proves nothing: %s", out)
+	}
+	for what, secret := range secrets {
+		if strings.Contains(out, secret) {
+			t.Errorf("the log holds the %s invite's secret", what)
+		}
 	}
 }
 
