@@ -10,7 +10,7 @@ A Synology processor is slow at converting video. Files your device can play as 
 
 In **Control Panel > User & Group**, create a user `vcrx` with a long password. Give it **Read only** on the shared folders that hold your media, and **No access** to the others. It needs no applications.
 
-Its numbers: turn on **Control Panel > Terminal & SNMP > Enable SSH service**, run `ssh <your-admin-user>@<nas-address> id vcrx`, and turn SSH off again. Note `uid` and the `gid` of `users`, for example `uid=1027 gid=100`.
+Its numbers: turn on **Control Panel > Terminal & SNMP > Enable SSH service**, run `ssh <your-admin-user>@<nas-address> id vcrx`, and turn SSH off again. Note `uid` and the `gid` of `users`, for example `uid=1027 gid=100`. The compose file has `SET_UID` where that `uid` goes.
 
 ## 2. Folders
 
