@@ -7,7 +7,7 @@ import coil3.PlatformContext
 import coil3.SingletonImageLoader
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.crossfade
-import io.github.pete_builds.vcrx.mobile.dlna.LanHosts
+import io.github.pete_builds.vcrx.dlna.LanHosts
 
 class VcrxApp : Application(), SingletonImageLoader.Factory {
     lateinit var graph: AppGraph

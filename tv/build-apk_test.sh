@@ -36,6 +36,7 @@ keys() { echo k > "$1/tv/signing/vcrx-tv.jks" && echo p > "$1/tv/signing/vcrx-tv
 # Full clone: the version code is the commit count.
 keys "$work/repo"
 bash tv/build-apk.sh > "$work/out" 2>&1 || fail "full clone failed: $(cat "$work/out")"
+grep -q -- "--build-context shared=[^ ]*/tv/../shared " "$work/docker.log" || fail "the shared Kotlin is not passed to the build: $(cat "$work/docker.log")"
 grep -q "VERSION_CODE=4 " "$work/docker.log" || fail "version code is not the commit count: $(cat "$work/docker.log")"
 
 # Shallow clone: refused, nothing built.

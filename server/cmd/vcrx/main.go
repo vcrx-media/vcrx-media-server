@@ -590,7 +590,8 @@ func serve() error {
 	if cfg.ScanOnStartup {
 		go scans.Schedule(ctx)
 	}
-	go housekeeping(ctx, log, pb, authStore, a.db, backups)
+	go housekeeping(ctx, log, pb, authStore, a.db, backups,
+		art.Prune, srv.Music.Covers.Prune, srv.Audiobooks.Covers.Prune, refresher.PruneLogos)
 	if cfg.TMDbAPIKey != "" {
 		enr := newEnricher(a)
 		enr.Busy = scans.Running
@@ -793,7 +794,7 @@ func rootStates(ctx context.Context, adm *admin.Admin) (map[string]string, error
 // nightlyBackups is how many daily database snapshots are kept in /config/backups.
 const nightlyBackups = 7
 
-func housekeeping(ctx context.Context, log *slog.Logger, pb *playback.Service, as *auth.Store, conn *sql.DB, backups *nightlyBackup) {
+func housekeeping(ctx context.Context, log *slog.Logger, pb *playback.Service, as *auth.Store, conn *sql.DB, backups *nightlyBackup, prunes ...func(context.Context) error) {
 	t := time.NewTicker(time.Minute)
 	defer t.Stop()
 	for i := 0; ; i++ {
@@ -813,6 +814,15 @@ func housekeeping(ctx context.Context, log *slog.Logger, pb *playback.Service, a
 		// restarts neither stack copies from one day nor skip days.
 		if i%60 == 10 {
 			backups.maybe(ctx, log, conn, time.Now())
+		}
+		// Twenty minutes after start, then daily, delete cached pictures
+		// nothing names any more.
+		if i%(24*60) == 20 {
+			for _, prune := range prunes {
+				if err := prune(ctx); err != nil {
+					log.Warn("pruning cached pictures", "err", err)
+				}
+			}
 		}
 		select {
 		case <-ctx.Done():
