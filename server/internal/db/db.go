@@ -153,7 +153,7 @@ func migrateTo(ctx context.Context, conn *sql.DB, backupDir string, log *slog.Lo
 		return 0, err
 	}
 	if current > len(ms) {
-		return 0, fmt.Errorf("database schema is version %d but this binary only knows %d: refusing to run an older VCRX against a newer database", current, len(ms))
+		return 0, fmt.Errorf("database schema is version %d but this binary only knows %d: refusing to run an older VCRX against a newer database. Run the newer VCRX again, or restore a backup taken before the upgrade", current, len(ms))
 	}
 	if current == len(ms) {
 		return 0, nil
