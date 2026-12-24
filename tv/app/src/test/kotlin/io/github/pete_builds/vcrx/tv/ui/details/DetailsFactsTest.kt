@@ -1,5 +1,6 @@
 package io.github.pete_builds.vcrx.tv.ui.details
 
+import io.github.pete_builds.vcrx.details.Fact
 import io.github.pete_builds.vcrx.net.ApiJson
 import io.github.pete_builds.vcrx.net.Item
 import io.github.pete_builds.vcrx.net.WatchState
@@ -50,11 +51,11 @@ class DetailsFactsTest {
 
     @Test
     fun aFilmsDetailsReadLikeTheWebPage() {
-        val f = webFacts(movie)
-        assertEquals(
-            listOf("Directed by", "Written by", "Studio", "Country", "Released", "Ratings", "File", "Video", "Audio", "Subtitles", "Size"),
-            f.map { it.label },
-        )
+        val facts = webFacts(movie)
+        assertEquals(listOf("Directed by", "Written by", "Studio", "Country", "Released", "Ratings"), facts.about.map { it.label })
+        // The file's own facts are apart, behind the Technical details button.
+        assertEquals(listOf("File", "Video", "Audio", "Subtitles", "Size"), facts.file.map { it.label })
+        val f = facts.about + facts.file
         assertEquals("A Writer, Another Writer", f.value("Written by"))
         assertEquals("April 10, 1957", f.value("Released"))
         // One line per rating; TMDb has no count, so no "votes" after it.
@@ -101,7 +102,7 @@ class DetailsFactsTest {
 
     @Test
     fun anEpisodeAirsOnANetwork() {
-        val f = webFacts(movie.copy(kind = "episode"))
+        val f = webFacts(movie.copy(kind = "episode")).about
         assertEquals("April 10, 1957", f.value("Aired"))
         assertEquals("A Studio", f.value("Network"))
     }
@@ -109,17 +110,20 @@ class DetailsFactsTest {
     @Test
     fun nothingToPlayMeansNoDetails() {
         // As on the web: a show or a title with no file has no Details section.
-        assertTrue(webFacts(Item(id = 1, kind = "movie", title = "Bare")).isEmpty())
-        assertTrue(webFacts(movie.copy(versions = emptyList())).isEmpty())
+        assertEquals(DetailFacts(), webFacts(Item(id = 1, kind = "movie", title = "Bare")))
+        assertEquals(DetailFacts(), webFacts(movie.copy(versions = emptyList())))
     }
 
     @Test
-    fun sizesClocksAndRuntimesReadAsOnTheWeb() {
-        assertEquals("7.0 GB", fileSize(7_505_064_572))
-        assertEquals("350 MB", fileSize(367_001_600))
-        assertEquals("", fileSize(0))
-        assertEquals("12.3 Mbps", bitrate(12_300_000))
-        assertEquals("640 kbps", bitrate(640_000))
+    fun everyVersionsFactsStayBehindTheButton() {
+        val two = movie.copy(versions = movie.versions + movie.versions.first().copy(id = 2, fileName = "y.mkv"))
+        val facts = webFacts(two)
+        assertEquals("y.mkv", facts.file.value("Version 2 File"))
+        assertTrue(facts.about.none { it.label.startsWith("Version") })
+    }
+
+    @Test
+    fun clocksAndRuntimesReadAsOnTheWeb() {
         assertEquals("4:05", webClock(245_000))
         assertEquals("1:02:03", webClock(3_723_000))
         assertEquals("45 min", webRuntime(2_700_000))
@@ -152,5 +156,16 @@ class DetailsFactsTest {
         assertNull(releaseDate(null))
         assertNull(releaseDate("2001"))
         assertNull(releaseDate("not a date"))
+    }
+
+    @Test
+    fun backClosesTheDetailsOnlyWhileFocusIsInThem() {
+        val panel = TechnicalPanel()
+        panel.hasFocus = true
+        assertEquals("on the button, closed: Back leaves the page", false, panel.catchesBack)
+        panel.open = true
+        assertEquals(true, panel.catchesBack)
+        panel.hasFocus = false
+        assertEquals("focus up at Play: Back leaves the page", false, panel.catchesBack)
     }
 }

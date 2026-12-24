@@ -1,6 +1,8 @@
 package io.github.pete_builds.vcrx.tv.ui
 
+import android.annotation.SuppressLint
 import android.os.Bundle
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.Composable
@@ -12,10 +14,14 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
+import io.github.pete_builds.vcrx.splash.ColdStartSplash
+import io.github.pete_builds.vcrx.tv.R
 import io.github.pete_builds.vcrx.tv.graph
 import io.github.pete_builds.vcrx.tv.music.AudiobookPlayer
 import io.github.pete_builds.vcrx.tv.music.MusicPlayer
@@ -41,11 +47,15 @@ import io.github.pete_builds.vcrx.tv.ui.profiles.StartScreen
 import io.github.pete_builds.vcrx.tv.ui.profiles.startScreen
 import io.github.pete_builds.vcrx.tv.ui.settings.AboutScreen
 import io.github.pete_builds.vcrx.tv.ui.settings.SettingsScreen
+import io.github.pete_builds.vcrx.tv.ui.theme.Accent
 import io.github.pete_builds.vcrx.tv.ui.theme.BrandTheme
 
 class MainActivity : ComponentActivity() {
+    private lateinit var splash: ColdStartSplash
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        splash = ColdStartSplash.of(intent, savedInstanceState)
         val graph = graph
         val start: Any = when (
             startScreen(graph.settings.serverUrl != null, graph.tokens.token() != null, graph.profilePrefs.alwaysAsk, graph.tokens.isInvitedDevice)
@@ -58,9 +68,15 @@ class MainActivity : ComponentActivity() {
         setContent {
             BrandTheme {
                 NearbyDevicesGate { App(start) }
+                splash.Cover(painterResource(R.drawable.brand_wordmark), stringResource(R.string.app_name), Accent)
             }
         }
     }
+
+    // The splash takes the key that ends it. Activity.dispatchKeyEvent is public API;
+    // androidx.core marks its override restricted, which lint reports.
+    @SuppressLint("RestrictedApi")
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean = splash.takes(event) || super.dispatchKeyEvent(event)
 
     @Composable
     private fun App(start: Any) {
