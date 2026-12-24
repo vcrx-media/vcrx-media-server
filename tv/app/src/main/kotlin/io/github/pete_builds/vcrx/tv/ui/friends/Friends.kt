@@ -21,6 +21,14 @@ object Friends {
     fun stillThere(hero: PeerTitle?, home: PeersHome?): PeerTitle? =
         hero?.let { h -> home?.items?.firstOrNull { key(it) == key(h) } }
 
+    /** What a version's chip says: with the codec, as on the web, so two of one resolution differ. */
+    fun versionName(v: Version, index: Int): String =
+        listOfNotNull(v.resolution, v.label, v.videoCodec?.uppercase()).filter { it.isNotBlank() }.joinToString(" ")
+            .ifEmpty { "Version ${index + 1}" }
+
+    /** A friend slower than the server waits for reads "not answering yet"; it is worth one more ask. */
+    fun askAgain(home: PeersHome): Boolean = home.peers.any { it.state == "checking" }
+
     /** A card's key in its row. */
     fun key(t: PeerTitle): String = "${t.peerId}:${t.id}"
 

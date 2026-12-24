@@ -59,6 +59,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+/** How long after a "not answering yet" the friends' row is asked for once more. */
+private const val FRIENDS_AGAIN_MS = 5_000L
+
 class HomeViewModel(private val graph: AppGraph) : ViewModel() {
     var state by mutableStateOf<LoadState<List<HomeRow>>>(LoadState.Loading)
         private set
@@ -80,6 +83,11 @@ class HomeViewModel(private val graph: AppGraph) : ViewModel() {
 
     private var friendsJob: Job? = null
 
+    private fun takeFriends(answer: PeersHome) {
+        friends = answer.takeIf { it.peers.isNotEmpty() }
+        friendHero = Friends.stillThere(friendHero, friends)
+    }
+
     /**
      * Asked apart from Home's own rows, so a friend's server that is off or slow
      * never holds them up. A device the server will not show them to gets none.
@@ -88,8 +96,12 @@ class HomeViewModel(private val graph: AppGraph) : ViewModel() {
         friendsJob?.cancel()
         friendsJob = viewModelScope.launch {
             try {
-                friends = Friends.tidy(graph.api.peersHome()).takeIf { it.peers.isNotEmpty() }
-                friendHero = Friends.stillThere(friendHero, friends)
+                val first = Friends.tidy(graph.api.peersHome())
+                takeFriends(first)
+                if (Friends.askAgain(first)) {
+                    delay(FRIENDS_AGAIN_MS)
+                    takeFriends(Friends.tidy(graph.api.peersHome()))
+                }
             } catch (e: ApiException) {
                 if (e !is ApiException.Unreachable) {
                     friends = null

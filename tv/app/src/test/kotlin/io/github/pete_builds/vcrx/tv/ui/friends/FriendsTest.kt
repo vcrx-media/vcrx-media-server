@@ -80,6 +80,20 @@ class FriendsTest {
     }
 
     @Test
+    fun twoVersionsOfOneResolutionReadDifferently() {
+        val h264 = Version(1, resolution = "1080p", videoCodec = "h264")
+        assertEquals("1080p H264", Friends.versionName(h264, 0))
+        assertEquals("1080p HEVC", Friends.versionName(h264.copy(videoCodec = "hevc"), 1))
+        assertEquals("Version 2", Friends.versionName(Version(2), 1))
+    }
+
+    @Test
+    fun aFriendStillBeingAskedIsAskedOnceMore() {
+        assertTrue(Friends.askAgain(PeersHome(listOf(Peer(1, "Robin's server", "checking")))))
+        assertTrue(!Friends.askAgain(PeersHome(listOf(Peer(1, "Robin's server", "offline"), Peer(2, "Alex's server")))))
+    }
+
+    @Test
     fun theRowFollowsContinueWatching() {
         assertEquals(2, Friends.rowPosition(listOf("next_up", "continue_watching", "recent")))
         assertEquals(1, Friends.rowPosition(listOf("recent", "genres")))

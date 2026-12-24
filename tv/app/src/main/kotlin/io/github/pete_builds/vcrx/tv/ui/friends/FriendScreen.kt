@@ -152,9 +152,9 @@ private fun Page(vm: FriendViewModel, page: FriendPage, peerId: Long, peerName: 
                         primary = true,
                     )
                     if (item.versions.size > 1) {
-                        item.versions.forEach { v ->
+                        item.versions.forEachIndexed { index, v ->
                             BrandChip(
-                                listOfNotNull(v.resolution, v.label).joinToString(" ").ifEmpty { "Version ${item.versions.indexOf(v) + 1}" },
+                                Friends.versionName(v, index),
                                 selected = v.id == version?.id,
                                 onClick = { vm.versionId = v.id },
                             )
