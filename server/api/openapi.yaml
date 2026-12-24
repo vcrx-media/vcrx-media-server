@@ -3137,6 +3137,12 @@ paths:
       parameters:
         - { name: from, in: query, schema: { type: integer }, description: Unix milliseconds; now by default. }
         - { name: to, in: query, schema: { type: integer }, description: Unix milliseconds; three hours after from by default, at most a day. }
+        - name: channels
+          in: query
+          schema: { type: string }
+          description: >-
+            Up to 100 channel ids, comma separated: only these, in channel order, so a grid can load the rows on screen.
+            An id the caller may not watch is left out. All of the caller's channels without it.
       responses:
         "200":
           description: The grid.

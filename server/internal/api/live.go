@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/pete-builds/vcrx-media-server/server/internal/live"
@@ -114,7 +115,8 @@ func (s *Server) liveProviders(ctx context.Context, list []live.Channel) ([]live
 
 // liveGuide is the grid: each channel the caller may watch with its
 // programmes between from and to (Unix milliseconds; now to three hours on
-// by default, at most a day).
+// by default, at most a day). channels, a comma separated list of ids,
+// narrows it to those, so a grid can load only what it shows.
 func (s *Server) liveGuide(w http.ResponseWriter, r *http.Request) {
 	now := time.Now()
 	from, to := now, now.Add(3*time.Hour)
@@ -139,11 +141,23 @@ func (s *Server) liveGuide(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_request", "to must be after from, and at most a day later.")
 		return
 	}
+	var only []int64
+	if r.URL.Query().Has("channels") {
+		ids := strings.Split(r.URL.Query().Get("channels"), ",")
+		for _, v := range ids {
+			id, err := strconv.ParseInt(v, 10, 64)
+			if err != nil || len(ids) > live.MaxGuideChannels {
+				writeError(w, http.StatusBadRequest, "bad_request", fmt.Sprintf("channels is up to %d channel ids, comma separated.", live.MaxGuideChannels))
+				return
+			}
+			only = append(only, id)
+		}
+	}
 	if !s.liveOn() {
 		writeJSON(w, http.StatusOK, map[string]any{"from": from.UnixMilli(), "to": to.UnixMilli(), "channels": []live.ChannelGuide{}})
 		return
 	}
-	g, err := s.Live.Store.Guide(r.Context(), info(r).Policy.CanWatchLive(), from, to)
+	g, err := s.Live.Store.Guide(r.Context(), info(r).Policy.CanWatchLive(), from, to, only...)
 	if err != nil {
 		s.internal(w, r, err)
 		return
