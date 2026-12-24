@@ -70,8 +70,16 @@ func writeSup(t *testing.T, path string, cw, ch int, b box, cues ...[2]float64) 
 	}
 }
 
+// storedInOrder makes a muxer hold every packet until it can place it by its
+// time. Otherwise it gives up after 10 s of waiting for a sparse subtitle, and
+// on a busy machine stores a cue that far after its picture.
+var storedInOrder = []string{"-max_interleave_delta", "0"}
+
+// ffrun runs ffmpeg; the last argument is the output.
 func ffrun(t *testing.T, ff string, args ...string) {
 	t.Helper()
+	last := len(args) - 1
+	args = append(append(append([]string{}, args[:last]...), storedInOrder...), args[last])
 	if msg, err := exec.Command(ff, append([]string{"-nostdin", "-loglevel", "error", "-y"}, args...)...).CombinedOutput(); err != nil {
 		t.Fatalf("ffmpeg %v: %v %s", args, err, msg)
 	}
@@ -91,7 +99,8 @@ func blackVideo(t *testing.T, ff, size string, secs int, sup string) string {
 		maps = append(maps, "-map", "2")
 	}
 	args = append(append(args, maps...), "-c:v", "libx264", "-preset", "ultrafast", "-g", "48", "-pix_fmt", "yuv420p",
-		"-c:a", "ac3", "-c:s", "copy", "-copyts", out)
+		"-c:a", "ac3", "-c:s", "copy", "-copyts")
+	args = append(append(args, storedInOrder...), out)
 	if msg, err := exec.Command(ff, args...).CombinedOutput(); err != nil {
 		t.Skipf("cannot build fixture (needs libx264 and ac3): %v %s", err, msg)
 	}
@@ -222,7 +231,7 @@ func TestPictureSubtitleBurnedIn(t *testing.T) {
 	ffrun(t, ff, "-fix_sub_duration", "-i", blackVideo(t, ff, "320x180", 30, dvdSup), "-map", "0", "-c", "copy",
 		"-c:s", "dvdsub", "-s:s", "720x480", "-copyts", tmp)
 	vob := filepath.Join(t.TempDir(), "vob.mkv")
-	ffrun(t, ff, "-i", tmp, "-map", "0", "-c", "copy", "-copyts", vob) // interleaves by time again
+	ffrun(t, ff, "-i", tmp, "-map", "0", "-c", "copy", "-copyts", vob) // puts the cues back in order
 
 	// The pixel is in the middle of the box, as each canvas maps to 320x180.
 	// The .sub is named to ffmpeg, so it is the one found whatever it is called.
