@@ -144,9 +144,9 @@ Also asked the same day: item 1 above, changed to a splash animation, and items 
 
 **Shape of the work:** TV only, a DreamService. It shows only titles the current profile may see, and nothing when signed out. The title moves around the screen so it does not burn in.
 
-### 14. Picture-based subtitles on the TV (built on the server only, #273)
+### ~~14. Picture-based subtitles on the TV~~ (built, #273 and the apps PR)
 
-**Built:** the server draws a chosen picture subtitle into a converted video, and the web app can pick one. The TV and phone apps cannot yet. Speed on a 4K HDR file is not measured.
+**Built:** the server draws a chosen picture subtitle into a converted video, and the web, TV and phone apps can pick one. Friends' titles are not offered it: the relay does not say the friend's server can. Speed on a 4K HDR file is not measured.
 
 **Asked:** image subtitles (PGS, the kind on most 4K discs) when the video has to be converted.
 

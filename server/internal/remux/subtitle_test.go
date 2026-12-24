@@ -664,9 +664,9 @@ func TestSubtitleFrameNonSquarePixels(t *testing.T) {
 		{720, 480, 8.0 / 9, 1920, 1080, 960, 480},    // 4:3 in a 16:9 canvas
 		{720, 360, 32.0 / 27, 720, 480, 720, 480},    // DVD pixels compare as counted
 		{720, 480, 32.0 / 27, 720, 480, 720, 480},
-		{1440, 1080, 4.0 / 3, 1440, 1080, 1440, 1080}, // a canvas of the video's size
-		{1920, 1080, 1.0 / 500, 1920, 1080, 1920, 1080},
-		{1920, 1080, 500, 1920, 1080, 1920, 1080},
+		{1440, 1080, 4.0 / 3, 1440, 1080, 1440, 1080},  // a canvas of the video's size
+		{1920, 800, 1.0 / 500, 1920, 1080, 1920, 1080}, // pixel shapes too odd to believe
+		{1920, 800, 500, 1920, 1080, 1920, 1080},
 		{1920, 1080, 0, 4096, 16, 1920, 1080},   // a canvas far wider than any picture
 		{1920, 1080, 0, 1280, 1440, 1920, 2160}, // tall, but within bounds
 		{1920, 200, 0, 1920, 1080, 1920, 200},   // would be over five times the video
