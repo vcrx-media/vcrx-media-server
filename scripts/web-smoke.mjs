@@ -543,7 +543,7 @@ async function main() {
     fail("home rows", `the Halloween row has no horror: ${halloween.titles.join(", ")}`);
   }
   const tvRow = rowsBefore.find((r) => r.id.startsWith("recently_added_tv:"));
-  if (!tvRow || !tvRow.notes.some((n) => /new episode/.test(n))) fail("home rows", `Recently Added TV has no "new episodes" note: ${JSON.stringify(tvRow)}`);
+  if (!tvRow || !tvRow.notes.some((n) => /new episode/.test(n))) fail("home rows", `Recently Added TV Shows has no "new episodes" note: ${JSON.stringify(tvRow)}`);
   const trendingRow = rowsBefore.find((r) => r.id === "trending");
   if (trendingRow) {
     if (trendingRow.more !== "#/row/trending") fail("home rows", `Trending's See all goes to ${trendingRow.more}`);
