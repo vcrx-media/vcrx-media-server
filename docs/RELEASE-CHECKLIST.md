@@ -108,6 +108,9 @@ Not yet drilled: the whole list on the live host, between two releases with a mi
 ## TV APK
 
 - [ ] Built from `main` with `tv/build-apk.sh`, signed with the release key (not a throwaway key).
+- [ ] For a release: the TV and phone APKs are built from the tagged commit, each signer matches the last release's app,
+      and `vcrx-tv-<version>.apk`, `vcrx-phone-<version>.apk` and `SHA256SUMS.txt` are attached to the GitHub release.
+      Never the debug APKs.
 - [ ] `versionCode` is higher than the installed one (Android refuses a downgrade).
 - [ ] Installed only when the TV is idle; nobody is watching.
 - [ ] On the TV: sign in or stay signed in, play one direct and one converted title, seek, resume, captions, Back

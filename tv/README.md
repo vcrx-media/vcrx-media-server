@@ -6,6 +6,8 @@ No telemetry, analytics, crash reporting, Google Play services, ads or accounts.
 
 ## Build the APK
 
+The [latest release](https://github.com/vcrx-media/vcrx-media-server/releases/latest) has this app already built and signed, as `vcrx-tv-<version>.apk`, with its SHA-256 in `SHA256SUMS.txt`. Build your own only if you want to: Android will not install an app signed with your key over one signed with the project's, or the other way round, without uninstalling first.
+
 One command, on any machine with Docker and buildx:
 
 ```sh
