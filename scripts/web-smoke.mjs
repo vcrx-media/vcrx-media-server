@@ -2364,7 +2364,8 @@ async function profilePicker(s, evaluate, getExceptions, setExceptions) {
 // The invite is the account: the admin mints an invite for Movies only, a
 // second browser (its own cookie jar, so not the admin) opens the link and
 // joins with no password, sees Movies and nothing else, never the profile
-// picker, and cannot replay the link; then the admin revokes it from Settings
+// picker, and the link takes two more devices and no fourth; a used up link
+// sends a signed-in browser Home. Then the admin revokes it from Settings
 // and its next request is refused. Then a TV's pairing code is approved from
 // the admin's phone page and the TV's poll gets its session.
 async function inviteLoop(s, evaluate, getExceptions, setExceptions) {
@@ -2429,7 +2430,13 @@ async function inviteLoop(s, evaluate, getExceptions, setExceptions) {
       const libs = ((await call("/libraries")).body || {}).libraries || [];
       const picker = (await call("/profiles")).status;
       const switched = (await call("/auth/switch", "POST", { user_id: 1 })).status;
-      const replay = (await call("/invites/redeem", "POST", { invite: ${JSON.stringify(minted.url.split("/").pop())} })).status;
+      // The same browser again is the same device. Two more use the invite up,
+      // and the next one is refused.
+      const redeem = (credentials) => fetch("/api/v1/invites/redeem", { method: "POST", credentials,
+        headers: { "X-VCRX-Client": "web", "Content-Type": "application/json" },
+        body: JSON.stringify({ invite: ${JSON.stringify(minted.url.split("/").pop())}, cookie: true, device: { name: "Spare browser" } }) })
+        .then(async (r) => ({ status: r.status, used: ((await r.json()).device || {}).devices_used }));
+      const replay = [await redeem("same-origin"), await redeem("omit"), await redeem("omit"), await redeem("omit")];
       const avatarBtn = !document.getElementById("nav-profile").hidden;
       location.hash = "#/settings";
       await wait(".settings dl");
@@ -2443,16 +2450,30 @@ async function inviteLoop(s, evaluate, getExceptions, setExceptions) {
       if (joined.libs.join() !== "Movies") fail("invite", `the invited device sees ${joined.libs.join(", ") || "nothing"}, not Movies only`);
       if (joined.picker !== 403 || joined.switched !== 403) fail("invite", `the invited device reached the profile picker (${joined.picker}) or a switch (${joined.switched})`);
       if (joined.avatarBtn) fail("invite", "the invited device shows the Switch profile button");
-      if (joined.replay !== 401) fail("invite", `replaying the spent invite answered ${joined.replay}, not 401`);
+      const replay = joined.replay.map((r) => `${r.status}:${r.used}`).join(" ");
+      if (replay !== "200:1 200:2 200:3 401:undefined") fail("invite", `opening the link again, on two more devices and on a fourth answered ${replay}`);
       if (!/Smoke Phone \(invited\)/.test(joined.settings)) fail("invite", `Settings does not say this is an invited device: ${joined.settings.slice(0, 120)}`);
     }
+    // The used up link sends the admin's signed-in browser Home, still itself.
+    const spent = `
+      const join = await wait(".invite-page button");
+      if (!join) return { why: "the used up link showed no invite page: " + document.getElementById("view").innerText.slice(0, 160) };
+      const page = document.querySelector(".invite-page").innerText;
+      join.click();
+      for (let i = 0; i < 40 && location.hash.startsWith("#/invite/") && !document.querySelector(".invite-page .form-error").innerText; i++) await sleep(150);
+      const err = document.querySelector(".invite-page .form-error");
+      return { page, hash: location.hash, err: err ? err.innerText : "" };`;
+    await s("Page.navigate", { url: minted.url });
+    const home = await evaluate(`${helpers} ${spent}`);
+    if (home.why) fail("invite", home.why);
+    else if (home.hash !== "#/") fail("invite", `a used up link left a signed-in browser on ${home.hash}: ${home.err}`);
     // The admin revokes it from Settings > Devices (a fresh load of the list).
     await s("Page.navigate", { url: `${base}/#/settings/devices?after=join` });
     const revoked = await evaluate(`${helpers}
       window.confirm = () => true;
       let row = null;
       for (let i = 0; i < 40 && !row; i++) {
-        row = [...document.querySelectorAll(".device-row")].find((r) => r.innerText.includes("Smoke Phone") && r.dataset.state === "active");
+        row = [...document.querySelectorAll(".device-row")].find((r) => r.innerText.includes("Smoke Phone") && !r.innerText.includes("Spare browser") && r.dataset.state === "active");
         if (!row) await sleep(150);
       }
       if (!row) return { why: "the redeemed device is not listed as active: " + document.getElementById("view").innerText.slice(0, 200) };
@@ -2461,14 +2482,17 @@ async function inviteLoop(s, evaluate, getExceptions, setExceptions) {
       let state = "";
       for (let i = 0; i < 40 && state !== "revoked"; i++) {
         await sleep(150);
-        const r = [...document.querySelectorAll(".device-row")].find((x) => x.innerText.includes("Smoke Phone"));
+        const r = document.querySelector('.device-row[data-id="' + row.dataset.id + '"]');
         state = r ? r.dataset.state : "";
       }
-      return { state, seen };`);
+      const others = [...document.querySelectorAll(".device-row")].filter((x) => x.innerText.includes("Spare browser")).map((x) => x.dataset.state);
+      return { state, seen, others };`);
     if (revoked.why) fail("invite", revoked.why);
     else {
       if (revoked.state !== "revoked") fail("invite", `after Revoke the device shows ${revoked.state}`);
       if (!/Last seen/.test(revoked.seen)) fail("invite", `the device row has no last seen: ${revoked.seen}`);
+      if (!/3 of 3 devices/.test(revoked.seen)) fail("invite", `the device row does not say how much of its invite is used: ${revoked.seen}`);
+      if (revoked.others.join() !== "active,active") fail("invite", `revoking one device left the invite's others ${revoked.others.join()}`);
     }
     const after = await devEval(`${call}
       const me = (await call("/me")).status;
@@ -2477,6 +2501,16 @@ async function inviteLoop(s, evaluate, getExceptions, setExceptions) {
       return { me, hash: location.hash };`);
     if (after.me !== 401) fail("invite", `after the revoke the device's next request answered ${after.me}, not 401`);
     if (!after.hash.startsWith("#/login")) fail("invite", `after the revoke the device stayed on ${after.hash}`);
+    // Signed out, the same link says to ask the owner, and stays put.
+    await d("Page.navigate", { url: minted.url });
+    const asked = await devEval(spent);
+    if (asked.why) fail("invite", asked.why);
+    else {
+      if (!/Ask the owner for a new link/.test(asked.err)) fail("invite", `a used up link told a signed-out browser "${asked.err}" on ${asked.hash}`);
+      if (asked.hash !== "#/") fail("invite", `a refused link stayed in the address bar: ${asked.hash}`);
+      if (/\b(null|undefined|NaN)\b/.test(asked.page)) fail("invite", `the invite page shows junk: ${asked.page}`);
+      if (!/Pair with a phone/.test(asked.page)) fail("invite", `the invite page does not say how a TV signs in: ${asked.page}`);
+    }
 
     // A TV pairs: it asks for a code (here from the signed-out browser), the
     // admin approves it on #/pair/<code>, and the TV's poll gets its session.
