@@ -158,6 +158,24 @@ class WatchNextSyncTest {
         assertEquals(1, screen.held.size)
     }
 
+    @Test
+    fun `a stopped run that stood for later asks hands the work to one of them`() = runTest {
+        val first = CompletableDeferred<Unit>()
+        source.wait = first
+        val running = launch { sync.sync() }
+        runCurrent()
+        val standsFor = launch { sync.sync() }
+        val later = launch { sync.sync() }
+        runCurrent()
+        source.wait = CompletableDeferred()
+        first.complete(Unit)
+        runCurrent()
+        source.wait = null
+        standsFor.cancel()
+        listOf(running, later).joinAll()
+        assertEquals(3, source.asked)
+    }
+
     private class FakeSource : WatchNextSource {
         var wide = true
         var wait: CompletableDeferred<Unit>? = null
