@@ -47,7 +47,7 @@ What VCRX lacks most is maturity rather than features. In this order:
 
 **Shape of the work:** TV only. The next episode's 16x9 thumbnail, its code and title, a short description, and the countdown drawn as a thin green bar filling under the image rather than a number in a sentence. A later step: show it as a card in the corner over the credits instead of cutting to black, using the credits markers that already exist.
 
-### 4. File details behind an expand button
+### 4. ~~File details behind an expand button~~ (built in #254)
 
 **Asked:** the file's technical details hidden behind a details button instead of always showing. **Widened 2026-12-24:** on the web and the Android apps, for movies and TV shows, hidden until the button is clicked.
 

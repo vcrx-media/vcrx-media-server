@@ -96,6 +96,9 @@ internal fun ShowDetails(item: Item, vm: DetailsViewModel, rowScroll: BringIntoV
         CompositionLocalProvider(LocalBringIntoViewSpec provides rowScroll, content = content)
     }
     val scrolled by remember { derivedStateOf { list.firstVisibleItemIndex > 2 } }
+    val technical = remember(episode?.id) { TechnicalPanel() }
+    val technicalButton = remember { FocusRequester() }
+    CloseTechnicalOnBack(technical, technicalButton)
 
     Box(Modifier.fillMaxSize()) {
         Backdrop(item, dimmed = scrolled)
@@ -124,8 +127,11 @@ internal fun ShowDetails(item: Item, vm: DetailsViewModel, rowScroll: BringIntoV
             // The focused episode's cast (its guests, then the show's) once known, else the show's.
             val people = episode?.takeIf { it.cast.isNotEmpty() || it.crew.isNotEmpty() } ?: item
             if (people.cast.isNotEmpty() || people.crew.isNotEmpty()) item(key = "cast") { keepRowScroll { CastRow(people) } }
-            val facts = episode?.let { webFacts(it) }.orEmpty()
-            if (facts.isNotEmpty()) item(key = "facts") { FactsList(facts) }
+            val facts = episode?.let { webFacts(it) } ?: DetailFacts()
+            if (facts.about.isNotEmpty()) item(key = "facts") { FactsList(facts.about) }
+            if (facts.file.isNotEmpty()) item(key = TECHNICAL) {
+                TechnicalDetails(facts.file, technical, technicalButton)
+            }
         }
     }
 }
