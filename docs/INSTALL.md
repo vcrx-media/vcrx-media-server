@@ -83,6 +83,23 @@ Environment variables (`deploy/.env.example`) and `/config/vcrx.yaml` (`deploy/v
 
 Anything written after the backup was taken is gone, so pick the newest one from before the problem. `TestRestoreDrill` in `server/internal/db` runs these steps against a backup taken at an older schema.
 
+## Video conversion on Intel graphics (optional)
+
+The server converts video on the CPU unless you turn this on. It needs a Linux host with Intel graphics (Broadwell, 2014, or newer) and the released `amd64` image or one built from this repository. On the host, `stat -c %g /dev/dri/renderD128` prints the group that owns the device. Put it in `deploy/.env` with the extra compose file:
+
+```
+COMPOSE_FILE=compose.yaml:compose.intel.yaml
+VCRX_RENDER_GID=993
+```
+
+Then run `docker compose up -d` from `deploy/`. For another device, also set `VCRX_TRANSCODE_DEVICE`. Remove the lines and run it again to turn it off.
+
+**Check it.** At startup the server encodes one second of test video on the chip. `docker compose logs vcrx | grep "graphics chip"` then says either `video is converted on the graphics chip` or `the graphics chip is not used`, with the reason, and **Activity > Now Playing** shows an admin the same. Each conversion the chip takes logs `converting video on the graphics chip`.
+
+**What stays on the CPU.** HDR sources, so tone mapping looks as it did; the split-screen IPTV picture; and decoding of anything but 8-bit H.264 and 8-bit or 10-bit HEVC. If the test fails, or the chip fails a conversion before its first picture, the CPU does it instead and the log says so. `VCRX_MAX_TRANSCODES` counts both kinds.
+
+**The driver** in the image is Debian's `intel-media-va-driver-non-free`: MIT licensed, but in Debian's non-free section because its shaders come without source. Intel chips before Gen 12 need them for this.
+
 ## Optional outside services
 
 VCRX needs none of these. Each one is off until you give it a key or a token.

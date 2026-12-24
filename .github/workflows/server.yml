@@ -88,6 +88,20 @@ jobs:
           docker compose -f deploy/compose.yaml config --format json |
             jq -e '.services.vcrx | (.mem_limit | tonumber) >= 1073741824 and .pids_limit > 0' > /dev/null
           VCRX_CPUS=1.5 docker compose -f deploy/compose.yaml config --format json | jq -e '.services.vcrx.cpus == 1.5' > /dev/null
+          # Intel graphics is an extra file: off, compose passes no device; on, one device and its group, no more rights.
+          docker compose -f deploy/compose.yaml config --format json |
+            jq -e '.services.vcrx | (has("devices") or has("group_add") or (.environment | has("VCRX_TRANSCODE_DEVICE"))) | not' > /dev/null
+          VCRX_RENDER_GID=993 docker compose -f deploy/compose.yaml -f deploy/compose.intel.yaml config --format json |
+            jq -e '.services.vcrx | (.devices | length) == 1 and .group_add == ["993"] and .cap_drop == ["ALL"] and .privileged != true
+              and .environment.VCRX_TRANSCODE_DEVICE == "/dev/dri/renderD128"' > /dev/null
+          # The image has Intel's driver, and its ffmpeg has the encoder, the filters and the options hwaccel.go uses.
+          docker run --rm --entrypoint sh vcrx-media-server:ci -ec '
+            test -f /usr/lib/x86_64-linux-gnu/dri/iHD_drv_video.so
+            ffmpeg -hide_banner -h encoder=h264_vaapi > /tmp/enc; ffmpeg -hide_banner -h filter=scale_vaapi > /tmp/scale
+            ffmpeg -hide_banner -filters > /tmp/filters
+            for o in low_power rc_mode VBR; do grep -qw -- "$o" /tmp/enc || { echo "h264_vaapi lacks $o"; exit 1; }; done
+            for o in force_original_aspect_ratio force_divisible_by format; do grep -qw "$o" /tmp/scale || { echo "scale_vaapi lacks $o"; exit 1; }; done
+            grep -qw hwupload /tmp/filters'
           # deploy.sh's migration dry run works in the image, offline, on a tmpfs copy.
           mkdir -p "$RUNNER_TEMP/live" && chmod 777 "$RUNNER_TEMP/live"
           docker run --rm -v "$RUNNER_TEMP/live:/config" vcrx-media-server:ci migrate

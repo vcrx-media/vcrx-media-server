@@ -31,6 +31,7 @@ import (
 	"github.com/pete-builds/vcrx-media-server/server/internal/loans"
 	"github.com/pete-builds/vcrx-media-server/server/internal/notify"
 	"github.com/pete-builds/vcrx-media-server/server/internal/playback"
+	"github.com/pete-builds/vcrx-media-server/server/internal/remux"
 	"github.com/pete-builds/vcrx-media-server/server/internal/subtitles"
 )
 
@@ -833,6 +834,16 @@ func TestActivityNowHistoryStatsAndTerminate(t *testing.T) {
 	if r.code != 200 || now.StreamCount != 1 || now.DirectPlay != 1 || now.Sessions[0].ID != ep || *now.Sessions[0].Username != "friend" ||
 		now.Sessions[0].ShowID == nil || *now.Sessions[0].ShowID != f.showID {
 		t.Fatalf("now playing: %d %s", r.code, r.body)
+	}
+
+	// The graphics device's test shows only when one is set.
+	if strings.Contains(string(r.body), `"hardware"`) {
+		t.Fatalf("hardware with no device set: %s", r.body)
+	}
+	f.srv.Hardware = &remux.HardwareStatus{Device: "/dev/dri/renderD128", Reason: "no driver"}
+	if r = f.do("GET", "/api/v1/admin/activity/now", f.adminTok, nil); !strings.Contains(string(r.body),
+		`"hardware":{"device":"/dev/dri/renderD128","active":false,"reason":"no driver"}`) || !strings.Contains(string(r.body), `"stream_count":1`) {
+		t.Fatalf("now playing with a failed device: %s", r.body)
 	}
 
 	var hist activity.History
