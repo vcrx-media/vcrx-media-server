@@ -27,10 +27,10 @@ import androidx.lifecycle.viewModelScope
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import io.github.pete_builds.vcrx.tv.AppGraph
-import io.github.pete_builds.vcrx.tv.data.DeviceInfo
-import io.github.pete_builds.vcrx.tv.net.ApiException
-import io.github.pete_builds.vcrx.tv.net.AutoLoginRequest
-import io.github.pete_builds.vcrx.tv.net.LoginRequest
+import io.github.pete_builds.vcrx.data.DeviceInfo
+import io.github.pete_builds.vcrx.net.ApiException
+import io.github.pete_builds.vcrx.net.AutoLoginRequest
+import io.github.pete_builds.vcrx.net.LoginRequest
 import io.github.pete_builds.vcrx.tv.ui.LocalAppActions
 import io.github.pete_builds.vcrx.tv.ui.components.BrandButton
 import io.github.pete_builds.vcrx.tv.ui.components.Label

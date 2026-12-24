@@ -1,7 +1,7 @@
 package io.github.pete_builds.vcrx.mobile.music
 
-import io.github.pete_builds.vcrx.mobile.net.AudiobookBook
-import io.github.pete_builds.vcrx.mobile.net.AudiobookFacet
+import io.github.pete_builds.vcrx.net.AudiobookBook
+import io.github.pete_builds.vcrx.net.AudiobookFacet
 
 /**
  * The rules of the Audiobooks dashboard, kept apart from Compose so they have unit

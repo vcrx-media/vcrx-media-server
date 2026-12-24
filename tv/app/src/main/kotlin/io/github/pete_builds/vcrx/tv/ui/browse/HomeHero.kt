@@ -23,7 +23,7 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import coil3.compose.AsyncImage
 import io.github.pete_builds.vcrx.tv.graph
-import io.github.pete_builds.vcrx.tv.net.Item
+import io.github.pete_builds.vcrx.net.Item
 import io.github.pete_builds.vcrx.tv.ui.components.Label
 import io.github.pete_builds.vcrx.tv.ui.components.episodeCode
 import io.github.pete_builds.vcrx.tv.ui.details.formatRuntime

@@ -42,9 +42,9 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import io.github.pete_builds.vcrx.tv.AppGraph
 import io.github.pete_builds.vcrx.tv.graph
-import io.github.pete_builds.vcrx.tv.net.ApiException
-import io.github.pete_builds.vcrx.tv.net.BeforeMovieSettings
-import io.github.pete_builds.vcrx.tv.net.HomeRow
+import io.github.pete_builds.vcrx.net.ApiException
+import io.github.pete_builds.vcrx.net.BeforeMovieSettings
+import io.github.pete_builds.vcrx.net.HomeRow
 import io.github.pete_builds.vcrx.tv.player.CaptionStyles
 import io.github.pete_builds.vcrx.tv.player.rememberServerSkipIntro
 import io.github.pete_builds.vcrx.tv.settings.Choices

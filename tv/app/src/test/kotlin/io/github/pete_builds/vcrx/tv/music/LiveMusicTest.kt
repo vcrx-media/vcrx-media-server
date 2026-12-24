@@ -1,11 +1,11 @@
 package io.github.pete_builds.vcrx.tv.music
 
-import io.github.pete_builds.vcrx.tv.net.LmaArtistYears
-import io.github.pete_builds.vcrx.tv.net.LmaHome
-import io.github.pete_builds.vcrx.tv.net.LmaUpload
-import io.github.pete_builds.vcrx.tv.net.LmaRecording
-import io.github.pete_builds.vcrx.tv.net.LmaShow
-import io.github.pete_builds.vcrx.tv.net.LmaTrack
+import io.github.pete_builds.vcrx.net.LmaArtistYears
+import io.github.pete_builds.vcrx.net.LmaHome
+import io.github.pete_builds.vcrx.net.LmaUpload
+import io.github.pete_builds.vcrx.net.LmaRecording
+import io.github.pete_builds.vcrx.net.LmaShow
+import io.github.pete_builds.vcrx.net.LmaTrack
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull

@@ -1,9 +1,9 @@
 package io.github.pete_builds.vcrx.tv.player
 
-import io.github.pete_builds.vcrx.tv.net.ApiException
-import io.github.pete_builds.vcrx.tv.net.ApiJson
-import io.github.pete_builds.vcrx.tv.net.BUSY_MESSAGE
-import io.github.pete_builds.vcrx.tv.net.httpError
+import io.github.pete_builds.vcrx.net.ApiException
+import io.github.pete_builds.vcrx.net.ApiJson
+import io.github.pete_builds.vcrx.net.BUSY_MESSAGE
+import io.github.pete_builds.vcrx.net.httpError
 import java.io.IOException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse

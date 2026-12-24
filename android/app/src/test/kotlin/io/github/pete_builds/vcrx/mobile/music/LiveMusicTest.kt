@@ -1,9 +1,9 @@
 package io.github.pete_builds.vcrx.mobile.music
 
-import io.github.pete_builds.vcrx.mobile.net.LmaArtistYears
-import io.github.pete_builds.vcrx.mobile.net.LmaHome
-import io.github.pete_builds.vcrx.mobile.net.LmaRecording
-import io.github.pete_builds.vcrx.mobile.net.LmaUpload
+import io.github.pete_builds.vcrx.net.LmaArtistYears
+import io.github.pete_builds.vcrx.net.LmaHome
+import io.github.pete_builds.vcrx.net.LmaRecording
+import io.github.pete_builds.vcrx.net.LmaUpload
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test

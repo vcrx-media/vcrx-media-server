@@ -1,7 +1,7 @@
 package io.github.pete_builds.vcrx.tv.ui.browse
 
-import io.github.pete_builds.vcrx.tv.net.LiveChannel
-import io.github.pete_builds.vcrx.tv.net.LiveProgram
+import io.github.pete_builds.vcrx.net.LiveChannel
+import io.github.pete_builds.vcrx.net.LiveProgram
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue

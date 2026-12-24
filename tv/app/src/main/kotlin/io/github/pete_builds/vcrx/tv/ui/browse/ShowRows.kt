@@ -1,7 +1,7 @@
 package io.github.pete_builds.vcrx.tv.ui.browse
 
-import io.github.pete_builds.vcrx.tv.net.HomeRow
-import io.github.pete_builds.vcrx.tv.net.Item
+import io.github.pete_builds.vcrx.net.HomeRow
+import io.github.pete_builds.vcrx.net.Item
 
 /**
  * The rows a TV library opens on, as Home does (Pete, 2026-11-03: "when someone

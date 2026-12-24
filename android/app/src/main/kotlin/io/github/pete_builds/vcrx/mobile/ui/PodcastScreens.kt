@@ -73,27 +73,27 @@ import io.github.pete_builds.vcrx.mobile.music.Opml
 import io.github.pete_builds.vcrx.mobile.music.PodcastCharts
 import io.github.pete_builds.vcrx.mobile.music.PodcastPlayback
 import io.github.pete_builds.vcrx.mobile.music.PodcastSubscribing
-import io.github.pete_builds.vcrx.mobile.net.ApiException
-import io.github.pete_builds.vcrx.mobile.net.PodcastCategories
-import io.github.pete_builds.vcrx.mobile.net.PodcastCategory
-import io.github.pete_builds.vcrx.mobile.net.PodcastChartShow
-import io.github.pete_builds.vcrx.mobile.net.PodcastEpisode
-import io.github.pete_builds.vcrx.mobile.net.PodcastSearchResult
-import io.github.pete_builds.vcrx.mobile.net.episodeArtworkUrl
-import io.github.pete_builds.vcrx.mobile.net.podcastArtworkUrl
-import io.github.pete_builds.vcrx.mobile.net.podcastCategories
-import io.github.pete_builds.vcrx.mobile.net.podcastChart
-import io.github.pete_builds.vcrx.mobile.net.podcastContinue
-import io.github.pete_builds.vcrx.mobile.net.podcastExportOpml
-import io.github.pete_builds.vcrx.mobile.net.podcastImportOpml
-import io.github.pete_builds.vcrx.mobile.net.podcastNewEpisodes
-import io.github.pete_builds.vcrx.mobile.net.podcastRefresh
-import io.github.pete_builds.vcrx.mobile.net.podcastSearch
-import io.github.pete_builds.vcrx.mobile.net.podcastSetCategories
-import io.github.pete_builds.vcrx.mobile.net.podcastSetPlayed
-import io.github.pete_builds.vcrx.mobile.net.podcastShow
-import io.github.pete_builds.vcrx.mobile.net.podcastSubscribe
-import io.github.pete_builds.vcrx.mobile.net.podcasts
+import io.github.pete_builds.vcrx.net.ApiException
+import io.github.pete_builds.vcrx.net.PodcastCategories
+import io.github.pete_builds.vcrx.net.PodcastCategory
+import io.github.pete_builds.vcrx.net.PodcastChartShow
+import io.github.pete_builds.vcrx.net.PodcastEpisode
+import io.github.pete_builds.vcrx.net.PodcastSearchResult
+import io.github.pete_builds.vcrx.net.episodeArtworkUrl
+import io.github.pete_builds.vcrx.net.podcastArtworkUrl
+import io.github.pete_builds.vcrx.net.podcastCategories
+import io.github.pete_builds.vcrx.net.podcastChart
+import io.github.pete_builds.vcrx.net.podcastContinue
+import io.github.pete_builds.vcrx.net.podcastExportOpml
+import io.github.pete_builds.vcrx.net.podcastImportOpml
+import io.github.pete_builds.vcrx.net.podcastNewEpisodes
+import io.github.pete_builds.vcrx.net.podcastRefresh
+import io.github.pete_builds.vcrx.net.podcastSearch
+import io.github.pete_builds.vcrx.net.podcastSetCategories
+import io.github.pete_builds.vcrx.net.podcastSetPlayed
+import io.github.pete_builds.vcrx.net.podcastShow
+import io.github.pete_builds.vcrx.net.podcastSubscribe
+import io.github.pete_builds.vcrx.net.podcasts
 import io.github.pete_builds.vcrx.mobile.offline.DownloadEligibility
 import io.github.pete_builds.vcrx.mobile.offline.DownloadKeys
 import java.text.DateFormat
@@ -289,7 +289,7 @@ fun PodcastsScreen(onShow: (Long) -> Unit, onAdd: () -> Unit, remote: MusicRemot
 
 /** A show the person subscribes to: its artwork, title and how many episodes are new. */
 @Composable
-private fun ShowCard(p: io.github.pete_builds.vcrx.mobile.net.Podcast, onShow: (Long) -> Unit) {
+private fun ShowCard(p: io.github.pete_builds.vcrx.net.Podcast, onShow: (Long) -> Unit) {
     val graph = LocalContext.current.graph
     Column(Modifier.width(130.dp).clickable { onShow(p.id) }) {
         Art(if (p.hasArtwork) graph.api.podcastArtworkUrl(p.id) else null, Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(6.dp)))

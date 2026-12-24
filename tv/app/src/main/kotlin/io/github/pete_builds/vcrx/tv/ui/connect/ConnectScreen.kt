@@ -33,8 +33,8 @@ import io.github.pete_builds.vcrx.tv.R
 import io.github.pete_builds.vcrx.discovery.NEARBY_DEVICES_NEEDED
 import io.github.pete_builds.vcrx.discovery.rememberFoundServers
 import io.github.pete_builds.vcrx.discovery.rememberLocalNetworkAccess
-import io.github.pete_builds.vcrx.tv.net.ApiException
-import io.github.pete_builds.vcrx.tv.net.ServerAddress
+import io.github.pete_builds.vcrx.net.ApiException
+import io.github.pete_builds.vcrx.net.ServerAddress
 import io.github.pete_builds.vcrx.tv.ui.LocalAppActions
 import io.github.pete_builds.vcrx.tv.ui.components.BrandButton
 import io.github.pete_builds.vcrx.tv.ui.components.BrandDialog

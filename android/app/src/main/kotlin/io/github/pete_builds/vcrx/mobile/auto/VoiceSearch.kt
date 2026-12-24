@@ -1,8 +1,8 @@
 package io.github.pete_builds.vcrx.mobile.auto
 
-import io.github.pete_builds.vcrx.mobile.net.AudiobookBook
-import io.github.pete_builds.vcrx.mobile.net.Podcast
-import io.github.pete_builds.vcrx.mobile.net.PodcastEpisode
+import io.github.pete_builds.vcrx.net.AudiobookBook
+import io.github.pete_builds.vcrx.net.Podcast
+import io.github.pete_builds.vcrx.net.PodcastEpisode
 
 /**
  * Search across music, audiobooks and podcasts, for Android Auto's search and

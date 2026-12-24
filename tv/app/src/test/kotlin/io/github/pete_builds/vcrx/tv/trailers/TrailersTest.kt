@@ -1,10 +1,10 @@
 package io.github.pete_builds.vcrx.tv.trailers
 
-import io.github.pete_builds.vcrx.tv.net.ApiJson
-import io.github.pete_builds.vcrx.tv.net.Item
-import io.github.pete_builds.vcrx.tv.net.PlaybackRequest
-import io.github.pete_builds.vcrx.tv.net.Capabilities
-import io.github.pete_builds.vcrx.tv.net.Trailer
+import io.github.pete_builds.vcrx.net.ApiJson
+import io.github.pete_builds.vcrx.net.Item
+import io.github.pete_builds.vcrx.net.PlaybackRequest
+import io.github.pete_builds.vcrx.net.Capabilities
+import io.github.pete_builds.vcrx.net.Trailer
 import io.github.pete_builds.vcrx.tv.settings.Preferences
 import io.github.pete_builds.vcrx.tv.settings.TrailerMode
 import org.junit.Assert.assertEquals
