@@ -18,6 +18,8 @@ func TestCheckIPRefusesEveryNonPublicAddress(t *testing.T) {
 		"100.127.255.255", "224.0.0.1", "239.255.255.250", "255.255.255.255", "0.0.0.0", "198.18.0.1", "192.0.0.8",
 		"::1", "::", "fe80::1", "fc00::1", "fd12:3456::1", "ff02::1", "::ffff:127.0.0.1", "::ffff:10.0.0.5", "64:ff9b::7f00:1",
 		"2002:7f00:1::1", "fec0::1",
+		"2002:7f00:1::1%eth0", "64:ff9b::7f00:1%eth0", "64:ff9b:1::1%1", "fec0::1%eth0", "::7f00:1", "::a00:5%eth0",
+		"0.1.2.3", "::ffff:0.1.2.3", "240.0.0.1", "250.1.2.3",
 	}
 	for _, s := range refused {
 		if err := CheckIP(netip.MustParseAddr(s)); !Refused(err) {
@@ -53,7 +55,7 @@ func TestParseURLRefusals(t *testing.T) {
 func TestDialCheckRefusesWhatANameResolvesTo(t *testing.T) {
 	t.Parallel()
 	g := Guard{}
-	for _, dialed := range []string{"127.0.0.1:80", "10.9.9.9:443", "[::1]:443", "[fe80::1%en0]:80", "169.254.169.254:80"} {
+	for _, dialed := range []string{"127.0.0.1:80", "10.9.9.9:443", "[::1]:443", "[fe80::1%en0]:80", "[fec0::1%en0]:80", "[2002:7f00:1::1%en0]:80", "169.254.169.254:80"} {
 		if err := g.dialCheck("feeds.example.com:443", dialed); !Refused(err) {
 			t.Errorf("feeds.example.com resolving to %s: %v, want refused", dialed, err)
 		}

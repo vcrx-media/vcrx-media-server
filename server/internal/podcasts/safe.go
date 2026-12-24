@@ -37,6 +37,9 @@ type Guard struct {
 }
 
 var refusedPrefixes = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),     // "this network"
+	netip.MustParsePrefix("240.0.0.0/4"),   // reserved
+	netip.MustParsePrefix("::/96"),         // IPv4-compatible, embeds an IPv4 address
 	netip.MustParsePrefix("100.64.0.0/10"), // carrier-grade NAT
 	netip.MustParsePrefix("192.0.0.0/24"),  // IETF protocol assignments
 	netip.MustParsePrefix("198.18.0.0/15"), // benchmarking
@@ -50,7 +53,8 @@ var refusedPrefixes = []netip.Prefix{
 // private, link-local, carrier-grade NAT, multicast, unspecified, and the
 // translation prefixes that can lead back into them.
 func CheckIP(a netip.Addr) error {
-	a = a.Unmap()
+	// A zoned address is in no prefix, so the zone goes before the checks.
+	a = a.WithZone("").Unmap()
 	if !a.IsValid() || !a.IsGlobalUnicast() || a.IsPrivate() || a.IsLoopback() || a.IsLinkLocalUnicast() ||
 		a.IsMulticast() || a.IsUnspecified() || a.IsInterfaceLocalMulticast() {
 		return fmt.Errorf("%w: %s is not a public address", ErrRefused, a)
