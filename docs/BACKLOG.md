@@ -119,4 +119,4 @@ These came from reading the code and the plan for gaps. None is agreed; each nee
 2. ~~**Live Music Archive on the TV.**~~ Built as plan step 4 in `docs/plans/2026-11-24-logins-and-stores.md` (the TV half; the phone follows).
 3. **Friends' titles on the TV.** Milestone 9 says the TV app does not show titles from linked servers yet; the web app does.
 4. **A screensaver from the library.** Slow crossfades of backdrops from what is in the library, with the title in the corner, as a Google TV screensaver (a DreamService), so an idle TV advertises the shelf.
-5. **Image subtitles on the TV.** `docs/PLAN.md` lists burn-in of image subtitles (PGS, the kind on most 4K discs) as still to come; until it lands, those subtitles do not show on the TV.
+5. **Image subtitles on the TV.** `docs/PLAN.md` lists burn-in of image subtitles (PGS, the kind on most 4K discs) as still to come; until it lands, they show on the TV only when the file plays directly, never on a converted stream.

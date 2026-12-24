@@ -45,7 +45,7 @@ Every feature in detail: [docs/FEATURES.md](docs/FEATURES.md).
 
 ## Status
 
-Milestones 1 to 8 of [the plan](docs/PLAN.md) are done, plus the first parts of 9 and 10. There is no tagged release yet: `main` is what runs.
+Milestones 1 to 8 of [the plan](docs/PLAN.md) are done, plus the first parts of 9 and 10. The [latest release](https://github.com/vcrx-media/vcrx-media-server/releases/latest) has the server image and the signed TV and phone apps.
 
 Still to come: online lists such as the IMDb Top 250, playlists, VA-API hardware acceleration, burned-in picture subtitles, setlists and tape trading, and TV platforms beyond Google TV.
 
@@ -59,15 +59,18 @@ cd vcrx-media-server/deploy
 cp .env.example .env                       # set VCRX_MOVIES_DIR and VCRX_TV_DIR
 mkdir -p data/config data/cache
 cp vcrx.example.yaml data/config/vcrx.yaml # declares the Movies and TV libraries
-docker compose up -d --build
+echo VCRX_IMAGE=ghcr.io/vcrx-media/vcrx-media-server:latest >> .env
+docker compose pull && docker compose up -d --no-build
 docker compose logs -f vcrx                # watch the first scan
 ```
 
+That runs the released image, which is `linux/amd64` only. To build it from source instead, leave out the `VCRX_IMAGE` line and run `docker compose up -d --build`.
+
 Then open `http://<server-ip>:3750/` in a browser on the same network. A new server opens on **Set up**: choose the admin's username and password, and you land in Settings, Libraries, signed in. Setup is offered only while the server has no account and only on its local network; once it has run, everyone gets the normal sign-in. Finish it before exposing the server to the internet. (No browser handy? `docker compose exec vcrx vcrx user add -username you -admin` does the same.) Your media is mounted read-only, so VCRX never changes it, and any other media server on the same host keeps running untouched.
 
-**On the TV:** build the APK with one command and sideload it with ADB, as [tv/README.md](tv/README.md) describes, then pick your server under **Servers on this network** (or enter `http://<server-ip>:3750`) and sign in.
+**On the TV:** download `vcrx-tv-<version>.apk` from the [latest release](https://github.com/vcrx-media/vcrx-media-server/releases/latest) and sideload it with ADB, as [tv/README.md](tv/README.md) describes (or build it yourself with one command), then pick your server under **Servers on this network** (or enter `http://<server-ip>:3750`) and sign in.
 
-**On a phone or tablet:** build the APK with `./android/build-apk.sh` and sideload it, as [android/README.md](android/README.md) describes, then pick your server the same way (or enter its address) and sign in.
+**On a phone or tablet:** download `vcrx-phone-<version>.apk` from the [latest release](https://github.com/vcrx-media/vcrx-media-server/releases/latest) and open it on the phone, as [android/README.md](android/README.md) describes (or build it yourself with `./android/build-apk.sh`), then pick your server the same way (or enter its address) and sign in.
 
 The apps find the server because it advertises itself on the home network (mDNS, `_vcrx._tcp`: its name, id, version and port, nothing more). It is on by default; turn it off in Settings > Discovery or with `mdns.enabled: false`. Details in [docs/INSTALL.md](docs/INSTALL.md#finding-the-server-on-the-network).
 
