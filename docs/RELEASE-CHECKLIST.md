@@ -19,8 +19,8 @@ For every server deploy and every TV APK. A box is ticked only when the step ran
 - [ ] `appVersionName` in `tv/gradle.properties` and `android/gradle.properties` is the new version, merged before the tag
       (the `release` workflow refuses a tag they do not match).
 - [ ] The release is a tag on `main` (`git tag vX.Y.Z && git push origin vX.Y.Z`) and its `release` workflow
-      passed: the image is on ghcr.io, labelled with the version, with an SBOM and build provenance, and its
-      `Image pulls without a login` job passed (a server pulls without a login; a new package starts private).
+      passed: the image is on ghcr.io for linux/amd64 and linux/arm64, labelled with the version, with an SBOM and
+      build provenance, and its `Image pulls without a login` job passed (a server pulls without a login; a new package starts private).
 - [ ] The version running now is noted, so there is something to go back to.
 - [ ] A migration is coming: the pre-migration backup will be written to `data/config/backups`; there is free space
       for another copy of the database.
@@ -122,4 +122,3 @@ Not yet drilled: the whole list on the live host, between two releases with a mi
 
 - ffmpeg in the image is Debian's, unpinned: a rebuild of the same commit can change playback behaviour.
 - A host that runs `deploy.sh` without `--release` still builds its own image; releases are built once in CI.
-- The released image is linux/amd64 only.

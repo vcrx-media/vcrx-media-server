@@ -1,0 +1,75 @@
+# The release builds what a pull request's other checks do not: the arm64
+# image and both architectures under one tag. This runs those build steps when
+# their inputs change. Nothing is pushed anywhere.
+name: release-check
+
+on:
+  pull_request:
+    paths: ["Dockerfile", ".dockerignore", "server/go.mod", "server/go.sum", ".github/workflows/release.yml", ".github/workflows/release-check.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  multiarch:
+    name: Both architectures under one tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          image: docker.io/tonistiigi/binfmt:qemu-v10.2.3@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
+          platforms: arm64
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      # The release's build, written to a file in place of the registry.
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          outputs: type=oci,dest=${{ runner.temp }}/image.tar
+          provenance: true
+          sbom: true
+          cache-from: type=gha,scope=release-check
+          cache-to: type=gha,scope=release-check,mode=max
+      - name: The index holds both architectures, each with its attestations
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/oci"
+          tar -xf "$RUNNER_TEMP/image.tar" -C "$RUNNER_TEMP/oci"
+          index="$RUNNER_TEMP/oci/blobs/$(jq -r '.manifests[0].digest | sub(":"; "/")' "$RUNNER_TEMP/oci/index.json")"
+          jq -r '.manifests[] | "\(.platform.os)/\(.platform.architecture)"' "$index"
+          jq -e '[.manifests[].platform | select(.os == "linux") | .architecture] | sort == ["amd64", "arm64"]' "$index" > /dev/null
+          jq -e '[.manifests[] | select(.annotations["vnd.docker.reference.type"] == "attestation-manifest")] | length == 2' "$index" > /dev/null
+
+  arm64:
+    name: Image starts on ARM
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          push: false
+          load: true
+          tags: vcrx-media-server:ci
+          cache-from: type=gha,scope=release-check-arm64
+          cache-to: type=gha,scope=release-check-arm64,mode=max
+      - name: It runs, has ffmpeg, and migrates a new database
+        run: |
+          set -euo pipefail
+          [ "$(docker image inspect --format '{{.Architecture}}' vcrx-media-server:ci)" = arm64 ]
+          docker run --rm vcrx-media-server:ci version
+          docker run --rm --entrypoint ffprobe vcrx-media-server:ci -version | head -1
+          mkdir -p "$RUNNER_TEMP/live" && chmod 777 "$RUNNER_TEMP/live"
+          docker run --rm --network none -v "$RUNNER_TEMP/live:/config" vcrx-media-server:ci migrate
