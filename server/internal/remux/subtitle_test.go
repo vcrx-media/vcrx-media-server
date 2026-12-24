@@ -1,0 +1,447 @@
+package remux
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// box is the white rectangle a test subtitle draws, on its canvas.
+type box struct{ x, y, w, h int }
+
+// hdBox sits low in the middle of a 1080p canvas, as dialogue does.
+var hdBox = box{760, 900, 400, 100}
+
+// writeSup writes a PGS (.sup) file that shows a white box during each cue,
+// given as start and end seconds. ffmpeg cannot encode PGS, so the segments
+// are written by hand: composition, window, palette, object (run-length
+// encoded), end; then a composition with no object to clear it.
+func writeSup(t *testing.T, path string, cw, ch int, b box, cues ...[2]float64) {
+	t.Helper()
+	var out []byte
+	u16 := func(v ...int) []byte {
+		var p []byte
+		for _, x := range v {
+			p = binary.BigEndian.AppendUint16(p, uint16(x))
+		}
+		return p
+	}
+	seg := func(at float64, kind byte, data ...[]byte) {
+		d := slices.Concat(data...)
+		out = append(out, 'P', 'G')
+		out = binary.BigEndian.AppendUint32(out, uint32(at*90000))
+		out = binary.BigEndian.AppendUint32(out, 0)
+		out = append(out, kind)
+		out = append(out, u16(len(d))...)
+		out = append(out, d...)
+	}
+	// One line is a run of b.w pixels of colour 1, then end of line.
+	line := []byte{0, 0xC0 | byte(b.w>>8), byte(b.w), 1, 0, 0}
+	rle := bytes.Repeat(line, b.h)
+	size := len(rle) + 4
+	window := slices.Concat([]byte{1, 0}, u16(b.x, b.y, b.w, b.h))
+	for n, c := range cues {
+		seg(c[0], 0x16, u16(cw, ch), []byte{0x10}, u16(2*n), []byte{0x80, 0, 0, 1}, u16(0), []byte{0, 0}, u16(b.x, b.y))
+		seg(c[0], 0x17, window)
+		seg(c[0], 0x14, []byte{0, 0, 1, 235, 128, 128, 255})
+		seg(c[0], 0x15, u16(0), []byte{0, 0xC0, byte(size >> 16), byte(size >> 8), byte(size)}, u16(b.w, b.h), rle)
+		seg(c[0], 0x80)
+		seg(c[1], 0x16, u16(cw, ch), []byte{0x10}, u16(2*n+1), []byte{0, 0, 0, 0})
+		seg(c[1], 0x17, window)
+		seg(c[1], 0x80)
+	}
+	if err := os.WriteFile(path, out, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func ffrun(t *testing.T, ff string, args ...string) {
+	t.Helper()
+	if msg, err := exec.Command(ff, append([]string{"-nostdin", "-loglevel", "error", "-y"}, args...)...).CombinedOutput(); err != nil {
+		t.Fatalf("ffmpeg %v: %v %s", args, err, msg)
+	}
+}
+
+// blackVideo writes a black 24 fps video with AC-3 audio, so only a subtitle
+// can light a pixel. The subtitle file sup, when given, goes in as stream 2.
+func blackVideo(t *testing.T, ff, size string, secs int, sup string) string {
+	t.Helper()
+	out := filepath.Join(t.TempDir(), "in.mkv")
+	d := strconv.Itoa(secs)
+	args := []string{"-nostdin", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=black:s=" + size + ":r=24:d=" + d,
+		"-f", "lavfi", "-i", "sine=duration=" + d}
+	maps := []string{"-map", "0", "-map", "1"}
+	if sup != "" {
+		args = append(args, "-i", sup)
+		maps = append(maps, "-map", "2")
+	}
+	args = append(append(args, maps...), "-c:v", "libx264", "-preset", "ultrafast", "-g", "48", "-pix_fmt", "yuv420p",
+		"-c:a", "ac3", "-c:s", "copy", "-copyts", out)
+	if msg, err := exec.Command(ff, args...).CombinedOutput(); err != nil {
+		t.Skipf("cannot build fixture (needs libx264 and ac3): %v %s", err, msg)
+	}
+	return out
+}
+
+// lit decodes a converted video and reports, for every frame, whether the
+// pixel at x, y is white.
+func lit(t *testing.T, ff, file string, x, y int) []bool {
+	t.Helper()
+	out, err := exec.Command(ff, "-nostdin", "-loglevel", "error", "-i", file, "-map", "0:v:0",
+		"-vf", fmt.Sprintf("format=gray,crop=2:2:%d:%d", x, y), "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "gray", "pipe:1").Output()
+	if err != nil {
+		t.Fatalf("decode %s: %v", file, err)
+	}
+	frames := make([]bool, len(out)/4)
+	for i := range frames {
+		frames[i] = out[i*4] > 240
+	}
+	return frames
+}
+
+// shown checks that the pixel is white during the cues (in seconds of the
+// output) and black outside them, a third of a second either side.
+func shown(t *testing.T, frames []bool, cues ...[2]float64) {
+	t.Helper()
+	const margin = 0.34
+	if len(frames) == 0 {
+		t.Fatal("no video frames")
+	}
+	var wrong []string
+	for i, on := range frames {
+		at, want, edge := float64(i)/24, false, false
+		for _, c := range cues {
+			// A cue already on screen at a seek point starts with the
+			// stream: there is no edge at 0.
+			edge = edge || (c[0] > 0 && math.Abs(at-c[0]) < margin) || math.Abs(at-c[1]) < margin
+			want = want || (at >= c[0] && at < c[1])
+		}
+		if !edge && on != want {
+			wrong = append(wrong, fmt.Sprintf("%.2f s lit=%v", at, on))
+		}
+	}
+	if len(wrong) > 0 {
+		t.Errorf("want cues %v; %d frames wrong, such as %v", cues, len(wrong), wrong[:min(len(wrong), 6)])
+	}
+}
+
+// burned converts o with the subtitle drawn in, as fragmented MP4 or as HLS,
+// and returns a file that plays the result.
+func burned(t *testing.T, s *Service, o Options, hls bool) string {
+	t.Helper()
+	ctx := context.Background()
+	if err := s.InspectSubtitle(ctx, o.Path, o.Video.Subtitle, o.StartMs); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if hls {
+		if msg, err := exec.Command(s.FFmpeg, s.hlsArgs(o, dir)...).CombinedOutput(); err != nil {
+			t.Fatalf("hls: %v %s", err, msg)
+		}
+		return filepath.Join(dir, HLSPlaylist)
+	}
+	var buf bytes.Buffer
+	if err := s.Stream(ctx, &buf, o); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(dir, "out.mp4")
+	if err := os.WriteFile(out, buf.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func burnOptions(path string, sub Subtitle, w, h int, startMs int64) Options {
+	return Options{Path: path, StartMs: startMs, AudioIndex: 1, TranscodeAudio: true,
+		Video: &Video{SrcWidth: w, SrcHeight: h, FPS: 24, Subtitle: &sub}}
+}
+
+// writeIdx turns a VobSub track into the .idx and .sub pair that sits beside
+// a film, and returns the .idx.
+func writeIdx(t *testing.T, ff, fp, mkv string) string {
+	t.Helper()
+	dir := t.TempDir()
+	sub, idx := filepath.Join(dir, "film.sub"), filepath.Join(dir, "film.idx")
+	ffrun(t, ff, "-i", mkv, "-map", "0:2", "-c", "copy", "-copyts", "-f", "vob", sub)
+	out, err := exec.Command(fp, "-v", "error", "-show_entries", "packet=pts_time,pos", "-of", "csv=p=0", sub).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := "# VobSub index file, v7 (do not modify this line!)\nsize: 720x480\n" +
+		"palette: 000000, ffffff, ffffff, ffffff, ffffff, ffffff, ffffff, ffffff, ffffff, ffffff, ffffff, ffffff, ffffff, ffffff, ffffff, ffffff\n" +
+		"id: en, index: 0\n"
+	seen := map[int64]bool{}
+	for _, line := range strings.Fields(string(out)) {
+		f := strings.Split(line, ",")
+		at, err1 := strconv.ParseFloat(f[0], 64)
+		pos, err2 := strconv.ParseInt(f[1], 10, 64)
+		if err1 != nil || err2 != nil || seen[pos/2048] {
+			continue
+		}
+		seen[pos/2048] = true
+		ms := int(math.Round(at * 1000))
+		text += fmt.Sprintf("timestamp: %02d:%02d:%02d:%03d, filepos: %09x\n", ms/3600000, ms/60000%60, ms/1000%60, ms%1000, pos/2048*2048)
+	}
+	if err := os.WriteFile(idx, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return idx
+}
+
+// A picture subtitle is shown at the right time and place, gone afterwards,
+// and right after a seek, including a cue that began before the seek point.
+func TestPictureSubtitleBurnedIn(t *testing.T) {
+	ff, fp := tools(t)
+	s := New(ff, fp, 2, nil)
+	needX264(t, s)
+	cues := [][2]float64{{4, 12}, {20, 23}}
+
+	sup := filepath.Join(t.TempDir(), "in.sup")
+	writeSup(t, sup, 1920, 1080, hdBox, cues...)
+	pgs := blackVideo(t, ff, "320x180", 30, sup)
+
+	// VobSub, made from a PGS track on a DVD's canvas.
+	dvdSup := filepath.Join(t.TempDir(), "dvd.sup")
+	writeSup(t, dvdSup, 720, 480, box{260, 400, 200, 40}, cues...)
+	tmp := filepath.Join(t.TempDir(), "vob.mkv")
+	ffrun(t, ff, "-fix_sub_duration", "-i", blackVideo(t, ff, "320x180", 30, dvdSup), "-map", "0", "-c", "copy",
+		"-c:s", "dvdsub", "-s:s", "720x480", "-copyts", tmp)
+	vob := filepath.Join(t.TempDir(), "vob.mkv")
+	ffrun(t, ff, "-i", tmp, "-map", "0", "-c", "copy", "-copyts", vob) // interleaves by time again
+
+	// The pixel is in the middle of the box, as each canvas maps to 320x180.
+	cases := []struct {
+		name, path string
+		sub        Subtitle
+		x, y       int
+	}{
+		{"PGS in the file", pgs, Subtitle{Codec: pgsCodec, Index: 2}, 160, 158},
+		{"PGS sidecar", pgs, Subtitle{Codec: pgsCodec, Sidecar: sup}, 160, 158},
+		{"VobSub in the file", vob, Subtitle{Codec: "dvd_subtitle", Index: 2}, 160, 156},
+		{"VobSub sidecar", vob, Subtitle{Codec: "dvd_subtitle", Sidecar: writeIdx(t, ff, fp, vob)}, 160, 156},
+	}
+	seeks := []struct {
+		ms   int64
+		want [][2]float64
+	}{
+		{0, cues},
+		{8000, [][2]float64{{0, 4}, {12, 15}}}, // the first cue is already on screen
+		{16000, [][2]float64{{4, 7}}},
+	}
+	for _, c := range cases {
+		for _, at := range seeks {
+			for _, hls := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s from %d ms hls=%v", c.name, at.ms, hls), func(t *testing.T) {
+					out := burned(t, s, burnOptions(c.path, c.sub, 320, 180, at.ms), hls)
+					shown(t, lit(t, ff, out, c.x, c.y), at.want...)
+					for i, on := range lit(t, ff, out, c.x, 40) {
+						if on {
+							t.Fatalf("frame %d is lit outside the box", i)
+						}
+					}
+				})
+			}
+		}
+	}
+}
+
+// A canvas of another shape or size than the video: a 1080p subtitle on a
+// video cropped out of it, and on one larger than the canvas.
+func TestPictureSubtitleCanvas(t *testing.T) {
+	ff, fp := tools(t)
+	s := New(ff, fp, 2, nil)
+	needX264(t, s)
+	sup := filepath.Join(t.TempDir(), "in.sup")
+	// Later than ffmpeg looks when it opens a file, as a film's first cue is:
+	// it cannot learn the canvas's size from the file by itself.
+	writeSup(t, sup, 1920, 1080, hdBox, [2]float64{20, 22})
+	for _, c := range []struct {
+		name             string
+		w, h, maxH       int
+		outW, outH, x, y int
+	}{
+		// 1920x800 cropped, here at a sixth: padded back to 16:9, the cue in
+		// what was the black bar.
+		{"cropped", 320, 134, 0, 320, 180, 160, 158},
+		{"larger than the canvas", 2560, 1440, 1080, 1920, 1080, 960, 950},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			in := blackVideo(t, ff, fmt.Sprintf("%dx%d", c.w, c.h), 23, sup)
+			o := burnOptions(in, Subtitle{Codec: pgsCodec, Index: 2}, c.w, c.h, 0)
+			o.Video.MaxHeight = c.maxH
+			out := burned(t, s, o, false)
+			if got := probe(t, fp, out, "stream=width,height"); !strings.HasPrefix(got, fmt.Sprintf("%d,%d", c.outW, c.outH)) {
+				t.Fatalf("output is %q; want %dx%d", got, c.outW, c.outH)
+			}
+			if o.Video.Subtitle.CanvasWidth != 1920 || o.Video.Subtitle.CanvasHeight != 1080 {
+				t.Errorf("canvas read as %dx%d", o.Video.Subtitle.CanvasWidth, o.Video.Subtitle.CanvasHeight)
+			}
+			shown(t, lit(t, ff, out, c.x, c.y), [2]float64{20, 22})
+			// Just left of the box and just above it stay black.
+			scale := float64(c.outW) / 1920
+			for _, p := range [][2]int{{int(float64(hdBox.x)*scale) - 6, c.y}, {c.x, int(float64(hdBox.y)*scale) - 6}} {
+				if slices.Contains(lit(t, ff, out, p[0], p[1]), true) {
+					t.Errorf("lit at %v, outside the box", p)
+				}
+			}
+		})
+	}
+}
+
+func TestSubtitleFrame(t *testing.T) {
+	for _, c := range []struct{ w, h, cw, ch, wantW, wantH int }{
+		{1920, 1080, 1920, 1080, 1920, 1080},
+		{3840, 2160, 1920, 1080, 3840, 2160},
+		{1920, 800, 1920, 1080, 1920, 1080}, // cropped letterbox
+		{3840, 1600, 1920, 1080, 3840, 2160},
+		{1440, 1080, 1920, 1080, 1920, 1080}, // cropped pillarbox
+		{720, 360, 720, 480, 720, 480},       // cropped DVD
+		{1920, 1080, 720, 480, 1920, 1080},   // upscaled DVD: stretched
+		{1920, 800, 0, 0, 1920, 800},         // unknown canvas
+	} {
+		w, h := subtitleFrame(Video{SrcWidth: c.w, SrcHeight: c.h, Subtitle: &Subtitle{CanvasWidth: c.cw, CanvasHeight: c.ch}})
+		if w != c.wantW || h != c.wantH {
+			t.Errorf("video %dx%d canvas %dx%d: frame %dx%d, want %dx%d", c.w, c.h, c.cw, c.ch, w, h, c.wantW, c.wantH)
+		}
+	}
+}
+
+// The subtitle goes on after tone mapping, and its white stays white.
+func TestPictureSubtitleAfterToneMapping(t *testing.T) {
+	s := New("ffmpeg", "ffprobe", 1, nil)
+	s.ToneMap = true
+	o := burnOptions("f", Subtitle{Codec: pgsCodec, Index: 2}, 1920, 1080, 0)
+	o.Video.HDR, o.Video.ToneMap = "hdr10", true
+	args := strings.Join(s.args(o), " ")
+	if tm, ov := strings.Index(args, "tonemap=tonemap=hable"), strings.Index(args, "overlay="); tm < 0 || ov < tm {
+		t.Fatalf("want the overlay after the tone mapping: %s", args)
+	}
+
+	ff, fp := tools(t)
+	s = New(ff, fp, 2, nil)
+	needX264(t, s)
+	if f, err := s.Detect(context.Background()); err != nil || !f.ToneMap {
+		if os.Getenv("CI") != "" {
+			t.Fatalf("ffmpeg in CI has no zscale and tonemap filters: %v", err)
+		}
+		t.Skip("ffmpeg has no zscale filter")
+	}
+	sup := filepath.Join(t.TempDir(), "in.sup")
+	writeSup(t, sup, 1920, 1080, hdBox, [2]float64{1, 3})
+	o = burnOptions(blackVideo(t, ff, "320x180", 4, sup), Subtitle{Codec: pgsCodec, Index: 2}, 320, 180, 0)
+	o.Video.HDR, o.Video.ToneMap = "hdr10", true
+	shown(t, lit(t, ff, burned(t, s, o, false), 160, 158), [2]float64{1, 3})
+}
+
+// A burned stream takes a transcode slot and stays off the graphics chip.
+func TestPictureSubtitleIsACPUTranscode(t *testing.T) {
+	s := New("ffmpeg-not-here", "ffprobe", 4, nil)
+	s.hw = &hardware{device: "/dev/dri/renderD128"}
+	o := burnOptions("f", Subtitle{Codec: pgsCodec, Index: 2}, 1920, 1080, 0)
+	if s.hardwareFor(o) != nil {
+		t.Error("a subtitle burn-in was given to the graphics chip")
+	}
+	if a := s.args(o); slices.Contains(a, "h264_vaapi") || !slices.Contains(a, "libx264") {
+		t.Errorf("args: %v", a)
+	}
+	s.SetMaxTranscodes(1)
+	s.tsem <- struct{}{}
+	if err := s.Stream(context.Background(), io.Discard, o); !errors.Is(err, ErrBusy) {
+		t.Errorf("with every transcode slot taken: %v", err)
+	}
+}
+
+// Between cues the picture keeps coming. The file is served over HTTP and
+// stops half way: the converted stream has to reach well past the last cue
+// before that point, not wait to read on to the next one.
+func TestPictureSubtitleDoesNotWaitForTheNextCue(t *testing.T) {
+	ff, fp := tools(t)
+	s := New(ff, fp, 2, nil)
+	needX264(t, s)
+	sup := filepath.Join(t.TempDir(), "in.sup")
+	writeSup(t, sup, 1920, 1080, hdBox, [2]float64{1, 2}, [2]float64{115, 117})
+	data, err := os.ReadFile(blackVideo(t, ff, "320x180", 120, sup))
+	if err != nil {
+		t.Fatal(err)
+	}
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		from, _ := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(r.Header.Get("Range"), "bytes="), "-"))
+		half := len(data) / 2
+		w.Header().Set("Content-Length", strconv.Itoa(len(data)-from))
+		if r.Header.Get("Range") != "" {
+			w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", from, len(data)-1, len(data)))
+			w.WriteHeader(http.StatusPartialContent)
+		}
+		if from < half {
+			_, _ = w.Write(data[from:half])
+			_ = http.NewResponseController(w).Flush()
+			select {
+			case <-release:
+			case <-r.Context().Done():
+				return
+			}
+			from = half
+		}
+		_, _ = w.Write(data[from:])
+	}))
+	defer srv.Close()
+	defer close(release)
+
+	o := burnOptions(srv.URL, Subtitle{Codec: pgsCodec, Index: 2, CanvasWidth: 1920, CanvasHeight: 1080}, 320, 180, 0)
+	ctx, cancel := context.WithCancel(context.Background())
+	var got lockedBuffer
+	done := make(chan struct{})
+	go func() { defer close(done); _ = s.Stream(ctx, &got, o) }()
+	defer func() { cancel(); <-done }()
+
+	out := filepath.Join(t.TempDir(), "part.mp4")
+	var reached float64
+	for deadline := time.Now().Add(30 * time.Second); reached < 30 && time.Now().Before(deadline); time.Sleep(250 * time.Millisecond) {
+		if err := os.WriteFile(out, got.bytes(), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		// The last fragment may be half written; ffprobe reads what is whole.
+		times, _ := exec.Command(fp, "-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts_time", "-of", "csv=p=0", out).Output()
+		for _, f := range strings.Fields(string(times)) {
+			if v, err := strconv.ParseFloat(strings.TrimSuffix(f, ","), 64); err == nil {
+				reached = math.Max(reached, v)
+			}
+		}
+	}
+	if reached < 30 {
+		t.Fatalf("with half a 120 s file readable, the stream reached only %.1f s", reached)
+	}
+}
+
+type lockedBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *lockedBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedBuffer) bytes() []byte {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return bytes.Clone(l.b.Bytes())
+}

@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/pete-builds/vcrx-media-server/server/internal/catalog"
@@ -40,11 +42,12 @@ func (s *Server) convertedSession(w http.ResponseWriter, r *http.Request) (playb
 	return ss, true
 }
 
-// convertedSource is convertedSession plus the session's version and file.
-func (s *Server) convertedSource(w http.ResponseWriter, r *http.Request) (playback.StreamSession, catalog.Version, string, bool) {
+// convertedSource is convertedSession plus the session's version and file,
+// and the file's library folder.
+func (s *Server) convertedSource(w http.ResponseWriter, r *http.Request) (playback.StreamSession, catalog.Version, string, string, bool) {
 	ss, ok := s.convertedSession(w, r)
 	if !ok {
-		return ss, catalog.Version{}, "", false
+		return ss, catalog.Version{}, "", "", false
 	}
 	var v catalog.Version
 	var root string
@@ -58,14 +61,78 @@ func (s *Server) convertedSource(w http.ResponseWriter, r *http.Request) (playba
 	}
 	if err != nil {
 		s.notFoundOr(w, r, err)
-		return ss, v, "", false
+		return ss, v, "", "", false
 	}
 	path, err := fsafe.ResolveUnder(root, v.Path)
 	if err != nil {
 		writeError(w, http.StatusNotFound, "file_unavailable", "The media file cannot be read right now.")
-		return ss, v, "", false
+		return ss, v, "", "", false
 	}
-	return ss, v, path, true
+	return ss, v, path, root, true
+}
+
+// drawSubtitle adds the session's picture subtitle, if it has one, to opts.
+// It writes the error response itself and returns false when the track or its
+// file is no longer there.
+func (s *Server) drawSubtitle(w http.ResponseWriter, r *http.Request, opts *remux.Options, ss playback.StreamSession,
+	v catalog.Version, root string) bool {
+	if ss.BurnSubtitleID == 0 || opts.Video == nil {
+		return true
+	}
+	sub, err := s.pictureSubtitle(r.Context(), v, root, ss.BurnSubtitleID)
+	if err == nil {
+		err = s.Remux.InspectSubtitle(r.Context(), opts.Path, sub, opts.StartMs)
+	}
+	if err != nil {
+		s.Log.Warn("picture subtitle", "session", r.PathValue("session_id"), "track", ss.BurnSubtitleID, "err", err)
+		writeError(w, http.StatusNotFound, "file_unavailable", "Those subtitles cannot be read right now.")
+		return false
+	}
+	opts.Video.Subtitle = sub
+	// White drawn into an HDR picture would glare, so it is tone mapped even
+	// for a display that shows HDR.
+	opts.Video.ToneMap = opts.Video.HDR != ""
+	return true
+}
+
+// pictureSubtitle is the version's picture subtitle track id, with its file
+// resolved under the library folder when it is a sidecar.
+func (s *Server) pictureSubtitle(ctx context.Context, v catalog.Version, root string, id int64) (*remux.Subtitle, error) {
+	for _, t := range v.SubtitleTracks {
+		if t.ID != id || !t.IsImageBased {
+			continue
+		}
+		sub := &remux.Subtitle{Codec: deref(t.Codec)}
+		if !t.IsExternal {
+			if t.Index == nil {
+				break
+			}
+			sub.Index = int(*t.Index)
+			return sub, nil
+		}
+		var ext string
+		if err := s.DB.QueryRowContext(ctx, `SELECT external_path FROM media_streams WHERE id = ?`, id).Scan(&ext); err != nil {
+			return nil, err
+		}
+		path, err := fsafe.ResolveUnder(root, ext)
+		if err != nil {
+			return nil, err
+		}
+		// ffmpeg opens a .idx file's .sub by itself, so that one has to be in
+		// the library too.
+		if e := filepath.Ext(path); strings.EqualFold(e, ".idx") {
+			other := ".sub"
+			if e == ".IDX" {
+				other = ".SUB"
+			}
+			if _, err := fsafe.ResolveUnder(root, strings.TrimSuffix(ext, e)+other); err != nil {
+				return nil, err
+			}
+		}
+		sub.Sidecar = path
+		return sub, nil
+	}
+	return nil, errors.New("the file no longer has that subtitle track")
 }
 
 // convertedSeek answers where a stream asked for at position_ms starts: the
@@ -76,7 +143,7 @@ func (s *Server) convertedSource(w http.ResponseWriter, r *http.Request) (playba
 // the session had, and answers with its playlist. audio picks the track, as
 // on the fragmented MP4 stream.
 func (s *Server) convertedSeek(w http.ResponseWriter, r *http.Request) {
-	ss, v, path, ok := s.convertedSource(w, r)
+	ss, v, path, root, ok := s.convertedSource(w, r)
 	if !ok {
 		return
 	}
@@ -100,7 +167,11 @@ func (s *Server) convertedSeek(w http.ResponseWriter, r *http.Request) {
 	}
 	id := r.PathValue("session_id")
 	if hls {
-		run, err := s.HLS.Start(r.Context(), id, convertOptions(ss, v, path, start, audio, transcode))
+		opts := convertOptions(ss, v, path, start, audio, transcode)
+		if !s.drawSubtitle(w, r, &opts, ss, v, root) {
+			return
+		}
+		run, err := s.HLS.Start(r.Context(), id, opts)
 		switch {
 		case errors.Is(err, remux.ErrBusy):
 			writeError(w, http.StatusServiceUnavailable, "busy", "The server is converting as many streams as it allows. Try again shortly.")
@@ -172,7 +243,7 @@ func convertOptions(ss playback.StreamSession, v catalog.Version, path string, s
 // convertedStream writes the file as fragmented MP4 from start_ms, which
 // should be a value the seek endpoint returned.
 func (s *Server) convertedStream(w http.ResponseWriter, r *http.Request) {
-	ss, v, path, ok := s.convertedSource(w, r)
+	ss, v, path, root, ok := s.convertedSource(w, r)
 	if !ok {
 		return
 	}
@@ -187,6 +258,9 @@ func (s *Server) convertedStream(w http.ResponseWriter, r *http.Request) {
 	}
 	id := r.PathValue("session_id")
 	opts := convertOptions(ss, v, path, int64(queryInt(r, "start_ms", 0)), audio, transcode)
+	if !s.drawSubtitle(w, r, &opts, ss, v, root) {
+		return
+	}
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 	if beforeStreamRegister != nil {

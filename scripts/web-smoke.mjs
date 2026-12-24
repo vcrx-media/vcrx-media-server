@@ -4,7 +4,8 @@
 // missing its main content, a details panel without its writers, release date
 // or votes, a video that does not play, search as you type that
 // lists nothing, a C key or CC button that does not toggle captions, a
-// picture subtitle missing from the subtitle menu or choosable there, a
+// picture subtitle missing from the subtitle menu, or one that does not
+// convert the video when chosen and go back when turned off, a
 // pre-roll that does not play before a movie or whose Skip does not start it, a
 // loading cursor left showing once a page has loaded or not shown, a
 // Continue Watching Remove control that does not remove, a
@@ -875,31 +876,43 @@ async function main() {
   if (nativeHLS) await hlsPlayer(s, evaluate, ids);
   else await hlsMSE(evaluate, ids);
 
-  // Picture subtitles: the dev server's PGS sidecar is listed, greyed out
-  // with its note, and cannot be chosen; the text tracks still can.
+  // Picture subtitles: the dev server's PGS sidecar is listed; choosing it
+  // plays a converted stream with it drawn in, from the same position, and
+  // turning it off goes back to the file itself.
   if (ids.direct) {
-    console.log(`subtitles: picture subtitles listed, not choosable (#/play/${ids.direct})`);
+    console.log(`subtitles: a picture subtitle is drawn in and turned off again (#/play/${ids.direct})`);
     exceptions = [];
     await s("Page.navigate", { url: `${base}/#/` });
     await sleep(500);
     await s("Page.navigate", { url: `${base}/#/play/${ids.direct}?start=0` });
     const pic = await evaluate(`
       const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-      const wait = async (fn, n = 80) => { for (let i = 0; i < n; i++) { const v = await fn(); if (v) return v; await sleep(150); } return null; };
-      const sel = await wait(() => document.querySelector('.player select[aria-label="Subtitles"]'));
-      if (!sel) return { why: "no subtitle menu" };
-      const opts = [...sel.options];
-      const picture = opts.filter((o) => /Picture subtitles need the TV app/.test(o.textContent));
-      if (picture.length !== 1) return { why: "expected one picture subtitle in the menu, got " + picture.length + ": " + opts.map((o) => o.textContent).join(" | ") };
+      const wait = async (fn, n = 120) => { for (let i = 0; i < n; i++) { const v = await fn(); if (v) return v; await sleep(150); } return null; };
+      const menu = () => document.querySelector('.player select[aria-label="Subtitles"]');
+      const video = () => document.querySelector(".player video");
+      if (!await wait(() => menu() && video() && video().currentTime > 2)) return { why: "no subtitle menu, or the file did not play" };
+      const picture = [...menu().options].filter((o) => o.value.startsWith("picture-"));
+      if (picture.length !== 1) return { why: "expected one picture subtitle in the menu, got " + picture.length };
       const o = picture[0];
-      if (!o.disabled) return { why: "the picture subtitle can be chosen: " + o.textContent };
-      if (!/^\\S.* \\(PGS\\) · Picture/.test(o.textContent)) return { why: "the picture subtitle is not named with its format: " + o.textContent };
-      if (getComputedStyle(o).color === getComputedStyle(sel).color) return { why: "the picture subtitle is not greyed out" };
-      const text = opts.filter((x) => /^\\d+$/.test(x.value));
-      if (!text.length || text.some((x) => x.disabled)) return { why: "the text subtitles are not choosable" };
+      if (o.disabled) return { why: "the picture subtitle cannot be chosen: " + o.textContent };
+      if (!/^\\S.* \\(PGS\\)$/.test(o.textContent)) return { why: "the picture subtitle is not named with its format: " + o.textContent };
+      const file = video().currentSrc;
+      menu().value = o.value;
+      menu().dispatchEvent(new Event("change"));
+      if (!await wait(() => location.hash.includes("burn=") && video() && video().currentSrc !== file && video().currentTime > 1))
+        return { why: "no converted stream with the subtitle: " + location.hash + " " + (document.querySelector(".player .error-box") || {}).textContent };
+      if (!document.querySelector(".player .pill") || document.querySelector(".player .pill").textContent !== "Video converted")
+        return { why: "the stream is not marked as converted video" };
+      if (menu().value !== o.value) return { why: "the menu does not show the chosen picture subtitle" };
+      const at = Number(new URLSearchParams(location.hash.split("?")[1]).get("start"));
+      if (!(at >= 2000)) return { why: "the position was not kept: start=" + at };
+      menu().value = "";
+      menu().dispatchEvent(new Event("change"));
+      if (!await wait(() => !location.hash.includes("burn=") && video() && video().currentSrc.includes("/file") && video().currentTime > at / 1000))
+        return { why: "turning it off did not go back to the file at the same position: " + location.hash };
       return { ok: true, label: o.textContent };`);
     if (!pic.ok) fail("picture subtitles", pic.why);
-    else console.log(`  listed "${pic.label}", greyed out and disabled`);
+    else console.log(`  "${pic.label}" drawn in and turned off again`);
     if (exceptions.length) fail("picture subtitles", `threw: ${exceptions[0]}`);
   }
 

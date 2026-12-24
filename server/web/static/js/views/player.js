@@ -21,6 +21,11 @@ import { state } from "../app.js";
 // - hls: the same converted stream as an HLS playlist, for Safari, which
 //   cannot play the fmp4 one. It seeks the same way: the seek endpoint starts
 //   a stream at the position and answers with its playlist.
+//
+// A picture subtitle is drawn into the picture by the server, so choosing one
+// or leaving it is a new session at the same position (switchBurn). The
+// session is asked for first, so a refusal leaves playback as it is.
+let handoff = null; // that new session, for the view that plays it
 export async function playerView({ match, params }) {
   // #/peer/<peer>/play/<item> plays a friend's title: the same player, every
   // call under /peers/<peer>, which this server relays to the friend's.
@@ -31,6 +36,8 @@ export async function playerView({ match, params }) {
   const body = { item_id: itemId, capabilities: capabilities() };
   if (params.get("version")) body.version_id = Number(params.get("version"));
   if (params.get("start") !== null) body.start_position_ms = Number(params.get("start")) || 0;
+  // burn=<track id>: play with that picture subtitle drawn in.
+  if (Number(params.get("burn"))) body.subtitle_track_id = Number(params.get("burn"));
   // A trailer or other extra of the item (views/extras.js) plays from its start.
   if (params.get("extra")) Object.assign(body, { extra_id: Number(params.get("extra")), start_position_ms: 0 });
 
@@ -52,8 +59,11 @@ export async function playerView({ match, params }) {
   }
 
   let session, item;
+  const taken = handoff && handoff.hash === location.hash ? handoff : null;
+  handoff = null;
   try {
-    [session, item] = await Promise.all([api(`${base}/playback/sessions`, { method: "POST", body }), api(`${base}/items/${itemId}`)]);
+    [session, item] = await Promise.all([taken ? taken.session : api(`${base}/playback/sessions`, { method: "POST", body }),
+      api(`${base}/items/${itemId}`)]);
   } catch (err) {
     const why = err instanceof ApiError ? err.message : "The server could not start playback.";
     shell.append(h("div", { class: "top" }, backBtn), h("div", { class: "overlay" },
@@ -116,14 +126,17 @@ export async function playerView({ match, params }) {
   const subs = session.webvtt_subtitles || [];
   const canSearch = !!(session.subtitle_search && session.subtitle_search.enabled);
   // Picture subtitles (PGS, VobSub, DVB) cannot be drawn in a browser, so the
-  // server sends no WebVTT copy. They are listed greyed out, so the file does
-  // not look as if it had none.
+  // server sends no WebVTT copy. It can draw them into the picture
+  // (subtitle_burn); where it cannot, they are listed greyed out, so the file
+  // does not look as if it had none.
+  const burned = session.burned_subtitle_id || 0;
+  const canBurn = !!session.subtitle_burn;
   const pictureSubs = ((session.version && session.version.subtitle_tracks) || []).filter((t) => t.is_image_based);
   const subSel = subs.length || canSearch || pictureSubs.length ? h("select", { "aria-label": "Subtitles" },
     h("option", { value: "" }, "Subtitles off"),
     subs.map((t, i) => h("option", { value: String(i) }, subLabel(t))),
-    pictureSubs.map((t) => h("option", { value: `picture-${t.id}`, class: "sub-picture", disabled: true, title: PICTURE_SUBS_NOTE },
-      pictureLabel(t))),
+    pictureSubs.map((t) => h("option", { value: `picture-${t.id}`, class: canBurn ? "sub-burn" : "sub-picture", disabled: !canBurn,
+      title: canBurn ? PICTURE_BURN_NOTE : PICTURE_SUBS_NOTE }, pictureLabel(t, canBurn))),
     canSearch ? h("option", { value: "search" }, "Search for subtitles…") : null) : null;
   // Search and timing live in subtitle-tools.js. The server shifts the cues it
   // serves by the saved delay, so a change refetches the chosen track.
@@ -133,7 +146,8 @@ export async function playerView({ match, params }) {
       let i = subs.findIndex((x) => x.track_id === t.track_id);
       if (i < 0) {
         i = subs.push(t) - 1;
-        subSel.insertBefore(h("option", { value: String(i) }, subLabel(t)), subSel.querySelector('option.sub-picture, option[value="search"]'));
+        subSel.insertBefore(h("option", { value: String(i) }, subLabel(t)),
+          subSel.querySelector('option.sub-burn, option.sub-picture, option[value="search"]'));
       }
       subSel.value = String(i);
       subSel.dispatchEvent(new Event("change"));
@@ -141,6 +155,10 @@ export async function playerView({ match, params }) {
   const timing = subSel ? subtitleTiming({ versionId: session.version.id, initialMs: session.subtitle_offset_ms,
     onChange: () => { cueCache.clear(); if (subChoice !== "") subSel.dispatchEvent(new Event("change")); } }) : null;
   if (timing) timing.el.hidden = true;
+  if (burned && subSel) {
+    subChoice = `picture-${burned}`;
+    subSel.value = subChoice;
+  }
   const cueCache = new Map();
   let shownCues = null;
   let textTrack = null;
@@ -162,9 +180,10 @@ export async function playerView({ match, params }) {
   // language this profile last chose in this browser, else the browser's, a
   // full track before a forced one, else the first full track.
   const ccKey = `vcrx.cc.${(state.me && state.me.id) || 0}`;
-  const ccBtn = subs.length ? h("button", { class: "btn btn-small cc-btn", type: "button", "aria-pressed": "false",
+  const ccBtn = subs.length ? h("button", { class: "btn btn-small cc-btn", type: "button", "aria-pressed": String(!!burned),
     title: "Subtitles on or off (C)" }, "CC") : null;
   function toggleCC() {
+    if (burned) { switchBurn(0); return; }
     if (!subSel || !subs.length) return;
     if (subChoice !== "") { subSel.value = ""; subSel.dispatchEvent(new Event("change")); return; }
     const want = [localStorage.getItem(ccKey), navigator.language].filter(Boolean).map(englishLanguage);
@@ -184,6 +203,13 @@ export async function playerView({ match, params }) {
 
   if (subSel) subSel.addEventListener("change", async () => {
     if (subSel.value === "search") { subSel.value = subChoice; finder.open(); return; }
+    const picture = subSel.value.startsWith("picture-") ? Number(subSel.value.slice("picture-".length)) : 0;
+    if (picture || burned) {
+      const text = picture || subSel.value === "" ? null : subs[Number(subSel.value)];
+      subSel.value = subChoice; // until the server says yes
+      switchBurn(picture, text && text.track_id);
+      return;
+    }
     subChoice = subSel.value;
     if (ccBtn) ccBtn.setAttribute("aria-pressed", String(subChoice !== ""));
     const chosen = subChoice === "" ? null : subs[Number(subChoice)];
@@ -216,7 +242,7 @@ export async function playerView({ match, params }) {
   // Converted streams: start or restart at a position, on the chosen audio
   // track (null lets the server pick one the browser decodes).
   let loadSeq = 0;
-  let audioIndex = null;
+  let audioIndex = params.get("audio") ? Number(params.get("audio")) : null;
   async function loadAt(ms) {
     const seq = ++loadSeq;
     showStatus("Loading");
@@ -230,6 +256,43 @@ export async function playerView({ match, params }) {
     video.src = hls ? at.url : at.url + audio;
     applyCues();
     video.play().catch(() => {});
+  }
+
+  // switchBurn plays on with picture subtitle trackId drawn in, or with none
+  // (0), then showing text subtitle textId if one is given.
+  let switching = false;
+  async function switchBurn(trackId, textId) {
+    if (switching || trackId === burned) return;
+    switching = true;
+    const at = started ? pos() : session.resume_position_ms || 0;
+    const next = { ...body, version_id: session.version.id, start_position_ms: at, subtitle_track_id: trackId || undefined };
+    let made;
+    try {
+      made = await api(`${base}/playback/sessions`, { method: "POST", body: next });
+    } catch (e) {
+      switching = false;
+      toast(e.message || "Subtitles could not be turned on.");
+      return;
+    }
+    if (!shell.isConnected) return; // the viewer left while it was asked for
+    const q = new URLSearchParams(params);
+    q.set("version", String(session.version.id));
+    q.set("start", String(at));
+    q.set("before", "done");
+    if (trackId) q.set("burn", String(trackId));
+    else q.delete("burn");
+    if (audioIndex === null) q.delete("audio");
+    else q.set("audio", String(audioIndex));
+    handoff = { hash: `#${location.hash.slice(1).split("?")[0]}?${q}`, session: made, textId };
+    location.replace(handoff.hash);
+  }
+  // A burned stream that never starts (every conversion slot taken) goes back
+  // to playing without the subtitle.
+  function burnFailed(why) {
+    if (!burned || started) return false;
+    toast(why || "Those subtitles could not be turned on. The server may be converting as much as it allows.");
+    switchBurn(0);
+    return true;
   }
 
   const sid = session.session_id;
@@ -318,6 +381,7 @@ export async function playerView({ match, params }) {
     audioSel = h("select", { "aria-label": "Audio" },
       h("option", { value: "" }, "Audio: automatic"),
       tracks.map((t) => h("option", { value: String(t.index) }, audioLabel(t))));
+    audioSel.value = audioIndex === null ? "" : String(audioIndex);
     audioSel.addEventListener("change", () => {
       audioIndex = audioSel.value === "" ? null : Number(audioSel.value);
       loadAt(pos()).catch((e) => toast(e.message));
@@ -395,6 +459,7 @@ export async function playerView({ match, params }) {
       const r = await fetch(video.currentSrc, { method: "HEAD", credentials: "same-origin" });
       if (r.status === 410) return terminated();
     } catch { /* fall through */ }
+    if (burnFailed()) return;
     const code = video.error ? video.error.code : 0;
     // A file played directly: a dropped connection (a phone between Wi-Fi and
     // mobile data, a tunnel) loads it again where it stopped, three times,
@@ -442,11 +507,21 @@ export async function playerView({ match, params }) {
 
   if (converted) {
     loadAt(session.resume_position_ms || 0).catch((e) => {
+      if (burnFailed(e.message)) return;
       overlay.replaceChildren(errorBox("Playback failed", e.message, h("button", { class: "btn", type: "button", onclick: back }, "Back")));
       overlay.hidden = false;
     });
   } else {
     video.src = session.stream.url;
+  }
+
+  // Coming back from a burned stream to a text subtitle.
+  if (taken && taken.textId && subSel) {
+    const i = subs.findIndex((t) => t.track_id === taken.textId);
+    if (i >= 0) {
+      subSel.value = String(i);
+      subSel.dispatchEvent(new Event("change"));
+    }
   }
 
   const beat = setInterval(() => {
@@ -616,13 +691,15 @@ function subLabel(t) {
 }
 
 const PICTURE_SUBS_NOTE = "Picture subtitles need the TV app";
+const PICTURE_BURN_NOTE = "Drawn into the picture by the server, which converts the video";
 const PICTURE_SUB_FORMATS = { hdmv_pgs_subtitle: "PGS", dvd_subtitle: "VobSub", dvb_subtitle: "DVB", xsub: "XSUB" };
 
-// pictureLabel names a picture subtitle track and says why it cannot be chosen.
-function pictureLabel(t) {
+// pictureLabel names a picture subtitle track and, when it cannot be chosen,
+// says why.
+function pictureLabel(t, canBurn) {
   const lang = t.language ? languageName(t.language) : "Unknown";
   const format = PICTURE_SUB_FORMATS[(t.codec || "").toLowerCase()] || "";
-  return [t.title || lang, format ? `(${format})` : "", t.is_forced ? "(forced)" : "", "·", PICTURE_SUBS_NOTE].filter(Boolean).join(" ");
+  return [t.title || lang, format ? `(${format})` : "", t.is_forced ? "(forced)" : "", ...(canBurn ? [] : ["·", PICTURE_SUBS_NOTE])].filter(Boolean).join(" ");
 }
 
 function audioLabel(t) {

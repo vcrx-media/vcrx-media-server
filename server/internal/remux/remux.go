@@ -195,13 +195,9 @@ func (s *Service) KeyframeAt(ctx context.Context, path string, ms int64) (int64,
 	}
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, s.FFprobe, "-v", "error", "-show_entries", "format=start_time", "-of", "csv=p=0", path).Output()
+	start, err := s.startTime(ctx, path)
 	if err != nil {
 		return 0, fmt.Errorf("find keyframe: %w", err)
-	}
-	start, err := strconv.ParseFloat(strings.TrimSpace(string(out)), 64)
-	if err != nil {
-		start = 0 // "N/A": the file's times already start at 0
 	}
 	at := start + float64(ms)/1000
 	for _, w := range keyframeWindows {
@@ -220,6 +216,21 @@ func (s *Service) KeyframeAt(ctx context.Context, path string, ms int64) (int64,
 		}
 	}
 	return 0, nil
+}
+
+// startTime is the first timestamp in a file; input are ffprobe's arguments
+// that name it.
+func (s *Service) startTime(ctx context.Context, input ...string) (float64, error) {
+	args := append([]string{"-v", "error", "-show_entries", "format=start_time", "-of", "csv=p=0"}, input...)
+	out, err := exec.CommandContext(ctx, s.FFprobe, args...).Output()
+	if err != nil {
+		return 0, err
+	}
+	start, err := strconv.ParseFloat(strings.TrimSpace(string(out)), 64)
+	if err != nil {
+		start = 0 // "N/A": the file's times already start at 0
+	}
+	return start, nil
 }
 
 // lastKeyframe picks the latest packet flagged K at or before ms (counted from
@@ -291,6 +302,9 @@ type Video struct {
 	HDR string
 	// ToneMap converts HDR to SDR, for a display that reports no HDR.
 	ToneMap bool
+	// Subtitle, when set, is a picture subtitle drawn into the video
+	// (subtitle.go).
+	Subtitle *Subtitle
 }
 
 // Fit returns the output size for a source of srcW x srcH within maxW x maxH
@@ -350,11 +364,19 @@ func scaleTo(v Video) (string, int) {
 	return mw + ":" + mh + ":force_original_aspect_ratio=decrease:force_divisible_by=2", v.MaxHeight
 }
 
-// videoArgs are the filter and encoder arguments for a video transcoded on the CPU.
+// videoArgs are the filter and encoder arguments for a video transcoded on the
+// CPU. With a subtitle the filters are a graph whose output is [v].
 func (s *Service) videoArgs(v Video) []string {
 	v = s.capped(v)
+	var pad []string
+	if v.Subtitle != nil {
+		if w, h := subtitleFrame(v); w != v.SrcWidth || h != v.SrcHeight {
+			pad = []string{fmt.Sprintf("pad=%d:%d:(ow-iw)/2:(oh-ih)/2", w, h)}
+			v.SrcWidth, v.SrcHeight = w, h
+		}
+	}
 	fit, outH := scaleTo(v)
-	filters := []string{"scale=" + fit}
+	filters := append(pad, "scale="+fit)
 	toneMapped := false
 	if v.HDR != "" && v.ToneMap {
 		if s.ToneMap {
@@ -376,8 +398,16 @@ func (s *Service) videoArgs(v Video) []string {
 		// caller logs this once at startup.
 	}
 	filters = append(filters, "format=yuv420p")
-	a := []string{"-vf", strings.Join(filters, ","),
-		"-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-profile:v", "high", "-pix_fmt", "yuv420p"}
+	graph := []string{"-vf", strings.Join(filters, ",")}
+	if v.Subtitle != nil {
+		// Drawn last, over the tone mapped picture, so its white stays white.
+		// The canvas is stretched to the output's size.
+		w, h := Fit(v.SrcWidth, v.SrcHeight, v.MaxWidth, v.MaxHeight)
+		graph = []string{"-filter_complex", fmt.Sprintf("[0:v:0]%s[base];[%s]scale=%d:%d[sub];[base][sub]overlay=eof_action=pass,format=yuv420p[v]",
+			strings.Join(filters, ","), v.Subtitle.stream(), w, h)}
+	}
+	a := append(graph,
+		"-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-profile:v", "high", "-pix_fmt", "yuv420p")
 	if toneMapped {
 		a = append(a, "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709")
 	}
@@ -405,7 +435,8 @@ func rateAndKeyframeArgs(v Video, rate int64) []string {
 
 // args runs the conversion into fragmented MP4 on stdout.
 func (s *Service) args(o Options) []string {
-	return append(s.convertArgs(o), "-f", "mp4", "-movflags", "frag_keyframe+empty_moov+default_base_moof", "-frag_duration", "2000000", "pipe:1")
+	a := append(s.convertArgs(o), "-f", "mp4", "-movflags", "frag_keyframe+empty_moov+default_base_moof", "-frag_duration", "2000000", "pipe:1")
+	return append(a, heartbeatArgs(o)...)
 }
 
 // convertArgs are the input, mapping and codec arguments every converted
@@ -429,7 +460,13 @@ func (s *Service) convertArgs(o Options) []string {
 		// together there.
 		a = append(a, "-noaccurate_seek", "-ss", strconv.FormatFloat(float64(o.StartMs)/1000+0.5, 'f', 3, 64))
 	}
-	a = append(a, "-i", o.Path, "-map", "0:v:0")
+	a = append(a, "-i", o.Path)
+	video := "0:v:0"
+	if o.Video != nil && o.Video.Subtitle != nil {
+		a = append(a, o.Video.Subtitle.inputArgs(o.Path, o.StartMs)...)
+		video = "[v]"
+	}
+	a = append(a, "-map", video)
 	if o.AudioIndex >= 0 {
 		a = append(a, "-map", "0:"+strconv.Itoa(o.AudioIndex))
 	}

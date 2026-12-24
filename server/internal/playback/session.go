@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"math"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -67,6 +68,12 @@ type StartRequest struct {
 	Capabilities    Capabilities `json:"capabilities"`
 	// ExtraID plays one of the item's extras (a trailer) instead of a version.
 	ExtraID *int64 `json:"extra_id"`
+	// SubtitleTrackID is a picture subtitle the viewer picked (an id from the
+	// version's subtitle_tracks). Unless the device plays the file directly
+	// and draws it itself, the video is converted with it drawn in. A text
+	// track's id changes nothing. Omitted when unset, so a session relayed to
+	// a friend's older server is the request it knows.
+	SubtitleTrackID *int64 `json:"subtitle_track_id,omitempty"`
 }
 
 type Stream struct {
@@ -117,6 +124,12 @@ type Session struct {
 	// side-loads the raw files or reads embedded tracks applies it itself.
 	SubtitleOffsetMs int64          `json:"subtitle_offset_ms"`
 	SubtitleSearch   SubtitleSearch `json:"subtitle_search"`
+	// SubtitleBurn is true when the version has picture subtitles and this
+	// server would draw one in for this device and user, so a player may ask
+	// with subtitle_track_id. An older server refuses that field.
+	SubtitleBurn bool `json:"subtitle_burn,omitempty"`
+	// BurnedSubtitleID is the picture subtitle drawn into this stream.
+	BurnedSubtitleID int64 `json:"burned_subtitle_id,omitempty"`
 }
 
 type Event struct {
@@ -212,6 +225,17 @@ func (s *Service) Start(ctx context.Context, pol policy.Policy, c Client, req St
 	}
 	var v catalog.Version
 	var d Decision
+	// A picture subtitle belongs to one version, so it picks that version.
+	var picture *catalog.Track
+	if req.SubtitleTrackID != nil {
+		of, t, found := subtitleTrack(versions, *req.SubtitleTrackID)
+		if !found || (req.VersionID != nil && *req.VersionID != of) {
+			return nil, nil, catalog.ErrNotFound
+		}
+		if t.IsImageBased {
+			picture, req.VersionID = &t, &of
+		}
+	}
 	if req.VersionID != nil {
 		found := false
 		for _, cand := range versions {
@@ -233,7 +257,15 @@ func (s *Service) Start(ctx context.Context, pol policy.Policy, c Client, req St
 		return nil, nil, err
 	}
 
+	burn := picture != nil && !drawsItself(d, *picture, req.Capabilities)
+	if burn {
+		d = burnIn(d)
+	}
 	converted, hls, refusal := s.gate(pol, v, d, req.Capabilities)
+	if burn && refusal == nil && !sizeKnown(v) {
+		converted, hls, refusal = false, false, &Refusal{Status: 422, Code: "transcode_unavailable",
+			Message: "Picture subtitles cannot be drawn into this file until the server has inspected it."}
+	}
 	lent, due, err := s.Catalog.OnLoan(ctx, pol, req.ItemID)
 	if err != nil {
 		return nil, nil, err
@@ -260,7 +292,11 @@ func (s *Service) Start(ctx context.Context, pol policy.Policy, c Client, req St
 		}
 	}
 
-	capsJSON, _ := json.Marshal(req.Capabilities)
+	stored := sessionCaps{Capabilities: req.Capabilities}
+	if burn {
+		stored.BurnSubtitleID = picture.ID
+	}
+	capsJSON, _ := json.Marshal(stored)
 	id := newID()
 	now := s.now().UnixMilli()
 	decision, state, reason := d.Kind, "created", d.Reason
@@ -297,8 +333,54 @@ func (s *Service) Start(ctx context.Context, pol policy.Policy, c Client, req St
 		WebVTTSubtitles:     webvtt(v),
 		ResumePositionMs:    resume,
 		HeartbeatIntervalMs: s.heartbeat().Milliseconds(),
+		BurnedSubtitleID:    stored.BurnSubtitleID,
+	}
+	if sizeKnown(v) && slices.ContainsFunc(v.SubtitleTracks, func(t catalog.Track) bool { return t.IsImageBased }) {
+		_, _, no := s.gate(pol, v, burnIn(d), req.Capabilities)
+		out.SubtitleBurn = no == nil
 	}
 	return out, nil, nil
+}
+
+// sessionCaps is what a session stores for its converted stream: what the
+// client reported, and the picture subtitle the server is to draw in.
+type sessionCaps struct {
+	Capabilities
+	BurnSubtitleID int64 `json:"burn_subtitle_id,omitempty"`
+}
+
+// subtitleTrack finds a subtitle track and the version that holds it.
+func subtitleTrack(versions []catalog.Version, id int64) (int64, catalog.Track, bool) {
+	for _, v := range versions {
+		for _, t := range v.SubtitleTracks {
+			if t.ID == id {
+				return v.ID, t, true
+			}
+		}
+	}
+	return 0, catalog.Track{}, false
+}
+
+// drawsItself reports whether the player shows the picture subtitle without
+// help: it has the file itself, the track is inside it, and it reads the codec.
+func drawsItself(d Decision, t catalog.Track, caps Capabilities) bool {
+	return d.Kind == DirectPlay && !t.IsExternal &&
+		slices.ContainsFunc(caps.SubtitleCodecs, func(c string) bool { return strings.EqualFold(c, s2(t.Codec)) })
+}
+
+// burnIn turns a decision into the video conversion that draws a subtitle in.
+func burnIn(d Decision) Decision {
+	const why = "the picture subtitles have to be drawn into the video"
+	if d.Kind == Transcode {
+		d.Reason += "; " + why
+	} else {
+		d.Kind, d.VideoDecision, d.Reason = Transcode, "transcode", why
+	}
+	return d
+}
+
+func sizeKnown(v catalog.Version) bool {
+	return v.ProbeStatus == "ok" && v.Width != nil && v.Height != nil
 }
 
 // gate is the ladder after the decision, for versions and extras alike: will
@@ -627,11 +709,13 @@ func (s *Service) SweepStale(ctx context.Context) (int64, error) {
 
 // StreamSession is what the converted-stream endpoints need from a session.
 type StreamSession struct {
-	VersionID  int64
-	Decision   string
-	Caps       Capabilities
-	Ended      bool
-	Terminated *string
+	VersionID int64
+	Decision  string
+	Caps      Capabilities
+	// BurnSubtitleID is the picture subtitle drawn into the stream, 0 for none.
+	BurnSubtitleID int64
+	Ended          bool
+	Terminated     *string
 	// ExtraID is set instead of VersionID when the session plays an extra.
 	ExtraID int64
 	// TrackID or BookFileID is set instead when the session is a listen to
@@ -655,7 +739,9 @@ func (s *Service) ForStream(ctx context.Context, userID int64, sessionID string)
 	}
 	out.VersionID, out.ExtraID, out.Ended = vid.Int64, xid.Int64, ended.Valid
 	if caps.Valid {
-		_ = json.Unmarshal([]byte(caps.String), &out.Caps)
+		var stored sessionCaps
+		_ = json.Unmarshal([]byte(caps.String), &stored)
+		out.Caps, out.BurnSubtitleID = stored.Capabilities, stored.BurnSubtitleID
 	}
 	return out, nil
 }
