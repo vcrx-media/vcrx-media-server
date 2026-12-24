@@ -4,6 +4,7 @@ import android.animation.Animator
 import android.animation.Keyframe
 import android.animation.ObjectAnimator
 import android.animation.PropertyValuesHolder
+import android.animation.ValueAnimator
 import android.graphics.Color
 import android.os.SystemClock
 import android.service.dreams.DreamService
@@ -204,6 +205,12 @@ class LibraryDreamService : DreamService() {
         }
         // It keeps creeping towards the middle while it is up, fading in and out.
         val fade = ScreensaverRules.titleFade(SLIDE_MS, FADE_MS, TITLE_ALPHA).map { Keyframe.ofFloat(it.at, it.alpha) }
+        // With the TV's animations off an animator jumps to its end, where the
+        // title is clear: show it as it is. The corner still changes each time.
+        if (!ValueAnimator.areAnimatorsEnabled()) {
+            title.alpha = TITLE_ALPHA
+            return
+        }
         titleMotion = ObjectAnimator.ofPropertyValuesHolder(
             title,
             PropertyValuesHolder.ofKeyframe(View.ALPHA, *fade.toTypedArray()),
