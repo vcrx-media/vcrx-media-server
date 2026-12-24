@@ -921,6 +921,8 @@ class PlaybackService : MediaLibraryService() {
                         .setTitle(m.title?.toString()?.take(200) ?: "Untitled")
                         .setArtist(m.artist?.toString()?.take(120))
                         .setAlbumTitle(m.albumTitle?.toString()?.take(120))
+                        // Only this one extra of the caller's is carried over.
+                        .setExtras(m.extras?.takeIf { it.getBoolean(DlnaMediaSourceFactory.NO_SEEK) }?.let { Bundle().apply { putBoolean(DlnaMediaSourceFactory.NO_SEEK, true) } })
                         .setIsBrowsable(false)
                         .setIsPlayable(true)
                         .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)

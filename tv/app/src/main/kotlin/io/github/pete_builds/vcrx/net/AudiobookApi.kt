@@ -16,13 +16,6 @@ suspend fun ServerApi.audiobooks(libraryId: Long, sort: String = "title", limit:
 suspend fun ServerApi.allAudiobooks(libraryId: Long, sort: String = "title"): List<AudiobookBook> =
     allPages({ it.id }) { offset -> audiobooks(libraryId, sort, offset = offset).let { it.books to it.total } }
 
-/** Books in progress; empty from a server without audiobooks, which answers 404. */
-suspend fun ServerApi.audiobooksInProgress(): List<AudiobookBook> = try {
-    get("/api/v1/audiobooks/continue", AudiobookContinue.serializer()).books
-} catch (e: ApiException.Http) {
-    if (e.status == 404) emptyList() else throw e
-}
-
 suspend fun ServerApi.audiobook(bookId: Long): AudiobookDetail =
     get("/api/v1/audiobooks/books/$bookId", AudiobookDetail.serializer())
 

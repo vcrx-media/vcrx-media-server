@@ -50,8 +50,6 @@ class DownloadEligibilityTest {
         assertEquals("version:9", DownloadKeys.version(9))
         assertEquals("/api/v1/versions/9/file", DownloadKeys.pathFor("version:9"))
         assertEquals("/api/v1/music/tracks/4/file", DownloadKeys.pathFor(DownloadKeys.track(4)))
-        assertTrue(DownloadKeys.isAudio("track:4"))
-        assertFalse(DownloadKeys.isAudio("version:4"))
         assertNull(DownloadKeys.pathFor("http://elsewhere/file"))
         assertNull(DownloadKeys.pathFor("version:x"))
     }

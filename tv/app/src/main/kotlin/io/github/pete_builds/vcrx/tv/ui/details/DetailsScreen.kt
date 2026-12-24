@@ -87,7 +87,6 @@ import io.github.pete_builds.vcrx.net.Version
 import io.github.pete_builds.vcrx.tv.settings.ResumeMode
 import io.github.pete_builds.vcrx.tv.ui.LocalAppActions
 import io.github.pete_builds.vcrx.tv.ui.components.BrandButton
-import io.github.pete_builds.vcrx.tv.ui.components.BrandChip
 import io.github.pete_builds.vcrx.tv.ui.components.BrandDialog
 import io.github.pete_builds.vcrx.tv.ui.components.BrandIconButton
 import io.github.pete_builds.vcrx.tv.ui.components.BrandRow
@@ -717,16 +716,6 @@ internal fun headerFits(list: LazyListState): Boolean {
     val header = info.visibleItemsInfo.firstOrNull { it.key == "header" } ?: return false
     return Reveal.fitsAtTop(header.size, info.beforeContentPadding, info.viewportSize.height)
 }
-
-internal fun episodeLine(episode: Item): String = listOfNotNull(
-    episodeCode(episode),
-    episode.runtimeMs?.let { formatRuntime(it) },
-    when {
-        episode.watch?.played == true -> "Watched"
-        (episode.watch?.positionMs ?: 0) > 0 -> "Resume at ${formatTime(episode.watch!!.positionMs)}"
-        else -> null
-    },
-).joinToString("   ")
 
 fun versionLabel(v: Version): String =
     v.label?.takeIf { it.isNotBlank() }

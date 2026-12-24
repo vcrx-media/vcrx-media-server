@@ -391,10 +391,6 @@ class MusicPlayer private constructor(private val context: Context, private val 
         _state.value = MusicState(session = session)
     }
 
-    fun clearMessage() {
-        _state.value = _state.value.copy(message = null)
-    }
-
     private val listener = object : Player.Listener {
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             val q = queue ?: return
