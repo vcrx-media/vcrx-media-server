@@ -465,6 +465,15 @@ func TestLiveFavouritesAndRecentArePerPerson(t *testing.T) {
 			t.Errorf("%s's recent %q, want none: the friend watched", name, got)
 		}
 	}
+	// The split-screen cap says so in its own words: other streams are free.
+	f.srv.Live.Streams.MaxStreams, f.srv.Live.Streams.MaxSmall, f.srv.Live.Streams.Shrink = 0, 1, true
+	if r := f.do("POST", fmt.Sprintf("/api/v1/live/channels/%d/watch?size=small", news), f.friendTok, nil); r.code != 200 {
+		t.Fatalf("small watch: %d %s", r.code, r.body)
+	}
+	if r := f.do("POST", fmt.Sprintf("/api/v1/live/channels/%d/watch?size=small", weather), f.friendTok, nil); r.code != 409 || !strings.Contains(string(r.body), "split_screen_busy") {
+		t.Errorf("small watch past the cap: %d %s", r.code, r.body)
+	}
+	f.srv.Live.Streams.MaxStreams = 1
 	// A watch that is refused is not a watch: every stream busy (the
 	// friend's pull of News holds the one) ...
 	if r := f.do("POST", fmt.Sprintf("/api/v1/live/channels/%d/watch", weather), kid, nil); r.code != 409 || !strings.Contains(string(r.body), "streams_busy") {

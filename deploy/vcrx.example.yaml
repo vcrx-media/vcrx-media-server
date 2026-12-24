@@ -82,7 +82,8 @@ server_name: VCRX
 # provider's connection limit. A playlist from the internet may only name
 # streams on public addresses. A TV's split-screen second picture is its own
 # pull, converted to 960x540 on the CPU when video transcoding is on; it counts
-# against these max_streams but not against max_transcodes.
+# against these max_streams, and at most VCRX_MAX_TRANSCODES of them run at
+# once, beside the converted films and shows that setting also limits.
 # Providers can also be added in the web app (Settings > IPTV), with no
 # restart: those live in the database, not here. The sources listed here show
 # there read-only, and the refresh hours and max_streams below apply to both.

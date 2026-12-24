@@ -37,6 +37,10 @@ var ErrBusy = errors.New("all live streams are in use")
 // ErrNoStream is a run that was never started, has ended, or was replaced.
 var ErrNoStream = errors.New("no such live stream")
 
+// ErrSmallBusy means the server already converts as many channels to
+// split-screen size as it may (MaxSmall); a full-size stream may still be free.
+var ErrSmallBusy = errors.New("every split-screen conversion is in use")
+
 // ErrRefusedAddress is a stream whose host is not a public address while its
 // playlist came from the internet.
 var ErrRefusedAddress = errors.New("the stream's address is not a public one")
@@ -70,6 +74,9 @@ type Streams struct {
 	// video converted to 960x540 at 30 fps. It needs libx264, so main sets it only
 	// when video transcoding is on; without it a Small request gets the full stream.
 	Shrink bool
+	// MaxSmall caps split-screen pulls: each is a video conversion, and they run
+	// beside the converted streams max_transcodes counts. 0 is no cap.
+	MaxSmall int
 
 	mu     sync.Mutex
 	jobs   map[jobKey]*watchJob
@@ -130,8 +137,8 @@ func (s *Streams) Watch(ctx context.Context, w WatchRequest) (string, error) {
 		return j.run, nil
 	}
 	s.mu.Unlock()
-	if s.overLimit(w) {
-		return "", ErrBusy
+	if err := s.overLimit(w); err != nil {
+		return "", err
 	}
 	if err := s.checkAddress(ctx, w.URL, s.lanPlaylist(ctx, w.Playlist)); err != nil {
 		return "", err
@@ -182,11 +189,11 @@ func (s *Streams) Watch(ctx context.Context, w WatchRequest) (string, error) {
 		s.finish(j)
 		return prev.run, nil
 	}
-	if s.overLimitLocked(w) {
+	if err := s.overLimitLocked(w); err != nil {
 		// Another channel took the last slot while this one started.
 		s.mu.Unlock()
 		s.finish(j)
-		return "", ErrBusy
+		return "", err
 	}
 	s.jobs[key] = j
 	s.mu.Unlock()
@@ -196,16 +203,16 @@ func (s *Streams) Watch(ctx context.Context, w WatchRequest) (string, error) {
 	return j.run, nil
 }
 
-func (s *Streams) overLimit(w WatchRequest) bool {
+func (s *Streams) overLimit(w WatchRequest) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.overLimitLocked(w)
 }
 
-// overLimitLocked counts the running pulls, all and from w's source, against
-// the caps. s.mu must be held.
-func (s *Streams) overLimitLocked(w WatchRequest) bool {
-	total, fromSource := 0, 0
+// overLimitLocked counts the running pulls (all, from w's source, and small
+// ones when w is small) against the caps. s.mu must be held.
+func (s *Streams) overLimitLocked(w WatchRequest) error {
+	total, fromSource, small := 0, 0, 0
 	for _, j := range s.jobs {
 		if isDone(j) {
 			continue
@@ -214,8 +221,17 @@ func (s *Streams) overLimitLocked(w WatchRequest) bool {
 		if j.source == w.Source {
 			fromSource++
 		}
+		if j.small {
+			small++
+		}
 	}
-	return (s.MaxStreams > 0 && total >= s.MaxStreams) || (w.SourceMax > 0 && fromSource >= w.SourceMax)
+	if (s.MaxStreams > 0 && total >= s.MaxStreams) || (w.SourceMax > 0 && fromSource >= w.SourceMax) {
+		return ErrBusy
+	}
+	if w.Small && s.Shrink && s.MaxSmall > 0 && small >= s.MaxSmall {
+		return ErrSmallBusy
+	}
+	return nil
 }
 
 // lanPlaylist reports whether a playlist location is the admin's own file or

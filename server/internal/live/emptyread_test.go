@@ -270,3 +270,38 @@ func TestPlaylistPastTheByteCapIsCut(t *testing.T) {
 		t.Errorf("exactly the cap: %d entries, cut %v, err %v; want all 10, not cut", len(entries), cut, err)
 	}
 }
+
+// A config source pointed at another playlist starts its count afresh: the
+// shrink guard is for one playlist that lost its channels.
+func TestANewPlaylistLocationIsNotHeldToTheOldCount(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := &Store{DB: newDB(t)}
+	r := &Refresher{Store: s}
+	const old, moved = "https://a.example/x.m3u", "https://b.example/x.m3u"
+	entries := func(n int) []Entry {
+		out := make([]Entry, n)
+		for i := range out {
+			out[i] = Entry{Name: fmt.Sprintf("Channel %d", i), URL: fmt.Sprintf("https://s.example/%d.ts", i)}
+		}
+		return out
+	}
+	src, err := s.EnsureSource(ctx, "TV", old, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Sync(ctx, src, entries(100)); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		loc     string
+		refused bool
+	}{{old, true}, {moved, false}} {
+		if _, err := s.EnsureSource(ctx, "TV", c.loc, ""); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.shrinkCheck(ctx, src, entries(5)); (err != nil) != c.refused {
+			t.Errorf("5 of 100 from %s: %v; want refused %v", c.loc, err, c.refused)
+		}
+	}
+}

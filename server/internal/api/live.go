@@ -547,6 +547,9 @@ func (s *Server) liveWatch(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, live.ErrBusy):
 		writeError(w, http.StatusConflict, "streams_busy", "Every live stream is in use. Try again when someone stops watching a channel.")
 		return
+	case errors.Is(err, live.ErrSmallBusy):
+		writeError(w, http.StatusConflict, "split_screen_busy", "The server is converting as many split-screen channels as it can. Watch one channel, or try again when another split screen closes.")
+		return
 	case errors.Is(err, live.ErrRefusedAddress):
 		s.Log.Warn("live: refused a stream address", "channel", t.Channel)
 		writeError(w, http.StatusBadGateway, "stream_refused", "This channel's stream points somewhere the server will not go.")

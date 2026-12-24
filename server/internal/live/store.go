@@ -133,8 +133,10 @@ func (s *Store) ensureConfig(ctx context.Context, src SourceSpec) (id int64, too
 	case err != nil:
 		return 0, false, err
 	default:
-		if _, err := tx.ExecContext(ctx, `UPDATE live_sources SET url = ?, guide_url = ?, origin = 'config', max_streams = ? WHERE id = ?`,
-			src.Location, null(src.Guide), max(src.MaxStreams, 0), id); err != nil {
+		// Another playlist is not held to the old one's channel count (shrinkCheck).
+		if _, err := tx.ExecContext(ctx, `UPDATE live_sources SET channel_count = CASE WHEN url = ? THEN channel_count ELSE 0 END,
+				url = ?, guide_url = ?, origin = 'config', max_streams = ? WHERE id = ?`,
+			src.Location, src.Location, null(src.Guide), max(src.MaxStreams, 0), id); err != nil {
 			return 0, false, err
 		}
 		if guide.String != src.Guide {
@@ -245,7 +247,9 @@ func (s *Store) Sync(ctx context.Context, sourceID int64, entries []Entry) error
 // a password or host gave it a new row, and its id, favourites and recents
 // were lost. Before the read is stored, a stored URL-keyed channel this read
 // no longer lists takes the new key of the read's one new URL-keyed channel
-// with the same name, when the name picks out exactly one of each.
+// with the same name, when the name picks out exactly one of each. Rows gone
+// since an earlier read count only when no current row of that name is left:
+// they are never deleted, so an older move would otherwise block every later one.
 func carryMovedChannels(ctx context.Context, tx *sql.Tx, sourceID int64, entries []Entry) error {
 	all, err := urlKeyedChannels(ctx, tx, sourceID)
 	if err != nil {
@@ -255,7 +259,8 @@ func carryMovedChannels(ctx context.Context, tx *sql.Tx, sourceID int64, entries
 	for _, r := range all {
 		stored[r.key] = true
 	}
-	left := map[string][]int64{} // name: stored rows this read does not list
+	left := map[string][]int64{}    // name: current rows this read does not list
+	wasGone := map[string][]int64{} // name: rows already gone before this read
 	listed := map[string]bool{}
 	arrived := map[string][]string{} // name: new keys
 	for _, e := range entries {
@@ -269,8 +274,17 @@ func carryMovedChannels(ctx context.Context, tx *sql.Tx, sourceID int64, entries
 		}
 	}
 	for _, r := range all {
-		if !listed[r.key] {
+		switch {
+		case listed[r.key]:
+		case r.gone:
+			wasGone[r.name] = append(wasGone[r.name], r.id)
+		default:
 			left[r.name] = append(left[r.name], r.id)
+		}
+	}
+	for name, ids := range wasGone {
+		if len(left[name]) == 0 {
+			left[name] = ids
 		}
 	}
 	for name, ids := range left {
@@ -286,11 +300,12 @@ func carryMovedChannels(ctx context.Context, tx *sql.Tx, sourceID int64, entries
 type urlKeyed struct {
 	id        int64
 	key, name string
+	gone      bool
 }
 
 // urlKeyedChannels lists a source's channels keyed by stream URL (no tvg-id).
 func urlKeyedChannels(ctx context.Context, tx *sql.Tx, sourceID int64) ([]urlKeyed, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT id, source_key, name FROM channels WHERE source_id = ? AND source_key LIKE 'url:%'`, sourceID)
+	rows, err := tx.QueryContext(ctx, `SELECT id, source_key, name, gone FROM channels WHERE source_id = ? AND source_key LIKE 'url:%'`, sourceID)
 	if err != nil {
 		return nil, err
 	}
@@ -298,7 +313,7 @@ func urlKeyedChannels(ctx context.Context, tx *sql.Tx, sourceID int64) ([]urlKey
 	var out []urlKeyed
 	for rows.Next() {
 		var r urlKeyed
-		if err := rows.Scan(&r.id, &r.key, &r.name); err != nil {
+		if err := rows.Scan(&r.id, &r.key, &r.name, &r.gone); err != nil {
 			return nil, err
 		}
 		out = append(out, r)
