@@ -16,6 +16,8 @@ For every server deploy and every TV APK. A box is ticked only when the step ran
 
 - [ ] Nothing is playing (`deploy.sh` refuses; if its check cannot run it now refuses too, and `--force` is a
       deliberate choice).
+- [ ] `appVersionName` in `tv/gradle.properties` and `android/gradle.properties` is the new version, merged before the tag
+      (the `release` workflow refuses a tag they do not match).
 - [ ] The release is a tag on `main` (`git tag vX.Y.Z && git push origin vX.Y.Z`) and its `release` workflow
       passed: the image is on ghcr.io, labelled with the version, with an SBOM and build provenance, and its
       `Image pulls without a login` job passed (a server pulls without a login; a new package starts private).
