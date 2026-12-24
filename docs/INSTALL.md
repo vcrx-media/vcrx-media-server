@@ -85,9 +85,9 @@ Environment variables (`deploy/.env.example`) and `/config/vcrx.yaml` (`deploy/v
 1. `docker compose stop vcrx`.
 2. Move `vcrx.db`, `vcrx.db-wal` and `vcrx.db-shm` out of `/config`. Never leave an old `-wal` or `-shm` beside a restored database: SQLite would replay it into the restored file.
 3. Copy the backup you want (for example `backups/vcrx-nightly-20261031T201000Z.db`) to `/config/vcrx.db`.
-4. `docker compose start vcrx`. A backup from before an upgrade is migrated forward at startup, and copied to `backups` first.
+4. `docker compose start vcrx`. A backup from before an upgrade is migrated forward at startup, and copied to `backups` first. A backup from a newer VCRX than the one starting is refused: the server stops with `refusing to run an older VCRX against a newer database` and changes nothing. Run the newer version, or restore an older backup.
 
-Anything written after the backup was taken is gone, so pick the newest one from before the problem. `TestRestoreDrill` in `server/internal/db` runs these steps against a backup taken at an older schema.
+Anything written after the backup was taken is gone, so pick the newest one from before the problem. `TestRestoreDrill` in `server/internal/db` runs these steps against a backup taken at an older schema, and `TestRestoreDrillRefusesANewerBackup` against one from a newer schema.
 
 ## Video conversion on Intel graphics (optional)
 
