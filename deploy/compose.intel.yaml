@@ -7,7 +7,7 @@
 services:
   vcrx:
     devices:
-      - ${VCRX_TRANSCODE_DEVICE:-/dev/dri/renderD128}
+      - ${VCRX_TRANSCODE_DEVICE:-/dev/dri/renderD128}:${VCRX_TRANSCODE_DEVICE:-/dev/dri/renderD128}:rw
     group_add:
       - "${VCRX_RENDER_GID:?set VCRX_RENDER_GID in .env (stat -c %g /dev/dri/renderD128)}"
     environment:

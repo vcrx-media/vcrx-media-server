@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -434,5 +435,111 @@ func TestHeldStreamIsLetThroughByRealFFmpeg(t *testing.T) {
 	}
 	if !bytes.Equal(out.Bytes(), whole.Bytes()) {
 		t.Fatal("holding the header changed the stream")
+	}
+}
+
+// The server's start waits for the test encode for ProbeHardware's own limit,
+// whatever its caller allows. This takes that long, beside the other tests.
+func TestProbeHardwareLimit(t *testing.T) {
+	t.Parallel()
+	ff, _ := standIn(t, "exec sleep 40", "exit 0")
+	began := time.Now()
+	st := New(ff, "ffprobe", 1, nil).ProbeHardware(context.Background(), device(t))
+	if took := time.Since(began); took > 20*time.Second || !strings.Contains(st.Reason, "did not finish in time") {
+		t.Fatalf("%+v after %s", st, took)
+	}
+}
+
+// The CPU's run is the one the chip failed in all but the encoder: the same
+// place in the file, the same tracks.
+func TestFallbackKeepsTheSeek(t *testing.T) {
+	o := Options{Path: "x", StartMs: 12700, AudioIndex: 2, AudioCodec: "ac3", Video: &Video{SrcWidth: 1280, SrcHeight: 720}}
+	check := func(t *testing.T, runs, want string) {
+		t.Helper()
+		b, err := os.ReadFile(runs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines := strings.Split(strings.TrimSpace(string(b)), "\n")
+		if len(lines) != 2 || lines[1] != "cpu "+want {
+			t.Fatalf("runs:\n%s\nwant the second to be\ncpu %s", b, want)
+		}
+	}
+	t.Run("MP4", func(t *testing.T) {
+		ff, runs := standIn(t, "exit 1", "exit 0")
+		s := New(ff, "ffprobe", 1, nil)
+		want := strings.Join(s.args(o), " ")
+		s.hw = &hardware{device: "d"}
+		if err := s.Stream(context.Background(), &bytes.Buffer{}, o); err != nil {
+			t.Fatal(err)
+		}
+		check(t, runs, want)
+	})
+	t.Run("HLS", func(t *testing.T) {
+		ff, runs := standIn(t, "exit 1", "exit 0")
+		h, _ := newHLS(t, ff, 1)
+		h.svc.hw = &hardware{device: "d"}
+		if _, err := h.Start(context.Background(), sessA, o); err != nil {
+			t.Fatal(err)
+		}
+		h.mu.Lock()
+		j := h.jobs[sessA]
+		h.mu.Unlock()
+		<-j.done
+		h.svc.hw = nil
+		check(t, runs, strings.Join(h.svc.hlsArgs(o, j.dir), " "))
+	})
+}
+
+// The CPU's run starts clean: none of the failed run's files are left, it is
+// not marked paused, and pausing acts on its own process.
+func TestHLSFallbackStartsClean(t *testing.T) {
+	ff, _ := standIn(t, `echo old > "$(dirname "$out")/seg00007.m4s"; echo > "$0.wrote"; until [ -e "$0.fail" ]; do sleep 0.05; done; exit 1`,
+		`echo $$ > "$0.tmp"; mv "$0.tmp" "$0.pid"; exec sleep 60`)
+	h, _ := newHLS(t, ff, 1)
+	h.svc.hw = &hardware{device: "d"}
+	if _, err := h.Start(context.Background(), sessA, Options{Path: "x", AudioIndex: -1, Video: &Video{}}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor := func(what string, ok func() bool) {
+		t.Helper()
+		for i := 0; i < 1000; i++ {
+			if ok() {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("waited 10 s for %s", what)
+	}
+	exists := func(p string) bool { _, err := os.Stat(p); return err == nil }
+	h.mu.Lock()
+	j := h.jobs[sessA]
+	h.mu.Unlock()
+	waitFor("the chip's segment", func() bool { return exists(ff + ".wrote") })
+	h.setPaused(j, true)
+	if err := os.WriteFile(ff+".fail", nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	waitFor("the CPU's run", func() bool { return exists(ff + ".pid") })
+	if exists(filepath.Join(j.dir, "seg00007.m4s")) {
+		t.Error("a segment of the failed run is still there")
+	}
+	b, err := os.ReadFile(ff + ".pid")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor("pausing to act on the CPU's process", func() bool {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		return j.proc.Pid == pid
+	})
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if j.paused {
+		t.Error("the CPU's run is marked paused before it was")
 	}
 }

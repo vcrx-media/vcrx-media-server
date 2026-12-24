@@ -94,6 +94,8 @@ VCRX_RENDER_GID=993
 
 Then run `docker compose up -d` from `deploy/`. For another device, also set `VCRX_TRANSCODE_DEVICE`. Remove the lines and run it again to turn it off.
 
+Docker refuses to start the container while these lines are set and the host has no such device (no Intel graphics, or a driver that did not load). Remove the two lines from `.env` and run `docker compose up -d` to get the server back.
+
 **Check it.** At startup the server encodes one second of test video on the chip. `docker compose logs vcrx | grep "graphics chip"` then says either `video is converted on the graphics chip` or `the graphics chip is not used`, with the reason, and **Activity > Now Playing** shows an admin the same. Each conversion the chip takes logs `converting video on the graphics chip`.
 
 **What stays on the CPU.** HDR sources, so tone mapping looks as it did; the split-screen IPTV picture; and decoding of anything but 8-bit H.264 and 8-bit or 10-bit HEVC. If the test fails, or the chip fails a conversion before its first picture, the CPU does it instead and the log says so. `VCRX_MAX_TRANSCODES` counts both kinds.

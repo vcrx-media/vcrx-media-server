@@ -92,16 +92,27 @@ jobs:
           docker compose -f deploy/compose.yaml config --format json |
             jq -e '.services.vcrx | (has("devices") or has("group_add") or (.environment | has("VCRX_TRANSCODE_DEVICE"))) | not' > /dev/null
           VCRX_RENDER_GID=993 docker compose -f deploy/compose.yaml -f deploy/compose.intel.yaml config --format json |
-            jq -e '.services.vcrx | (.devices | length) == 1 and .group_add == ["993"] and .cap_drop == ["ALL"] and .privileged != true
+            jq -e '.services.vcrx | (.devices | length) == 1 and .devices[0].permissions == "rw" and .group_add == ["993"] and .cap_drop == ["ALL"] and .privileged != true
               and .environment.VCRX_TRANSCODE_DEVICE == "/dev/dri/renderD128"' > /dev/null
-          # The image has Intel's driver, and its ffmpeg has the encoder, the filters and the options hwaccel.go uses.
+          # An amd64 image has Intel's driver, any other has nothing from non-free; every ffmpeg has the encoder, the filters and the options hwaccel.go uses.
           docker run --rm --entrypoint sh vcrx-media-server:ci -ec '
-            test -f /usr/lib/x86_64-linux-gnu/dri/iHD_drv_video.so
+            if [ "$(dpkg --print-architecture)" = amd64 ]; then
+              test -f /usr/lib/x86_64-linux-gnu/dri/iHD_drv_video.so
+            else
+              if grep -q non-free /etc/apt/sources.list.d/debian.sources; then exit 1; fi
+              test -z "$(find / -xdev -name iHD_drv_video.so)"
+            fi
             ffmpeg -hide_banner -h encoder=h264_vaapi > /tmp/enc; ffmpeg -hide_banner -h filter=scale_vaapi > /tmp/scale
             ffmpeg -hide_banner -filters > /tmp/filters
             for o in low_power rc_mode VBR; do grep -qw -- "$o" /tmp/enc || { echo "h264_vaapi lacks $o"; exit 1; }; done
             for o in force_original_aspect_ratio force_divisible_by format; do grep -qw "$o" /tmp/scale || { echo "scale_vaapi lacks $o"; exit 1; }; done
             grep -qw hwupload /tmp/filters'
+          # A device no driver works with (/dev/null stands in) is said once, and the server runs on the CPU.
+          docker run -d --name vcrx-nodriver -e VCRX_TRANSCODE_DEVICE=/dev/null vcrx-media-server:ci
+          for _ in $(seq 30); do docker exec vcrx-nodriver vcrx healthcheck 2> /dev/null && break; sleep 1; done
+          docker exec vcrx-nodriver vcrx healthcheck
+          docker logs vcrx-nodriver 2>&1 | grep 'the graphics chip is not used; video is converted on the processor'
+          docker rm -f vcrx-nodriver
           # deploy.sh's migration dry run works in the image, offline, on a tmpfs copy.
           mkdir -p "$RUNNER_TEMP/live" && chmod 777 "$RUNNER_TEMP/live"
           docker run --rm -v "$RUNNER_TEMP/live:/config" vcrx-media-server:ci migrate
