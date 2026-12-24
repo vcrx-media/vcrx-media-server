@@ -4,7 +4,8 @@ import io.github.pete_builds.vcrx.net.ApiException
 import io.github.pete_builds.vcrx.net.Item
 import io.github.pete_builds.vcrx.net.Profile
 import io.github.pete_builds.vcrx.net.User
-import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -57,7 +58,8 @@ class WatchNextSync(
     private val running = Mutex()
     private val writing = Any()
     private var cleared = 0
-    private val asked = AtomicInteger()
+    /** Set by each ask and taken by whoever runs next. */
+    private val needed = AtomicBoolean()
 
     /** Takes everything off the home screen now; a sync under way publishes nothing after this. */
     fun clear() = synchronized(writing) {
@@ -69,10 +71,17 @@ class WatchNextSync(
     }
 
     suspend fun sync() {
-        val turn = asked.incrementAndGet()
+        needed.set(true)
         running.withLock {
-            // Asked again while waiting: the later one does the work, once.
-            if (turn == asked.get()) bringUpToDate()
+            // Asks that piled up behind a run are answered by one more, not one each.
+            if (!needed.getAndSet(false)) return@withLock
+            try {
+                bringUpToDate()
+            } catch (e: CancellationException) {
+                // Stopped half way: whoever waits still has it to do.
+                needed.set(true)
+                throw e
+            }
         }
     }
 

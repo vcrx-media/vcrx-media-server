@@ -40,6 +40,7 @@ import io.github.pete_builds.vcrx.tv.ui.connect.NearbyDevicesGate
 import io.github.pete_builds.vcrx.tv.ui.collection.CollectionScreen
 import io.github.pete_builds.vcrx.tv.ui.details.DetailsScreen
 import io.github.pete_builds.vcrx.tv.ui.details.playTitle
+import io.github.pete_builds.vcrx.tv.ui.guide.GuideScreen
 import io.github.pete_builds.vcrx.tv.ui.audiobooks.AudiobookNav
 import io.github.pete_builds.vcrx.tv.ui.audiobooks.LocalAudiobookNav
 import io.github.pete_builds.vcrx.tv.ui.audiobooks.audiobookScreens
@@ -49,6 +50,7 @@ import io.github.pete_builds.vcrx.tv.ui.music.musicScreens
 import io.github.pete_builds.vcrx.tv.ui.pair.PairScreen
 import io.github.pete_builds.vcrx.tv.ui.profiles.ProfilePickerScreen
 import io.github.pete_builds.vcrx.tv.ui.rewind.RewindScreen
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.map
@@ -132,7 +134,8 @@ class MainActivity : ComponentActivity() {
             }
         }
         LaunchedEffect(nav) {
-            graph.cardInbox.ready.filterNotNull().collect { graph.cardInbox.take()?.let { press -> open(press, nav, actions) } }
+            // The latest press wins: one still waiting for the server is given up.
+            graph.cardInbox.ready.filterNotNull().collectLatest { graph.cardInbox.take()?.let { press -> open(press, nav, actions) } }
         }
         val musicNav = remember(nav) { MusicNav(nav) }
         val bookNav = remember(nav) { AudiobookNav(nav) }
@@ -149,6 +152,7 @@ class MainActivity : ComponentActivity() {
                     val route = entry.toRoute<CollectionRoute>()
                     CollectionScreen(route.collectionId, route.name)
                 }
+                composable<GuideRoute> { entry -> GuideScreen(entry.toRoute<GuideRoute>().channelId) }
                 composable<ProfilesRoute> { ProfilePickerScreen() }
                 composable<PairRoute> { PairScreen() }
                 composable<SettingsRoute> { entry -> SettingsScreen(entry.toRoute<SettingsRoute>().page) }
