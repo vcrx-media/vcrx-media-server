@@ -94,6 +94,18 @@ class PagingTest {
     }
 
     @Test
+    fun aCancelledFirstPageThrowsAsCancelled() {
+        assertThrows(CancellationException::class.java) {
+            runBlocking {
+                allPages<Long>({ it }) {
+                    currentCoroutineContext().cancel()
+                    throw ApiException.Unreachable(IOException("canceled"))
+                }
+            }
+        }
+    }
+
+    @Test
     fun readingStopsWhenThereIsEnough() {
         val got = runBlocking {
             allPages({ it }, enough = { read: List<Long> -> 3L in read }) { offset ->

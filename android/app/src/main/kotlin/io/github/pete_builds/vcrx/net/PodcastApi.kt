@@ -22,12 +22,13 @@ suspend fun ServerApi.wholePodcastShow(
     keepRead: Boolean = false,
     enough: (List<PodcastEpisode>) -> Boolean = { false },
 ): PodcastShowResponse {
-    val first = podcastShow(podcastId, limit = 200)
+    var first: PodcastShowResponse? = null
     val episodes = allPages({ it.id }, keepRead, enough) { offset ->
-        val page = if (offset == 0) first else podcastShow(podcastId, limit = 200, offset = offset)
+        val page = podcastShow(podcastId, limit = 200, offset = offset)
+        if (first == null) first = page
         page.episodes to page.total
     }
-    return first.copy(episodes = episodes)
+    return checkNotNull(first).copy(episodes = episodes)
 }
 
 suspend fun ServerApi.podcastEpisode(episodeId: Long): PodcastEpisode =

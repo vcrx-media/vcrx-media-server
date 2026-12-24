@@ -14,12 +14,13 @@ suspend fun ServerApi.podcastShow(podcastId: Long, limit: Int = 100, offset: Int
 
 /** A show with every episode: the server gives at most 200 at a time. */
 suspend fun ServerApi.wholePodcastShow(podcastId: Long): PodcastShowResponse {
-    val first = podcastShow(podcastId, limit = 200)
+    var first: PodcastShowResponse? = null
     val episodes = allPages({ it.id }) { offset ->
-        val page = if (offset == 0) first else podcastShow(podcastId, limit = 200, offset = offset)
+        val page = podcastShow(podcastId, limit = 200, offset = offset)
+        if (first == null) first = page
         page.episodes to page.total
     }
-    return first.copy(episodes = episodes)
+    return checkNotNull(first).copy(episodes = episodes)
 }
 
 /** New episodes across every subscription, newest first. */
