@@ -219,13 +219,20 @@ class VideoPlayerActivity : ComponentActivity() {
             return
         }
         burn = burnSwitch(itemId)
-        present(s, PhonePlaybackPolicy.startMs(fromStart, s.resumePositionMs, s.version.durationMs), play = true)
-        // A default or forced subtitle in the viewer's language starts on, as on the TV.
-        s.webVttSubtitles.firstOrNull { it.isForced }?.let { chooseSubtitle(it) }
+        // Set before anything is asked: the title starts playing, and a pick made meanwhile reads this.
+        player.playWhenReady = true
+        val kept = present(s, PhonePlaybackPolicy.startMs(fromStart, s.resumePositionMs, s.version.durationMs))
+        // A default or forced subtitle in the viewer's language starts on, as on the TV,
+        // unless another session took this one's place.
+        if (kept) s.webVttSubtitles.firstOrNull { it.isForced }?.let { chooseSubtitle(it) }
     }
 
-    /** Puts [s] on screen at [startAt], playing unless the viewer had paused. */
-    private suspend fun present(s: PlaybackSession, startAt: Long, play: Boolean) {
+    /**
+     * Puts [s] on screen at [startAt]. Whether it plays is the player's own value
+     * when the stream is set, so Play or Pause tapped meanwhile counts. False when
+     * another session replaced it while its stream was asked for.
+     */
+    private suspend fun present(s: PlaybackSession, startAt: Long): Boolean {
         session = s
         label = StreamKinds.label(s)
         val converted = StreamKinds.isConverted(s)
@@ -235,15 +242,22 @@ class VideoPlayerActivity : ComponentActivity() {
         if (converted) {
             pendingMs = startAt
             val seek = t.beginSeek()
-            val answer = app.api.convertedStart(StreamKinds.seekPath(s), startAt)
+            val answer = try {
+                app.api.convertedStart(StreamKinds.seekPath(s), startAt)
+            } catch (e: ApiException) {
+                // The failure of a load that was replaced says nothing about what took over.
+                if (timeline === t && t.isCurrent(seek)) throw e
+                return timeline === t
+            }
             // A seek or another session made while this was asked for has taken over.
-            if (timeline !== t || !t.land(seek, answer.startMs)) return
+            if (timeline !== t || !t.land(seek, answer.startMs)) return timeline === t
             pendingMs = null
-            setStream(answer.url, 0, play)
+            setStream(answer.url, 0, player.playWhenReady)
         } else {
             pendingMs = null
-            setStream(s.stream.url, startAt, play)
+            setStream(s.stream.url, startAt, player.playWhenReady)
         }
+        return true
     }
 
     private fun burnSwitch(itemId: Long) = BurnSwitch<PlaybackSession>(
@@ -264,6 +278,7 @@ class VideoPlayerActivity : ComponentActivity() {
             )
         },
         burnedIn = { it.burnedSubtitleId },
+        playable = { StreamKinds.isPlayable(it) },
         discard = { stopUnplayed(it) },
         adopt = ::switchTo,
         refused = ::switchRefused,
@@ -293,13 +308,7 @@ class VideoPlayerActivity : ComponentActivity() {
 
     /** Puts [next] on screen at the place the viewer is now, and stops the old session. */
     private fun switchTo(next: PlaybackSession) {
-        if (!StreamKinds.isPlayable(next)) {
-            app.appScope.launch { stopUnplayed(next) }
-            switchRefused(null, dead = false)
-            return
-        }
         val at = pos()
-        val play = player.playWhenReady
         reporter?.stop(at, dur())
         reporter = null
         timeline?.cancelSeeks()
@@ -309,7 +318,7 @@ class VideoPlayerActivity : ComponentActivity() {
         chooseSubtitle(if (next.burnedSubtitleId == null) text else null)
         lifecycleScope.launch {
             try {
-                present(next, at, play)
+                present(next, at)
             } catch (e: ApiException) {
                 streamFailed(e.message.orEmpty(), stopped = e is ApiException.Http && e.code == "session_terminated")
             }
@@ -319,7 +328,13 @@ class VideoPlayerActivity : ComponentActivity() {
     private fun switchRefused(why: ApiException?, dead: Boolean) {
         if (isDestroyed) return
         val message = why?.message ?: PICTURE_SUBTITLES_REFUSED
-        if (dead) error = message else toast(message)
+        if (!dead) {
+            toast(message)
+            return
+        }
+        // Or the old stream plays on from its buffer behind the dialog.
+        player.stop()
+        error = message
     }
 
     /**

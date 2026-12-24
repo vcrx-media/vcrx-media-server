@@ -14,8 +14,9 @@ import kotlinx.coroutines.launch
  * cancelled on the way out would leave a session nobody stops.
  *
  * [alive] throws when the server has stopped the session on screen, [request]
- * asks for a session with the track drawn in (null: none), [discard] stops one
- * that nothing will play, [adopt] puts one on screen in place of the old, and
+ * asks for a session with the track drawn in (null: none), [playable] says
+ * whether this app can play its stream, [discard] stops one that nothing will
+ * play, [adopt] puts one on screen in place of the old, and
  * [refused] says why a pick came to nothing; its second argument is true when
  * the stream on screen is dead too, so there is nothing left to watch.
  */
@@ -24,6 +25,7 @@ class BurnSwitch<S : Any>(
     private val alive: suspend () -> Unit,
     private val request: suspend (trackId: Long?) -> S,
     private val burnedIn: (S) -> Long?,
+    private val playable: (S) -> Boolean,
     private val discard: suspend (S) -> Unit,
     private val adopt: (S) -> Unit,
     private val refused: (why: ApiException?, dead: Boolean) -> Unit,
@@ -70,6 +72,8 @@ class BurnSwitch<S : Any>(
             var made: S? = null
             val session = try {
                 alive()
+                // Left, or picked again, meanwhile: nothing to ask for this one.
+                if (closed || wanted !== pick) continue
                 val answer = request(pick.trackId)
                 made = answer
                 // Stopped while the request was out: the new session goes too.
@@ -90,7 +94,8 @@ class BurnSwitch<S : Any>(
                 continue
             }
             wanted = null
-            if (burnedIn(session) != pick.trackId) {
+            // Asked before anything on screen is touched.
+            if (burnedIn(session) != pick.trackId || !playable(session)) {
                 discard(session)
                 refused(null, dead)
                 return

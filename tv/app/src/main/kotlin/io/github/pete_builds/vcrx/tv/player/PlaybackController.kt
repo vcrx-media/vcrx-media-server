@@ -359,6 +359,7 @@ class PlaybackController(
         alive = { checkNotStopped() },
         request = { trackId -> askFor(trackId) },
         burnedIn = { it.burnedSubtitleId },
+        playable = { StreamKinds.isPlayable(it) },
         discard = { stopUnplayed(it) },
         adopt = ::switchTo,
         refused = ::switchRefused,

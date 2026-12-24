@@ -11,7 +11,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BurnSwitchTest {
-    private class Session(val name: String, val burned: Long?)
+    private class Session(val name: String, val burned: Long?, val playable: Boolean)
 
     private val running = mutableSetOf("first")
     private var screen = "first"
@@ -19,17 +19,24 @@ class BurnSwitchTest {
     private val asked = mutableListOf<Long?>()
     private var answer = CompletableDeferred<Session>()
     private var stopped = false
+
+    /** Holds the check of the session on screen until completed. */
+    private var checking: CompletableDeferred<Unit>? = null
     private var made = 0
 
     private val switch = BurnSwitch<Session>(
         scope = CoroutineScope(Dispatchers.Unconfined),
-        alive = { if (stopped) throw ApiException.Http(410, "session_terminated", "stopped") },
+        alive = {
+            checking?.await()
+            if (stopped) throw ApiException.Http(410, "session_terminated", "stopped")
+        },
         request = { track ->
             asked += track
             answer = CompletableDeferred()
             answer.await()
         },
         burnedIn = { it.burned },
+        playable = { it.playable },
         discard = { running -= it.name },
         adopt = {
             running -= screen
@@ -39,8 +46,8 @@ class BurnSwitchTest {
     )
 
     /** The server answers the request that is out. */
-    private fun answer(burned: Long? = asked.last()) {
-        val s = Session("s${++made}", burned)
+    private fun answer(burned: Long? = asked.last(), playable: Boolean = true) {
+        val s = Session("s${++made}", burned, playable)
         running += s.name
         answer.complete(s)
     }
@@ -141,6 +148,50 @@ class BurnSwitchTest {
         answer(7)
         assertEquals(listOf<Long?>(7), asked)
         assertEquals(setOf("first"), running)
+    }
+
+    @Test
+    fun leavingDuringTheCheckAsksForNothing() {
+        val check = CompletableDeferred<Unit>()
+        checking = check
+        switch.pick(7)
+        switch.close()
+        check.complete(Unit)
+        assertTrue(asked.isEmpty())
+    }
+
+    @Test
+    fun aPickOvertakenDuringTheCheckIsNotAskedFor() {
+        val check = CompletableDeferred<Unit>()
+        checking = check
+        switch.pick(7)
+        switch.pick(8)
+        check.complete(Unit)
+        assertEquals(listOf<Long?>(8), asked)
+    }
+
+    @Test
+    fun aSessionThisAppCannotPlayLeavesTheScreenAlone() {
+        switch.pick(7)
+        answer(playable = false)
+        assertEquals("first", screen)
+        assertEquals(setOf("first"), running)
+        assertNull(switch.shown)
+        assertNull(switch.selected)
+        assertFalse(switch.loading)
+        assertEquals(listOf<Pair<String?, Boolean>>(null to false), refusals.toList())
+        switch.pick(7)
+        assertEquals(listOf<Long?>(7, 7), asked)
+    }
+
+    @Test
+    fun anUnplayableSessionForADeadStreamSaysItIsDead() {
+        switch.pick(7)
+        answer()
+        switch.failed()
+        answer(playable = false)
+        assertEquals(setOf("s1"), running)
+        assertEquals(listOf<Pair<String?, Boolean>>(null to true), refusals.toList())
     }
 
     @Test
