@@ -34,6 +34,9 @@ paths:
     get:
       operationId: readyz
       summary: Readiness. 503 when the database or a library root is unreachable. The per-check detail is sent to LAN clients only.
+      description: >-
+        The check named backup is "ok", or starts with "failed:" or "overdue:" when the nightly database backup needs
+        attention. It never changes status or the response code.
       security: []
       responses:
         "200": { description: Ready, content: { application/json: { schema: { $ref: "#/components/schemas/Health" } } } }

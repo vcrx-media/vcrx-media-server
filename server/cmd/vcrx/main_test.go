@@ -132,16 +132,68 @@ func TestNightlyBackupOncePerDay(t *testing.T) {
 		t.Fatal(err)
 	}
 	backups := filepath.Join(dir, "backups")
+	nightly := &nightlyBackup{dir: backups}
 	for i := 0; i < 2; i++ {
 		if i > 0 {
 			time.Sleep(1100 * time.Millisecond) // backup names carry the second
 		}
-		maybeNightlyBackup(ctx, log, conn, backups, time.Now())
+		nightly.maybe(ctx, log, conn, time.Now())
 	}
 	got, _ := filepath.Glob(filepath.Join(backups, "vcrx-nightly-*.db"))
 	if len(got) != 1 {
 		t.Fatalf("nightlies after two runs on one day = %v, want 1", got)
 	}
+}
+
+// What /readyz says about the backups: a new or just restarted server is fine,
+// a missed day or a failed try is named, and the next good backup clears it.
+func TestNightlyBackupState(t *testing.T) {
+	dir := t.TempDir()
+	conn, err := db.Open(filepath.Join(dir, "vcrx.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	ctx := context.Background()
+	if _, err := db.Migrate(ctx, conn, "", log); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	backups := filepath.Join(dir, "backups")
+	b := &nightlyBackup{dir: backups, started: now}
+	want := func(step string, at time.Time, prefix string) {
+		t.Helper()
+		if got := b.state(at); !strings.HasPrefix(got, prefix) {
+			t.Fatalf("%s: %q, want %q", step, got, prefix)
+		}
+	}
+	want("new install", now.Add(9*time.Minute), "ok")
+	want("an hour up and still none", now.Add(2*time.Hour), "overdue: there is no nightly backup")
+
+	if err := os.Mkdir(backups, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	old := filepath.Join(backups, "vcrx-nightly-"+now.Add(-72*time.Hour).Format("20060102T150405Z")+".db")
+	if err := os.WriteFile(old, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	want("restarted after days off", now.Add(9*time.Minute), "ok")
+	want("the old one was not replaced", now.Add(2*time.Hour), "overdue: the newest nightly backup is from ")
+
+	// A file where the folder belongs makes the backup fail.
+	b.dir = filepath.Join(dir, "blocked")
+	if err := os.WriteFile(b.dir, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b.maybe(ctx, log, conn, now)
+	want("failed try, at once", now.Add(time.Minute), "failed: ")
+
+	b.dir = backups
+	b.maybe(ctx, log, conn, now)
+	want("next good backup", now.Add(2*time.Hour), "ok")
+	want("a day later, not yet late", now.Add(25*time.Hour), "ok")
+	want("a day missed", now.Add(27*time.Hour), "overdue: ")
 }
 
 type fakeScans struct{ live bool }
