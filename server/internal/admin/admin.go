@@ -212,7 +212,7 @@ func (a *Admin) CreateLibrary(ctx context.Context, in LibraryInput) (Library, er
 		VALUES (?, ?, ?, ?, ?, ?, ?)`, in.Name, in.Kind, root, in.Grouping, in.ScanIntervalMinutes, now, now)
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE") {
-			return Library{}, ErrConflict
+			return Library{}, nameTaken("A library with that name already exists.")
 		}
 		return Library{}, err
 	}

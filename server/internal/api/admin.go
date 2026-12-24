@@ -27,11 +27,7 @@ func (s *Server) adminCreateLibrary(w http.ResponseWriter, r *http.Request) {
 	}
 	lib, err := s.Admin.CreateLibrary(r.Context(), in)
 	if errors.Is(err, admin.ErrConflict) {
-		msg := err.Error()
-		if err == admin.ErrConflict {
-			msg = "A library with that name already exists."
-		}
-		writeError(w, http.StatusConflict, "conflict", msg)
+		writeError(w, http.StatusConflict, "conflict", err.Error())
 		return
 	}
 	if err != nil {
