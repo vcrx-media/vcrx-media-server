@@ -35,6 +35,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.pete_builds.vcrx.mobile.R
@@ -44,7 +46,7 @@ import io.github.pete_builds.vcrx.mobile.offline.DownloadEligibility
 import io.github.pete_builds.vcrx.mobile.offline.DownloadKeys
 import io.github.pete_builds.vcrx.mobile.player.VideoPlayerActivity
 
-/** A movie, show, season or episode: art, facts, Play or Resume, Download, seasons and episodes, cast. */
+/** A movie, show, season or episode: art, facts, Play or Resume, Download, seasons and episodes, cast, file details. */
 @Composable
 fun DetailsScreen(itemId: Long, onItem: (Long) -> Unit) {
     val graph = LocalContext.current.graph
@@ -138,6 +140,31 @@ private fun Details(item: Item, children: List<Item>, onItem: (Long) -> Unit) {
                             c.role?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = Brand.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                         }
                     }
+                }
+            }
+        }
+        val files = fileFacts(item)
+        if (files.isNotEmpty()) {
+            item { TechnicalDetails(item.id, files) }
+        }
+    }
+}
+
+/** The file's own facts behind a button, closed to begin with. */
+@Composable
+private fun TechnicalDetails(itemId: Long, facts: List<Fact>) {
+    var open by rememberSaveable(itemId) { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        BrandButton(
+            "Technical details",
+            onClick = { open = !open },
+            modifier = Modifier.semantics { stateDescription = if (open) "Expanded" else "Collapsed" },
+        )
+        if (open) {
+            facts.forEach { f ->
+                Column {
+                    Text(f.label, style = MaterialTheme.typography.labelMedium, color = Brand.Muted)
+                    Text(f.value, style = MaterialTheme.typography.bodyMedium)
                 }
             }
         }
