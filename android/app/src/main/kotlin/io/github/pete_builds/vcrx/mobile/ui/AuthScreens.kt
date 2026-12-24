@@ -42,10 +42,10 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import io.github.pete_builds.vcrx.mobile.R
 import io.github.pete_builds.vcrx.mobile.data.DeviceInfo
-import io.github.pete_builds.vcrx.mobile.discovery.NEARBY_DEVICES_NEEDED
-import io.github.pete_builds.vcrx.mobile.discovery.ServerDiscovery
-import io.github.pete_builds.vcrx.mobile.discovery.rememberFoundServers
-import io.github.pete_builds.vcrx.mobile.discovery.rememberLocalNetworkAccess
+import io.github.pete_builds.vcrx.discovery.NEARBY_DEVICES_NEEDED
+import io.github.pete_builds.vcrx.discovery.ServerDiscovery
+import io.github.pete_builds.vcrx.discovery.rememberFoundServers
+import io.github.pete_builds.vcrx.discovery.rememberLocalNetworkAccess
 import io.github.pete_builds.vcrx.mobile.graph
 import io.github.pete_builds.vcrx.mobile.net.ApiException
 import io.github.pete_builds.vcrx.mobile.net.AutoLoginRequest

@@ -1,0 +1,14 @@
+# Video conversion on Intel graphics, off by default. To turn it on, put these
+# in .env and run docker compose up -d (docs/INSTALL.md has the details):
+#   COMPOSE_FILE=compose.yaml:compose.intel.yaml
+#   VCRX_RENDER_GID=<the group that owns the device: stat -c %g /dev/dri/renderD128>
+# It passes in one device and its group, and no other rights: the container
+# stays unprivileged, with every capability dropped.
+services:
+  vcrx:
+    devices:
+      - ${VCRX_TRANSCODE_DEVICE:-/dev/dri/renderD128}:${VCRX_TRANSCODE_DEVICE:-/dev/dri/renderD128}:rw
+    group_add:
+      - "${VCRX_RENDER_GID:?set VCRX_RENDER_GID in .env (stat -c %g /dev/dri/renderD128)}"
+    environment:
+      VCRX_TRANSCODE_DEVICE: ${VCRX_TRANSCODE_DEVICE:-/dev/dri/renderD128}

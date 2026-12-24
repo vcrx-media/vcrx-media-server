@@ -24,10 +24,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import io.github.pete_builds.vcrx.mobile.discovery.LocalNetworkAccess
-import io.github.pete_builds.vcrx.mobile.discovery.NEARBY_DEVICES_NEEDED
-import io.github.pete_builds.vcrx.mobile.discovery.openAppSettings
-import io.github.pete_builds.vcrx.mobile.discovery.rememberLocalNetworkAccess
+import io.github.pete_builds.vcrx.discovery.LocalNetworkAccess
+import io.github.pete_builds.vcrx.discovery.NEARBY_DEVICES_NEEDED
+import io.github.pete_builds.vcrx.discovery.openAppSettings
+import io.github.pete_builds.vcrx.discovery.rememberLocalNetworkAccess
 import io.github.pete_builds.vcrx.mobile.graph
 import io.github.pete_builds.vcrx.mobile.net.ServerAddress
 

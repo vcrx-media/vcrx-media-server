@@ -13,6 +13,7 @@ import (
 
 	"github.com/pete-builds/vcrx-media-server/server/internal/activity"
 	"github.com/pete-builds/vcrx-media-server/server/internal/notify"
+	"github.com/pete-builds/vcrx-media-server/server/internal/remux"
 )
 
 // beforeStreamRegister, when a test sets it, runs between a stream's session
@@ -153,7 +154,10 @@ func (s *Server) activityNow(w http.ResponseWriter, r *http.Request) {
 		out.OtherStreams += s.DLNA.Streaming()
 	}
 	out.StreamCount += out.OtherStreams
-	writeJSON(w, http.StatusOK, out)
+	writeJSON(w, http.StatusOK, struct {
+		activity.NowPlaying
+		Hardware *remux.HardwareStatus `json:"hardware,omitempty"`
+	}{out, s.Hardware})
 }
 
 // streaming counts a stream with no playback session row here (podcast and
