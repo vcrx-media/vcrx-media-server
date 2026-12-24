@@ -29,28 +29,43 @@ object ScreensaverRules {
     /**
      * Rights and the list are asked again this often, for every profile: the
      * app cannot see every limit a parent may tighten (a rating cap, an allow
-     * list, a hidden library), only the server's new answer shows them.
+     * list, a hidden library), only the server's new answer shows them. A
+     * picture that cannot be had ([missed]) asks sooner, as the session may be
+     * refused, but not again for a list loaded moments ago.
      */
-    fun due(now: Long, loadedAt: Long): Boolean = now - loadedAt >= RELOAD_MS
+    fun due(now: Long, loadedAt: Long, missed: Boolean): Boolean =
+        now - loadedAt >= if (missed) MISS_GAP_MS else RELOAD_MS
 
     /** Whether the picture now up may stay: only while the newest list has it. */
     fun stays(shown: Slide?, list: List<Slide>): Boolean = shown != null && shown in list
 
+    /** The pictures, and the libraries they came from. */
+    data class Gathered(val slides: List<Slide>, val libraries: List<Long>)
+
     /**
-     * The pictures of up to [ENOUGH] film and show libraries that have any, taken
-     * in a new order each time so that every library gets its turn. At most
-     * [MOST_ASKED] libraries are asked.
+     * The pictures of up to [ENOUGH] film and show libraries that have any. The
+     * libraries [kept] from the last time are asked first, so a picture that may
+     * still show stays in the list; the rest follow in a new order each time, so
+     * that every library gets its turn. At most [MOST_ASKED] libraries are asked.
      */
-    suspend fun gather(libraries: List<Library>, random: Random, fetch: suspend (Long) -> List<Item>): List<Slide> {
+    suspend fun gather(
+        libraries: List<Library>,
+        kept: List<Long>,
+        random: Random,
+        fetch: suspend (Long) -> List<Item>,
+    ): Gathered {
+        val listed = libraries.filter { it.kind == "movie" || it.kind == "show" }.map { it.id }
+        val order = kept.filter { it in listed } + (listed - kept.toSet()).shuffled(random)
         val found = mutableListOf<Slide>()
-        var giving = 0
-        for (library in libraries.filter { it.kind == "movie" || it.kind == "show" }.shuffled(random).take(MOST_ASKED)) {
-            val some = slides(fetch(library.id))
+        val giving = mutableListOf<Long>()
+        for (library in order.take(MOST_ASKED)) {
+            val some = slides(fetch(library))
             if (some.isEmpty()) continue
             found += some
-            if (++giving == ENOUGH) break
+            giving += library
+            if (giving.size == ENOUGH) break
         }
-        return found.distinctBy { it.itemId }
+        return Gathered(found.distinctBy { it.itemId }, giving)
     }
 
     /** A title fades in over [fadeMs], holds, and is gone by the time the next picture comes. */
@@ -69,6 +84,7 @@ object ScreensaverRules {
     fun pictureWidth(screenWidth: Int): Int = screenWidth.coerceIn(32, 3840)
 
     const val RELOAD_MS = 5 * 60_000L
+    const val MISS_GAP_MS = 60_000L
     const val ENOUGH = 4
     const val MOST_ASKED = 12
 }

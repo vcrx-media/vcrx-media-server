@@ -43,9 +43,11 @@ class ScreensaverRulesTest {
     }
 
     @Test
-    fun `the list is loaded again every five minutes`() {
-        assertFalse(ScreensaverRules.due(299_999, 0))
-        assertTrue(ScreensaverRules.due(300_000, 0))
+    fun `the list is loaded again every five minutes, sooner for a miss but not at once`() {
+        assertFalse(ScreensaverRules.due(299_999, 0, missed = false))
+        assertTrue(ScreensaverRules.due(300_000, 0, missed = false))
+        assertFalse(ScreensaverRules.due(59_999, 0, missed = true))
+        assertTrue(ScreensaverRules.due(60_000, 0, missed = true))
     }
 
     @Test
@@ -64,27 +66,50 @@ class ScreensaverRulesTest {
     fun `every library gets its turn`() = runTest {
         val seen = mutableSetOf<Long>()
         repeat(40) { seed ->
-            val got = ScreensaverRules.gather(libraries(9), Random(seed), ::picture)
-            assertEquals(ScreensaverRules.ENOUGH, got.size)
-            seen += got.map { it.itemId }
+            val got = ScreensaverRules.gather(libraries(9), emptyList(), Random(seed), ::picture)
+            assertEquals(ScreensaverRules.ENOUGH, got.slides.size)
+            seen += got.libraries
         }
         assertEquals((1L..9L).toSet(), seen)
     }
 
     @Test
+    fun `a permitted picture stays through a reload, a withdrawn one comes down`() = runTest {
+        repeat(40) { seed ->
+            val first = ScreensaverRules.gather(libraries(9), emptyList(), Random(seed), ::picture)
+            val shown = first.slides.last()
+            val next = ScreensaverRules.gather(libraries(9), first.libraries, Random(seed + 100), ::picture)
+            assertEquals(first, next)
+            assertTrue(ScreensaverRules.stays(shown, next.slides))
+
+            // Its library is hidden from the profile.
+            val hidden = libraries(9).filter { it.id != shown.itemId }
+            val less = ScreensaverRules.gather(hidden, first.libraries, Random(seed), ::picture)
+            assertFalse(ScreensaverRules.stays(shown, less.slides))
+            assertTrue(less.libraries.containsAll(first.libraries - shown.itemId))
+
+            // The title itself is no longer allowed.
+            val capped = ScreensaverRules.gather(libraries(9), first.libraries, Random(seed)) { id ->
+                if (id == shown.itemId) emptyList() else picture(id)
+            }
+            assertFalse(ScreensaverRules.stays(shown, capped.slides))
+        }
+    }
+
+    @Test
     fun `libraries without pictures are passed over, up to a limit`() = runTest {
         val asked = mutableListOf<Long>()
-        val got = ScreensaverRules.gather(libraries(9), Random(3)) { id ->
+        val got = ScreensaverRules.gather(libraries(9), emptyList(), Random(3)) { id ->
             asked += id
             if (id == 7L) picture(id) else emptyList()
         }
-        assertEquals(listOf(7L), got.map { it.itemId })
+        assertEquals(listOf(7L), got.libraries)
         assertEquals(9, asked.size)
         asked.clear()
-        ScreensaverRules.gather(libraries(40), Random(3)) { asked += it; emptyList() }
+        ScreensaverRules.gather(libraries(40), emptyList(), Random(3)) { asked += it; emptyList() }
         assertEquals(ScreensaverRules.MOST_ASKED, asked.size)
-        val music = ScreensaverRules.gather(listOf(Library(1, "Invented Tunes", "music")), Random(1), ::picture)
-        assertEquals(emptyList<Slide>(), music)
+        val music = listOf(Library(1, "Invented Tunes", "music"))
+        assertEquals(emptyList<Slide>(), ScreensaverRules.gather(music, listOf(1L), Random(1), ::picture).slides)
     }
 
     @Test

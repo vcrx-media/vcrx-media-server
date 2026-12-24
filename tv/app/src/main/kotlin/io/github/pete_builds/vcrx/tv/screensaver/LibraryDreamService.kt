@@ -39,6 +39,8 @@ import kotlinx.coroutines.launch
 class LibraryDreamService : DreamService() {
     private var scope: CoroutineScope? = null
     private var titleMotion: Animator? = null
+    private var views: List<View> = emptyList()
+    private val moves = mutableMapOf<View, Animator>()
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
@@ -63,6 +65,7 @@ class LibraryDreamService : DreamService() {
             addView(title, FrameLayout.LayoutParams(WRAP, WRAP))
         }
         setContentView(root)
+        views = pictures + title
         val main = CoroutineScope(SupervisorJob() + Dispatchers.Main)
         scope = main
         main.launch { show(graph, pictures, title) }
@@ -71,8 +74,16 @@ class LibraryDreamService : DreamService() {
     override fun onDreamingStopped() {
         scope?.cancel()
         scope = null
-        titleMotion?.cancel()
+        still()
         super.onDreamingStopped()
+    }
+
+    /** Ends every animation, so none runs on after the pictures have gone. */
+    private fun still() {
+        titleMotion?.cancel()
+        moves.values.forEach { it.cancel() }
+        moves.clear()
+        views.forEach { it.animate().cancel() }
     }
 
     private suspend fun show(graph: AppGraph, pictures: List<ImageView>, title: TextView) {
@@ -82,10 +93,11 @@ class LibraryDreamService : DreamService() {
         var shown: Slide? = null
         var loadedAt: Long? = null
         var loadedFor: String? = null
+        var kept = emptyList<Long>()
 
         fun black() {
-            titleMotion?.cancel()
-            (pictures + title).forEach { it.animate().cancel(); it.alpha = 0f }
+            still()
+            views.forEach { it.alpha = 0f }
             pictures.forEach { it.setImageDrawable(null) }
             shown = null
         }
@@ -93,11 +105,15 @@ class LibraryDreamService : DreamService() {
         while (true) {
             val session = session(graph)
             val since = loadedAt
-            // A picture that cannot be had may mean a refused session: ask at once.
-            if (since == null || misses > 0 || session != loadedFor || ScreensaverRules.due(SystemClock.elapsedRealtime(), since)) {
+            if (since == null || session != loadedFor ||
+                ScreensaverRules.due(SystemClock.elapsedRealtime(), since, missed = misses > 0)
+            ) {
+                if (session != loadedFor) kept = emptyList()
                 loadedAt = SystemClock.elapsedRealtime()
                 loadedFor = session
-                val slides = if (session == null) emptyList() else load(graph)
+                val got = if (session == null) NOTHING else load(graph, kept)
+                kept = got.libraries
+                val slides = got.slides
                 deck.replace(slides)
                 if (!ScreensaverRules.stays(shown, slides)) black()
             }
@@ -125,17 +141,17 @@ class LibraryDreamService : DreamService() {
     }
 
     /** What may be shown now. Empty when the server gives no answer or refuses any part of it. */
-    private suspend fun load(graph: AppGraph): List<Slide> = try {
+    private suspend fun load(graph: AppGraph, kept: List<Long>): ScreensaverRules.Gathered = try {
         val me = graph.api.me()
         if (!ScreensaverRules.allowed(me, RoomRules.household(me) { graph.api.profiles().profiles })) {
-            emptyList()
+            NOTHING
         } else {
-            ScreensaverRules.gather(graph.api.libraries(), Random.Default) {
+            ScreensaverRules.gather(graph.api.libraries(), kept, Random.Default) {
                 graph.api.libraryItems(it, "added", "desc", PER_LIBRARY, 0).items
             }
         }
     } catch (e: ApiException) {
-        emptyList()
+        NOTHING
     }
 
     private suspend fun present(graph: AppGraph, slide: Slide, n: Int, next: ImageView, last: ImageView, title: TextView): Boolean {
@@ -152,13 +168,14 @@ class LibraryDreamService : DreamService() {
         next.translationY = drift.fromY * screen.heightPixels
         next.animate().alpha(PICTURE_ALPHA).setDuration(FADE_MS).start()
         // Beside the fade, the slow move, which lasts until the next picture has taken over.
-        move(next, drift, screen.widthPixels, screen.heightPixels)
+        moves.remove(next)?.cancel()
+        moves[next] = move(next, drift, screen.widthPixels, screen.heightPixels)
         last.animate().alpha(0f).setDuration(FADE_MS).start()
         place(title, slide.title, Motion.corner(n), screen.widthPixels, screen.heightPixels)
         return true
     }
 
-    private fun move(view: View, drift: Motion.Drift, width: Int, height: Int) {
+    private fun move(view: View, drift: Motion.Drift, width: Int, height: Int): Animator =
         ObjectAnimator.ofPropertyValuesHolder(
             view,
             PropertyValuesHolder.ofFloat(View.SCALE_X, drift.fromScale, drift.toScale),
@@ -170,7 +187,6 @@ class LibraryDreamService : DreamService() {
             interpolator = LinearInterpolator()
             start()
         }
-    }
 
     private fun place(title: TextView, text: String, corner: Motion.Corner, width: Int, height: Int) {
         val left = corner == Motion.Corner.TOP_LEFT || corner == Motion.Corner.BOTTOM_LEFT
@@ -201,6 +217,7 @@ class LibraryDreamService : DreamService() {
     }
 
     private companion object {
+        val NOTHING = ScreensaverRules.Gathered(emptyList(), emptyList())
         const val MATCH = FrameLayout.LayoutParams.MATCH_PARENT
         const val WRAP = FrameLayout.LayoutParams.WRAP_CONTENT
         const val SLIDE_MS = 20_000L
