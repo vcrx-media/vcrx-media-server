@@ -7,20 +7,18 @@ Each item says what was asked, what exists today, and the shape of the work, so 
 ## TV roadmap (Pete, 2026-12-10)
 
 1. ~~Movies tab opens on rows like the TV tab: Continue Watching, Up Next, holidays, genres (item 5)~~ (built in #194)
-2. Podcasts dashboard on the TV, like the phone's and the web's
-3. A better IPTV screen (item 6)
+2. ~~Podcasts dashboard on the TV, like the phone's and the web's~~ (built in #193)
+3. ~~A better IPTV screen (item 6)~~ (built in #195; the guide grid is item 11)
 
 ## Asked for (Pete, 2026-11-30)
 
-### 1. A new loading animation on the TV
+### 1. A quick splash animation when the app opens
 
-**Asked:** something subtle, in the spirit of Plex's loading screen but not a copy of it, with the Matrix feel of the current cursor, but not the blinking cursor and not anything lifted from the film.
+**Asked (2026-12-24):** a short VCRX splash animation when the app loads. This replaces the first ask, a new loading animation: **the blinking cursor stays** as the sign that movies and shows are loading.
 
-**Today:** `tv/.../ui/components/LoadingCursor.kt` draws a blinking green block cursor in the top left after a 150 ms delay. It is the one loading sign in the app; `NoSpinnerTest` keeps spinners out, and the player shows it over video while buffering.
+**Today:** neither Android app has a splash of its own, so opening one shows Android's default launch screen. `tv/.../ui/components/LoadingCursor.kt` draws the blinking cursor while a page loads.
 
-**Recommended direction: "tracking".** VCRX is the video store, so lean on the tape rather than the film. A faint band of phosphor green, a few pixels tall and blurred at its edges, drifts slowly down the screen like a VCR's tracking line, and a short run of characters in the top left scrambles and settles, one character at a time, into `VCRX`, then scrambles again while the load continues. Low contrast, slow (one pass every two to three seconds), never full brightness.
-
-**Shape of the work:** TV only. One composable replacing `LoadingCursor` with the same contract (the 150 ms delay so a fast load shows nothing, the overscan-safe margin, the content description). Two sizes: the full version on empty screens, and the glyphs alone (no band) over video in the player, where a moving band would read as a picture fault. Respect the system's reduce-motion setting with a still frame. Keep `NoSpinnerTest`, and add a check that the old cursor is gone so the two never ship side by side. The web app's `.load-cursor` should follow in the same PR or the next, so the two clients still match.
+**Shape of the work:** the TV app first, then the phone. One short animation of the VCRX name on black, about a second, in the brand's phosphor green, played only on a cold start. It never adds waiting: Home loads behind it, and it ends when its second is up, with the usual cursor if Home is not ready yet. A tap or key press skips it, and reduced motion shows a still frame. One idea for the look is a VCR tracking line that settles into `VCRX`. Leave `LoadingCursor`, the web's `.load-cursor` and `NoSpinnerTest` as they are.
 
 ### 2. Related movies on each movie
 
@@ -54,7 +52,7 @@ Each item says what was asked, what exists today, and the shape of the work, so 
 
 **Shape of the work:** TV mostly. A `MovieRows` built the way `ShowRows` is: Continue Watching (movies only), Recently Added, Recently Released, Unwatched Gems, collections, then the top genres, with the full grid and its sort one button away ("All movies"). Reuse the show rows' focus restoring so Back lands on the card you left. A test like `ShowRowsTest` pins the order and the minimum row size.
 
-### 6. ~~A better IPTV screen~~ (built in #195; the full guide grid, channels by time, remains)
+### 6. ~~A better IPTV screen~~ (built in #195; the guide grid is item 11)
 
 **Asked:** a hero section, 16x9 cards or a logo layout for IPTV instead of the plain list.
 
@@ -99,11 +97,11 @@ Each item says what was asked, what exists today, and the shape of the work, so 
 
 **TV (built in #193):** Podcasts on the TV (`tv/.../ui/podcasts/PodcastScreens.kt`, rules in `PodcastDashboard.kt`) is the same dashboard in the same order: Search and Categories buttons on top and Popular at the end only with `podcasts.search` on, Continue listening cards (artwork, progress, time left; one press plays from the place the server has now), the first five New episodes then All new episodes, Your shows, then a "Popular in" row per pick; an empty row is not drawn. The picker opens on first open (Save, or Skip, which saves a choice of none) and from Categories. Search is its own page with the on-screen keyboard. Subscribed is the web's way: the person's own list of shows matched by feed URL, reloaded after every subscribe, no marks kept on the TV. No server change. The TV still has no Unsubscribe on a show page.
 
-**Still to build:** the phone's per-row audiobook calls could pass `facets=0` too (#180). Android Auto's Continue listening could read `/podcasts/continue` instead of filtering episodes on the phone.
+The phone's per-row audiobook calls pass `facets=0` too (#231). No more work on Android Auto is planned (Pete, 2026-12-24).
 
 ## Asked for (Pete, 2026-12-24)
 
-Also asked the same day: items 2 and 4 above, widened to movies and TV shows on the web and Android apps.
+Also asked the same day: item 1 above, changed to a splash animation, and items 2 and 4, widened to movies and TV shows on the web and Android apps. Items 3 and 7 were confirmed. Items 12 to 15 were suggestions from 2026-11-30 that Pete agreed to.
 
 ### 10. Call the TV library "TV Shows"
 
@@ -112,6 +110,42 @@ Also asked the same day: items 2 and 4 above, widened to movies and TV shows on 
 **Today:** the web's top bar and tab bar (`server/web/static/js/app.js`), the TV app's rail (`BrowseScreen.kt`) and the phone's library list all show the library's own name, which is "TV" on Pete's server. Nothing renames a library. `SyncConfigLibraries` (`server/internal/admin/admin.go`) matches libraries in `vcrx.yaml` by name, so changing the name there adds a second library beside the old one and leaves the watch history on the old one. **Do not rename it by editing `vcrx.yaml` alone.**
 
 **Shape of the work:** server and web. Let an admin rename a library in Settings > Libraries, keeping its id, items, grants and watch history, and make a library declared in `vcrx.yaml` keep its link after the rename, so the next restart does not add it again. Every app then shows the new name with no change of its own. Also change the library type's label from "TV" to "TV Shows" in `views/manage.js` and `views/dlna.js`. Test that a rename followed by a restart leaves one library with its watch history.
+
+### 11. A full IPTV guide
+
+**Asked:** the guide grid left over from item 6.
+
+**Today:** the IPTV screen shows what is on now and next for each channel. There is no view of the evening ahead.
+
+**Shape of the work:** TV first, then the web. Channels down the side and time across the top, opening on now, with the same groups and favourites as the IPTV screen. Choosing what is on now plays the channel; choosing something later shows its details. Load only the channels and hours on screen, since a guide can hold tens of thousands of programmes.
+
+### 12. Continue Watching on Google TV's home screen
+
+**Asked:** VCRX's Continue Watching in Google TV's own row, so an episode resumes without opening the app first.
+
+**Today:** the TV app does not use the Watch Next API.
+
+**Shape of the work:** TV only. Publish what VCRX's Continue Watching holds, and remove an entry when it is finished or removed there. Google TV's home screen is shared by everyone in the room, so settle first which profile's row it shows. A kid's profile must never bring up an adult's titles, and a PIN-protected profile must still ask for its PIN.
+
+### 13. A screensaver from the library
+
+**Asked:** slow crossfades of the library's backdrops with the title in the corner, as a Google TV screensaver.
+
+**Shape of the work:** TV only, a DreamService. It shows only titles the current profile may see, and nothing when signed out. The title moves around the screen so it does not burn in.
+
+### 14. Picture-based subtitles on the TV
+
+**Asked:** image subtitles (PGS, the kind on most 4K discs) when the video has to be converted.
+
+**Today:** they show on the TV only when the file plays directly, never on a converted stream. `docs/PLAN.md` lists burning them in as still to come.
+
+**Shape of the work:** server first. Burning a picture into the video means converting the video too, which costs far more than copying it, so it runs only when the viewer picks such a subtitle and counts against `max_transcodes`. Measure a 4K HDR file on the real host before promising it.
+
+### 15. Friends' titles on the TV
+
+**Asked:** titles from linked servers in the TV app, as the web app has them.
+
+**Shape of the work:** TV, using the routes the web app already uses.
 
 ## Asked for earlier (Pete, 2026-11-03)
 
@@ -122,13 +156,3 @@ Also asked the same day: items 2 and 4 above, widened to movies and TV shows on 
 **Today:** an invite is single-use by design, because the link is the credential (`server/internal/invites/invites.go`, `ErrInvalid` "used already, revoked, or expired"). Redeeming it signs in one browser as its own device principal until the invite's expiry. That bites when a friend opens the link in an app's built-in browser (Messages, Gmail, Instagram) and then in Safari, in a private window, after clearing cookies, or on a second device: each needs a new invite from the owner.
 
 **Shape of the work:** server and web. (1) One invite covers up to about three devices within its first 7 days, and each redemption is its own device principal that Settings > Devices lists and revokes on its own, so revoking one never signs out the others. Keep the race guard in `Redeem` so two devices opening the link at once cannot exceed the count. The allowance is for ordinary device invites (`Mint`) only: a tape loan (`server/internal/loans`, one borrower and one loan per copy, `docs/PLAN.md` milestone 9 "Lend a tape") and a friend's server link (`MintPeer`) stay single-use. (2) A spent link sends a browser that is already signed in to Home, and anyone else sees "ask the owner for a new link" rather than the bare error. (3) TVs keep using the pairing flow (code on the TV, approve on a phone) as the obvious path, and the invite page says so. The access walk (`server/internal/api/access_test.go`) and `server/internal/invites/invites_test.go` cover the count, the window, revoking one device of several, and a loan or server invite refusing a second redemption. When it ships, update milestone 9 item 1 in `docs/PLAN.md`, which says invites are single-use. Stopgap until then: send a fresh link and tell the friend to open it in Safari or Chrome directly and bookmark the server.
-
-## Suggested (Claude, 2026-11-30, not yet asked for)
-
-These came from reading the code and the plan for gaps. None is agreed; each needs Pete's yes before it is built.
-
-1. **Google TV's own home screen.** Put VCRX's Continue Watching and Up Next into Google TV's "Continue watching" row through the Watch Next API, so an episode can be resumed from the TV's home screen without opening the app first. The app does not use it today. TV only.
-2. ~~**Live Music Archive on the TV.**~~ Built as plan step 4 in `docs/plans/2026-11-24-logins-and-stores.md` (the TV half; the phone follows).
-3. **Friends' titles on the TV.** Milestone 9 says the TV app does not show titles from linked servers yet; the web app does.
-4. **A screensaver from the library.** Slow crossfades of backdrops from what is in the library, with the title in the corner, as a Google TV screensaver (a DreamService), so an idle TV advertises the shelf.
-5. **Image subtitles on the TV.** `docs/PLAN.md` lists burn-in of image subtitles (PGS, the kind on most 4K discs) as still to come; until it lands, they show on the TV only when the file plays directly, never on a converted stream.
