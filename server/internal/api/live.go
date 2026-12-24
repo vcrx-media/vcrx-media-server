@@ -551,12 +551,21 @@ func (s *Server) liveWatch(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	// Split-screen size is a conversion, so it asks the account's permission
+	// to convert, a pull someone else already runs included. Where the server
+	// does not shrink, the same request gets the channel as it is.
+	small := r.URL.Query().Get("size") == "small"
+	if pol := info(r).Policy; small && s.Live.Streams.Shrink && !pol.IsAdmin && !pol.AllowTranscode {
+		writeError(w, http.StatusForbidden, "playback_refused",
+			"Split screen needs converting on the server, and your account is not allowed to do that. Watch one channel, or ask the owner.")
+		return
+	}
 	max := 0
 	if s.Live.Refresher != nil {
 		max = s.Live.Refresher.SourceMax(t.Source)
 	}
 	run, err := s.Live.Streams.Watch(r.Context(), live.WatchRequest{Channel: t.Channel, Source: t.Source, SourceMax: max, URL: t.URL,
-		Playlist: t.Playlist, Viewer: viewer(r), Small: r.URL.Query().Get("size") == "small"})
+		Playlist: t.Playlist, Viewer: viewer(r), Small: small})
 	switch {
 	case errors.Is(err, live.ErrBusy):
 		writeError(w, http.StatusConflict, "streams_busy", "Every live stream is in use. Try again when someone stops watching a channel.")

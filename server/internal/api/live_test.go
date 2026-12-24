@@ -233,6 +233,53 @@ func TestLiveWatch(t *testing.T) {
 	}
 }
 
+// Split-screen size is a conversion, so it follows the account's permission
+// to convert, whoever else is watching. Full size never asks for it.
+func TestSplitScreenFollowsTheConvertingPermission(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	news := withLive(t, f)
+	withLiveStream(t, f, news)
+	streams := f.srv.Live.Streams
+	streams.Shrink = true
+	friend := f.userID("friend")
+	may := func(convert bool) {
+		t.Helper()
+		if r := f.do("PUT", fmt.Sprintf("/api/v1/admin/users/%d/policy", friend), f.adminTok, map[string]any{"allow_transcode": convert, "allow_live_tv": true}); r.code != 204 {
+			t.Fatalf("policy: %d %s", r.code, r.body)
+		}
+	}
+	watch := func(tok, query string) resp {
+		return f.do("POST", fmt.Sprintf("/api/v1/live/channels/%d/watch%s", news, query), tok, nil)
+	}
+	may(false)
+	wantError(t, "split screen without the permission", watch(f.friendTok, "?size=small"), 403, "playback_refused")
+	if n := streams.Running(); n != 0 {
+		t.Errorf("a refused split screen started %d pulls", n)
+	}
+	if got := liveNames(t, f.do("GET", "/api/v1/live/recent", f.friendTok, nil)); got != "" {
+		t.Errorf("recently watched after a refusal: %q", got)
+	}
+	// An admin has no such limit, and their pull opens it to nobody else.
+	if r := watch(f.adminTok, "?size=small"); r.code != 200 {
+		t.Fatalf("admin's split screen: %d %s", r.code, r.body)
+	}
+	wantError(t, "joining a running split screen", watch(f.friendTok, "?size=small"), 403, "playback_refused")
+	if r := watch(f.friendTok, ""); r.code != 200 {
+		t.Errorf("full size without the permission: %d %s", r.code, r.body)
+	}
+	may(true)
+	if r := watch(f.friendTok, "?size=small"); r.code != 200 {
+		t.Errorf("split screen with the permission: %d %s", r.code, r.body)
+	}
+	// A server that does not shrink answers with the full stream: no conversion.
+	may(false)
+	streams.Shrink = false
+	if r := watch(f.friendTok, "?size=small"); r.code != 200 {
+		t.Errorf("a small request where nothing is converted: %d %s", r.code, r.body)
+	}
+}
+
 func TestLiveChannelsFollowTheGrant(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
