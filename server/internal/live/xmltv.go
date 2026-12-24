@@ -36,15 +36,16 @@ type Programme struct {
 }
 
 // maxGuideBytes caps what a guide may make the server read once unzipped.
-const maxGuideBytes = 512 << 20
+// Only a test changes it.
+var maxGuideBytes int64 = 512 << 20
 
 // maxGuideEntryBytes caps one element under <tv>, which the decoder holds
 // whole. A real channel or programme is a few KB.
 const maxGuideEntryBytes = 1 << 20
 
 // errGuideEntryTooLarge stops a read at an element over maxGuideEntryBytes.
-// The decoder cannot step over one without holding it, so the read fails and
-// the source keeps the guide it had.
+// The decoder holds a single token whole and cannot step past one it has
+// stopped reading, so the read fails and the source keeps the guide it had.
 var errGuideEntryTooLarge = errors.New("the guide has an entry larger than 1 MB")
 
 // entryReader is the decoder's input. It fails once left bytes have been taken.
@@ -113,10 +114,15 @@ func ParseXMLTV(r io.Reader, onChannel func(GuideChannel), onProgramme func(Prog
 			return nil
 		}
 		if err != nil {
-			if !sawRoot && !errors.Is(err, errGuideEntryTooLarge) {
+			if !sawRoot {
 				return ErrNotXMLTV
 			}
 			return fmt.Errorf("read the guide: %w", err)
+		}
+		if _, end := tok.(xml.EndElement); end {
+			// </tv>: every element under it is consumed whole. What follows
+			// (blank space, a second guide joined on) is not read.
+			return nil
 		}
 		se, ok := tok.(xml.StartElement)
 		if !ok {
@@ -290,5 +296,6 @@ func clipTo(s string, n int) string {
 	if len(s) <= n {
 		return s
 	}
-	return strings.ToValidUTF8(s[:n], "")
+	// Cloned, or the short string would keep all of s in memory.
+	return strings.Clone(strings.ToValidUTF8(s[:n], ""))
 }
