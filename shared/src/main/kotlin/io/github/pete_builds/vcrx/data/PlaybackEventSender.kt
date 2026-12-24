@@ -30,6 +30,10 @@ class PlaybackEventSender(
     private val prefs = context.getSharedPreferences("pending_events", Context.MODE_PRIVATE)
     private val queue = Channel<Queued>(Channel.UNLIMITED)
 
+    /** Called once the server has a stop event: its resume places have changed. */
+    @Volatile
+    var onStopSent: (() -> Unit)? = null
+
     init {
         scope.launch {
             for (item in queue) deliver(item)
@@ -64,6 +68,7 @@ class PlaybackEventSender(
         try {
             api.postEvent(item.sessionId, item.event)
             item.pendingKey?.let { prefs.edit().remove(it).apply() }
+            if (item.event.type == "stop") onStopSent?.invoke()
         } catch (e: ApiException) {
             val key = item.pendingKey
             if (EventRetry.permanent(e)) {
