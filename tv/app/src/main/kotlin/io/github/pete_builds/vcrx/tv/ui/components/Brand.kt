@@ -271,41 +271,6 @@ fun FrameCard(
 }
 
 /**
- * A small capsule that takes focus like the other cards: a faint fill at rest,
- * the green border and a slight lift when focused. Cast members on Details.
- */
-@Composable
-fun PillCard(
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    content: @Composable BoxScope.() -> Unit,
-) {
-    val shape = Shapes.Pill
-    Surface(
-        onClick = onClick,
-        modifier = modifier,
-        shape = ClickableSurfaceDefaults.shape(shape, shape, shape, shape, shape),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = Surfaces.Wash,
-            contentColor = White,
-            focusedContainerColor = Surfaces.WashStrong,
-            focusedContentColor = White,
-            pressedContainerColor = Surfaces.WashStrong,
-            pressedContentColor = White,
-        ),
-        border = ClickableSurfaceDefaults.border(
-            border = Border.None,
-            focusedBorder = Border(BorderStroke(FocusStroke, Accent), shape = shape),
-            pressedBorder = Border(BorderStroke(FocusStroke, Accent), shape = shape),
-        ),
-        glow = ClickableSurfaceDefaults.glow(noGlow, noGlow, noGlow),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = Focus.RowScale),
-        tonalElevation = 0.dp,
-        content = content,
-    )
-}
-
-/**
  * A round card, for the cast and crew's photos: no fill of its own, and the
  * green focus ring around the circle when the remote is on it.
  */

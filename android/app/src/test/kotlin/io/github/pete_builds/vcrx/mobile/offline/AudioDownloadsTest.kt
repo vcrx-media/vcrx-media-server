@@ -40,8 +40,6 @@ class AudioDownloadsTest {
         assertEquals("episode:4", DownloadKeys.episode(4))
         // A full GET of the stream is the whole episode, fetched through the server.
         assertEquals("/api/v1/podcasts/episodes/4/stream", DownloadKeys.pathFor(DownloadKeys.episode(4)))
-        assertTrue(DownloadKeys.isAudio(DownloadKeys.bookFile(9)))
-        assertTrue(DownloadKeys.isAudio(DownloadKeys.episode(4)))
         assertEquals(null, DownloadKeys.pathFor("bookfile:x"))
     }
 

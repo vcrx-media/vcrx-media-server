@@ -18,7 +18,6 @@ import okhttp3.Request
 import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
-import okio.Buffer
 
 /** The /api/v1 routes this client uses. Every call throws [ApiException] on failure. */
 class ServerApi(
@@ -56,14 +55,6 @@ class ServerApi(
         return send(call, LoginResponse.serializer(), authRoute = false)
     }
 
-    /** A TV asks to pair with a phone: a code to show, and a device code to poll with. */
-    suspend fun pairStart(request: PairStartRequest): PairStartResponse =
-        send(post("/api/v1/pair", request, PairStartRequest.serializer()), PairStartResponse.serializer(), authRoute = false)
-
-    /** Whether a phone approved this TV yet; approved, the answer carries its session once. */
-    suspend fun pairPoll(request: PairPollRequest): PairPollResponse =
-        send(post("/api/v1/pair/poll", request, PairPollRequest.serializer()), PairPollResponse.serializer(), authRoute = false)
-
     /** Spends an invite and signs in as the invited device. A 401 is an invite that is not valid, not a lost session. */
     suspend fun redeemInvite(request: RedeemRequest): LoginResponse =
         send(post("/api/v1/invites/redeem", request, RedeemRequest.serializer()), LoginResponse.serializer(), authRoute = false)
@@ -75,29 +66,6 @@ class ServerApi(
     suspend fun me(): User = get("/api/v1/me", User.serializer())
 
     suspend fun home(): List<HomeRow> = get("/api/v1/home", HomeResponse.serializer()).rows
-
-    /** A Home row's See all: the same row with up to 100 titles. */
-    suspend fun homeRow(rowId: String): HomeRow {
-        val url = url("/api/v1/rows").newBuilder().addPathSegment(rowId).build()
-        return send(Request.Builder().url(url).build(), HomeRow.serializer())
-    }
-
-    /**
-     * The Home layout the web's Customize Home edits too, so a TV Settings
-     * "Home rows" screen and the browser stay in step: read it, then save the
-     * whole order with [saveHomeLayout] or go back to the default with
-     * [resetHomeLayout]. Both answer with the layout now in effect.
-     */
-    suspend fun homeLayout(): HomeLayout = get("/api/v1/layout/home", HomeLayout.serializer())
-
-    suspend fun saveHomeLayout(rows: List<HomeLayoutRow>): HomeLayout {
-        val input = HomeLayoutInput(rows.map { HomeLayoutEntry(it.key, it.enabled) })
-        val body = json.encodeToString(HomeLayoutInput.serializer(), input).toRequestBody(JSON)
-        return send(Request.Builder().url(url("/api/v1/layout/home")).put(body).build(), HomeLayout.serializer())
-    }
-
-    suspend fun resetHomeLayout(): HomeLayout =
-        send(Request.Builder().url(url("/api/v1/layout/home")).delete().build(), HomeLayout.serializer())
 
     suspend fun libraries(): List<Library> = get("/api/v1/libraries", LibrariesResponse.serializer()).libraries
 
@@ -112,10 +80,6 @@ class ServerApi(
         return send(Request.Builder().url(url).build(), ItemPage.serializer())
     }
 
-    /** The library's genres and decades with counts, for genre= on [libraryItems]. */
-    suspend fun libraryFilters(libraryId: Long): LibraryFilters =
-        get("/api/v1/libraries/$libraryId/filters", LibraryFilters.serializer())
-
     suspend fun search(query: String, limit: Int = 60): List<Item> {
         val url = url("/api/v1/search").newBuilder()
             .addQueryParameter("q", query)
@@ -125,9 +89,6 @@ class ServerApi(
     }
 
     suspend fun item(itemId: Long): Item = get("/api/v1/items/$itemId", Item.serializer())
-
-    /** What is playing now on every device. Admin only, from the LAN. */
-    suspend fun nowPlaying(): NowPlaying = get("/api/v1/admin/activity/now", NowPlaying.serializer())
 
     /** Stops someone's stream; [message] is shown to the viewer. */
     suspend fun terminate(sessionId: String, message: String) {
@@ -143,25 +104,6 @@ class ServerApi(
     suspend fun setWatched(itemId: Long, played: Boolean) {
         val body = json.encodeToString(SetWatchedRequest.serializer(), SetWatchedRequest(played)).toRequestBody(JSON)
         send<Unit>(Request.Builder().url(url("/api/v1/items/$itemId/watched")).put(body).build(), null)
-    }
-
-    /** Forgets the resume point, which takes the title off Continue Watching. */
-    suspend fun clearProgress(itemId: Long) {
-        send<Unit>(Request.Builder().url(url("/api/v1/items/$itemId/progress")).delete().build(), null)
-    }
-
-    /** The user's Skip intro choice, for the Settings screen. */
-    suspend fun playbackSettings(): PlaybackSettings = get("/api/v1/me/playback-settings", PlaybackSettings.serializer())
-
-    suspend fun setPlaybackSettings(settings: PlaybackSettings): PlaybackSettings {
-        val body = json.encodeToString(PlaybackSettings.serializer(), settings).toRequestBody(JSON)
-        return send(Request.Builder().url(url("/api/v1/me/playback-settings")).put(body).build(), PlaybackSettings.serializer())
-    }
-
-    /** Saves the Before a movie settings sent and nothing else (Skip intro stays as it is). */
-    suspend fun setBeforeMovie(settings: BeforeMovieSettings): PlaybackSettings {
-        val body = json.encodeToString(BeforeMovieSettings.serializer(), settings).toRequestBody(JSON)
-        return send(Request.Builder().url(url("/api/v1/me/playback-settings")).put(body).build(), PlaybackSettings.serializer())
     }
 
     /** What the profile's Before a movie settings play ahead of this item; empty for most. */
@@ -211,38 +153,6 @@ class ServerApi(
                 if (error is ApiException.Unauthorized) unauthorized(error, answer.authorization)
                 throw error
             }
-        }
-    }
-
-    /**
-     * Downloads [bytes] from the speed test route and discards them. Returns the bytes
-     * read and the milliseconds from the request to the last byte.
-     */
-    suspend fun speedTest(bytes: Long): Pair<Long, Long> {
-        val request = Request.Builder().url(url("/api/v1/speedtest").newBuilder().setQueryParameter("bytes", bytes.toString()).build()).build()
-        return try {
-            withContext(Dispatchers.IO) {
-                val started = System.nanoTime()
-                client.newCall(request).await().use { response ->
-                    if (!response.isSuccessful) {
-                        val error = httpError(response.code, response.body.string(), json)
-                        if (error is ApiException.Unauthorized) unauthorized(error, response.request.header("Authorization"))
-                        throw error
-                    }
-                    val source = response.body.source()
-                    val buffer = Buffer()
-                    var total = 0L
-                    while (true) {
-                        val read = source.read(buffer, 64 * 1024)
-                        if (read < 0) break
-                        total += read
-                        buffer.clear()
-                    }
-                    total to (System.nanoTime() - started) / 1_000_000
-                }
-            }
-        } catch (e: IOException) {
-            throw ApiException.Unreachable(e)
         }
     }
 
