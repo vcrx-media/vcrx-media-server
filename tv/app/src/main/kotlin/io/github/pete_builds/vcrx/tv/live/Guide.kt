@@ -313,11 +313,6 @@ class GuideCache(private val capacity: Int = 3000) {
         }
     }
 
-    /** A read given up on before it answered, so it is asked for again. */
-    fun abandoned(request: GuideRequest) {
-        for (id in request.channels) entries[Key(id, request.from)]?.pending = false
-    }
-
     /** Asks again for what failed, at once (OK on it). */
     fun retry() {
         for (e in entries.values) e.failedAt = null

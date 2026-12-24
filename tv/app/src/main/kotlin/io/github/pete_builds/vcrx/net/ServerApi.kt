@@ -181,6 +181,14 @@ class ServerApi(
     /** The channels with the providers they come from, for the live player. */
     suspend fun liveLineup(): LiveChannelsResponse = get("/api/v1/live/channels", LiveChannelsResponse.serializer())
 
+    /**
+     * The programmes of [channelIds] (at most 100) that overlap [from, to), at
+     * most a day, in Unix milliseconds. A server before the channels parameter
+     * answers with every channel.
+     */
+    suspend fun liveGuide(channelIds: List<Long>, from: Long, to: Long): LiveGuideResponse =
+        get("/api/v1/live/guide?from=$from&to=$to&channels=${channelIds.joinToString(",")}", LiveGuideResponse.serializer())
+
     /** Starts the channel's pull on the server, or joins it; the playlist to play. */
     suspend fun liveWatch(channelId: Long, small: Boolean = false): LiveWatch {
         // small: split-screen size (960x540, 30 fps), for a TV's second picture.

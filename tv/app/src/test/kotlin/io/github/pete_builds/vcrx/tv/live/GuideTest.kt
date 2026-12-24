@@ -290,15 +290,6 @@ class GuideTest {
     }
 
     @Test
-    fun aReadGivenUpOnIsAskedForAgain() {
-        val cache = GuideCache()
-        val req = cache.wanted(lineup, 0, 6, view, now).single()
-        cache.begin(req)
-        cache.abandoned(req)
-        assertEquals(1, cache.wanted(lineup, 0, 6, view, now).size)
-    }
-
-    @Test
     fun aProgrammeInTwoBlocksOfHoursIsOneCell() {
         val cache = GuideCache()
         val edge = GuideCache.chunk(view) + GuideCache.CHUNK_MS
