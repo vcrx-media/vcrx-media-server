@@ -89,8 +89,12 @@ class HomeViewModel(private val graph: AppGraph) : ViewModel() {
         friendsJob = viewModelScope.launch {
             try {
                 friends = Friends.tidy(graph.api.peersHome()).takeIf { it.peers.isNotEmpty() }
+                friendHero = Friends.stillThere(friendHero, friends)
             } catch (e: ApiException) {
-                if (e !is ApiException.Unreachable) friends = null
+                if (e !is ApiException.Unreachable) {
+                    friends = null
+                    friendHero = null
+                }
             }
         }
     }

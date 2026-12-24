@@ -5,6 +5,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.navigation.NavController
 import io.github.pete_builds.vcrx.tv.player.BeforeMovie
 import io.github.pete_builds.vcrx.tv.player.BeforeMovieActivity
+import io.github.pete_builds.vcrx.tv.player.Friend
 import io.github.pete_builds.vcrx.tv.player.PlayerActivity
 import io.github.pete_builds.vcrx.tv.player.StartRequest
 import kotlinx.serialization.Serializable
@@ -62,8 +63,8 @@ class AppActions(private val nav: NavController, private val activity: Activity)
     fun openFriend(peerId: Long, itemId: Long, peerName: String) = nav.navigate(FriendRoute(peerId, itemId, peerName))
 
     /** Plays a friend's title, from their server through this one. */
-    fun playFriend(peerId: Long, itemId: Long, versionId: Long?, title: String) {
-        activity.startActivity(PlayerActivity.friendIntent(activity, peerId, itemId, versionId, title))
+    fun playFriend(friend: Friend, itemId: Long, versionId: Long?, title: String) {
+        activity.startActivity(PlayerActivity.friendIntent(activity, friend, itemId, versionId, title))
     }
 
     fun openSettings(page: String) = nav.navigate(SettingsRoute(page)) { launchSingleTop = true }

@@ -17,6 +17,10 @@ object Friends {
 
     fun tidy(children: List<Item>): List<Item> = children.distinctBy { it.id }
 
+    /** The title the hero shows, as [home] now has it; null once it is gone. */
+    fun stillThere(hero: PeerTitle?, home: PeersHome?): PeerTitle? =
+        hero?.let { h -> home?.items?.firstOrNull { key(it) == key(h) } }
+
     /** A card's key in its row. */
     fun key(t: PeerTitle): String = "${t.peerId}:${t.id}"
 

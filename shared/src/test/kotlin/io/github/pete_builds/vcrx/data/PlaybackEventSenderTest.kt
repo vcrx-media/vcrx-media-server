@@ -1,7 +1,10 @@
 package io.github.pete_builds.vcrx.data
 
+import io.github.pete_builds.vcrx.net.ApiException
 import io.github.pete_builds.vcrx.net.ApiJson
 import io.github.pete_builds.vcrx.net.PlaybackEvent
+import java.io.IOException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -40,6 +43,77 @@ class PlaybackEventSenderTest {
         relaunched().flushPending()
         assertEquals(listOf("abc" to 3L), sent)
         assertEquals(emptyMap<String, String>(), store.all())
+    }
+
+    /** Sessions named "friend..." are on friend 3's server. */
+    private fun sender(backoff: (Int) -> Long = { 0 }, post: suspend (String, PlaybackEvent, Long?) -> Unit) =
+        PlaybackEventSender(store, ApiJson, scope(), { id -> 3L.takeIf { id.startsWith("friend") } }, backoff, post)
+
+    private fun event(type: String, position: Long = 0) = PlaybackEvent(type = type, positionMs = position)
+
+    @Test
+    fun aFriendThatDoesNotAnswerNeverDelaysThisServersEvents() {
+        val own = mutableListOf<String>()
+        val sender = sender { id, e, peer -> if (peer != null) awaitCancellation() else own += "$id ${e.type}" }
+        sender.send("friend", event("start"))
+        sender.send("mine", event("progress", 1))
+        sender.send("mine", event("stop", 2))
+        assertEquals(listOf("mine progress", "mine stop"), own)
+    }
+
+    @Test
+    fun onlyTheNewestProgressReportWaitsForAFriend() {
+        val gate = CompletableDeferred<Unit>()
+        val got = mutableListOf<String>()
+        val sender = sender { _, e, _ ->
+            gate.await()
+            got += "${e.type} ${e.positionMs}"
+        }
+        sender.send("friend", event("start"))
+        for (at in 1L..3L) sender.send("friend", event("progress", at))
+        sender.send("friend", event("pause", 4))
+        sender.send("friend", event("progress", 5))
+        gate.complete(Unit)
+        assertEquals(listOf("start 0", "pause 4", "progress 5"), got)
+    }
+
+    @Test
+    fun thisServersProgressReportsAllGo() {
+        val gate = CompletableDeferred<Unit>()
+        val got = mutableListOf<Long>()
+        val sender = sender { _, e, _ ->
+            gate.await()
+            got += e.positionMs
+        }
+        for (at in 1L..3L) sender.send("mine", event("progress", at))
+        gate.complete(Unit)
+        assertEquals(listOf(1L, 2L, 3L), got)
+    }
+
+    @Test
+    fun aFriendsStopIsRetriedAFewTimesThenLeftForTheNextLaunch() {
+        var tries = 0
+        sender { _, _, _ ->
+            tries++
+            if (tries < 20) throw ApiException.Unreachable(IOException("down"))
+        }.send("friend", event("stop", 5))
+        assertEquals(4, tries)
+        assertEquals(1, store.all().size)
+    }
+
+    @Test
+    fun a400FromAFriendIsFinalAndOneFromThisServerIsNot() {
+        var tries = 0
+        val sender = sender { _, _, _ ->
+            tries++
+            if (tries < 20) throw ApiException.Http(400, "bad_request", "No.")
+        }
+        sender.send("friend", event("stop"))
+        assertEquals(1, tries)
+        assertEquals(0, store.all().size)
+        tries = 18
+        sender.send("mine", event("stop"))
+        assertEquals(20, tries)
     }
 
     @Test

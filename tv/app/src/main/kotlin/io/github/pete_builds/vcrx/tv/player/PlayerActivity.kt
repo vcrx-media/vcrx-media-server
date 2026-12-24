@@ -35,7 +35,8 @@ class PlayerActivity : ComponentActivity() {
             title = intent.getStringExtra(EXTRA_TITLE).orEmpty(),
             extraId = intent.getLongExtra(EXTRA_EXTRA_ID, -1).takeIf { it > 0 },
             dlna = intent.getStringExtra(EXTRA_DLNA_URL)?.let { DlnaVideo(it, intent.getStringExtra(EXTRA_DLNA_MIME)) },
-            peerId = intent.getLongExtra(EXTRA_PEER_ID, -1).takeIf { it > 0 },
+            friend = intent.getLongExtra(EXTRA_PEER_ID, -1).takeIf { it > 0 }
+                ?.let { Friend(it, intent.getStringExtra(EXTRA_PEER_NAME) ?: "The friend's server") },
         )
         onBackPressedDispatcher.addCallback(this) { exit() }
         setContent {
@@ -84,6 +85,7 @@ class PlayerActivity : ComponentActivity() {
         private const val EXTRA_DLNA_URL = "dlna_url"
         private const val EXTRA_DLNA_MIME = "dlna_mime"
         private const val EXTRA_PEER_ID = "peer_id"
+        private const val EXTRA_PEER_NAME = "peer_name"
 
         fun intent(context: Context, itemId: Long, versionId: Long?, start: StartRequest, title: String): Intent =
             Intent(context, PlayerActivity::class.java)
@@ -93,8 +95,15 @@ class PlayerActivity : ComponentActivity() {
                 .putExtra(EXTRA_TITLE, title)
 
         /** Plays a friend's title, streamed from their server through this one. */
-        fun friendIntent(context: Context, peerId: Long, itemId: Long, versionId: Long?, title: String): Intent =
-            intent(context, itemId, versionId, StartRequest.Default, title).putExtra(EXTRA_PEER_ID, peerId)
+        fun friendIntent(context: Context, friend: Friend, itemId: Long, versionId: Long?, title: String): Intent =
+            intent(context, itemId, versionId, StartRequest.Default, title)
+                .putExtra(EXTRA_PEER_ID, friend.peerId)
+                .putExtra(EXTRA_PEER_NAME, friend.name)
+
+        /** Plays the Up Next episode. */
+        fun intent(context: Context, next: NextPlay): Intent =
+            next.friend?.let { friendIntent(context, it, next.itemId, null, next.title) }
+                ?: intent(context, next.itemId, null, StartRequest.Default, next.title)
 
         /** Plays a video file from a media server on the home network, by its address, from the start. */
         fun dlnaIntent(context: Context, url: String, mimeType: String?, title: String): Intent =

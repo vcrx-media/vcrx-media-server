@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
+import coil3.SingletonImageLoader
 import coil3.compose.AsyncImage
 import io.github.pete_builds.vcrx.tv.graph
 import io.github.pete_builds.vcrx.net.Item
@@ -121,7 +122,8 @@ fun Artwork(
     /** The title is on this friend's server. */
     peerId: Long? = null,
 ) {
-    val api = LocalContext.current.graph.api
+    val context = LocalContext.current
+    val api = context.graph.api
     Box(
         modifier
             .fillMaxSize()
@@ -141,6 +143,7 @@ fun Artwork(
         if (url != null) {
             AsyncImage(
                 model = url,
+                imageLoader = if (peerId != null) context.graph.friendImages else SingletonImageLoader.get(context),
                 contentDescription = title,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),

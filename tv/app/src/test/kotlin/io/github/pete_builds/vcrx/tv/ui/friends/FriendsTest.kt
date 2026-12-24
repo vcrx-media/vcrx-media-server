@@ -70,6 +70,16 @@ class FriendsTest {
     }
 
     @Test
+    fun theHeroDropsATitleTheFriendNoLongerShares() {
+        val t = PeerTitle(7, "movie", "The Paper Kite", peerId = 1, peerName = "Robin's server")
+        val renamed = t.copy(title = "The Paper Kite (restored)")
+        assertEquals(renamed, Friends.stillThere(t, PeersHome(items = listOf(renamed))))
+        assertNull(Friends.stillThere(t, PeersHome(items = listOf(t.copy(peerId = 2)))))
+        assertNull(Friends.stillThere(t, null))
+        assertNull(Friends.stillThere(null, PeersHome(items = listOf(t))))
+    }
+
+    @Test
     fun theRowFollowsContinueWatching() {
         assertEquals(2, Friends.rowPosition(listOf("next_up", "continue_watching", "recent")))
         assertEquals(1, Friends.rowPosition(listOf("recent", "genres")))

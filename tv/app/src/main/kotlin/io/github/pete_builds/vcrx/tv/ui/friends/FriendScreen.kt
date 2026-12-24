@@ -40,6 +40,8 @@ import io.github.pete_builds.vcrx.net.ApiException
 import io.github.pete_builds.vcrx.net.Item
 import io.github.pete_builds.vcrx.tv.AppGraph
 import io.github.pete_builds.vcrx.tv.graph
+import io.github.pete_builds.vcrx.tv.player.Friend
+import io.github.pete_builds.vcrx.tv.player.friendError
 import io.github.pete_builds.vcrx.tv.ui.LocalAppActions
 import io.github.pete_builds.vcrx.tv.ui.components.Artwork
 import io.github.pete_builds.vcrx.tv.ui.components.BrandButton
@@ -61,7 +63,12 @@ import kotlinx.coroutines.launch
 
 private class FriendPage(val item: Item, val children: List<Item>)
 
-private class FriendViewModel(private val graph: AppGraph, private val peerId: Long, private val itemId: Long) : ViewModel() {
+private class FriendViewModel(
+    private val graph: AppGraph,
+    private val peerId: Long,
+    private val itemId: Long,
+    private val peerName: String,
+) : ViewModel() {
     var state by mutableStateOf<LoadState<FriendPage>>(LoadState.Loading)
         private set
 
@@ -83,7 +90,7 @@ private class FriendViewModel(private val graph: AppGraph, private val peerId: L
                 val children = if (item.kind == "show" || item.kind == "season") Friends.tidy(graph.api.peerChildren(peerId, itemId)) else emptyList()
                 LoadState.Ready(FriendPage(item, children))
             } catch (e: ApiException) {
-                LoadState.Failed(e)
+                LoadState.Failed(friendError(e, peerName))
             }
         }
     }
@@ -96,7 +103,7 @@ private class FriendViewModel(private val graph: AppGraph, private val peerId: L
  */
 @Composable
 fun FriendScreen(peerId: Long, itemId: Long, peerName: String) {
-    val vm = graphViewModel(key = "friend:$peerId:$itemId") { FriendViewModel(it, peerId, itemId) }
+    val vm = graphViewModel(key = "friend:$peerId:$itemId") { FriendViewModel(it, peerId, itemId, peerName) }
     Box(Modifier.fillMaxSize().background(Black)) {
         LoadStateContent(vm.state, onRetry = vm::load) { page -> Page(vm, page, peerId, peerName) }
     }
@@ -114,7 +121,7 @@ private fun Page(vm: FriendViewModel, page: FriendPage, peerId: Long, peerName: 
     Box(Modifier.fillMaxSize()) {
         val url = if (item.hasBackdrop) api.artworkUrl(item.id, "backdrop", 1280, peerId) else null
         if (url != null) {
-            AsyncImage(model = url, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            AsyncImage(model = url, imageLoader = LocalContext.current.graph.friendImages, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
             Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Black, 0.6f to Black.copy(alpha = 0.82f), 1f to Black.copy(alpha = 0.4f))))
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.4f to Color.Transparent, 1f to Black)))
         }
@@ -140,7 +147,7 @@ private fun Page(vm: FriendViewModel, page: FriendPage, peerId: Long, peerName: 
                 Row(Modifier.padding(start = 48.dp, top = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     BrandButton(
                         "Play",
-                        onClick = { actions.playFriend(peerId, item.id, Friends.asked(item.versions, vm.versionId), item.title) },
+                        onClick = { actions.playFriend(Friend(peerId, peerName), item.id, Friends.asked(item.versions, vm.versionId), item.title) },
                         modifier = Modifier.focusRequester(first),
                         primary = true,
                     )
@@ -172,7 +179,7 @@ private fun Page(vm: FriendViewModel, page: FriendPage, peerId: Long, peerName: 
                                 onClick = {
                                     vm.opened = child.id
                                     if (child.kind == "episode") {
-                                        actions.playFriend(peerId, child.id, null, listOfNotNull(child.showTitle, episodeCode(child), child.title).joinToString("  "))
+                                        actions.playFriend(Friend(peerId, peerName), child.id, null, listOfNotNull(child.showTitle, episodeCode(child), child.title).joinToString("  "))
                                     } else {
                                         actions.openFriend(peerId, child.id, peerName)
                                     }

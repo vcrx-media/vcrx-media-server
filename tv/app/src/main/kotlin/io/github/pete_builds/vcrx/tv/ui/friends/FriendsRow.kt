@@ -18,6 +18,8 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusRestorer
@@ -48,11 +50,13 @@ import io.github.pete_builds.vcrx.tv.ui.theme.Accent
 import io.github.pete_builds.vcrx.tv.ui.theme.Black
 import io.github.pete_builds.vcrx.tv.ui.theme.Gray
 import io.github.pete_builds.vcrx.tv.ui.theme.White
+import kotlinx.coroutines.delay
 
 /** The row's id in [BrowseFocus], and in Home's list. */
 const val FRIENDS_ROW = "friends"
 
 private val CARD_WIDTH = 132.dp
+private const val FRIEND_ART_DELAY_MS = 400L
 
 /**
  * Home's row from friends' servers: their newest titles, each saying whose
@@ -113,11 +117,16 @@ fun FriendsRow(
 /** Home's hero while a friend's card has focus: its backdrop, name and whose server it is on. */
 @Composable
 fun FriendHero(t: PeerTitle) {
-    val api = LocalContext.current.graph.api
+    val graph = LocalContext.current.graph
+    // The picture is asked for only once focus has rested, so a run along the row asks for few.
+    val url by produceState<String?>(null, t) {
+        value = null
+        delay(FRIEND_ART_DELAY_MS)
+        value = if (t.hasBackdrop) graph.api.artworkUrl(t.id, "backdrop", 1280, t.peerId) else null
+    }
     Box(Modifier.fillMaxWidth().height(HERO_HEIGHT)) {
-        val url = if (t.hasBackdrop) api.artworkUrl(t.id, "backdrop", 1280, t.peerId) else null
         if (url != null) {
-            AsyncImage(model = url, contentDescription = null, contentScale = ContentScale.Crop, alignment = HERO_ART_ALIGNMENT, modifier = Modifier.fillMaxSize())
+            AsyncImage(model = url, imageLoader = graph.friendImages, contentDescription = null, contentScale = ContentScale.Crop, alignment = HERO_ART_ALIGNMENT, modifier = Modifier.fillMaxSize())
         }
         Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Black, 0.45f to Black.copy(alpha = 0.75f), 1f to Color.Transparent)))
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.55f to Color.Transparent, 1f to Black)))

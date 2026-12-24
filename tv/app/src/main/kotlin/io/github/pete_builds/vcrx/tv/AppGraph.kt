@@ -8,8 +8,6 @@ import coil3.ImageLoader
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.crossfade
 import io.github.pete_builds.vcrx.data.PlaybackEventSender
-import io.github.pete_builds.vcrx.net.PlaybackEvent
-import io.github.pete_builds.vcrx.data.FriendSessions
 import io.github.pete_builds.vcrx.data.PreferencesStore
 import io.github.pete_builds.vcrx.data.ProfilePrefs
 import io.github.pete_builds.vcrx.data.SettingsStore
@@ -21,6 +19,8 @@ import io.github.pete_builds.vcrx.tv.music.AudiobookPlayer
 import io.github.pete_builds.vcrx.tv.music.MusicPlayer
 import io.github.pete_builds.vcrx.net.AuthInterceptor
 import io.github.pete_builds.vcrx.net.ServerApi
+import io.github.pete_builds.vcrx.net.friendImageClient
+import io.github.pete_builds.vcrx.net.friendSessions
 import io.github.pete_builds.vcrx.net.ApiJson
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
@@ -103,6 +103,16 @@ class AppGraph(context: Context) {
             .build()
     }
 
+    /** Pictures from friends' servers, in a queue of their own ([friendImageClient]). */
+    val friendImages: ImageLoader by lazy {
+        val client = friendImageClient(httpClient)
+        ImageLoader.Builder(appContext)
+            .components { add(OkHttpNetworkFetcherFactory(callFactory = { client })) }
+            .diskCache(null)
+            .crossfade(true)
+            .build()
+    }
+
     private val signedOutEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
 
     /** Emits when any request gets a 401; the UI returns to the Login screen. */
@@ -128,11 +138,7 @@ class AppGraph(context: Context) {
 
     val playbackEvents = PlaybackEventSender(
         context, api, json, appScope,
-        friends = object : FriendSessions {
-            override fun peerOf(sessionId: String): Long? = api.peerOf(sessionId)
-
-            override suspend fun post(peerId: Long, sessionId: String, event: PlaybackEvent) = api.postEvent(sessionId, event, peerId)
-        },
+        friends = friendSessions(api),
     )
 
     /** IPTV watch and leave requests, in order across every player screen (see [LiveRequests]). */

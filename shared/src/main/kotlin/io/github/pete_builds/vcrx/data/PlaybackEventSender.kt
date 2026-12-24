@@ -22,12 +22,19 @@ import kotlinx.serialization.json.Json
  * per [EventRetry]; [flushPending] also retries on the next launch. A session
  * on a friend's server is saved with that server, so a stop sent after the app
  * was killed still reaches it.
+ *
+ * Friends' events go in a lane of their own, so a friend that does not answer
+ * never delays this server's. There only the newest progress report waits, a
+ * stop is retried a few times a run (it stays saved for the next launch), and a
+ * 400 is final.
  */
 class PlaybackEventSender internal constructor(
     private val store: PendingStore,
     private val json: Json,
     private val scope: CoroutineScope,
     private val peerOf: (String) -> Long?,
+    /** A test passes a shorter wait. */
+    private val backoffMs: (attempt: Int) -> Long = EventRetry::backoffMs,
     private val post: suspend (sessionId: String, event: PlaybackEvent, peerId: Long?) -> Unit,
 ) {
     constructor(context: Context, api: ServerApi, json: Json, scope: CoroutineScope, friends: FriendSessions? = null) : this(
@@ -35,23 +42,47 @@ class PlaybackEventSender internal constructor(
         json,
         scope,
         { friends?.peerOf(it) },
-        { sessionId, event, peerId ->
+        post = { sessionId, event, peerId ->
             if (peerId != null && friends != null) friends.post(peerId, sessionId, event) else api.postEvent(sessionId, event)
         },
     )
 
     private val queue = Channel<Queued>(Channel.UNLIMITED)
 
+    /** Friends' events waiting, in order; guarded by itself. */
+    private val friendWaiting = ArrayDeque<Queued>()
+    private val friendWork = Channel<Unit>(Channel.CONFLATED)
+
     init {
         scope.launch {
             for (item in queue) deliver(item)
         }
+        scope.launch {
+            for (signal in friendWork) {
+                while (true) deliver(synchronized(friendWaiting) { friendWaiting.removeFirstOrNull() } ?: break)
+            }
+        }
+    }
+
+    private fun enqueue(item: Queued) {
+        if (item.peerId == null) {
+            queue.trySend(item)
+            return
+        }
+        synchronized(friendWaiting) {
+            // A newer position makes a waiting progress report pointless.
+            if (item.event.type == "progress" || item.event.type == "stop") {
+                friendWaiting.removeAll { it.sessionId == item.sessionId && it.event.type == "progress" }
+            }
+            friendWaiting.addLast(item)
+        }
+        friendWork.trySend(Unit)
     }
 
     fun send(sessionId: String, event: PlaybackEvent) {
         val peerId = peerOf(sessionId)
         val key = if (event.type == "stop") persist(sessionId, event, peerId) else null
-        queue.trySend(Queued(sessionId, event, peerId, key))
+        enqueue(Queued(sessionId, event, peerId, key))
     }
 
     /** Re-queues stop events that never reached the server. */
@@ -62,7 +93,7 @@ class PlaybackEventSender internal constructor(
                 store.remove(key)
                 continue
             }
-            queue.trySend(Queued(pending.sessionId, pending.event, pending.peerId, key))
+            enqueue(Queued(pending.sessionId, pending.event, pending.peerId, key))
         }
     }
 
@@ -78,16 +109,17 @@ class PlaybackEventSender internal constructor(
             item.pendingKey?.let(store::remove)
         } catch (e: ApiException) {
             val key = item.pendingKey
-            if (EventRetry.permanent(e)) {
+            val friend = item.peerId != null
+            if (EventRetry.permanent(e) || (friend && e is ApiException.Http && e.status == 400)) {
                 // 404 and 409 mean the server already closed or forgot the session: drop it.
                 key?.let(store::remove)
-            } else if (key != null) {
+            } else if (key != null && !(friend && item.attempt >= FRIEND_RETRIES)) {
                 // A TV app's process lives for days, so waiting for the next launch
                 // could mean days without the resume position.
-                val wait = EventRetry.backoffMs(item.attempt)
+                val wait = backoffMs(item.attempt)
                 scope.launch {
                     delay(wait)
-                    queue.trySend(item.copy(attempt = item.attempt + 1))
+                    enqueue(item.copy(attempt = item.attempt + 1))
                 }
             }
             Log.w(TAG, "Event ${item.event.type} for ${item.sessionId} not sent: ${e.message}")
@@ -112,6 +144,7 @@ class PlaybackEventSender internal constructor(
 
     private companion object {
         const val TAG = "PlaybackEvents"
+        const val FRIEND_RETRIES = 3
     }
 }
 
