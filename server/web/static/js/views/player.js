@@ -61,10 +61,20 @@ export async function playerView({ match, params }) {
   let session, item;
   const taken = handoff && handoff.hash === location.hash ? handoff : null;
   handoff = null;
+  // The switch's position is for this view only: a reload resumes from what has
+  // been saved since.
+  if (taken) {
+    const [path, query] = location.hash.split("?");
+    const kept = new URLSearchParams(query);
+    kept.delete("start");
+    history.replaceState(history.state, "", `${path}?${kept}`);
+  }
+  const asked = Promise.resolve(taken ? taken.session : api(`${base}/playback/sessions`, { method: "POST", body }));
   try {
-    [session, item] = await Promise.all([taken ? taken.session : api(`${base}/playback/sessions`, { method: "POST", body }),
-      api(`${base}/items/${itemId}`)]);
+    [session, item] = await Promise.all([asked, api(`${base}/items/${itemId}`)]);
   } catch (err) {
+    asked.then((s) => api(`${base}/playback/sessions/${s.session_id}/events`, { method: "POST", body: { type: "stop", position_ms: s.resume_position_ms || 0 } }))
+      .catch(() => {});
     const why = err instanceof ApiError ? err.message : "The server could not start playback.";
     shell.append(h("div", { class: "top" }, backBtn), h("div", { class: "overlay" },
       errorBox("This cannot play in the browser", why, h("p", { class: "faint" }, "The TV app may still play it."))));
@@ -261,6 +271,7 @@ export async function playerView({ match, params }) {
     try {
       at = await api(`${base}/playback/sessions/${session.session_id}/seek?position_ms=${target}${hls ? audio : ""}`);
     } catch (e) {
+      if (seq === loadSeq && shown?.played) showStatus(""); // it plays on
       // The newest load failed, so the stream on the element is current again:
       // its own position counts once it has played, its target until then.
       if (seq === loadSeq && shown) {
@@ -300,7 +311,7 @@ export async function playerView({ match, params }) {
       toast(e.message || "Subtitles could not be turned on.");
       return false;
     }
-    if (!shell.isConnected) {
+    if (!shell.isConnected || cut) {
       // The viewer left while it was asked for: nothing will play it.
       api(`${base}/playback/sessions/${made.session_id}/events`, { method: "POST", body: { type: "stop", position_ms: started ? at : unwatched(), duration_ms: dur() }, keepalive: true })
         .catch(() => {});
@@ -324,6 +335,7 @@ export async function playerView({ match, params }) {
   // to playing without the subtitle, and says playback failed if that cannot be
   // had either.
   function burnFailed(why) {
+    if (ended) return true; // the viewer left, or the session was stopped
     if (!burned || started) return false;
     const msg = why || "Those subtitles could not be turned on. The server may be converting as much as it allows.";
     toast(msg);
@@ -344,6 +356,7 @@ export async function playerView({ match, params }) {
   }
 
   const sid = session.session_id;
+  let cut = false; // stopped by an administrator
   let started = false, ended = false, paused = false, lastPos = 0, seekFrom = null;
   const report = (type, extra = {}, keepalive = false) =>
     api(`${base}/playback/sessions/${sid}/events`, { method: "POST", body: { type, position_ms: pos(), duration_ms: dur(), ...extra }, keepalive })
@@ -353,7 +366,7 @@ export async function playerView({ match, params }) {
 
   function terminated(message) {
     if (ended) return;
-    ended = true;
+    ended = cut = true;
     video.pause();
     video.removeAttribute("src");
     video.load();
@@ -415,7 +428,11 @@ export async function playerView({ match, params }) {
     const from = pos();
     if (converted) {
       if (started) report("seek", { from_position_ms: from });
-      loadAt(ms).catch((e) => toast(e.message));
+      loadAt(ms).catch((e) => {
+        if (!shell.isConnected) return;
+        if (shown) toast(e.message);
+        else noStream(e); // it replaced the first load, so nothing is playing
+      });
     } else {
       video.currentTime = ms / 1000;
     }
@@ -559,12 +576,17 @@ export async function playerView({ match, params }) {
   };
   window.addEventListener("online", onOnline);
 
+  // There is no stream on the element and none is coming.
+  function noStream(e) {
+    if (e.code === "session_terminated") return terminated(e.message);
+    if (burnFailed(e.message)) return;
+    showStatus("");
+    overlay.replaceChildren(errorBox("Playback failed", e.message, h("button", { class: "btn", type: "button", onclick: back }, "Back")));
+    overlay.hidden = false;
+  }
+
   if (converted) {
-    loadAt(session.resume_position_ms || 0).catch((e) => {
-      if (burnFailed(e.message)) return;
-      overlay.replaceChildren(errorBox("Playback failed", e.message, h("button", { class: "btn", type: "button", onclick: back }, "Back")));
-      overlay.hidden = false;
-    });
+    loadAt(session.resume_position_ms || 0).catch(noStream);
   } else {
     video.src = session.stream.url;
   }

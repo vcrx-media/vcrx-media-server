@@ -948,12 +948,14 @@ async function main() {
       if (!document.querySelector(".player .pill") || document.querySelector(".player .pill").textContent !== "Video converted")
         return { why: "the stream is not marked as converted video" };
       if (menu().value !== o.value) return { why: "the menu does not show the chosen picture subtitle" };
-      const at = Number(new URLSearchParams(location.hash.split("?")[1]).get("start"));
-      if (!(at >= 2000)) return { why: "the position was not kept: start=" + at };
+      if (location.hash.includes("start=")) return { why: "the address keeps the position of the switch, which a reload would go back to: " + location.hash };
+      const at = Number(document.querySelector(".player .pc-bar").value);
+      if (!(at >= 2000)) return { why: "the position was not kept: " + at };
       menu().value = "";
       menu().dispatchEvent(new Event("change"));
       if (!await wait(() => !location.hash.includes("burn=") && video() && video().currentSrc.includes("/file") && video().currentTime > at / 1000))
         return { why: "turning it off did not go back to the file at the same position: " + location.hash };
+      if (location.hash.includes("start=")) return { why: "the address keeps a position after turning it off: " + location.hash };
       return { ok: true, label: o.textContent };`);
     if (!pic.ok) fail("picture subtitles", pic.why);
     else console.log(`  "${pic.label}" drawn in and turned off again`);
@@ -1184,6 +1186,48 @@ async function main() {
       if (failed < Math.max(1, c.fail)) fail("picture subtitles", `${c.name}: nothing was made to fail`);
       else if (!(at >= from && at < to)) fail("picture subtitles", `${c.name}: the bar says ${at}, want ${from} or a little on`);
       else console.log(`  ${c.name}: the position is the stream's`);
+    }
+    if (exceptions.length) fail("picture subtitles", `threw: ${exceptions[0]}`);
+  }
+
+  // A burned stream whose first seek is refused must not ask for another
+  // session once the viewer has left, or an administrator has stopped it.
+  if (ids.direct) {
+    console.log(`subtitles: a burned stream refused after leaving, or stopped (#/play/${ids.direct})`);
+    exceptions = [];
+    await s("Page.navigate", { url: `${base}/#/play/${ids.direct}?start=0` });
+    const track = await evaluate(`
+      ${wait(`document.querySelector('.player select[aria-label="Subtitles"]')`)}
+      return [...document.querySelector('.player select[aria-label="Subtitles"]').options].find((o) => o.value.startsWith("picture-")).value.slice(8);`);
+    for (const c of ["left", "stopped"]) {
+      await s("Page.navigate", { url: `${base}/#/` });
+      await sleep(500);
+      let seek = "", sessions = 0;
+      await net.intercept("*/api/v1/playback/sessions*", "Request", async (p) => {
+        const { url, method } = p.request;
+        if (url.includes("/seek?")) {
+          if (c === "left") { seek = p.requestId; return; }
+          seek = "answered";
+          return net.fulfill(p, 410, { error: "session_terminated", message: "Stopped by the administrator." });
+        }
+        if (method === "POST" && url.endsWith("/playback/sessions")) sessions++;
+        await s("Fetch.continueRequest", { requestId: p.requestId });
+      });
+      await s("Page.navigate", { url: `${base}/#/play/${ids.direct}?start=0&burn=${track}` });
+      for (let i = 0; i < 60 && !seek; i++) await sleep(150);
+      if (c === "left" && seek) {
+        await evaluate(`location.hash = "#/"; return true;`);
+        await sleep(500);
+        await s("Fetch.fulfillRequest", { requestId: seek, responseCode: 503, responseHeaders: [{ name: "Content-Type", value: "application/json" }],
+          body: Buffer.from(JSON.stringify({ error: { code: "busy", message: "Busy." } })).toString("base64") });
+      }
+      await sleep(1500);
+      const shown = await evaluate(`const h = document.querySelector(".player .error-box h2"); return h ? h.textContent : "";`);
+      await net.stopIntercepting();
+      if (!seek) fail("picture subtitles", `${c}: the stream was never asked for`);
+      else if (sessions !== 1) fail("picture subtitles", `${c}: ${sessions} sessions asked for, want only the first`);
+      else if (c === "stopped" && shown !== "Playback stopped") fail("picture subtitles", `${c}: the player shows "${shown}"`);
+      else console.log(`  ${c}: no other session is asked for`);
     }
     if (exceptions.length) fail("picture subtitles", `threw: ${exceptions[0]}`);
   }

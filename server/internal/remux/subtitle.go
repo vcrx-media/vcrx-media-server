@@ -137,14 +137,18 @@ func heartbeatArgs(o Options) []string {
 // video's shape as displayed. A smaller one (a DVD's) has the video's own
 // pixels, so pixel counts compare; at another width than the video (an
 // upscaled file) it is stretched over the video instead.
+//
+// A canvas of the video's own size is never padded to. Both the ratio and the
+// canvas come from the file, so an absurd ratio counts as square, and a frame
+// of more than maxPadding times the video's pixels is not made.
 func subtitleFrame(v Video) (w, h int) {
 	w, h = v.SrcWidth, v.SrcHeight
 	cw, ch := v.Subtitle.CanvasWidth, v.Subtitle.CanvasHeight
-	if w <= 0 || h <= 0 || cw <= 0 || ch <= 0 || (cw < 1280 && cw != w) {
+	if w <= 0 || h <= 0 || cw <= 0 || ch <= 0 || (cw < 1280 && cw != w) || (cw == w && ch == h) {
 		return w, h
 	}
 	aspect := v.PixelAspect
-	if cw < 1280 || aspect <= 0 {
+	if cw < 1280 || aspect < 1.0/maxAspect || aspect > maxAspect {
 		aspect = 1
 	}
 	shown := float64(w) * aspect
@@ -155,11 +159,22 @@ func subtitleFrame(v Video) (w, h int) {
 	}
 	// The 1e-6 keeps a whole result that floating point lands just under.
 	even := func(x float64) int { return (int(x+1e-6) + 1) / 2 * 2 }
+	pw, ph := w, h
 	if shown > float64(h)*canvas {
-		return w, max(h, even(shown/canvas))
+		ph = max(h, even(shown/canvas))
+	} else {
+		pw = max(w, even(float64(h)*canvas/aspect))
 	}
-	return max(w, even(float64(h)*canvas/aspect)), h
+	if float64(pw)*float64(ph) > maxPadding*float64(w)*float64(h) {
+		return w, h
+	}
+	return pw, ph
 }
+
+const (
+	maxAspect  = 4
+	maxPadding = 3
+)
 
 // Looking at a subtitle track runs ffmpeg before a conversion has its slot, so
 // these bound it: how long one look may take, how many run at once, and how

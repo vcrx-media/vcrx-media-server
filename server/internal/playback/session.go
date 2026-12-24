@@ -575,6 +575,11 @@ var validEvents = map[string]string{
 
 // RecordEvent appends an event, advances the session, and updates watch state. A
 // repeated stop is accepted quietly so clients can retry it safely.
+//
+// While a session is still "created" (nothing has said it played), a stop or a
+// seek is not watching: watch state and the session's position stay as they
+// were, which keeps it out of the history, and nobody is told of a stop. Any
+// report of playing moves it on, so one whose start was lost still counts.
 func (s *Service) RecordEvent(ctx context.Context, userID int64, sessionID string, ev Event) error {
 	nextState, ok := validEvents[ev.Type]
 	if !ok {
@@ -633,16 +638,17 @@ func (s *Service) RecordEvent(ctx context.Context, userID int64, sessionID strin
 	if nextState == "stopped" || nextState == "error" {
 		endedAt = now
 	}
+	unplayed := state == "created" && (ev.Type == "stop" || ev.Type == "seek")
 	if _, err := tx.ExecContext(ctx, `INSERT INTO playback_events (session_id, type, position_ms, from_position_ms, message, created_at)
 		VALUES (?, ?, ?, ?, ?, ?)`, sessionID, ev.Type, ev.PositionMs, ev.FromPositionMs, ev.Message, now); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE playback_sessions SET state = ?, last_position_ms = ?, played_ms = ?, duration_ms = ?,
+	if _, err := tx.ExecContext(ctx, `UPDATE playback_sessions SET state = ?, last_position_ms = CASE WHEN ? THEN start_position_ms ELSE ? END, played_ms = ?, duration_ms = ?,
 			last_event_at = ?, ended_at = COALESCE(ended_at, ?) WHERE id = ?`,
-		nextState, ev.PositionMs, playedMs, duration, now, endedAt, sessionID); err != nil {
+		nextState, unplayed, ev.PositionMs, playedMs, duration, now, endedAt, sessionID); err != nil {
 		return err
 	}
-	if itemID.Valid && ev.Type != "error" && ev.Type != "buffering" {
+	if itemID.Valid && ev.Type != "error" && ev.Type != "buffering" && !unplayed {
 		// A session that has not moved since its last report has watched
 		// nothing new, so it may not reopen a title finished while it was open
 		// (on another device, or marked by hand).
@@ -662,7 +668,7 @@ func (s *Service) RecordEvent(ctx context.Context, userID int64, sessionID strin
 	case state == "created" && nextState == "playing":
 		n.Event = notify.Play
 		s.notify(n)
-	case nextState == "stopped":
+	case nextState == "stopped" && !unplayed:
 		n.Event = notify.Stop
 		s.notify(n)
 	}
