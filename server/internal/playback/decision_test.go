@@ -113,7 +113,8 @@ func TestTranscodeVideo(t *testing.T) {
 		VideoCodecs: []VideoCodecCap{{Codec: "h264", MaxWidth: 1920, MaxHeight: 1080, MaxFPS: 60}}}
 	got := TranscodeVideo(v, browser)
 	if got.SrcWidth != 3840 || got.SrcHeight != 2160 || got.MaxWidth != 1920 || got.MaxHeight != 1080 || got.MaxFPS != 60 ||
-		got.FPS != fps || got.MaxBitrate != 8_000_000 || got.HDR != "hdr10" || !got.ToneMap {
+		got.FPS != fps || got.MaxBitrate != 8_000_000 || got.HDR != "hdr10" || !got.ToneMap ||
+		got.Codec != "hevc" || got.BitDepth != 10 {
 		t.Fatalf("SDR browser: %+v", got)
 	}
 	// Any HDR on the display: no tone mapping. No H.264 limits: the overall ones.

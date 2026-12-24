@@ -56,6 +56,13 @@ func TestDefaultsAndEnv(t *testing.T) {
 		t.Fatal("negative max transcode height accepted")
 	}
 	t.Setenv("VCRX_MAX_TRANSCODE_HEIGHT", "")
+	if c.TranscodeDevice != "" {
+		t.Fatalf("hardware transcoding is on by default: %q", c.TranscodeDevice)
+	}
+	t.Setenv("VCRX_TRANSCODE_DEVICE", "/dev/dri/renderD128")
+	if c, err = Load(); err != nil || c.TranscodeDevice != "/dev/dri/renderD128" {
+		t.Fatalf("transcode device: %q %v", c.TranscodeDevice, err)
+	}
 	t.Setenv("VCRX_PORT", "seventy")
 	if _, err := Load(); err == nil {
 		t.Fatal("bad port accepted")

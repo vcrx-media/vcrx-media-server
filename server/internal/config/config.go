@@ -162,6 +162,10 @@ type Config struct {
 	// never scaling up. 0 is no cap. Copied video (direct play, remux) keeps
 	// the source's size.
 	MaxTranscodeHeight int `yaml:"max_transcode_height"`
+	// TranscodeDevice is the Intel graphics device that transcodes video, for
+	// example /dev/dri/renderD128. Empty (the default) transcodes on the CPU,
+	// and so does a device whose test encode fails at startup.
+	TranscodeDevice string `yaml:"transcode_device"`
 
 	LogLevel  string `yaml:"log_level"`
 	LogFormat string `yaml:"log_format"`
@@ -374,6 +378,7 @@ func Load() (Config, error) {
 	integer("VCRX_PROBE_CONCURRENCY", &c.ProbeConcurrency)
 	integer("VCRX_MAX_TRANSCODES", &c.MaxTranscodes)
 	integer("VCRX_MAX_TRANSCODE_HEIGHT", &c.MaxTranscodeHeight)
+	str("VCRX_TRANSCODE_DEVICE", &c.TranscodeDevice)
 	boolean("VCRX_SCAN_ON_STARTUP", &c.ScanOnStartup)
 	str("VCRX_LOG_LEVEL", &c.LogLevel)
 	str("VCRX_LOG_FORMAT", &c.LogFormat)
