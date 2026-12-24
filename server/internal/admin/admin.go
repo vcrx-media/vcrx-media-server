@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode"
 
 	"github.com/pete-builds/vcrx-media-server/server/internal/config"
 	"github.com/pete-builds/vcrx-media-server/server/internal/db"
@@ -57,6 +58,9 @@ type Library struct {
 	Grouping            string   `json:"grouping"`
 	ScanIntervalMinutes int      `json:"scan_interval_minutes"`
 	LastScan            *ScanRun `json:"last_scan"`
+	// ConfigName is the name vcrx.yaml declares the library by, which a rename
+	// in Settings leaves alone; "" when vcrx.yaml has never declared it.
+	ConfigName string `json:"-"`
 }
 
 type LibraryInput struct {
@@ -89,11 +93,91 @@ func (a *Admin) ValidateRoot(root string) (string, error) {
 	return "", fmt.Errorf("root path %s is not under a configured media root (%s)", root, strings.Join(a.MediaRoots, ", "))
 }
 
-func (in *LibraryInput) normalize() error {
-	in.Name = strings.TrimSpace(in.Name)
-	if in.Name == "" || len(in.Name) > 100 {
-		return errors.New("library name must be 1 to 100 characters")
+// cleanName is a library name as stored: trimmed, and 1 to 100 bytes.
+func cleanName(name string) (string, error) {
+	name = strings.TrimSpace(name)
+	if name == "" || len(name) > 100 {
+		return "", errors.New("library name must be 1 to 100 characters")
 	}
+	return name, nil
+}
+
+// nameTaken is an ErrConflict that says which library holds the name.
+type nameTaken string
+
+func (e nameTaken) Error() string        { return string(e) }
+func (e nameTaken) Is(target error) bool { return target == ErrConflict }
+
+type querier interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}
+
+// checkNameFree refuses a name that a library other than self (0 for a new
+// one) is shown by, or is declared by in vcrx.yaml, whatever the letter case.
+// A second library under a declared name would be ambiguous at the next start.
+func checkNameFree(ctx context.Context, q querier, self int64, name string) error {
+	rows, err := q.QueryContext(ctx, `SELECT name, COALESCE(config_name, '') FROM libraries WHERE id <> ?`, self)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var shown, declared string
+		if err := rows.Scan(&shown, &declared); err != nil {
+			return err
+		}
+		if strings.EqualFold(shown, name) {
+			return nameTaken(fmt.Sprintf("A library named %q already exists.", shown))
+		}
+		if strings.EqualFold(declared, name) {
+			return nameTaken(fmt.Sprintf("vcrx.yaml knows the library %q by the name %q. Choose another name.", shown, declared))
+		}
+	}
+	return rows.Err()
+}
+
+// RenameLibrary changes the name a library is shown by and returns the old
+// one. Its id, and so its titles, grants, shares and history, stay, as does the
+// name vcrx.yaml declares it by.
+func (a *Admin) RenameLibrary(ctx context.Context, id int64, name string) (string, Library, error) {
+	name, err := cleanName(name)
+	if err != nil {
+		return "", Library{}, err
+	}
+	if strings.ContainsFunc(name, unicode.IsControl) {
+		return "", Library{}, errors.New("library name must not contain control characters")
+	}
+	// One transaction, so two renames cannot both take a name.
+	tx, err := a.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return "", Library{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	var old string
+	if err := tx.QueryRowContext(ctx, `SELECT name FROM libraries WHERE id = ?`, id).Scan(&old); errors.Is(err, sql.ErrNoRows) {
+		return "", Library{}, ErrNotFound
+	} else if err != nil {
+		return "", Library{}, err
+	}
+	if err := checkNameFree(ctx, tx, id, name); err != nil {
+		return "", Library{}, err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE libraries SET name = ?, updated_at = ? WHERE id = ?`, name, db.NowMs(), id); err != nil {
+		return "", Library{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return "", Library{}, err
+	}
+	lib, err := a.Library(ctx, id)
+	return old, lib, err
+}
+
+func (in *LibraryInput) normalize() error {
+	name, err := cleanName(in.Name)
+	if err != nil {
+		return err
+	}
+	in.Name = name
 	if in.Kind != "movie" && in.Kind != "show" && in.Kind != "music" && in.Kind != "audiobook" {
 		return errors.New("kind must be movie, show, music or audiobook")
 	}
@@ -120,6 +204,9 @@ func (a *Admin) CreateLibrary(ctx context.Context, in LibraryInput) (Library, er
 	if err != nil {
 		return Library{}, err
 	}
+	if err := checkNameFree(ctx, a.DB, 0, in.Name); err != nil {
+		return Library{}, err
+	}
 	now := db.NowMs()
 	res, err := a.DB.ExecContext(ctx, `INSERT INTO libraries (name, kind, root_path, grouping, scan_interval_minutes, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?)`, in.Name, in.Kind, root, in.Grouping, in.ScanIntervalMinutes, now, now)
@@ -133,23 +220,42 @@ func (a *Admin) CreateLibrary(ctx context.Context, in LibraryInput) (Library, er
 	return a.Library(ctx, id)
 }
 
-// SyncConfigLibraries upserts the libraries declared in vcrx.yaml by name. The
-// kind of an existing library never changes from config, since that would orphan
-// its items.
+// SyncConfigLibraries upserts the libraries declared in vcrx.yaml. An entry is
+// matched by config_name, then by the name shown, so a library renamed in
+// Settings is still the one its old entry means, and an entry later edited to
+// the new name means it too. The kind of an existing library never changes from
+// config, since that would orphan its items.
 func (a *Admin) SyncConfigLibraries(ctx context.Context, specs []config.LibrarySpec) error {
 	var errs []error
+	// Every config_name match is claimed before anything is matched by the name
+	// shown, so the order of the entries does not matter.
+	claimed := map[int64]string{}
+	for _, sp := range specs {
+		var id int64
+		name := strings.TrimSpace(sp.Name)
+		err := a.DB.QueryRowContext(ctx, `SELECT id FROM libraries WHERE config_name = ?`, name).Scan(&id)
+		if err == nil {
+			claimed[id] = name
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			// Going on could add a renamed library a second time.
+			return err
+		}
+	}
 	for _, sp := range specs {
 		in := LibraryInput{Name: sp.Name, Kind: sp.Kind, RootPath: sp.Path, Grouping: sp.Grouping, ScanIntervalMinutes: sp.ScanIntervalMinutes}
 		if err := in.normalize(); err != nil {
 			errs = append(errs, fmt.Errorf("library %q: %w", sp.Name, err))
 			continue
 		}
-		var id int64
-		var kind string
-		err := a.DB.QueryRowContext(ctx, `SELECT id, kind FROM libraries WHERE name = ?`, in.Name).Scan(&id, &kind)
+		id, kind, err := a.configLibrary(ctx, in.Name, claimed)
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
-			if _, err := a.CreateLibrary(ctx, in); err != nil {
+			lib, err := a.CreateLibrary(ctx, in)
+			if err == nil {
+				err = a.setConfigName(ctx, lib.ID, in.Name)
+				claimed[lib.ID] = in.Name
+			}
+			if err != nil {
 				errs = append(errs, fmt.Errorf("library %q: %w", sp.Name, err))
 			}
 		case err != nil:
@@ -172,6 +278,30 @@ func (a *Admin) SyncConfigLibraries(ctx context.Context, specs []config.LibraryS
 	return errors.Join(errs...)
 }
 
+// configLibrary finds the library an entry of vcrx.yaml is about, sql.ErrNoRows
+// when it is new. A match by the name shown records the entry's name before
+// anything else is done with it, so the link holds even if this start cannot
+// apply the entry (its folder is not mounted).
+func (a *Admin) configLibrary(ctx context.Context, name string, claimed map[int64]string) (id int64, kind string, err error) {
+	err = a.DB.QueryRowContext(ctx, `SELECT id, kind FROM libraries WHERE config_name = ?`, name).Scan(&id, &kind)
+	if !errors.Is(err, sql.ErrNoRows) {
+		return id, kind, err
+	}
+	if err = a.DB.QueryRowContext(ctx, `SELECT id, kind FROM libraries WHERE name = ?`, name).Scan(&id, &kind); err != nil {
+		return 0, "", err
+	}
+	if other, ok := claimed[id]; ok && !strings.EqualFold(other, name) {
+		return 0, "", fmt.Errorf("library %q: this is the name Settings now shows for the library vcrx.yaml calls %q; keep one of the two entries", name, other)
+	}
+	claimed[id] = name
+	return id, kind, a.setConfigName(ctx, id, name)
+}
+
+func (a *Admin) setConfigName(ctx context.Context, id int64, name string) error {
+	_, err := a.DB.ExecContext(ctx, `UPDATE libraries SET config_name = ? WHERE id = ?`, name, id)
+	return err
+}
+
 func (a *Admin) Library(ctx context.Context, id int64) (Library, error) {
 	libs, err := a.libraries(ctx, "WHERE id = ?", id)
 	if err != nil {
@@ -188,7 +318,7 @@ func (a *Admin) Libraries(ctx context.Context) ([]Library, error) {
 }
 
 func (a *Admin) libraries(ctx context.Context, where string, args ...any) ([]Library, error) {
-	rows, err := a.DB.QueryContext(ctx, `SELECT id, name, kind, root_path, grouping, scan_interval_minutes,
+	rows, err := a.DB.QueryContext(ctx, `SELECT id, name, kind, root_path, grouping, scan_interval_minutes, COALESCE(config_name, ''),
 			(SELECT COUNT(*) FROM items i WHERE i.library_id = libraries.id AND i.parent_id IS NULL AND i.missing_since IS NULL)
 			+ (SELECT COUNT(*) FROM music_albums a WHERE a.library_id = libraries.id AND a.missing_since IS NULL)
 		FROM libraries `+where+` ORDER BY name COLLATE NOCASE`, args...)
@@ -199,7 +329,7 @@ func (a *Admin) libraries(ctx context.Context, where string, args ...any) ([]Lib
 	libs := []Library{}
 	for rows.Next() {
 		var l Library
-		if err := rows.Scan(&l.ID, &l.Name, &l.Kind, &l.RootPath, &l.Grouping, &l.ScanIntervalMinutes, &l.ItemCount); err != nil {
+		if err := rows.Scan(&l.ID, &l.Name, &l.Kind, &l.RootPath, &l.Grouping, &l.ScanIntervalMinutes, &l.ConfigName, &l.ItemCount); err != nil {
 			return nil, err
 		}
 		libs = append(libs, l)

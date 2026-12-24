@@ -1326,7 +1326,13 @@ func overlays(ctx context.Context, adm *admin.Admin, specs []config.LibrarySpec,
 	}
 	ov := &overlay.Service{DB: conn, Specs: map[int64][]overlay.Spec{}, Font: fontBytes}
 	for _, l := range libs {
-		if sp := byName[strings.ToLower(l.Name)]; sp != nil {
+		// Overlays are listed under the name vcrx.yaml uses, which a rename in
+		// Settings does not change.
+		declared := l.ConfigName
+		if declared == "" {
+			declared = l.Name
+		}
+		if sp := byName[strings.ToLower(declared)]; sp != nil {
 			ov.Specs[l.ID] = sp
 		}
 	}

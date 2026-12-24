@@ -27,7 +27,11 @@ func (s *Server) adminCreateLibrary(w http.ResponseWriter, r *http.Request) {
 	}
 	lib, err := s.Admin.CreateLibrary(r.Context(), in)
 	if errors.Is(err, admin.ErrConflict) {
-		writeError(w, http.StatusConflict, "conflict", "A library with that name already exists.")
+		msg := err.Error()
+		if err == admin.ErrConflict {
+			msg = "A library with that name already exists."
+		}
+		writeError(w, http.StatusConflict, "conflict", msg)
 		return
 	}
 	if err != nil {
@@ -43,6 +47,31 @@ func (s *Server) adminCreateLibrary(w http.ResponseWriter, r *http.Request) {
 		lib = l
 	}
 	writeJSON(w, http.StatusCreated, lib)
+}
+
+func (s *Server) adminRenameLibrary(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r, "library_id")
+	if !ok {
+		return
+	}
+	var req struct {
+		Name string `json:"name"`
+	}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	old, lib, err := s.Admin.RenameLibrary(r.Context(), id, req.Name)
+	switch {
+	case errors.Is(err, admin.ErrNotFound):
+		s.notFoundOr(w, r, err)
+	case errors.Is(err, admin.ErrConflict):
+		writeError(w, http.StatusConflict, "conflict", err.Error())
+	case err != nil:
+		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+	default:
+		s.Log.Info("library renamed", "library_id", id, "from", old, "to", lib.Name, "by", info(r).Session.User.Username)
+		writeJSON(w, http.StatusOK, lib)
+	}
 }
 
 // adminFolders lists one level of folders under the media roots, for the

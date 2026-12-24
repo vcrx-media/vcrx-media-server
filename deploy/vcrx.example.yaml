@@ -153,6 +153,8 @@ server_name: VCRX
 #arr_path_map:
 #  - { from: /volume1/data/media/movies, to: /media/Movies }
 
+# To rename a library use Settings > Libraries in the web app: a name changed
+# only here adds a second library.
 libraries:
   - name: Movies
     kind: movie
