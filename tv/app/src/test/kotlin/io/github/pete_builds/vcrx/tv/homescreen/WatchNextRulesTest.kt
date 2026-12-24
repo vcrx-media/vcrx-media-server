@@ -3,6 +3,7 @@ package io.github.pete_builds.vcrx.tv.homescreen
 import io.github.pete_builds.vcrx.net.Item
 import io.github.pete_builds.vcrx.net.WatchState
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -20,7 +21,7 @@ class WatchNextRulesTest {
         WatchNextRules.cards(row.toList(), "srv", 7, published, now = 5_000)
 
     private fun shown(card: Card, rowId: Long = card.itemId, visible: Boolean = true, picture: String? = "p") =
-        Published(rowId, card.key, visible, card.print, card.engagedAt, picture)
+        Published(rowId, card.key, visible, card.print, card.engagedAt, picture, picture?.let { card.art })
 
     @Test
     fun `a card says whose it is, what it is and which picture`() {
@@ -75,6 +76,23 @@ class WatchNextRulesTest {
         val plan = WatchNextRules.plan(listOf(card), listOf(shown(card, picture = null), shown(card, rowId = 99)), emptyMap())
         assertEquals(listOf(99L), plan.delete.map { it.rowId })
         assertEquals(1, plan.update.size)
+    }
+
+    @Test
+    fun `another artwork is fetched again, and remembered only once it arrives`() {
+        val poster = cards(film(1).copy(hasBackdrop = false)).single()
+        val wide = cards(film(1)).single()
+        val row = shown(poster)
+        assertEquals(listOf(wide), WatchNextRules.plan(listOf(wide), listOf(row), emptyMap()).update.map { it.second })
+        assertTrue(WatchNextRules.needsPicture(row, wide))
+        assertFalse(WatchNextRules.needsPicture(row, poster))
+        assertEquals("backdrop", WatchNextRules.heldArt(row, wide, fetched = true))
+        assertEquals("poster", WatchNextRules.heldArt(row, wide, fetched = false))
+        assertNull(WatchNextRules.heldArt(null, wide, fetched = false))
+        assertNull(WatchNextRules.heldArt(row, wide.copy(art = null), fetched = false))
+        // Still a poster on the row: asked for again next time, though nothing else changed.
+        val after = shown(wide).copy(art = "poster")
+        assertEquals(1, WatchNextRules.plan(listOf(wide), listOf(after), emptyMap()).update.size)
     }
 
     @Test

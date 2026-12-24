@@ -21,7 +21,7 @@ class TvWatchNext(context: Context) : WatchNextScreen {
     private val prefs = app.getSharedPreferences("home_screen", Context.MODE_PRIVATE)
     private val resolver = app.contentResolver
 
-    override fun rows(): List<Published> = attempt(emptyList()) {
+    override fun rows(): List<Published>? = attempt(null) {
         val columns = arrayOf(
             TvContract.BaseTvColumns._ID,
             WatchNextPrograms.COLUMN_INTERNAL_PROVIDER_ID,
@@ -33,30 +33,36 @@ class TvWatchNext(context: Context) : WatchNextScreen {
         resolver.query(WatchNextPrograms.CONTENT_URI, columns, null, null, null)?.use { cursor ->
             buildList {
                 while (cursor.moveToNext()) {
+                    val data = cursor.getBlob(3)?.toString(Charsets.UTF_8).orEmpty()
                     add(
                         Published(
                             rowId = cursor.getLong(0),
                             key = cursor.getString(1).orEmpty(),
                             shown = cursor.getInt(2) != 0,
-                            print = cursor.getBlob(3)?.toString(Charsets.UTF_8).orEmpty(),
+                            print = data.substringBefore('|'),
                             engagedAt = cursor.getLong(4),
                             picture = cursor.getString(5)?.let { Pictures.name(Uri.parse(it).pathSegments) }
                                 ?.takeIf { Pictures.file(app, it).exists() },
+                            art = data.substringAfter('|', "").ifEmpty { null },
                         ),
                     )
                 }
             }
-        } ?: emptyList()
+        }
     }
 
     override fun insert(card: Card, picture: ByteArray?) = attempt(Unit) {
-        resolver.insert(WatchNextPrograms.CONTENT_URI, values(card, picture?.let { Pictures.save(app, it) }))
+        val name = picture?.let { Pictures.save(app, it) }
+        resolver.insert(WatchNextPrograms.CONTENT_URI, values(card, name, WatchNextRules.heldArt(null, card, name != null)))
         Unit
     }
 
     override fun update(row: Published, card: Card, picture: ByteArray?) = attempt(Unit) {
-        val name = picture?.let { Pictures.save(app, it) } ?: row.picture
-        resolver.update(uri(row), values(card, name), null, null)
+        val fresh = picture?.let { Pictures.save(app, it) }
+        val art = WatchNextRules.heldArt(row, card, fresh != null)
+        val name = fresh ?: row.picture.takeIf { art != null }
+        resolver.update(uri(row), values(card, name, art), null, null)
+        if (name != row.picture) row.picture?.let { Pictures.file(app, it).delete() }
         Unit
     }
 
@@ -90,9 +96,9 @@ class TvWatchNext(context: Context) : WatchNextScreen {
 
     private fun uri(row: Published) = ContentUris.withAppendedId(WatchNextPrograms.CONTENT_URI, row.rowId)
 
-    private fun values(card: Card, picture: String?) = ContentValues().apply {
+    private fun values(card: Card, picture: String?, art: String?) = ContentValues().apply {
         put(WatchNextPrograms.COLUMN_INTERNAL_PROVIDER_ID, card.key)
-        put(WatchNextPrograms.COLUMN_INTERNAL_PROVIDER_DATA, card.print.toByteArray())
+        put(WatchNextPrograms.COLUMN_INTERNAL_PROVIDER_DATA, "${card.print}|${art.orEmpty()}".toByteArray())
         put(WatchNextPrograms.COLUMN_TYPE, if (card.episode) WatchNextPrograms.TYPE_TV_EPISODE else WatchNextPrograms.TYPE_MOVIE)
         put(
             WatchNextPrograms.COLUMN_WATCH_NEXT_TYPE,
@@ -108,7 +114,7 @@ class TvWatchNext(context: Context) : WatchNextScreen {
         put(WatchNextPrograms.COLUMN_POSTER_ART_URI, picture?.let { Pictures.uri(app, it).toString() })
         put(
             WatchNextPrograms.COLUMN_POSTER_ART_ASPECT_RATIO,
-            if (card.art == "poster") WatchNextPrograms.ASPECT_RATIO_2_3 else WatchNextPrograms.ASPECT_RATIO_16_9,
+            if (art == "poster") WatchNextPrograms.ASPECT_RATIO_2_3 else WatchNextPrograms.ASPECT_RATIO_16_9,
         )
         put(WatchNextPrograms.COLUMN_INTENT_URI, pressIntent(card).toUri(Intent.URI_INTENT_SCHEME))
     }

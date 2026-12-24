@@ -37,6 +37,8 @@ data class Published(
     val engagedAt: Long,
     /** The name of the picture file behind it, if it has one. */
     val picture: String?,
+    /** Which server artwork that picture is, as [Card.art]. */
+    val art: String?,
 )
 
 /** What to write to the home screen. [dismissed] is the new memory of removed cards. */
@@ -127,10 +129,24 @@ object WatchNextRules {
             }
             when {
                 row == null -> insert += card
-                row.print != card.print || (row.picture == null && card.art != null) -> update += row to card
+                row.print != card.print || needsPicture(row, card) -> update += row to card
             }
         }
         return Plan(insert, update, delete, memory)
+    }
+
+    /** Whether the picture behind [row] has to be fetched: none yet, or another artwork now. */
+    fun needsPicture(row: Published, card: Card): Boolean = card.art != null && (row.picture == null || row.art != card.art)
+
+    /**
+     * Which artwork is behind the row after it is written: the card's when its
+     * picture was [fetched], else what the row already holds, so a fetch that
+     * failed is tried again.
+     */
+    fun heldArt(row: Published?, card: Card, fetched: Boolean): String? = when {
+        card.art == null -> null
+        fetched -> card.art
+        else -> row?.picture?.let { row.art }
     }
 
     /** What is remembered about removed cards when the whole row is taken down. */
