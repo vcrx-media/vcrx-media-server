@@ -646,8 +646,14 @@ func (s *Server) liveWatchStream(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	was, small := info(r).Policy, s.Live.Streams.IsSmall(t.Channel, r.PathValue("run"))
-	allowed := func() bool {
+	run := r.PathValue("run")
+	was, small := info(r).Policy, s.Live.Streams.IsSmall(t.Channel, run)
+	allowed := func() (ok bool) {
+		defer func() {
+			if !ok { // off the pull now, not after a minute without requests
+				_ = s.Live.Streams.Leave(t.Channel, run, viewer(r))
+			}
+		}()
 		// Read again: this one request can last for hours.
 		pol, err := policy.Load(r.Context(), s.DB, was.UserID, was.IsAdmin)
 		if err != nil || small && !maySplitScreen(pol) {
@@ -663,7 +669,7 @@ func (s *Server) liveWatchStream(w http.ResponseWriter, r *http.Request) {
 			f.Flush()
 		}
 	}
-	err := s.Live.Streams.Follow(r.Context(), t.Channel, r.PathValue("run"), viewer(r), hw, flush, allowed)
+	err := s.Live.Streams.Follow(r.Context(), t.Channel, run, viewer(r), hw, flush, allowed)
 	if hw.started {
 		return // mid-stream, an end is just the end
 	}

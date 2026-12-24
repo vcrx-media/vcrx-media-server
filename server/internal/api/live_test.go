@@ -348,11 +348,17 @@ func TestAnOpenLiveStreamEndsWithItsPermission(t *testing.T) {
 				t.Fatalf("the stream ended by itself: %d, %d bytes", r.code, len(r.body))
 			default:
 			}
+			if r := f.do("POST", strings.TrimSuffix(on.Playlist, "index.m3u8")+"leave", f.adminTok, nil); r.code != 204 {
+				t.Fatalf("admin leaves: %d", r.code)
+			}
 			set(tc.after)
 			select {
 			case r := <-ended:
 				if r.code != 200 || len(r.body) == 0 {
 					t.Errorf("the stream had not begun: %d %s", r.code, r.body)
+				}
+				if n := f.srv.Live.Streams.Running(); n != 0 {
+					t.Errorf("%d pulls run on with nobody watching", n)
 				}
 			case <-time.After(20 * time.Second):
 				t.Error("the stream still runs 20 seconds after the permission went")
