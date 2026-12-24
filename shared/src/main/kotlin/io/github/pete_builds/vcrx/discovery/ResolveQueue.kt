@@ -1,4 +1,4 @@
-package io.github.pete_builds.vcrx.tv.discovery
+package io.github.pete_builds.vcrx.discovery
 
 /**
  * The bookkeeping for resolving found services one at a time, with no
