@@ -22,6 +22,9 @@ class BurnSwitchTest {
 
     /** Holds the check of the session on screen until completed. */
     private var checking: CompletableDeferred<Unit>? = null
+
+    /** Holds the stop of a session nothing will play until completed. */
+    private var discarding: CompletableDeferred<Unit>? = null
     private var made = 0
 
     private val switch = BurnSwitch<Session>(
@@ -37,7 +40,10 @@ class BurnSwitchTest {
         },
         burnedIn = { it.burned },
         playable = { it.playable },
-        discard = { running -= it.name },
+        discard = {
+            discarding?.await()
+            running -= it.name
+        },
         adopt = {
             running -= screen
             screen = it.name
@@ -192,6 +198,35 @@ class BurnSwitchTest {
         answer(playable = false)
         assertEquals(setOf("s1"), running)
         assertEquals(listOf<Pair<String?, Boolean>>(null to true), refusals.toList())
+    }
+
+    @Test
+    fun aPickWhileAnUnplayableSessionIsStoppedOvertakesItsRefusal() {
+        switch.pick(7)
+        answer()
+        switch.failed()
+        val stop = CompletableDeferred<Unit>()
+        discarding = stop
+        answer(playable = false)
+        switch.pick(8)
+        stop.complete(Unit)
+        assertTrue(refusals.isEmpty())
+        assertEquals(listOf<Long?>(7, null, 8), asked)
+        answer()
+        assertEquals("s3", screen)
+        assertEquals(setOf("s3"), running)
+    }
+
+    @Test
+    fun leavingWhileAnUnplayableSessionIsStoppedSaysNothing() {
+        switch.pick(7)
+        val stop = CompletableDeferred<Unit>()
+        discarding = stop
+        answer(playable = false)
+        switch.close()
+        stop.complete(Unit)
+        assertTrue(refusals.isEmpty())
+        assertEquals(setOf("first"), running)
     }
 
     @Test

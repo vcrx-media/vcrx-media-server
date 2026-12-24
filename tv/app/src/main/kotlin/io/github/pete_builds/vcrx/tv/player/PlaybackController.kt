@@ -429,6 +429,10 @@ class PlaybackController(
             say(message)
             return
         }
+        // A seek still being answered must not set a new stream behind the failure.
+        // The place it was headed stays, for Retry.
+        timeline.cancelSeeks()
+        seekJob?.cancel()
         val failed = if (why != null) phaseFor(why, friend, playing = true) else Phase.Failed(message, false)
         if (failed is Phase.Failed) reporter?.onError(failed.message, shownPosition(), duration())
         reloading = false

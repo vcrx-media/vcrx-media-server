@@ -336,6 +336,8 @@ class VideoPlayerActivity : ComponentActivity() {
         }
         // Or the old stream plays on from its buffer behind the dialog.
         player.stop()
+        // A seek still being answered must not set a new stream behind it.
+        timeline?.cancelSeeks()
         error = message
     }
 

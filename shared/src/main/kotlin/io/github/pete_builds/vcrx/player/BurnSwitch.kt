@@ -93,13 +93,16 @@ class BurnSwitch<S : Any>(
                 discard(session)
                 continue
             }
-            wanted = null
             // Asked before anything on screen is touched.
             if (burnedIn(session) != pick.trackId || !playable(session)) {
                 discard(session)
+                // Left, or picked again, while it was stopped: that is what counts now.
+                if (closed || wanted !== pick) continue
+                wanted = null
                 refused(null, dead)
                 return
             }
+            wanted = null
             shown = pick.trackId
             loading = true
             dead = false

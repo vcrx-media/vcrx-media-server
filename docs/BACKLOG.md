@@ -146,7 +146,7 @@ Also asked the same day: item 1 above, changed to a splash animation, and items 
 
 ### ~~14. Picture-based subtitles on the TV~~ (built, #273 and #296)
 
-**Built:** the server draws a chosen picture subtitle into a converted video, and the web, TV and phone apps can pick one. Friends' titles are not offered it: the relay does not say the friend's server can. After a drawn-in subtitle that never plays, the text track that was on before does not come back. Speed on a 4K HDR file is not measured.
+**Built:** the server draws a chosen picture subtitle into a converted video, and the web, TV and phone apps can pick one. Friends' titles are not offered it: the relay does not say the friend's server can. After a drawn-in subtitle that never plays, the text track that was on before does not come back. After a drawn-in stream has failed, a seek can bring it back to life, and a refused replacement then stops the film that was working (clearing `dead` in `played()` is not the cure: it brings back the dropped replacement). On the TV, the subtitles key pressed while a drawn-in subtitle gives way to a picked text track turns another track on instead of turning subtitles off. Speed on a 4K HDR file is not measured.
 
 **Asked:** image subtitles (PGS, the kind on most 4K discs) when the video has to be converted.
 
