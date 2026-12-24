@@ -1,6 +1,6 @@
 package io.github.pete_builds.vcrx.mobile.offline
 
-import io.github.pete_builds.vcrx.mobile.net.ServerAddress
+import io.github.pete_builds.vcrx.net.ServerAddress
 
 /** An invite pasted on the Connect screen: the server it came from, when it says, and its secret. */
 data class InviteLink(val serverUrl: String?, val secret: String) {

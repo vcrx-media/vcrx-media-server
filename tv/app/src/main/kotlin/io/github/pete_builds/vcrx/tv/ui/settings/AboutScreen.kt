@@ -25,11 +25,11 @@ import androidx.compose.ui.res.stringResource
 import coil3.SingletonImageLoader
 import io.github.pete_builds.vcrx.tv.BuildConfig
 import io.github.pete_builds.vcrx.tv.R
-import io.github.pete_builds.vcrx.tv.caps.CapabilityPolicy
-import io.github.pete_builds.vcrx.tv.caps.CapabilityProbe
+import io.github.pete_builds.vcrx.caps.CapabilityPolicy
+import io.github.pete_builds.vcrx.caps.CapabilityProbe
 import io.github.pete_builds.vcrx.tv.graph
-import io.github.pete_builds.vcrx.tv.net.ApiException
-import io.github.pete_builds.vcrx.tv.net.Capabilities
+import io.github.pete_builds.vcrx.net.ApiException
+import io.github.pete_builds.vcrx.net.Capabilities
 import io.github.pete_builds.vcrx.tv.settings.Describe
 import io.github.pete_builds.vcrx.tv.ui.components.BrandRow
 import io.github.pete_builds.vcrx.tv.ui.components.Label

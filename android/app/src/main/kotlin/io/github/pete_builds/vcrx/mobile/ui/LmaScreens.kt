@@ -39,12 +39,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.pete_builds.vcrx.mobile.graph
 import io.github.pete_builds.vcrx.mobile.music.LiveMusic
-import io.github.pete_builds.vcrx.mobile.net.LmaUpload
-import io.github.pete_builds.vcrx.mobile.net.lmaArtist
-import io.github.pete_builds.vcrx.mobile.net.lmaArtists
-import io.github.pete_builds.vcrx.mobile.net.lmaHome
-import io.github.pete_builds.vcrx.mobile.net.lmaShow
-import io.github.pete_builds.vcrx.mobile.net.lmaShows
+import io.github.pete_builds.vcrx.net.LmaUpload
+import io.github.pete_builds.vcrx.net.lmaArtist
+import io.github.pete_builds.vcrx.net.lmaArtists
+import io.github.pete_builds.vcrx.net.lmaHome
+import io.github.pete_builds.vcrx.net.lmaShow
+import io.github.pete_builds.vcrx.net.lmaShows
 
 // The Live Music Archive on the phone, as on the web and the TV: a front page
 // under a band search, a band's years and nights, and a recording that plays

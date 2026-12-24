@@ -76,9 +76,9 @@ import androidx.tv.material3.Text
 import coil3.compose.AsyncImage
 import io.github.pete_builds.vcrx.tv.AppGraph
 import io.github.pete_builds.vcrx.tv.graph
-import io.github.pete_builds.vcrx.tv.net.ApiException
-import io.github.pete_builds.vcrx.tv.net.Item
-import io.github.pete_builds.vcrx.tv.net.Version
+import io.github.pete_builds.vcrx.net.ApiException
+import io.github.pete_builds.vcrx.net.Item
+import io.github.pete_builds.vcrx.net.Version
 import io.github.pete_builds.vcrx.tv.settings.ResumeMode
 import io.github.pete_builds.vcrx.tv.ui.LocalAppActions
 import io.github.pete_builds.vcrx.tv.ui.components.BrandButton

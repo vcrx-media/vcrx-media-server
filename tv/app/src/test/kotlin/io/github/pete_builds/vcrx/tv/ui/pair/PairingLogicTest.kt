@@ -1,9 +1,9 @@
 package io.github.pete_builds.vcrx.tv.ui.pair
 
-import io.github.pete_builds.vcrx.tv.net.ApiJson
-import io.github.pete_builds.vcrx.tv.net.PairPollResponse
-import io.github.pete_builds.vcrx.tv.net.PairStartResponse
-import io.github.pete_builds.vcrx.tv.net.User
+import io.github.pete_builds.vcrx.net.ApiJson
+import io.github.pete_builds.vcrx.net.PairPollResponse
+import io.github.pete_builds.vcrx.net.PairStartResponse
+import io.github.pete_builds.vcrx.net.User
 import io.github.pete_builds.vcrx.tv.ui.profiles.StartScreen
 import io.github.pete_builds.vcrx.tv.ui.profiles.startScreen
 import org.junit.Assert.assertEquals

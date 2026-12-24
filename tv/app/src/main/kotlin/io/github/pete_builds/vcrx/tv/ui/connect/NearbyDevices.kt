@@ -27,7 +27,7 @@ import io.github.pete_builds.vcrx.discovery.LocalNetworkAccess
 import io.github.pete_builds.vcrx.discovery.openAppSettings
 import io.github.pete_builds.vcrx.discovery.rememberLocalNetworkAccess
 import io.github.pete_builds.vcrx.tv.graph
-import io.github.pete_builds.vcrx.tv.net.ServerAddress
+import io.github.pete_builds.vcrx.net.ServerAddress
 import io.github.pete_builds.vcrx.tv.ui.components.BrandButton
 import io.github.pete_builds.vcrx.tv.ui.theme.Accent
 

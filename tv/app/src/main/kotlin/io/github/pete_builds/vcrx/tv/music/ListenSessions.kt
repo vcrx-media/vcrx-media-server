@@ -6,7 +6,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.ResolvingDataSource
 import io.github.pete_builds.vcrx.tv.AppGraph
-import io.github.pete_builds.vcrx.tv.net.ApiException
+import io.github.pete_builds.vcrx.net.ApiException
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock

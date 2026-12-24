@@ -1,8 +1,8 @@
 package io.github.pete_builds.vcrx.tv.ui.profiles
 
-import io.github.pete_builds.vcrx.tv.net.ApiJson
-import io.github.pete_builds.vcrx.tv.net.Profile
-import io.github.pete_builds.vcrx.tv.net.ProfilesResponse
+import io.github.pete_builds.vcrx.net.ApiJson
+import io.github.pete_builds.vcrx.net.Profile
+import io.github.pete_builds.vcrx.net.ProfilesResponse
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue

@@ -1,12 +1,12 @@
 package io.github.pete_builds.vcrx.tv.ui.podcasts
 
 import io.github.pete_builds.vcrx.tv.music.MusicState
-import io.github.pete_builds.vcrx.tv.net.MusicTrack
-import io.github.pete_builds.vcrx.tv.net.Podcast
-import io.github.pete_builds.vcrx.tv.net.PodcastCategories
-import io.github.pete_builds.vcrx.tv.net.PodcastCategory
-import io.github.pete_builds.vcrx.tv.net.PodcastDirectoryShow
-import io.github.pete_builds.vcrx.tv.net.PodcastEpisode
+import io.github.pete_builds.vcrx.net.MusicTrack
+import io.github.pete_builds.vcrx.net.Podcast
+import io.github.pete_builds.vcrx.net.PodcastCategories
+import io.github.pete_builds.vcrx.net.PodcastCategory
+import io.github.pete_builds.vcrx.net.PodcastDirectoryShow
+import io.github.pete_builds.vcrx.net.PodcastEpisode
 import io.github.pete_builds.vcrx.tv.ui.browse.HomeRows
 import io.github.pete_builds.vcrx.tv.ui.components.LoadState
 import io.github.pete_builds.vcrx.tv.ui.podcasts.PodcastDashboard.PickerBack
@@ -16,7 +16,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import io.github.pete_builds.vcrx.tv.net.ApiException
+import io.github.pete_builds.vcrx.net.ApiException
 import io.github.pete_builds.vcrx.tv.ui.podcasts.PodcastDashboard.Card
 import io.github.pete_builds.vcrx.tv.ui.podcasts.PodcastDashboard.RestoreStep
 import kotlinx.coroutines.CompletableDeferred

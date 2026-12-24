@@ -37,9 +37,9 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import io.github.pete_builds.vcrx.mobile.R
 import io.github.pete_builds.vcrx.mobile.graph
-import io.github.pete_builds.vcrx.mobile.net.ApiException
-import io.github.pete_builds.vcrx.mobile.net.Item
-import io.github.pete_builds.vcrx.mobile.net.ServerApi
+import io.github.pete_builds.vcrx.net.ApiException
+import io.github.pete_builds.vcrx.net.Item
+import io.github.pete_builds.vcrx.net.ServerApi
 import kotlinx.coroutines.delay
 
 fun ServerApi.cardArt(item: Item, width: Int = 342): String? = when {
