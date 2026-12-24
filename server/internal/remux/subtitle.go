@@ -154,14 +154,19 @@ const (
 	canvasTries  = 5 * time.Second
 	inspections  = 2
 	inspectWait  = 15 * time.Second
+	startTries   = 10 * time.Second
+	unsureFor    = time.Minute
 	factsEntries = 1000
 )
 
 // subtitleFacts is what a look at a subtitle track found: a sidecar's first
-// cue, and the canvas size, 0 when unknown.
+// cue, and the canvas size, 0 when unknown. A look that found no size may only
+// have run out of time (a disk waking up), so it is kept until until and no
+// longer; zero is for good.
 type subtitleFacts struct {
 	start float64
 	w, h  int
+	until time.Time
 }
 
 // InspectSubtitle fills in what drawing o's picture subtitle needs to know: a
@@ -189,6 +194,9 @@ func (s *Service) InspectSubtitle(ctx context.Context, o Options) error {
 			var err error
 			if facts, err = s.lookAt(ctx, t, file, sel); err != nil {
 				return err
+			}
+			if facts.w <= 0 || facts.h <= 0 {
+				facts.until = time.Now().Add(unsureFor)
 			}
 			s.factsMu.Lock()
 			if s.facts == nil || len(s.facts) >= factsEntries {
@@ -224,13 +232,15 @@ func (s *Service) knownFacts(key string) (subtitleFacts, bool) {
 	s.factsMu.Lock()
 	defer s.factsMu.Unlock()
 	f, ok := s.facts[key]
-	return f, ok
+	return f, ok && (f.until.IsZero() || time.Now().Before(f.until))
 }
 
 func (s *Service) lookAt(ctx context.Context, t *Subtitle, file, sel string) (subtitleFacts, error) {
 	var f subtitleFacts
 	if t.Sidecar != "" {
-		start, err := s.startTime(ctx, append(t.sidecarArgs(), file)...)
+		c, cancel := context.WithTimeout(ctx, startTries)
+		start, err := s.startTime(c, append(t.sidecarArgs(), file)...)
+		cancel()
 		if err != nil {
 			return f, fmt.Errorf("read subtitle file: %w", err)
 		}

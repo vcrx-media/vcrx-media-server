@@ -350,6 +350,71 @@ func drawsDVB(t *testing.T, ff, ts string) bool {
 	return slices.Contains(lit(t, ff, out, 160, 158), true)
 }
 
+// What was found is kept for the file as it was: a replaced one is looked at
+// again, and so, after a while, is one that no size was found for.
+func TestInspectSubtitleLooksAgain(t *testing.T) {
+	ff, fp := tools(t)
+	s := New(ff, fp, 2, nil)
+	sup := filepath.Join(t.TempDir(), "in.sup")
+	canvas := func() int {
+		t.Helper()
+		o := burnOptions("film.mkv", Subtitle{Codec: pgsCodec, Sidecar: sup}, 320, 180, 0)
+		if err := s.InspectSubtitle(context.Background(), o); err != nil {
+			t.Fatal(err)
+		}
+		return o.Video.Subtitle.CanvasWidth
+	}
+	write := func(width int, modified time.Time, cues ...[2]float64) {
+		t.Helper()
+		writeSup(t, sup, width, 720, hdBox, cues...)
+		if err := os.Chtimes(sup, modified, modified); err != nil {
+			t.Fatal(err)
+		}
+	}
+	at := time.Now().Add(-time.Hour)
+	write(1280, at, [2]float64{1, 2})
+	if w := canvas(); w != 1280 {
+		t.Fatalf("canvas %d", w)
+	}
+	write(1440, at.Add(time.Second), [2]float64{1, 2}) // same size, later
+	if w := canvas(); w != 1440 {
+		t.Errorf("after the time changed: canvas %d", w)
+	}
+	write(1600, at.Add(time.Second), [2]float64{1, 2}, [2]float64{3, 4}) // same time, longer
+	if w := canvas(); w != 1600 {
+		t.Errorf("after the size changed: canvas %d", w)
+	}
+
+	// A track inside a file that gives no size, as one not yet readable.
+	film := filepath.Join(t.TempDir(), "film.mkv")
+	if err := os.WriteFile(film, []byte("not yet"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	o := burnOptions(film, Subtitle{Codec: pgsCodec, Index: 2}, 320, 180, 0)
+	if err := s.InspectSubtitle(context.Background(), o); err != nil {
+		t.Fatal(err)
+	}
+	if len(s.facts) == 0 {
+		t.Fatal("nothing kept")
+	}
+	for key, f := range s.facts {
+		if !strings.HasPrefix(key, film+"\x00") {
+			if !f.until.IsZero() {
+				t.Errorf("a size that was found is not kept for good: %v", f.until)
+			}
+			continue
+		}
+		if f.until.IsZero() || time.Until(f.until) > unsureFor {
+			t.Errorf("no size found, kept until %v", f.until)
+		}
+		f.until = time.Now().Add(-time.Second)
+		s.facts[key] = f
+		if _, ok := s.knownFacts(key); ok {
+			t.Error("still known after its time")
+		}
+	}
+}
+
 // Looking at a track is bounded and remembered, and a size no disc has is not
 // taken from it.
 func TestInspectSubtitle(t *testing.T) {
