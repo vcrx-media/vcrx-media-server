@@ -34,10 +34,15 @@ cat > "$stub/systemctl" << 'S'
 echo "systemctl $*" >> "$LOG"
 case "$1" in
   is-active) [ "${FAIL:-}" != start ] && [ -f "$STATE/running" ] || exit 3 ;;
-  stop) [ "${FAIL:-}" = stop ] && exit 1; rm -f "$STATE/running" ;;
+  stop)
+    [ "${FAIL:-}" = stop ] && exit 1
+    rm -f "$STATE/running"
+    # The terminal goes away while the server is stopping.
+    [ "${FAIL:-}" != hangup ] || kill -HUP "$PPID" ;;
   disable) [ "${FAIL:-}" = stop ] && exit 1; rm -f "$STATE/running" ;;
   daemon-reload) [ "${FAIL:-}" != reload ] || exit 1 ;;
-  start | restart) : > "$STATE/running" ;;
+  restart) [ "${FAIL:-}" != restart ] || exit 1; : > "$STATE/running" ;;
+  start) : > "$STATE/running" ;;
 esac
 exit 0
 S
@@ -101,7 +106,11 @@ release() { # version
 #!/bin/sh
 case "\$1" in
   version) [ "\${FAIL:-}" != binary ] || exit 126; echo $1 ;;
-  healthcheck) [ "\${VCRX_PORT:-}" = "\${EXPECT_PORT:-3750}" ] ;;
+  # Another server answers on OTHER_PORT; this one only while it runs.
+  healthcheck)
+    port="\${VCRX_PORT:-\$(sed -n 's/^port: *//p' "\$VCRX_CONFIG_FILE")}"
+    port="\${port:-3750}"
+    [ "\$port" = "\${OTHER_PORT:-}" ] || { [ -f "\$STATE/running" ] && [ "\$port" = "\${EXPECT_PORT:-3750}" ]; } ;;
   migrate-check) echo "migrate-check as=\${AS:-root} \$*" >> "\$LOG"; [ "\${FAIL:-}" != dryrun ] ;;
 esac
 S
@@ -135,7 +144,7 @@ refused "--delete-data goes with --uninstall" --delete-data
 
 ENCODER=h264_other ok
 grep -q "no libx264" "$work/out" || fail "no warning for an ffmpeg without libx264"
-rm -rf "$root" "$STATE/user"
+rm -rf "$root" "$STATE/user" "$STATE/running"
 : > "$LOG"
 ok
 has "useradd --system --user-group --no-create-home"
@@ -164,6 +173,7 @@ chmod 775 "$root/usr/local/bin"
 release v1.1.0
 : > "$LOG"
 EXPECT_PORT=4000 ok
+grep -q ':4000/ from your network' "$work/out" || fail "the message does not name the port in vcrx.env"
 grep -q '^VCRX_PORT=4000' "$root/etc/vcrx/vcrx.env" || fail "vcrx.env was overwritten"
 grep -q 'server_name: Mine' "$root/etc/vcrx/vcrx.yaml" || fail "vcrx.yaml was overwritten"
 [ "$(cat "$root/var/lib/vcrx/vcrx.db")" = database ] || fail "the database changed"
@@ -204,6 +214,25 @@ has "systemctl start vcrx.service"
 [ "$("$root/usr/local/bin/vcrx" version)" = v1.1.0 ] || fail "the binary changed after a failed update"
 [ "$(find "$root/var/lib/vcrx/backups" -mindepth 1 -maxdepth 1 | wc -l)" = "$before" ] || fail "half a backup was left"
 
+# The terminal goes away during the stop: the old server is started again.
+: > "$LOG"
+: > "$STATE/running"
+FAIL=hangup refused "The old version is running again"
+[ -f "$STATE/running" ] || fail "the server was left stopped after a hangup"
+[ "$("$root/usr/local/bin/vcrx" version)" = v1.1.0 ] || fail "the binary changed after a hangup"
+
+# A server that was not running is not started by a failed update.
+: > "$LOG"
+rm -f "$STATE/running"
+FAIL=disk refused "No space left"
+hasnt "systemctl start vcrx.service"
+
+# Another server on the port is not mistaken for this one.
+: > "$LOG"
+: > "$STATE/running"
+OTHER_PORT=4000 refused "another server already answers on port 4000"
+[ "$("$root/usr/local/bin/vcrx" version)" = v1.1.0 ] || fail "the binary changed with the port taken"
+
 # The program could not be replaced: the old one is still there, and starts.
 : > "$LOG"
 FAIL=mvbin refused "The old version is running again"
@@ -212,7 +241,7 @@ FAIL=mvbin refused "The old version is running again"
 [ ! -e "$root/usr/local/bin/vcrx.new" ] || fail "vcrx.new was left behind"
 
 # Once the program is replaced, a failure must not say the old one runs.
-for broken in mvunit reload; do
+for broken in mvunit reload restart; do
   : > "$LOG"
   : > "$STATE/running"
   FAIL=$broken refused "the new version is installed but did not start"
@@ -221,6 +250,17 @@ for broken in mvunit reload; do
 done
 release v1.1.0
 EXPECT_PORT=4000 ok
+release v1.2.0
+
+# The port from the settings file is the one named.
+cp "$root/etc/vcrx/vcrx.env" "$work/env.port"
+sed '/^VCRX_PORT=/d' "$work/env.port" > "$root/etc/vcrx/vcrx.env"
+echo "port: 4100" >> "$root/etc/vcrx/vcrx.yaml"
+release v1.1.0
+EXPECT_PORT=4100 ok
+grep -q ':4100/ from your network' "$work/out" || fail "the message does not name the port in vcrx.yaml"
+/bin/cp "$work/env.port" "$root/etc/vcrx/vcrx.env"
+echo "server_name: Mine" > "$root/etc/vcrx/vcrx.yaml"
 release v1.2.0
 
 # A binary that does not run on this computer is never installed.
@@ -268,4 +308,13 @@ hasnt useradd
 ok --uninstall --delete-data
 hasnt userdel
 [ ! -e "$root/var/lib/vcrx" ] || fail "--delete-data left the data"
+# A first install beside another server on the port installs nothing.
+ok --uninstall --delete-data
+rm -rf "$root"
+: > "$LOG"
+OTHER_PORT=3750 refused "another server already answers on port 3750"
+[ ! -e "$root/usr/local/bin/vcrx" ] && [ ! -e "$root/etc/systemd/system/vcrx.service" ] || fail "installed with the port taken"
+hasnt "systemctl restart"
+ok
+
 echo "install_test: ok"
