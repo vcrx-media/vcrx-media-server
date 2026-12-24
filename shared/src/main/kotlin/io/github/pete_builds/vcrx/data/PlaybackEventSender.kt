@@ -38,7 +38,7 @@ class PlaybackEventSender internal constructor(
     private val post: suspend (sessionId: String, event: PlaybackEvent, peerId: Long?) -> Unit,
 ) {
     constructor(context: Context, api: ServerApi, json: Json, scope: CoroutineScope, friends: FriendSessions? = null) : this(
-        PreferencesStore(context),
+        PrefsPendingStore(context),
         json,
         scope,
         { friends?.peerOf(it) },
@@ -48,6 +48,10 @@ class PlaybackEventSender internal constructor(
     )
 
     private val queue = Channel<Queued>(Channel.UNLIMITED)
+
+    /** Called once this server has a stop event of its own: its resume places have changed. */
+    @Volatile
+    var onStopSent: (() -> Unit)? = null
 
     /** Friends' events waiting, in order; guarded by itself. */
     private val friendWaiting = ArrayDeque<Queued>()
@@ -107,6 +111,7 @@ class PlaybackEventSender internal constructor(
         try {
             post(item.sessionId, item.event, item.peerId)
             item.pendingKey?.let(store::remove)
+            if (item.event.type == "stop" && item.peerId == null) onStopSent?.invoke()
         } catch (e: ApiException) {
             val key = item.pendingKey
             val friend = item.peerId != null
@@ -165,7 +170,7 @@ internal interface PendingStore {
     fun remove(key: String)
 }
 
-private class PreferencesStore(context: Context) : PendingStore {
+private class PrefsPendingStore(context: Context) : PendingStore {
     private val prefs = context.getSharedPreferences("pending_events", Context.MODE_PRIVATE)
 
     // Anything that is not text reads as unreadable, and is dropped.

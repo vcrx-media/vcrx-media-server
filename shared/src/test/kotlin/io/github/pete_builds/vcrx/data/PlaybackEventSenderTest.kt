@@ -52,6 +52,18 @@ class PlaybackEventSenderTest {
     private fun event(type: String, position: Long = 0) = PlaybackEvent(type = type, positionMs = position)
 
     @Test
+    fun onlyThisServersStopsSayItsResumePlacesChanged() {
+        var said = 0
+        val sender = sender { _, _, _ -> }
+        sender.onStopSent = { said++ }
+        sender.send("friend", event("stop"))
+        sender.send("mine", event("progress"))
+        assertEquals(0, said)
+        sender.send("mine", event("stop"))
+        assertEquals(1, said)
+    }
+
+    @Test
     fun aFriendThatDoesNotAnswerNeverDelaysThisServersEvents() {
         val own = mutableListOf<String>()
         val sender = sender { id, e, peer -> if (peer != null) awaitCancellation() else own += "$id ${e.type}" }

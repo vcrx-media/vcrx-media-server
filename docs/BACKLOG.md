@@ -130,7 +130,7 @@ Also asked the same day: item 1 above, changed to a splash animation, and items 
 
 **Shape of the work:** TV first, then the web. Channels down the side and time across the top, opening on now, with the same groups and favourites as the IPTV screen. Choosing what is on now plays the channel; choosing something later shows its details. Load only the channels and hours on screen, since a guide can hold tens of thousands of programmes.
 
-### 12. Continue Watching on Google TV's home screen
+### 12. ~~Continue Watching on Google TV's home screen~~ (built in #287)
 
 **Asked:** VCRX's Continue Watching in Google TV's own row, so an episode resumes without opening the app first.
 
