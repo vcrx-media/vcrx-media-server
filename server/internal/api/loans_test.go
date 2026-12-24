@@ -72,6 +72,47 @@ func (f *fixture) borrow(item int64, extra map[string]any) borrowed {
 	return borrowed{loanID: out.Loan.ID, tokenID: out.Loan.TokenID, userID: in.User.ID, secret: out.Invite, token: in.Token}
 }
 
+// One card, one borrower: a lent tape's invite covers a single device, unlike
+// a device invite, even for the browser that already joined with it.
+func TestLoanInviteIsSingleUse(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	b := f.borrow(f.movieID, nil)
+	wantError(t, "the card on a second device", f.redeem(b.secret), 401, "invalid_invite")
+	wantError(t, "the card again on the borrower's", f.do("POST", "/api/v1/invites/redeem", b.token, map[string]any{"invite": b.secret}), 401, "invalid_invite")
+	if got := f.listDevices(); len(got) != 1 || got[b.tokenID].DevicesUsed != 1 || got[b.tokenID].DevicesAllowed != 1 {
+		t.Errorf("devices: %+v, want the borrower's alone, 1 of 1", got)
+	}
+	if r := f.do("GET", "/api/v1/me", b.token, nil); r.code != 200 {
+		t.Errorf("the borrower after the replays: %d", r.code)
+	}
+}
+
+// A tape returned before anybody scanned its card: the card opens nothing.
+func TestReturnedLoanCardOpensNothing(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	r := f.lend(f.movieID, nil)
+	var out struct {
+		Loan struct {
+			ID      int64
+			TokenID int64 `json:"token_id"`
+		}
+		Invite string
+	}
+	r.json(t, &out)
+	if d := f.listDevices()[out.Loan.TokenID]; r.code != 201 || d.State != "pending" || d.InviteOpenUntil == nil {
+		t.Fatalf("lend: %d %+v", r.code, d)
+	}
+	if r := f.do("POST", fmt.Sprintf("/api/v1/admin/loans/%d/return", out.Loan.ID), f.adminTok, nil); r.code != 200 {
+		t.Fatalf("return: %d %s", r.code, r.body)
+	}
+	wantError(t, "the card after the return", f.redeem(out.Invite), 401, "invalid_invite")
+	if d := f.listDevices()[out.Loan.TokenID]; d.State != "revoked" || d.DevicesUsed != 0 || d.InviteOpenUntil != nil {
+		t.Errorf("the card's invite after the return: %+v, want revoked, unused and closed", d)
+	}
+}
+
 // expire moves a loan and its token past their due date, as time would.
 func (f *fixture) expire(b borrowed) {
 	f.t.Helper()

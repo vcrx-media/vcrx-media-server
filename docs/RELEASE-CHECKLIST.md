@@ -21,6 +21,12 @@ For every server deploy and every TV APK. A box is ticked only when the step ran
 - [ ] The release is a tag on `main` (`git tag vX.Y.Z && git push origin vX.Y.Z`) and its `release` workflow
       passed: the image is on ghcr.io for linux/amd64 and linux/arm64, labelled with the version, with an SBOM and
       build provenance, and its `Image pulls without a login` job passed, and then `latest` and the `X.Y` tag moved to it. Neither moves backwards: if a higher `vX.Y.Z` tag exists that was never published and never will be, delete that tag and run the `Move the 0.x and latest tags` job again (a server pulls without a login; a new package starts private).
+- [ ] The release page holds the server downloads and their `SHA256SUMS.txt` (the workflow attaches them). **Append
+      the app checksums to that file; never replace it,** or the server downloads lose theirs:
+      `gh release download vX.Y.Z -p SHA256SUMS.txt`, then `shasum -a 256 vcrx-*.apk >> SHA256SUMS.txt`, then
+      `gh release upload vX.Y.Z vcrx-*.apk SHA256SUMS.txt --clobber`.
+      Running the release job again replaces `SHA256SUMS.txt` with the server downloads alone: append the app
+      checksums again.
 - [ ] The version running now is noted, so there is something to go back to.
 - [ ] A migration is coming: the pre-migration backup will be written to `data/config/backups`; there is free space
       for another copy of the database.
@@ -111,7 +117,8 @@ Not yet drilled: the whole list on the live host, between two releases with a mi
 
 - [ ] Built from `main` with `tv/build-apk.sh`, signed with the release key (not a throwaway key).
 - [ ] For a release: the TV and phone APKs are built from the tagged commit, each signer matches the last release's app,
-      and `vcrx-tv-<version>.apk`, `vcrx-phone-<version>.apk` and `SHA256SUMS.txt` are attached to the GitHub release.
+      and `vcrx-tv-<version>.apk` and `vcrx-phone-<version>.apk` are attached to the GitHub release, their checksums
+      appended to its `SHA256SUMS.txt`.
       Never the debug APKs.
 - [ ] `versionCode` is higher than the installed one (Android refuses a downgrade).
 - [ ] Installed only when the TV is idle; nobody is watching.
