@@ -20,9 +20,9 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"text/tabwriter"
 	"time"
@@ -447,6 +447,8 @@ func serve() error {
 		TrailersYouTube: cfg.YouTubeTrailers(), Prerolls: preroll.Folder{Dir: cfg.PrerollDir},
 	}
 	srv.SmartCollections = smart
+	backups := &nightlyBackup{dir: cfg.BackupDir(), started: time.Now()}
+	srv.BackupState = func() string { return backups.state(time.Now()) }
 	// Music libraries: listings, covers, and tracks played directly or
 	// converted to AAC or Opus through the same ffmpeg as video.
 	if err := rmx.DetectAudio(ctx); err != nil {
@@ -588,7 +590,7 @@ func serve() error {
 	if cfg.ScanOnStartup {
 		go scans.Schedule(ctx)
 	}
-	go housekeeping(ctx, log, pb, authStore, a.db, cfg.BackupDir(),
+	go housekeeping(ctx, log, pb, authStore, a.db, backups,
 		art.Prune, srv.Music.Covers.Prune, srv.Audiobooks.Covers.Prune, refresher.PruneLogos)
 	if cfg.TMDbAPIKey != "" {
 		enr := newEnricher(a)
@@ -792,7 +794,7 @@ func rootStates(ctx context.Context, adm *admin.Admin) (map[string]string, error
 // nightlyBackups is how many daily database snapshots are kept in /config/backups.
 const nightlyBackups = 7
 
-func housekeeping(ctx context.Context, log *slog.Logger, pb *playback.Service, as *auth.Store, conn *sql.DB, backupDir string, prunes ...func(context.Context) error) {
+func housekeeping(ctx context.Context, log *slog.Logger, pb *playback.Service, as *auth.Store, conn *sql.DB, backups *nightlyBackup, prunes ...func(context.Context) error) {
 	t := time.NewTicker(time.Minute)
 	defer t.Stop()
 	for i := 0; ; i++ {
@@ -811,7 +813,7 @@ func housekeeping(ctx context.Context, log *slog.Logger, pb *playback.Service, a
 		// yet, keeping a week. Going by the date rather than uptime means
 		// restarts neither stack copies from one day nor skip days.
 		if i%60 == 10 {
-			maybeNightlyBackup(ctx, log, conn, backupDir, time.Now())
+			backups.maybe(ctx, log, conn, time.Now())
 		}
 		// Twenty minutes after start, then daily, delete cached pictures
 		// nothing names any more.
@@ -830,16 +832,64 @@ func housekeeping(ctx context.Context, log *slog.Logger, pb *playback.Service, a
 	}
 }
 
-// nightlyDue reports whether dir lacks a nightly backup from now's UTC date
-// (backup names carry a UTC timestamp, so they sort and compare by date).
-func nightlyDue(dir string, now time.Time) bool {
-	matches, err := filepath.Glob(filepath.Join(dir, "vcrx-nightly-*.db"))
-	if err != nil || len(matches) == 0 {
-		return true
+// newestNightly is when dir's newest nightly backup was taken, by its name, or
+// the zero time when there is none. Only names db.BackupTime knows count.
+func newestNightly(dir string) time.Time {
+	var newest time.Time
+	// The pattern is fixed, so the only error Glob has cannot happen.
+	matches, _ := filepath.Glob(filepath.Join(dir, "vcrx-nightly-*.db"))
+	for _, m := range matches {
+		if at, ok := db.BackupTime(m, "nightly"); ok && at.After(newest) {
+			newest = at
+		}
 	}
-	sort.Strings(matches)
-	newest := strings.TrimPrefix(filepath.Base(matches[len(matches)-1]), "vcrx-nightly-")
-	return newest < now.UTC().Format("20060102")
+	return newest
+}
+
+// nightlyDue reports whether dir lacks a nightly backup from now's UTC date
+// (or a later one).
+func nightlyDue(dir string, now time.Time) bool {
+	return newestNightly(dir).Format("20060102") < now.UTC().Format("20060102")
+}
+
+const (
+	// A day's backup is taken within an hour of the UTC date changing, so a
+	// newest one older than this means a day was missed.
+	nightlyOverdue = 26 * time.Hour
+	// A server just started has not had its turn yet: the first try is ten
+	// minutes in, then hourly.
+	nightlyGrace = time.Hour
+	// A backup dated further ahead than this was taken, or is being read,
+	// with a wrong clock. No new one is taken until that date has passed.
+	nightlyAhead = 24 * time.Hour
+)
+
+// nightlyBackup takes the daily database backup and remembers whether the last
+// try failed, for /readyz.
+type nightlyBackup struct {
+	dir     string
+	started time.Time
+	failure atomic.Pointer[string]
+}
+
+// state is "ok", or why the operator should look at the backups.
+func (b *nightlyBackup) state(now time.Time) string {
+	if f := b.failure.Load(); f != nil {
+		return "failed: " + *f
+	}
+	at := newestNightly(b.dir)
+	switch {
+	case at.Sub(now) > nightlyAhead:
+		return "future: the newest nightly backup is dated " + at.Format("2006-01-02 15:04 UTC") +
+			", so no new one is taken; check the server's clock"
+	case now.Sub(b.started) < nightlyGrace:
+		return "ok"
+	case at.IsZero():
+		return "overdue: there is no nightly backup"
+	case now.Sub(at) > nightlyOverdue:
+		return "overdue: the newest nightly backup is from " + at.Format("2006-01-02 15:04 UTC")
+	}
+	return "ok"
 }
 
 // checkPeerTokens seals any friend's server token stored before tokens were
@@ -867,16 +917,20 @@ func checkPeerTokens(ctx context.Context, log *slog.Logger, peers *federation.St
 	}
 }
 
-func maybeNightlyBackup(ctx context.Context, log *slog.Logger, conn *sql.DB, dir string, now time.Time) {
-	if !nightlyDue(dir, now) {
+// maybe takes today's backup if there is none yet.
+func (b *nightlyBackup) maybe(ctx context.Context, log *slog.Logger, conn *sql.DB, now time.Time) {
+	if !nightlyDue(b.dir, now) {
 		return
 	}
-	path, err := db.Backup(ctx, conn, dir, "nightly")
+	path, err := db.Backup(ctx, conn, b.dir, "nightly")
 	if err != nil {
+		msg := err.Error()
+		b.failure.Store(&msg)
 		log.Warn("nightly database backup failed", "err", err)
 		return
 	}
-	removed, err := db.Prune(dir, "nightly", nightlyBackups)
+	b.failure.Store(nil)
+	removed, err := db.Prune(b.dir, "nightly", nightlyBackups)
 	if err != nil {
 		log.Warn("pruning old database backups failed", "err", err)
 	}

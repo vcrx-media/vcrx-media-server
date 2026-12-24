@@ -78,6 +78,11 @@ func (s *Server) readyz(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	// A bad backup is reported but never changes the status: the server still
+	// serves, and deploy.sh takes anything but ok as a failed deploy.
+	if s.BackupState != nil {
+		checks["backup"] = s.BackupState()
+	}
 	code := http.StatusOK
 	if status != "ok" {
 		code = http.StatusServiceUnavailable
