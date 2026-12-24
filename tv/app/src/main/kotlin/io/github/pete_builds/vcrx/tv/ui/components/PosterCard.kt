@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
+import coil3.SingletonImageLoader
 import coil3.compose.AsyncImage
 import io.github.pete_builds.vcrx.tv.graph
 import io.github.pete_builds.vcrx.net.Item
@@ -111,8 +112,18 @@ fun episodeCode(item: Item): String? {
  * image leaves the placeholder showing.
  */
 @Composable
-fun Artwork(itemId: Long, kind: String, hasArt: Boolean, title: String, requestWidth: Int, modifier: Modifier = Modifier) {
-    val api = LocalContext.current.graph.api
+fun Artwork(
+    itemId: Long,
+    kind: String,
+    hasArt: Boolean,
+    title: String,
+    requestWidth: Int,
+    modifier: Modifier = Modifier,
+    /** The title is on this friend's server. */
+    peerId: Long? = null,
+) {
+    val context = LocalContext.current
+    val api = context.graph.api
     Box(
         modifier
             .fillMaxSize()
@@ -128,10 +139,11 @@ fun Artwork(itemId: Long, kind: String, hasArt: Boolean, title: String, requestW
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(12.dp),
         )
-        val url = if (hasArt) api.artworkUrl(itemId, kind, requestWidth) else null
+        val url = if (hasArt) api.artworkUrl(itemId, kind, requestWidth, peerId) else null
         if (url != null) {
             AsyncImage(
                 model = url,
+                imageLoader = if (peerId != null) context.graph.friendImages else SingletonImageLoader.get(context),
                 contentDescription = title,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),

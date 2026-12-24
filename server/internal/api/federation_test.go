@@ -1250,3 +1250,33 @@ func TestFederationMissingTokenKeyKeepsTheLink(t *testing.T) {
 		t.Fatalf("unlink without the key: %d %s", r.code, r.body)
 	}
 }
+
+// A friend cannot place this player past the end of the film.
+func TestPeerResumePositionStaysWithinTheFilm(t *testing.T) {
+	b := newFixture(t)
+	fp := newFakePeer(t)
+	id := linkFake(t, b, fp)
+	for _, tc := range []struct {
+		name     string
+		version  map[string]any
+		at, want int64
+	}{
+		{"past the end", map[string]any{"id": 7, "duration_ms": 60000}, 1 << 62, 60000},
+		{"inside the film", map[string]any{"id": 7, "duration_ms": 60000}, 1500, 1500},
+		{"before the start", map[string]any{"id": 7, "duration_ms": 60000}, -5, 0},
+		{"no length given", map[string]any{"id": 7}, 1 << 62, 7 * 24 * 3600 * 1000},
+	} {
+		fp.on("POST /api/v1/playback/sessions", jsonAnswer(map[string]any{
+			"session_id": strings.Repeat("ab", 16), "decision": "direct_play", "item_id": 1, "version": tc.version,
+			"stream": map[string]any{"url": "/x", "protocol": "progressive"}, "resume_position_ms": tc.at,
+		}))
+		r := b.do("POST", fmt.Sprintf("/api/v1/peers/%d/playback/sessions", id), b.adminTok, map[string]any{"item_id": 1, "capabilities": tclCaps()})
+		var got struct {
+			ResumePositionMs int64 `json:"resume_position_ms"`
+		}
+		r.json(t, &got)
+		if r.code != 201 || got.ResumePositionMs != tc.want {
+			t.Errorf("%s: %d %s, want resume %d", tc.name, r.code, r.body, tc.want)
+		}
+	}
+}

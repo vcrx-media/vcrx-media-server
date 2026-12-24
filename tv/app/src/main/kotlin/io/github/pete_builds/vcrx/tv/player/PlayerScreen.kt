@@ -60,6 +60,7 @@ import io.github.pete_builds.vcrx.tv.ui.components.Mark
 import io.github.pete_builds.vcrx.tv.ui.components.MessageView
 import io.github.pete_builds.vcrx.tv.ui.components.episodeCode
 import io.github.pete_builds.vcrx.tv.ui.details.formatTime
+import io.github.pete_builds.vcrx.tv.ui.friends.Friends
 import io.github.pete_builds.vcrx.tv.ui.theme.Black
 import io.github.pete_builds.vcrx.tv.ui.theme.Gray
 import io.github.pete_builds.vcrx.tv.ui.theme.White
@@ -87,7 +88,7 @@ fun PlayerScreen(controller: PlaybackController, onExit: () -> Unit) {
                     secondary = "Back" to onExit,
                 )
             }
-            is Phase.UpNext -> BlackField { UpNext(phase, onPlay = controller::playNext, onExit = onExit) }
+            is Phase.UpNext -> BlackField { UpNext(phase, controller.friend, onPlay = controller::playNext, onExit = onExit) }
             is Phase.AskResume -> BlackField {
                 MessageView(
                     "Resume?",
@@ -118,11 +119,13 @@ fun PlayerScreen(controller: PlaybackController, onExit: () -> Unit) {
  * moves a button. Neither is waited for: the countdown runs on its own.
  */
 @Composable
-private fun UpNext(phase: Phase.UpNext, onPlay: () -> Unit, onExit: () -> Unit) {
+private fun UpNext(phase: Phase.UpNext, friend: Friend?, onPlay: () -> Unit, onExit: () -> Unit) {
     val next = phase.next
     val api = LocalContext.current.graph.api
     // The next episode's summary carries no description; its details do.
-    val overview by produceState<String?>(null, next.id) { value = runCatching { api.item(next.id).overview }.getOrNull() }
+    val overview by produceState<String?>(null, next.id) {
+        value = runCatching { api.itemFrom(friend, next.id).overview }.getOrNull()
+    }
     val focus = remember { FocusRequester() }
     Column(
         Modifier.fillMaxSize().padding(horizontal = 48.dp, vertical = 24.dp),
@@ -134,7 +137,7 @@ private fun UpNext(phase: Phase.UpNext, onPlay: () -> Unit, onExit: () -> Unit) 
         // The server cuts a frame from the file for an episode with no picture of
         // its own; if even that fails, the tile shows the episode's code.
         Box(Modifier.size(width = PICTURE_WIDTH, height = PICTURE_WIDTH * 9 / 16)) {
-            Artwork(next.id, "thumb", true, episodeCode(next).orEmpty(), 780)
+            Artwork(next.id, "thumb", true, episodeCode(next).orEmpty(), 780, peerId = friend?.peerId)
         }
         Spacer(Modifier.height(6.dp))
         CountdownBar(phase.secondsLeft, phase.ofSeconds)
@@ -147,6 +150,7 @@ private fun UpNext(phase: Phase.UpNext, onPlay: () -> Unit, onExit: () -> Unit) 
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            friend?.let { Label(Friends.source(it.name, null), style = MaterialTheme.typography.labelLarge, color = Accent) }
             Spacer(Modifier.height(6.dp))
             Text(
                 UpNextText.description(overview),
@@ -262,6 +266,7 @@ private fun Chrome(controller: PlaybackController) {
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false),
                 )
+                controller.friend?.let { Label(Friends.source(it.name, null), style = MaterialTheme.typography.labelLarge, color = Accent) }
                 // Which kind of stream this is, as the web player's pill says it.
                 controller.streamLabel?.let { Label(it, style = MaterialTheme.typography.labelLarge, color = Accent) }
             }

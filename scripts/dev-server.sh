@@ -64,10 +64,13 @@ if [ ! -d "$media" ]; then
 fi
 
 # A picture subtitle sidecar (PGS) beside Copper Valley, which a browser
-# cannot draw: the web player lists it greyed out. Its bytes are never read,
-# because the scan knows a .sup by its name and nothing converts it.
+# cannot draw, so the server draws it into the picture when it is chosen. One
+# empty display set on a 1920x1080 canvas: enough for ffmpeg to open.
 sup="$media/Movies/Copper Valley (2015)/Copper Valley (2015).fr.sup"
-[ -f "$sup" ] || printf 'PG' > "$sup"
+{
+  printf 'PG\000\000\000\132\000\000\000\000\026\000\013\007\200\004\070\020\000\000\200\000\000\000'
+  printf 'PG\000\000\000\132\000\000\000\000\200\000\000'
+} > "$sup"
 
 # H.264 with AC-3 audio in Matroska, the common case browsers cannot play
 # directly: it plays as a converted stream (audio to AAC). Keyframes every 2 s

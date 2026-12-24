@@ -18,6 +18,7 @@ class TvApplication : Application(), SingletonImageLoader.Factory {
         graph = AppGraph(this)
         if (graph.tokens.token() != null) graph.playbackEvents.flushPending()
         LanHosts.watch(this)
+        graph.updateHomeScreen()
     }
 
     /** Coil fetches artwork through the shared client, so posters carry the bearer token too. */

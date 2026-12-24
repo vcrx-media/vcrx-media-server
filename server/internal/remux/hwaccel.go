@@ -110,9 +110,10 @@ func (s *Service) testEncode(ctx context.Context, hw *hardware) error {
 // hardwareFor returns the hardware a conversion runs on, or nil for the CPU.
 // Every HDR source stays on the CPU: tone mapping there handles HDR10, HLG and
 // untagged Dolby Vision alike, while Intel's own tone mapping takes only HDR10
-// with mastering metadata, and only on some chips.
+// with mastering metadata, and only on some chips. So does one with a picture
+// subtitle drawn into it, which the processor's filters do.
 func (s *Service) hardwareFor(o Options) *hardware {
-	if o.cpuOnly || o.Video == nil || o.Video.HDR != "" {
+	if o.cpuOnly || o.Video == nil || o.Video.HDR != "" || o.Video.Subtitle != nil {
 		return nil
 	}
 	return s.hw

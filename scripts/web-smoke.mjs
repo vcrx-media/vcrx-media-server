@@ -6,7 +6,8 @@
 // lists nothing, a film's Related row that is missing, lists the film itself, sits
 // below Technical details, does not open its card or come back, or breaks the
 // page when its request fails, a C key or CC button that does not toggle captions, a
-// picture subtitle missing from the subtitle menu or choosable there, a
+// picture subtitle missing from the subtitle menu, or one that does not
+// convert the video when chosen and go back when turned off, a
 // pre-roll that does not play before a movie or whose Skip does not start it, a
 // loading cursor left showing once a page has loaded or not shown, a
 // Continue Watching Remove control that does not remove, a
@@ -919,31 +920,315 @@ async function main() {
   if (nativeHLS) await hlsPlayer(s, evaluate, ids);
   else await hlsMSE(evaluate, ids);
 
-  // Picture subtitles: the dev server's PGS sidecar is listed, greyed out
-  // with its note, and cannot be chosen; the text tracks still can.
+  // Picture subtitles: the dev server's PGS sidecar is listed; choosing it
+  // plays a converted stream with it drawn in, from the same position, and
+  // turning it off goes back to the file itself.
   if (ids.direct) {
-    console.log(`subtitles: picture subtitles listed, not choosable (#/play/${ids.direct})`);
+    console.log(`subtitles: a picture subtitle is drawn in and turned off again (#/play/${ids.direct})`);
     exceptions = [];
     await s("Page.navigate", { url: `${base}/#/` });
     await sleep(500);
     await s("Page.navigate", { url: `${base}/#/play/${ids.direct}?start=0` });
     const pic = await evaluate(`
       const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-      const wait = async (fn, n = 80) => { for (let i = 0; i < n; i++) { const v = await fn(); if (v) return v; await sleep(150); } return null; };
-      const sel = await wait(() => document.querySelector('.player select[aria-label="Subtitles"]'));
-      if (!sel) return { why: "no subtitle menu" };
-      const opts = [...sel.options];
-      const picture = opts.filter((o) => /Picture subtitles need the TV app/.test(o.textContent));
-      if (picture.length !== 1) return { why: "expected one picture subtitle in the menu, got " + picture.length + ": " + opts.map((o) => o.textContent).join(" | ") };
+      const wait = async (fn, n = 120) => { for (let i = 0; i < n; i++) { const v = await fn(); if (v) return v; await sleep(150); } return null; };
+      const menu = () => document.querySelector('.player select[aria-label="Subtitles"]');
+      const video = () => document.querySelector(".player video");
+      if (!await wait(() => menu() && video() && video().currentTime > 2)) return { why: "no subtitle menu, or the file did not play" };
+      const picture = [...menu().options].filter((o) => o.value.startsWith("picture-"));
+      if (picture.length !== 1) return { why: "expected one picture subtitle in the menu, got " + picture.length };
       const o = picture[0];
-      if (!o.disabled) return { why: "the picture subtitle can be chosen: " + o.textContent };
-      if (!/^\\S.* \\(PGS\\) · Picture/.test(o.textContent)) return { why: "the picture subtitle is not named with its format: " + o.textContent };
-      if (getComputedStyle(o).color === getComputedStyle(sel).color) return { why: "the picture subtitle is not greyed out" };
-      const text = opts.filter((x) => /^\\d+$/.test(x.value));
-      if (!text.length || text.some((x) => x.disabled)) return { why: "the text subtitles are not choosable" };
+      if (o.disabled) return { why: "the picture subtitle cannot be chosen: " + o.textContent };
+      if (!/^\\S.* \\(PGS\\)$/.test(o.textContent)) return { why: "the picture subtitle is not named with its format: " + o.textContent };
+      const file = video().currentSrc;
+      menu().value = o.value;
+      menu().dispatchEvent(new Event("change"));
+      if (!await wait(() => location.hash.includes("burn=") && video() && video().currentSrc !== file && video().currentTime > 1))
+        return { why: "no converted stream with the subtitle: " + location.hash + " " + (document.querySelector(".player .error-box") || {}).textContent };
+      if (!document.querySelector(".player .pill") || document.querySelector(".player .pill").textContent !== "Video converted")
+        return { why: "the stream is not marked as converted video" };
+      if (menu().value !== o.value) return { why: "the menu does not show the chosen picture subtitle" };
+      if (location.hash.includes("start=")) return { why: "the address keeps the position of the switch, which a reload would go back to: " + location.hash };
+      const at = Number(document.querySelector(".player .pc-bar").value);
+      if (!(at >= 2000)) return { why: "the position was not kept: " + at };
+      menu().value = "";
+      menu().dispatchEvent(new Event("change"));
+      if (!await wait(() => !location.hash.includes("burn=") && video() && video().currentSrc.includes("/file") && video().currentTime > at / 1000))
+        return { why: "turning it off did not go back to the file at the same position: " + location.hash };
+      if (location.hash.includes("start=")) return { why: "the address keeps a position after turning it off: " + location.hash };
       return { ok: true, label: o.textContent };`);
     if (!pic.ok) fail("picture subtitles", pic.why);
-    else console.log(`  listed "${pic.label}", greyed out and disabled`);
+    else console.log(`  "${pic.label}" drawn in and turned off again`);
+    if (exceptions.length) fail("picture subtitles", `threw: ${exceptions[0]}`);
+
+    // A burned stream that does not start, with the server then refusing to
+    // play without the subtitle too, must end in "Playback failed" and a
+    // report, not on the loading bar.
+    console.log(`subtitles: a picture subtitle that cannot start says so (#/play/${ids.direct})`);
+    exceptions = [];
+    await s("Page.navigate", { url: `${base}/#/` });
+    await sleep(500);
+    await s("Page.navigate", { url: `${base}/#/play/${ids.direct}?start=0` });
+    await evaluate(`${wait(`document.querySelector(".player video") && document.querySelector(".player video").currentTime > 1`)} return true;`);
+    let asked = 0, reported = false;
+    await net.intercept("*/api/v1/playback/sessions*", "Request", async (p) => {
+      const { url, method, postData = "" } = p.request;
+      const gone = () => net.fulfill(p, 503, { error: { code: "unavailable", message: "The server is away." } });
+      if (url.includes("/seek?")) return gone();
+      if (method === "POST" && url.endsWith("/playback/sessions") && ++asked > 1) return gone();
+      if (postData.includes("burned subtitle stream did not start")) reported = true;
+      await s("Fetch.continueRequest", { requestId: p.requestId });
+    });
+    const shown = await evaluate(`
+      const menu = document.querySelector('.player select[aria-label="Subtitles"]');
+      const o = [...menu.options].find((o) => o.value.startsWith("picture-"));
+      menu.value = o.value;
+      menu.dispatchEvent(new Event("change"));
+      ${wait(`document.querySelector(".player .error-box h2")`)}
+      const h = document.querySelector(".player .error-box h2");
+      return h ? h.textContent : "";`);
+    await sleep(300);
+    await net.stopIntercepting();
+    if (shown !== "Playback failed") fail("picture subtitles", `a burned stream and its fallback both failed, and the player shows "${shown}"`);
+    else if (!reported) fail("picture subtitles", "the failure was not reported");
+    else console.log("  the player says playback failed, and reports it");
+    if (exceptions.length) fail("picture subtitles", `threw: ${exceptions[0]}`);
+  }
+
+  // A viewer who leaves while the converted session is being made leaves no
+  // session behind: it is stopped, as the one that was playing is.
+  if (ids.direct) {
+    console.log(`subtitles: leaving while a picture subtitle starts stops the new session (#/play/${ids.direct})`);
+    exceptions = [];
+    await s("Page.navigate", { url: `${base}/#/` });
+    await sleep(500);
+    await s("Page.navigate", { url: `${base}/#/play/${ids.direct}?start=0` });
+    await evaluate(`${wait(`document.querySelector(".player video") && document.querySelector(".player video").currentTime > 1`)} return true;`);
+    let held = null;
+    const stopped = new Set();
+    await net.intercept("*/api/v1/playback/sessions*", "Request", async (p) => {
+      const { url, method, postData = "" } = p.request;
+      if (method === "POST" && url.endsWith("/playback/sessions")) { held = p.requestId; return; }
+      if (url.endsWith("/events") && postData.includes('"type":"stop"')) stopped.add(url);
+      await s("Fetch.continueRequest", { requestId: p.requestId });
+    });
+    await evaluate(`
+      const menu = document.querySelector('.player select[aria-label="Subtitles"]');
+      menu.value = [...menu.options].find((o) => o.value.startsWith("picture-")).value;
+      menu.dispatchEvent(new Event("change"));
+      return true;`);
+    for (let i = 0; i < 40 && !held; i++) await sleep(150);
+    await evaluate(`location.hash = "#/"; return true;`);
+    await sleep(500);
+    if (held) await s("Fetch.continueRequest", { requestId: held });
+    for (let i = 0; i < 30 && stopped.size < 2; i++) await sleep(150);
+    await net.stopIntercepting();
+    if (!held) fail("picture subtitles", "no new session was asked for");
+    else if (stopped.size !== 2) fail("picture subtitles", `${stopped.size} sessions stopped after leaving, want the old one and the new one`);
+    else console.log("  both sessions are stopped");
+    if (exceptions.length) fail("picture subtitles", `threw: ${exceptions[0]}`);
+  }
+
+  // A burned stream that has not played yet: its session holds a conversion
+  // place, so changing or leaving must stop it, and a change keeps the position
+  // last asked for, also while the server has not answered a seek.
+  if (ids.direct) {
+    console.log(`subtitles: changing or leaving before a burned stream plays (#/play/${ids.direct})`);
+    exceptions = [];
+    for (const then of ["off", "leave", "off before the seek answers"]) {
+      await s("Page.navigate", { url: `${base}/#/` });
+      await sleep(500);
+      await s("Page.navigate", { url: `${base}/#/play/${ids.direct}?start=0` });
+      await evaluate(`${wait(`document.querySelector(".player video") && document.querySelector(".player video").currentTime > 1`)} return true;`);
+      const lateSeek = then === "off before the seek answers";
+      let session = "", asked = null;
+      const held = [], stopped = [];
+      await net.intercept("*/api/v1/playback/sessions*", "Request", async (p) => {
+        const { url, method, postData = "" } = p.request;
+        const stream = /sessions\/([0-9a-f]+)\/stream\.mp4/.exec(url);
+        if (stream && !lateSeek) { session = stream[1]; held.push(p.requestId); return; }
+        if (stream) session = stream[1];
+        if (url.includes("/seek?") && lateSeek && session) { held.push(p.requestId); return; }
+        if (url.endsWith("/events") && postData.includes('"type":"stop"')) stopped.push(url);
+        if (method === "POST" && url.endsWith("/playback/sessions")) asked = JSON.parse(postData);
+        await s("Fetch.continueRequest", { requestId: p.requestId });
+      });
+      await evaluate(`
+        const menu = document.querySelector('.player select[aria-label="Subtitles"]');
+        menu.value = [...menu.options].find((o) => o.value.startsWith("picture-")).value;
+        menu.dispatchEvent(new Event("change"));
+        return true;`);
+      if (lateSeek) await evaluate(`${wait(`location.hash.includes("burn=") && document.querySelector(".player video").currentTime > 1`)} return true;`);
+      else for (let i = 0; i < 60 && !held.length; i++) await sleep(150);
+      const burnedSession = session;
+      const target = await evaluate(`
+        const bar = document.querySelector(".player .pc-bar");
+        const to = Math.floor(Number(bar.max) / 2000) * 1000;
+        bar.value = String(to);
+        bar.dispatchEvent(new Event("change"));
+        return to;`);
+      await sleep(300);
+      asked = null;
+      await evaluate(then === "leave" ? `location.hash = "#/"; return true;` : `
+        const menu = document.querySelector('.player select[aria-label="Subtitles"]');
+        menu.value = "";
+        menu.dispatchEvent(new Event("change"));
+        return true;`);
+      for (let i = 0; i < 30 && !stopped.some((u) => u.includes(burnedSession)); i++) await sleep(150);
+      await net.stopIntercepting();
+      for (const requestId of held) await s("Fetch.continueRequest", { requestId }).catch(() => {});
+      const what = `picture subtitles, ${then}`;
+      if (!burnedSession) fail(what, "no burned stream was asked for");
+      else if (!stopped.some((u) => u.includes(burnedSession))) fail(what, "the burned session was not stopped");
+      else if (then !== "leave" && (!asked || asked.start_position_ms !== target)) fail(what, `asked to go on at ${asked && asked.start_position_ms}, want ${target}`);
+      else console.log(`  ${then}: the burned session is stopped${then === "leave" ? "" : ", the position kept"}`);
+    }
+
+    // The new session takes a moment: a seek made meanwhile is where it starts.
+    await s("Page.navigate", { url: `${base}/#/` });
+    await sleep(500);
+    await s("Page.navigate", { url: `${base}/#/play/${ids.direct}?start=0` });
+    await evaluate(`${wait(`document.querySelector(".player video") && document.querySelector(".player video").currentTime > 1`)} return true;`);
+    await evaluate(`
+      const menu = document.querySelector('.player select[aria-label="Subtitles"]');
+      menu.value = [...menu.options].find((o) => o.value.startsWith("picture-")).value;
+      menu.dispatchEvent(new Event("change"));
+      return true;`);
+    await evaluate(`${wait(`location.hash.includes("burn=") && document.querySelector(".player video").currentTime > 1`)} return true;`);
+    let pending = "";
+    await net.intercept("*/api/v1/playback/sessions", "Request", async (p) => { pending = p.requestId; });
+    await evaluate(`
+      const menu = document.querySelector('.player select[aria-label="Subtitles"]');
+      menu.value = "";
+      menu.dispatchEvent(new Event("change"));
+      return true;`);
+    for (let i = 0; i < 40 && !pending; i++) await sleep(150);
+    const target = await evaluate(`
+      const bar = document.querySelector(".player .pc-bar");
+      const to = Math.floor(Number(bar.max) / 2000) * 1000;
+      bar.value = String(to);
+      bar.dispatchEvent(new Event("change"));
+      return to;`);
+    if (pending) await s("Fetch.continueRequest", { requestId: pending });
+    await net.stopIntercepting();
+    const landed = await evaluate(`
+      ${wait(`!location.hash.includes("burn=") && document.querySelector(".player video").currentSrc.includes("/file") && document.querySelector(".player video").currentTime > 1`)}
+      return document.querySelector(".player video").currentTime * 1000;`);
+    if (!pending) fail("picture subtitles", "turning it off asked for no session");
+    else if (!(landed >= target - 1000)) fail("picture subtitles", `a seek while the session was asked for was lost: playing at ${landed}, want ${target}`);
+    else console.log("  a seek while the new session is asked for is kept");
+    if (exceptions.length) fail("picture subtitles", `threw: ${exceptions[0]}`);
+  }
+
+  // A seek or a subtitle change that fails leaves the stream on the player
+  // where it was, and the bar says so.
+  if (ids.direct) {
+    console.log(`subtitles: failed seeks and a failed change on a burned stream (#/play/${ids.direct})`);
+    exceptions = [];
+    const first = 10000, later = 40000;
+    const seek = (to) => evaluate(`
+      const bar = document.querySelector(".player .pc-bar");
+      bar.value = "${to}";
+      bar.dispatchEvent(new Event("change"));
+      return true;`);
+    const cases = [
+      { name: "a seek fails before the earlier one plays", hold: true, fail: 1 },
+      { name: "two seeks fail in a row", hold: true, fail: 2 },
+      { name: "a seek fails on a playing stream", hold: false, fail: 1 },
+      { name: "a subtitle change fails", hold: true, fail: 0 },
+    ];
+    for (const c of cases) {
+      await s("Page.navigate", { url: `${base}/#/` });
+      await sleep(500);
+      await s("Page.navigate", { url: `${base}/#/play/${ids.direct}?start=0` });
+      await evaluate(`${wait(`document.querySelector(".player video") && document.querySelector(".player video").currentTime > 1`)} return true;`);
+      await evaluate(`
+        const menu = document.querySelector('.player select[aria-label="Subtitles"]');
+        menu.value = [...menu.options].find((o) => o.value.startsWith("picture-")).value;
+        menu.dispatchEvent(new Event("change"));
+        return true;`);
+      await evaluate(`${wait(`location.hash.includes("burn=") && document.querySelector(".player video").currentTime > 1`)} return true;`);
+      let failing = false, holding = c.hold, failed = 0;
+      const held = [];
+      await net.intercept("*/api/v1/playback/sessions*", "Request", async (p) => {
+        const { url, method } = p.request;
+        const gone = () => net.fulfill(p, 503, { error: { code: "unavailable", message: "The server is away." } });
+        if (holding && url.includes("/stream.mp4")) { held.push(p.requestId); return; }
+        if (failing && url.includes("/seek?")) { failed++; return gone(); }
+        if (c.fail === 0 && method === "POST" && url.endsWith("/playback/sessions")) { failed++; return gone(); }
+        await s("Fetch.continueRequest", { requestId: p.requestId });
+      });
+      if (c.hold) {
+        await seek(first);
+        for (let i = 0; i < 40 && !held.length; i++) await sleep(150);
+      }
+      if (c.fail) {
+        failing = true;
+        for (let i = 1; i <= c.fail; i++) {
+          await seek(later + i * 1000);
+          for (let n = 0; n < 40 && failed < i; n++) await sleep(150);
+        }
+      } else {
+        await evaluate(`
+          const menu = document.querySelector('.player select[aria-label="Subtitles"]');
+          menu.value = "";
+          menu.dispatchEvent(new Event("change"));
+          return true;`);
+        for (let n = 0; n < 40 && !failed; n++) await sleep(150);
+      }
+      await sleep(300);
+      holding = false;
+      for (const requestId of held) await s("Fetch.continueRequest", { requestId }).catch(() => {});
+      await sleep(2500);
+      const at = await evaluate(`return Number(document.querySelector(".player .pc-bar").value);`);
+      await net.stopIntercepting();
+      const [from, to] = c.hold ? [first, later] : [0, later];
+      if (failed < Math.max(1, c.fail)) fail("picture subtitles", `${c.name}: nothing was made to fail`);
+      else if (!(at >= from && at < to)) fail("picture subtitles", `${c.name}: the bar says ${at}, want ${from} or a little on`);
+      else console.log(`  ${c.name}: the position is the stream's`);
+    }
+    if (exceptions.length) fail("picture subtitles", `threw: ${exceptions[0]}`);
+  }
+
+  // A burned stream whose first seek is refused must not ask for another
+  // session once the viewer has left, or an administrator has stopped it.
+  if (ids.direct) {
+    console.log(`subtitles: a burned stream refused after leaving, or stopped (#/play/${ids.direct})`);
+    exceptions = [];
+    await s("Page.navigate", { url: `${base}/#/play/${ids.direct}?start=0` });
+    const track = await evaluate(`
+      ${wait(`document.querySelector('.player select[aria-label="Subtitles"]')`)}
+      return [...document.querySelector('.player select[aria-label="Subtitles"]').options].find((o) => o.value.startsWith("picture-")).value.slice(8);`);
+    for (const c of ["left", "stopped"]) {
+      await s("Page.navigate", { url: `${base}/#/` });
+      await sleep(500);
+      let seek = "", sessions = 0;
+      await net.intercept("*/api/v1/playback/sessions*", "Request", async (p) => {
+        const { url, method } = p.request;
+        if (url.includes("/seek?")) {
+          if (c === "left") { seek = p.requestId; return; }
+          seek = "answered";
+          return net.fulfill(p, 410, { error: "session_terminated", message: "Stopped by the administrator." });
+        }
+        if (method === "POST" && url.endsWith("/playback/sessions")) sessions++;
+        await s("Fetch.continueRequest", { requestId: p.requestId });
+      });
+      await s("Page.navigate", { url: `${base}/#/play/${ids.direct}?start=0&burn=${track}` });
+      for (let i = 0; i < 60 && !seek; i++) await sleep(150);
+      if (c === "left" && seek) {
+        await evaluate(`location.hash = "#/"; return true;`);
+        await sleep(500);
+        await s("Fetch.fulfillRequest", { requestId: seek, responseCode: 503, responseHeaders: [{ name: "Content-Type", value: "application/json" }],
+          body: Buffer.from(JSON.stringify({ error: { code: "busy", message: "Busy." } })).toString("base64") });
+      }
+      await sleep(1500);
+      const shown = await evaluate(`const h = document.querySelector(".player .error-box h2"); return h ? h.textContent : "";`);
+      await net.stopIntercepting();
+      if (!seek) fail("picture subtitles", `${c}: the stream was never asked for`);
+      else if (sessions !== 1) fail("picture subtitles", `${c}: ${sessions} sessions asked for, want only the first`);
+      else if (c === "stopped" && shown !== "Playback stopped") fail("picture subtitles", `${c}: the player shows "${shown}"`);
+      else console.log(`  ${c}: no other session is asked for`);
+    }
     if (exceptions.length) fail("picture subtitles", `threw: ${exceptions[0]}`);
   }
 

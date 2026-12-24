@@ -9,6 +9,10 @@
     <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
     <!-- LanHosts.watch: forget this device's own addresses when the network changes (#187). -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Continue Watching in the TV's own Watch Next row. -->
+    <uses-permission android:name="com.android.providers.tv.permission.WRITE_EPG_DATA" />
+    <!-- HomeScreenJob stays scheduled across a restart of the TV. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <uses-feature
         android:name="android.software.leanback"
@@ -68,5 +72,30 @@
             android:exported="false"
             android:screenOrientation="landscape"
             android:theme="@style/Theme.App.Player" />
+
+        <service
+            android:name=".homescreen.HomeScreenJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
+        <!-- The screensaver a person may pick in the TV's settings: library artwork. -->
+        <service
+            android:name=".screensaver.LibraryDreamService"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher"
+            android:label="@string/screensaver_name"
+            android:permission="android.permission.BIND_DREAM_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.dreams.DreamService" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </service>
+
+        <!-- The pictures behind the home screen's cards, which the home screen loads
+             itself. Exported, but it lists nothing and serves only a random name. -->
+        <provider
+            android:name=".homescreen.HomePictureProvider"
+            android:authorities="${applicationId}.homeart"
+            android:exported="true" />
     </application>
 </manifest>
