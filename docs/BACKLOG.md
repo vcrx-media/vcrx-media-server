@@ -14,10 +14,10 @@ Each item says what was asked, what exists today, and the shape of the work, so 
 
 What VCRX lacks most is maturity rather than features. In this order:
 
-1. **Fix the bugs from the 2026-12-24 scan** (item 16).
+1. ~~Fix the bugs from the 2026-12-24 scan~~ (the five listed in item 16 are fixed).
 2. ~~Hardware transcoding on Intel graphics (item 17)~~ (built in #262; measuring the real host is left).
 3. **Playback tests with real files** (item 18): Dolby Vision, 4K HDR and surround sound on a real TV.
-4. **An ARM image and a Linux installer** (item 19).
+4. ~~An ARM image and a Linux installer (item 19)~~ (built; not yet published from a real tag).
 5. **Two or three installs by friends**, on their own machines, fixing whatever trips them up (item 20).
 6. **The next device** (Apple TV, iPhone, Roku or another), chosen by what those people use. If nobody asks, build none.
 
@@ -154,21 +154,23 @@ Also asked the same day: item 1 above, changed to a splash animation, and items 
 
 **Shape of the work:** server first. Burning a picture into the video means converting the video too, which costs far more than copying it, so it runs only when the viewer picks such a subtitle and counts against `max_transcodes`. Measure a 4K HDR file on the real host before promising it.
 
-### 15. Friends' titles on the TV
+### 15. ~~Friends' titles on the TV~~ (built in #288)
+
+**Left:** a friend's title always starts from the beginning, on the web too, although its place is saved.
 
 **Asked:** titles from linked servers in the TV app, as the web app has them.
 
 **Shape of the work:** TV, using the routes the web app already uses.
 
-### 16. Bugs from the 2026-12-24 scan
+### 16. Bugs from the 2026-12-24 scan (the five below are fixed)
 
-Each fix comes with a test that fails before it. The rest of the scan's findings are tracked outside this repository until they are fixed.
+The rest of the scan's findings are tracked outside this repository until they are fixed.
 
-- **A finished film comes back.** Finish a film on one device while another sits paused on it, then close the paused one within 10 minutes: its stop event clears the finished mark (`updateWatch` in `server/internal/playback/session.go`). Reproduced.
-- **Saved posters need the NAS.** `artwork.Get` stats the original before it looks in the cache, so a poster or video frame stored on the NAS is not shown while the NAS is unreachable, although a rendered copy is on disk. Posters from TMDb are not affected. Reproduced.
-- **A failed nightly backup is only logged.** `/readyz` checks the database and the library folders, and says nothing about backups. Read in code.
-- **Artwork copies are never deleted**, even after the source changes or the title is gone. Reproduced for posters; channel logos have no cleanup in the code either.
-- **A scan can stat a NAS file inside its database transaction** (`applyArt` in `server/internal/library/store.go`). Read in code: reproduce it or drop it.
+- A finished film came back when a paused device was closed: #251.
+- Saved posters needed the NAS: #249.
+- A failed nightly backup was only logged: #252, `/readyz` now names it.
+- Artwork copies were never deleted: #253.
+- A scan could stat a NAS file inside its database transaction: #255.
 
 ### 17. ~~Hardware transcoding on Intel graphics~~ (built in #262)
 
@@ -195,6 +197,39 @@ Each fix comes with a test that fails before it. The rest of the scan's findings
 ### 20. Friends install it themselves
 
 **Shape of the work:** two or three people install a release on their own machines from the README alone, with no help. Everything that stops them becomes an issue, and fixing those comes before new features. Ask which devices they watch on; the answer picks the next app.
+
+## Small things left over from 2026-12-24
+
+Found while building or reviewing the items above. None loses data; most need an unusual moment. Seen in code or in a test model unless it says otherwise, so reproduce one before fixing it.
+
+**Players**
+
+- Web: the "Playback failed" box stays after a seek that then works.
+- Web: after leaving in the middle of a subtitle switch, its message can still show on the next page.
+- Phone: a seek while a converted film is paused starts it.
+- Phone: Home pressed while a converted stream loads closes the player instead of opening the small window.
+- Phone: after a failed seek the error shows while the old stream plays on.
+- Phone: a text subtitle picked before the first stream opens is replaced by the forced one.
+- Phone: a drag on the music slider is not reset when the song changes under it.
+- A drawn-in picture subtitle on a narrow phone video is small; nobody has looked at one.
+- TV: the screen does not go black while a dialog is open, so one left open for hours of music is a still picture.
+- TV: the IPTV guide's cache should drop what was used longest ago.
+
+**Lists**
+
+- Android Auto reads an audiobook or podcast list again for each page the car asks for. A kept list must not outlive a profile switch.
+- Music albums and artists are still asked for once, 500 at most.
+
+**Server**
+
+- Automatic subtitles: two refused files in one pass pause it for a day even when a download between them worked. Count again from zero after one that works, and test that the second refusal pauses.
+- Automatic subtitles: a used-up quota is logged on every pass, not once.
+- A failed ffmpeg run keeps its size guess for ten minutes.
+
+**Code**
+
+- Copied helpers left inside the TV app: `capabilities`, `toggle` and `stopIfRunning` (music and audiobook players), `rect` (two icon files), `Progress` (two playing screens), `refreshIfStale` (three screens). In both apps: `PlaybackReporter.kt` and two test files, on the list in `scripts/check-shared-kotlin.sh`.
+- `RewindLogic.fromStream` in the TV app is called only by its test.
 
 ## Asked for earlier (Pete, 2026-11-03)
 

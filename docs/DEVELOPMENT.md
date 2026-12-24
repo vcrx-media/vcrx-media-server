@@ -8,7 +8,7 @@ The server is Go 1.26 with a pure-Go SQLite driver; no cgo.
 
 ```bash
 cd server
-go test -race ./...      # includes the OpenAPI drift test
+go test -race -timeout 20m ./...      # includes the OpenAPI drift test; go stops a package at 10 minutes otherwise
 go vet ./...
 golangci-lint run
 govulncheck ./...
