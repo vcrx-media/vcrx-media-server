@@ -87,6 +87,7 @@ class MainActivity : ComponentActivity() {
         LaunchedEffect(nav) { graph.signedOut.collect { actions.toLogin() } }
         // A lent tape that came back: "Be kind, rewind." rather than Login.
         LaunchedEffect(nav) { graph.rewind.filterNotNull().collect { actions.toRewind() } }
+        KeepScreenOnWhileMusicPlays()
         val musicNav = remember(nav) { MusicNav(nav) }
         val bookNav = remember(nav) { AudiobookNav(nav) }
         CompositionLocalProvider(LocalAppActions provides actions, LocalMusicNav provides musicNav, LocalAudiobookNav provides bookNav) {
