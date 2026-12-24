@@ -230,6 +230,27 @@ class BurnSwitchTest {
     }
 
     @Test
+    fun aSecondFailureWhileTheReplacementIsAskedForIsCoveredToo() {
+        switch.pick(7)
+        answer()
+        assertTrue(switch.failed())
+        assertTrue(switch.failed())
+        answer()
+        assertEquals("s2", screen)
+        assertEquals(setOf("s2"), running)
+        assertEquals(listOf<Long?>(7, null), asked)
+    }
+
+    @Test
+    fun afterARefusedReplacementAFailureIsShown() {
+        switch.pick(7)
+        answer()
+        switch.failed()
+        refuse()
+        assertFalse(switch.failed())
+    }
+
+    @Test
     fun whenNothingCanBeHadTheFailureIsShown() {
         switch.pick(7)
         answer()

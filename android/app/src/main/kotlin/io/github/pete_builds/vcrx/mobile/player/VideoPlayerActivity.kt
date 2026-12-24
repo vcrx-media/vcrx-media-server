@@ -181,6 +181,8 @@ class VideoPlayerActivity : ComponentActivity() {
                     )
                 }
             } catch (e: ApiException) {
+                // A pick made while the title was opening must not play it behind the dialog.
+                burn?.close()
                 error = when {
                     e is ApiException.Http && (e.status == 403 || e.status == 422) -> e.message
                     else -> e.message

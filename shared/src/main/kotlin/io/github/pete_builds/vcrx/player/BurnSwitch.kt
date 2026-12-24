@@ -119,7 +119,10 @@ class BurnSwitch<S : Any>(
      * same title with no subtitle drawn in. False: show the failure.
      */
     fun failed(): Boolean {
-        if (closed || !loading) return false
+        if (closed) return false
+        // Already dead with its replacement still asked for, such as after a seek.
+        if (dead && wanted != null) return true
+        if (!loading) return false
         if (wanted == null && shown == null) return false
         loading = false
         dead = true
