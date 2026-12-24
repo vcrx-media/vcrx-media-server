@@ -1,8 +1,8 @@
 package io.github.pete_builds.vcrx.tv.ui.rewind
 
-import io.github.pete_builds.vcrx.tv.net.ApiException
-import io.github.pete_builds.vcrx.tv.net.LOAN_ENDED
-import io.github.pete_builds.vcrx.tv.net.httpError
+import io.github.pete_builds.vcrx.net.ApiException
+import io.github.pete_builds.vcrx.net.LOAN_ENDED
+import io.github.pete_builds.vcrx.net.httpError
 import kotlinx.serialization.json.Json
 
 /**

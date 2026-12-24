@@ -1,12 +1,12 @@
 package io.github.pete_builds.vcrx.tv.ui.podcasts
 
 import io.github.pete_builds.vcrx.tv.music.MusicState
-import io.github.pete_builds.vcrx.tv.net.Podcast
-import io.github.pete_builds.vcrx.tv.net.PodcastCategories
-import io.github.pete_builds.vcrx.tv.net.PodcastCategory
-import io.github.pete_builds.vcrx.tv.net.PodcastDirectoryShow
-import io.github.pete_builds.vcrx.tv.net.PodcastEpisode
-import io.github.pete_builds.vcrx.tv.net.ApiException
+import io.github.pete_builds.vcrx.net.Podcast
+import io.github.pete_builds.vcrx.net.PodcastCategories
+import io.github.pete_builds.vcrx.net.PodcastCategory
+import io.github.pete_builds.vcrx.net.PodcastDirectoryShow
+import io.github.pete_builds.vcrx.net.PodcastEpisode
+import io.github.pete_builds.vcrx.net.ApiException
 import io.github.pete_builds.vcrx.tv.ui.components.LoadState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job

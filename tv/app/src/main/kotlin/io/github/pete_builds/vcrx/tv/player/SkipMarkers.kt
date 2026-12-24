@@ -14,8 +14,8 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import io.github.pete_builds.vcrx.tv.graph
-import io.github.pete_builds.vcrx.tv.net.Marker
-import io.github.pete_builds.vcrx.tv.net.PlaybackSettings
+import io.github.pete_builds.vcrx.net.Marker
+import io.github.pete_builds.vcrx.net.PlaybackSettings
 import io.github.pete_builds.vcrx.tv.settings.SkipIntroMode
 import io.github.pete_builds.vcrx.tv.ui.components.BrandButton
 import kotlinx.coroutines.launch

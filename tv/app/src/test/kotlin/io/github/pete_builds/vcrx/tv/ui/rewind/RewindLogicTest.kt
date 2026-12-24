@@ -1,9 +1,9 @@
 package io.github.pete_builds.vcrx.tv.ui.rewind
 
-import io.github.pete_builds.vcrx.tv.net.ApiException
-import io.github.pete_builds.vcrx.tv.net.ApiJson
-import io.github.pete_builds.vcrx.tv.net.httpError
-import io.github.pete_builds.vcrx.tv.net.streamRefusal
+import io.github.pete_builds.vcrx.net.ApiException
+import io.github.pete_builds.vcrx.net.ApiJson
+import io.github.pete_builds.vcrx.net.httpError
+import io.github.pete_builds.vcrx.net.streamRefusal
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull

@@ -1,8 +1,8 @@
 package io.github.pete_builds.vcrx.mobile.music
 
 import io.github.pete_builds.vcrx.mobile.auto.Features
-import io.github.pete_builds.vcrx.mobile.net.OpmlImportResult
-import io.github.pete_builds.vcrx.mobile.net.User
+import io.github.pete_builds.vcrx.net.OpmlImportResult
+import io.github.pete_builds.vcrx.net.User
 import java.io.InputStream
 
 /**

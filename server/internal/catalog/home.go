@@ -600,7 +600,7 @@ func (q *homeQuery) recentlyAdded(kind, arg string) (*builtRow, error) {
 	}
 	title := "Recently Added Movies"
 	if want == "show" {
-		title = "Recently Added TV"
+		title = "Recently Added TV Shows"
 	}
 	if same > 1 {
 		title = "Recently Added in " + name

@@ -1,6 +1,6 @@
 package io.github.pete_builds.vcrx.mobile.player
 
-import io.github.pete_builds.vcrx.mobile.net.PlaybackSession
+import io.github.pete_builds.vcrx.net.PlaybackSession
 
 /**
  * The two ways a session's stream reaches the player. Pure, so it is unit tested.
