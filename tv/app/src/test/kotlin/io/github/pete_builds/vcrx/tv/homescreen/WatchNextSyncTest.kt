@@ -130,6 +130,34 @@ class WatchNextSyncTest {
         assertEquals(2, source.asked)
     }
 
+    @Test
+    fun `the last ask giving up leaves the work to one still waiting`() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        source.wait = gate
+        val first = launch { sync.sync() }
+        runCurrent()
+        val second = launch { sync.sync() }
+        val last = launch { sync.sync() }
+        runCurrent()
+        last.cancel()
+        gate.complete(Unit)
+        listOf(first, second).joinAll()
+        assertEquals(2, source.asked)
+    }
+
+    @Test
+    fun `a run stopped half way is taken up by the next in line`() = runTest {
+        source.wait = CompletableDeferred()
+        val first = launch { sync.sync() }
+        runCurrent()
+        val second = launch { sync.sync() }
+        runCurrent()
+        source.wait = null
+        first.cancel()
+        second.join()
+        assertEquals(1, screen.held.size)
+    }
+
     private class FakeSource : WatchNextSource {
         var wide = true
         var wait: CompletableDeferred<Unit>? = null

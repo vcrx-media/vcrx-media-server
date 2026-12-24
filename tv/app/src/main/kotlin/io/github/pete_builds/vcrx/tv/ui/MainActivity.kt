@@ -49,6 +49,7 @@ import io.github.pete_builds.vcrx.tv.ui.music.musicScreens
 import io.github.pete_builds.vcrx.tv.ui.pair.PairScreen
 import io.github.pete_builds.vcrx.tv.ui.profiles.ProfilePickerScreen
 import io.github.pete_builds.vcrx.tv.ui.rewind.RewindScreen
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.map
@@ -132,7 +133,8 @@ class MainActivity : ComponentActivity() {
             }
         }
         LaunchedEffect(nav) {
-            graph.cardInbox.ready.filterNotNull().collect { graph.cardInbox.take()?.let { press -> open(press, nav, actions) } }
+            // The latest press wins: one still waiting for the server is given up.
+            graph.cardInbox.ready.filterNotNull().collectLatest { graph.cardInbox.take()?.let { press -> open(press, nav, actions) } }
         }
         val musicNav = remember(nav) { MusicNav(nav) }
         val bookNav = remember(nav) { AudiobookNav(nav) }

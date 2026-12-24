@@ -4,6 +4,7 @@ import android.content.Context
 import io.github.pete_builds.vcrx.discovery.ServerDiscovery
 import android.content.res.Resources
 import android.os.Build
+import android.os.SystemClock
 import coil3.ImageLoader
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.crossfade
@@ -146,7 +147,7 @@ class AppGraph(context: Context) {
     }
 
     /** A card pressed on the home screen, waiting for the app to open it. */
-    val cardInbox = CardInbox()
+    val cardInbox = CardInbox(SystemClock::elapsedRealtime)
 
     /** Continue Watching on the TV's own home screen. */
     val watchNext: WatchNextSync = WatchNextSync(
