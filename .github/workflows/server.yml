@@ -64,11 +64,32 @@ jobs:
         with:
           version: v2.12.2
           working-directory: server
-      - name: Tests (race detector, includes the OpenAPI drift test)
-        # internal/api takes 6 to 10 minutes here, and go stops a package at 10.
-        run: go test -race -count=1 -timeout 20m ./...
+      - name: Tests (race detector), all packages but internal/api (the test-api job)
+        shell: bash # pipefail: a failed list must not leave go test with no packages
+        run: |
+          pkgs=$(go list ./... | grep -v '/internal/api$')
+          # shellcheck disable=SC2086 # one word per package
+          go test -race -count=1 -timeout 20m $pkgs
       - name: govulncheck
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.3.0 ./...
+
+  # internal/api is the slowest package: its many whole-server tests are slow
+  # under the race detector, slower still beside other packages' tests. It has a
+  # runner to itself; the test job runs every other package. ci-gate judges the
+  # whole workflow run, so it waits for this job too.
+  test-api:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30 # more than the tests' own limit, so that go names the slow test
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+      - name: Install ffmpeg for scanner and artwork tests
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+      - name: internal/api tests (race detector, includes the access walk and the OpenAPI drift test)
+        run: go test -race -count=1 -timeout 20m ./internal/api
 
   image:
     runs-on: ubuntu-latest
