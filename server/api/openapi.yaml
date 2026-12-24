@@ -1661,9 +1661,11 @@ paths:
       description: >-
         The library keeps its id, titles, grants, shares and watch history. A
         library declared in vcrx.yaml stays matched to its entry under the old
-        name, so the file needs no edit. The name is trimmed, at most 100
-        bytes, without control characters, and no other library may be shown
-        by it or declared by it in vcrx.yaml, whatever the letter case (409).
+        name, so the file needs no edit. The name is trimmed, 1 to 100
+        characters, with something visible, and without control characters,
+        line separators or formatting marks; the same rule holds for a new
+        library. No other library may be shown by it, or have been listed
+        under it in vcrx.yaml, whatever the letter case (409).
       parameters:
         - { name: library_id, in: path, required: true, schema: { type: integer } }
       requestBody:
@@ -4717,7 +4719,7 @@ components:
       type: object
       required: [name, kind, root_path]
       properties:
-        name: { type: string }
+        name: { type: string, maxLength: 100 }
         kind: { type: string, enum: [movie, show, music, audiobook] }
         root_path: { type: string, description: Absolute path inside the container, under a configured media root. }
         grouping: { type: string, enum: [folder, title_year], default: folder }

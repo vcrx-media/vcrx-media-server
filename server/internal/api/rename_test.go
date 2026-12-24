@@ -1,7 +1,9 @@
 package api
 
 import (
+	"bytes"
 	"fmt"
+	"log/slog"
 	"strings"
 	"testing"
 )
@@ -14,6 +16,8 @@ func TestAdminRenameLibrary(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	var logged bytes.Buffer
+	f.srv.Log = slog.New(slog.NewTextHandler(&logged, nil))
 	path := fmt.Sprintf("/api/v1/admin/libraries/%d/name", tv)
 	put := func(path, name string) resp { return f.do("PUT", path, f.adminTok, map[string]any{"name": name}) }
 	for _, c := range []struct {
@@ -31,6 +35,12 @@ func TestAdminRenameLibrary(t *testing.T) {
 		if r := put(c.path, c.name); r.code != c.code || !strings.Contains(string(r.body), c.says) {
 			t.Errorf("rename to %q = %d %s, want %d %s", c.name, r.code, r.body, c.code, c.says)
 		}
+	}
+	// The only record of a rename: who, which library, and both names. A
+	// refused one writes nothing.
+	want := fmt.Sprintf(`msg="library renamed" library_id=%d from=TV to="TV Shows" by=pete`, tv)
+	if got := logged.String(); strings.Count(got, "library renamed") != 1 || !strings.Contains(got, want) {
+		t.Errorf("log = %s, want %s", got, want)
 	}
 	// Every client lists libraries from here.
 	if r := f.do("GET", "/api/v1/libraries", f.adminTok, nil); !strings.Contains(string(r.body), fmt.Sprintf(`"id":%d,"name":"TV Shows"`, tv)) {

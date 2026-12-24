@@ -196,9 +196,15 @@ func TestRenameRefused(t *testing.T) {
 			t.Errorf("rename to %q = %v", name, err)
 		}
 	}
-	for _, name := range []string{"", "   ", strings.Repeat("a", 101), "TV\nShows", "TV\x00", "TV\tShows", "TV\u0085Shows"} {
+	// Rename and create share one rule.
+	for _, name := range []string{"", "   ", strings.Repeat("\u00e9", 101), "TV\nShows", "TV\x00", "TV\tShows", "TV\u0085Shows",
+		"TV\u2028Shows", "TV\u2029Shows", "TV\u202eShows", "TV\u2067Shows", "TV\u200fShows", "TV\u200bShows", "\ufeffTV", "\u200b",
+		"\u3164", "\u2800 \u2800", "\u0301", "TV\xffShows"} {
 		if _, _, err := a.RenameLibrary(ctx, id, name); err == nil || errors.Is(err, ErrConflict) {
 			t.Errorf("rename to %q = %v, want refused", name, err)
+		}
+		if _, err := a.CreateLibrary(ctx, LibraryInput{Name: name, Kind: "show", RootPath: a.MediaRoots[0]}); err == nil || errors.Is(err, ErrConflict) {
+			t.Errorf("create as %q = %v, want refused", name, err)
 		}
 	}
 	if _, _, err := a.RenameLibrary(ctx, 999, "Other"); !errors.Is(err, ErrNotFound) {
@@ -211,7 +217,7 @@ func TestRenameRefused(t *testing.T) {
 	// The name vcrx.yaml knows a renamed library by is still taken.
 	rename(t, a, id, "TV Shows")
 	_, _, err = a.RenameLibrary(ctx, films.ID, "tv")
-	if !errors.Is(err, ErrConflict) || !strings.Contains(err.Error(), "vcrx.yaml knows") {
+	if !errors.Is(err, ErrConflict) || !strings.Contains(err.Error(), `The name "TV" is kept for the library "TV Shows"`) {
 		t.Errorf("rename to another's config name = %v", err)
 	}
 	if _, err := a.CreateLibrary(ctx, LibraryInput{Name: "tv", Kind: "show", RootPath: a.MediaRoots[0]}); !errors.Is(err, ErrConflict) {
@@ -221,7 +227,26 @@ func TestRenameRefused(t *testing.T) {
 	rename(t, a, id, "tv shows")
 	rename(t, a, id, "Tv")
 	restart(t, a, specs)
-	rename(t, a, id, strings.Repeat("a", 100))
+	// The limit counts characters, not bytes.
+	rename(t, a, id, strings.Repeat("\u00e9", 100))
+}
+
+// A library stored under a name that would be refused today still loads, and
+// its vcrx.yaml entry is still applied and recorded.
+func TestExistingNameIsNotRechecked(t *testing.T) {
+	a, specs, id := renameFixture(t)
+	for _, name := range []string{"TV\u200bShows", "TV\tShows", strings.Repeat("a", 101), "\u200b"} {
+		if _, err := a.DB.Exec(`UPDATE libraries SET name = ?, config_name = NULL`, name); err != nil {
+			t.Fatal(err)
+		}
+		specs[0].Name, specs[0].ScanIntervalMinutes = name, 90
+		restart(t, a, specs)
+		intact(t, a, id, name)
+		if l := list(t, a)[0]; l.ConfigName != name || l.ScanIntervalMinutes != 90 {
+			t.Fatalf("after a start = %+v", l)
+		}
+		specs[0].ScanIntervalMinutes = 60
+	}
 }
 
 // A library vcrx.yaml never declared has no link to it, so an entry added

@@ -12,9 +12,11 @@ import (
 	"path/filepath"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/pete-builds/vcrx-media-server/server/internal/config"
 	"github.com/pete-builds/vcrx-media-server/server/internal/db"
+	"github.com/pete-builds/vcrx-media-server/server/internal/federation"
 	"github.com/pete-builds/vcrx-media-server/server/internal/fsafe"
 	"github.com/pete-builds/vcrx-media-server/server/internal/policy"
 )
@@ -93,13 +95,28 @@ func (a *Admin) ValidateRoot(root string) (string, error) {
 	return "", fmt.Errorf("root path %s is not under a configured media root (%s)", root, strings.Join(a.MediaRoots, ", "))
 }
 
-// cleanName is a library name as stored: trimmed, and 1 to 100 bytes.
+// cleanName is a new library name as it will be stored: trimmed, 1 to 100
+// characters, with something to see and nothing that hides or reorders text.
+// Names already stored are not held to it.
 func cleanName(name string) (string, error) {
 	name = strings.TrimSpace(name)
-	if name == "" || len(name) > 100 {
+	if name == "" || utf8.RuneCountInString(name) > 100 {
 		return "", errors.New("library name must be 1 to 100 characters")
 	}
+	if !utf8.ValidString(name) || strings.ContainsFunc(name, func(r rune) bool { return federation.Unsafe(r) || unicode.Is(unicode.Cf, r) }) {
+		return "", errors.New("library name must not contain control characters, line breaks or invisible formatting marks")
+	}
+	if !strings.ContainsFunc(name, visible) {
+		return "", errors.New("library name has nothing visible in it")
+	}
 	return name, nil
+}
+
+// visible reports a rune that draws something on its own: not a space, a
+// combining mark, a filler or the blank braille pattern.
+func visible(r rune) bool {
+	return unicode.IsGraphic(r) && !unicode.IsSpace(r) && r != '\u2800' &&
+		!unicode.In(r, unicode.Mn, unicode.Me, unicode.Other_Default_Ignorable_Code_Point)
 }
 
 // nameTaken is an ErrConflict that says which library holds the name.
@@ -113,8 +130,8 @@ type querier interface {
 }
 
 // checkNameFree refuses a name that a library other than self (0 for a new
-// one) is shown by, or is declared by in vcrx.yaml, whatever the letter case.
-// A second library under a declared name would be ambiguous at the next start.
+// one) is shown by, or was last listed under in vcrx.yaml, whatever the letter
+// case. A second library under that name would be ambiguous at a start.
 func checkNameFree(ctx context.Context, q querier, self int64, name string) error {
 	rows, err := q.QueryContext(ctx, `SELECT name, COALESCE(config_name, '') FROM libraries WHERE id <> ?`, self)
 	if err != nil {
@@ -130,7 +147,7 @@ func checkNameFree(ctx context.Context, q querier, self int64, name string) erro
 			return nameTaken(fmt.Sprintf("A library named %q already exists.", shown))
 		}
 		if strings.EqualFold(declared, name) {
-			return nameTaken(fmt.Sprintf("vcrx.yaml knows the library %q by the name %q. Choose another name.", shown, declared))
+			return nameTaken(fmt.Sprintf("The name %q is kept for the library %q, which vcrx.yaml has listed under it. Choose another name.", declared, shown))
 		}
 	}
 	return rows.Err()
@@ -143,9 +160,6 @@ func (a *Admin) RenameLibrary(ctx context.Context, id int64, name string) (strin
 	name, err := cleanName(name)
 	if err != nil {
 		return "", Library{}, err
-	}
-	if strings.ContainsFunc(name, unicode.IsControl) {
-		return "", Library{}, errors.New("library name must not contain control characters")
 	}
 	// One transaction, so two renames cannot both take a name.
 	tx, err := a.DB.BeginTx(ctx, nil)
@@ -172,12 +186,11 @@ func (a *Admin) RenameLibrary(ctx context.Context, id int64, name string) (strin
 	return old, lib, err
 }
 
+// normalize trims and checks an input. The name's own rules are cleanName's,
+// applied only where a name is new, so that vcrx.yaml still matches a library
+// stored under any name.
 func (in *LibraryInput) normalize() error {
-	name, err := cleanName(in.Name)
-	if err != nil {
-		return err
-	}
-	in.Name = name
+	in.Name = strings.TrimSpace(in.Name)
 	if in.Kind != "movie" && in.Kind != "show" && in.Kind != "music" && in.Kind != "audiobook" {
 		return errors.New("kind must be movie, show, music or audiobook")
 	}
@@ -198,6 +211,9 @@ func (in *LibraryInput) normalize() error {
 
 func (a *Admin) CreateLibrary(ctx context.Context, in LibraryInput) (Library, error) {
 	if err := in.normalize(); err != nil {
+		return Library{}, err
+	}
+	if _, err := cleanName(in.Name); err != nil {
 		return Library{}, err
 	}
 	root, err := a.ValidateRoot(in.RootPath)

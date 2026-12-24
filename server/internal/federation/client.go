@@ -218,6 +218,12 @@ func ReadError(resp *http.Response) error {
 	return out
 }
 
+// Unsafe reports a control character, line separator or bidirectional
+// override: what can make a title read as something it is not.
+func Unsafe(r rune) bool {
+	return r < 0x20 || (r >= 0x7f && r < 0xa0) || r == 0x2028 || r == 0x2029 || (r >= 0x202a && r <= 0x202e) || (r >= 0x2066 && r <= 0x2069)
+}
+
 // Clean makes a peer's text safe to keep: valid UTF-8, no control characters,
 // trimmed, at most max characters. ok is false when nothing is left.
 func Clean(s string, max int) (string, bool) {
@@ -227,9 +233,7 @@ func Clean(s string, max int) (string, bool) {
 	var b strings.Builder
 	n := 0
 	for _, r := range s {
-		if r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0) || r == 0x2028 || r == 0x2029 || (r >= 0x202a && r <= 0x202e) || (r >= 0x2066 && r <= 0x2069) {
-			// Control characters, line separators and bidirectional overrides,
-			// which can make a title read as something it is not.
+		if Unsafe(r) {
 			if r == '\n' || r == '\t' {
 				r = ' '
 			} else {
