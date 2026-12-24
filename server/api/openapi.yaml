@@ -163,9 +163,12 @@ paths:
     post:
       operationId: redeemInvite
       summary: >-
-        Spend an invite (from its link or QR code) and sign this device in as its own principal: no username,
-        password or email. Each invite works once; a replay, a revoked or an expired invite is refused with
-        invalid_invite, and wrong invites are limited per address like wrong passwords. The device sees only
+        Spend one of an invite's devices (from its link or QR code) and sign this device in as its own principal:
+        no username, password or email. A device invite covers 3 devices in the 7 days after it was made (or
+        until it expires, if sooner), and a lent tape's covers one; each device's access ends when the invite
+        expires, whenever it joined. A device still signed in that joined with the same device invite spends
+        nothing: the answer is that device with the session it came with, token included, even once the invite is
+        used up. An unknown, used up, closed, revoked or expired invite is refused with invalid_invite, the same answer for each, and wrong invites are limited per address like wrong passwords. The device sees only
         the invite's scope, never the profile picker. With cookie set, the X-VCRX-Client header is required.
       security: []
       requestBody:
@@ -1400,8 +1403,9 @@ paths:
     post:
       operationId: adminMintInvite
       summary: >-
-        Mint an invite: a link and a QR code that sign one device in with this scope. The secret is in this
-        answer only; the server keeps its SHA-256.
+        Mint an invite: a link and a QR code that sign up to 3 of a person's devices in with this scope, within
+        7 days. The answer's device is the first of them, pending until it joins; each later one is listed once it
+        joins. The secret is in this answer only; the server keeps its SHA-256.
       requestBody:
         required: true
         content: { application/json: { schema: { $ref: "#/components/schemas/InviteScope" } } }
@@ -1424,7 +1428,8 @@ paths:
       operationId: adminRevokeDevice
       summary: >-
         Revoke one device. Its sessions end, so its next request is refused, and any stream it has open stops
-        now, with a message in history. Other devices are untouched.
+        now, with a message in history. The invite it came from takes no more devices, so its link cannot bring it
+        back. Other devices are untouched, those that joined with the same invite included.
       parameters:
         - { name: device_id, in: path, required: true, schema: { type: integer } }
       responses:
@@ -4279,7 +4284,7 @@ components:
         name: { type: string }
         source: { type: string, enum: [invite, pairing] }
         peer: { type: boolean, description: A linked friend's server rather than a device. }
-        state: { type: string, enum: [pending, active, revoked, expired] }
+        state: { type: string, enum: [pending, active, revoked, expired], description: "expired is also an invite nobody opened in time." }
         scope:
           type: object
           properties:
@@ -4300,6 +4305,9 @@ components:
         device_model: { type: [string, "null"] }
         platform: { type: [string, "null"] }
         client: { type: [string, "null"] }
+        devices_used: { type: integer, description: "How many devices have joined with the invite this one came from, e.g. 1 of 3." }
+        devices_allowed: { type: integer, description: "How many devices that invite covers: 3 for a device invite, 1 for a lent tape, a server invite, a paired TV or an invite made before this was added." }
+        invite_open_until: { type: [integer, "null"], description: "When that invite's link stops taking new devices, in Unix milliseconds; null once it takes no more (used up, closed by a revoke, or past its window)." }
     Peer:
       type: object
       description: A friend's server this one has linked to. Its token never leaves this server.
