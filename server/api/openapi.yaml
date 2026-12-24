@@ -1674,6 +1674,37 @@ paths:
         "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/AdminLibrary" } } } }
         "400": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /api/v1/admin/libraries/{library_id}/name:
+    put:
+      operationId: adminRenameLibrary
+      summary: Change the name a library is shown by. Admin and LAN only.
+      description: >-
+        The library keeps its id, titles, grants, shares and watch history. A
+        library declared in vcrx.yaml stays matched to its entry under the old
+        name, so the file needs no edit. The name is trimmed, 1 to 100
+        characters, with something visible, and without control characters,
+        line separators or formatting marks (the zero width joiner and
+        non-joiner are allowed); the same rule holds for a new
+        library. No other library may be shown by it, or have been listed
+        under it in vcrx.yaml, whatever the letter case (409).
+      parameters:
+        - { name: library_id, in: path, required: true, schema: { type: integer } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, maxLength: 100 }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/AdminLibrary" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
   /api/v1/admin/libraries/{library_id}/scan:
     post:
       operationId: adminScanLibrary
@@ -4718,7 +4749,7 @@ components:
       type: object
       required: [name, kind, root_path]
       properties:
-        name: { type: string }
+        name: { type: string, maxLength: 100 }
         kind: { type: string, enum: [movie, show, music, audiobook] }
         root_path: { type: string, description: Absolute path inside the container, under a configured media root. }
         grouping: { type: string, enum: [folder, title_year], default: folder }

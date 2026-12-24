@@ -516,7 +516,8 @@ func fingerprint(ctx context.Context, db *sql.DB) (string, error) {
 		return `(SELECT COUNT(*) || ',' || IFNULL(SUM(missing_since IS NULL), 0) || ',' || IFNULL(MAX(updated_at), 0) FROM ` +
 			table + ` WHERE library_id IN ` + shared + `)`
 	}
-	q := `SELECT IFNULL((SELECT group_concat(library_id) FROM (SELECT library_id FROM dlna_libraries ORDER BY library_id)), '')`
+	// Which libraries, under which names: their folders are titled by them.
+	q := `SELECT IFNULL((SELECT group_concat(id || ',' || quote(name)) FROM (SELECT id, name FROM libraries WHERE id IN ` + shared + ` ORDER BY id)), '')`
 	for _, t := range []string{"items", "media_versions", "music_artists", "music_albums", "music_tracks", "audiobook_books", "audiobook_files"} {
 		q += ` || '|' || ` + part(t)
 	}

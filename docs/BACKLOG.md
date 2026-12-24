@@ -114,7 +114,7 @@ The phone's per-row audiobook calls pass `facets=0` too (#231). No more work on 
 
 Also asked the same day: item 1 above, changed to a splash animation, and items 2 and 4, widened to movies and TV shows on the web and Android apps. Items 3 and 7 were confirmed. Items 12 to 15 were suggestions from 2026-11-30 that Pete agreed to.
 
-### 10. Call the TV library "TV Shows"
+### 10. ~~Call the TV library "TV Shows"~~ (built in #267)
 
 **Asked:** rename the "TV" entry in the navigation to "TV Shows".
 

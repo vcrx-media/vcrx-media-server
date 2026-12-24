@@ -322,6 +322,7 @@ func (s *Server) Routes() []route {
 		{"GET", "/api/v1/speedtest", signedIn, s.speedTest},
 		{"GET", "/api/v1/admin/libraries", adminOnly, s.adminLibraries},
 		{"POST", "/api/v1/admin/libraries", adminOnly, s.adminCreateLibrary},
+		{"PUT", "/api/v1/admin/libraries/{library_id}/name", adminOnly, s.adminRenameLibrary},
 		{"POST", "/api/v1/admin/libraries/{library_id}/scan", adminOnly, s.adminScan},
 		{"GET", "/api/v1/admin/folders", adminOnly, s.adminFolders},
 		{"GET", "/api/v1/admin/scans", adminOnly, s.adminScans},
