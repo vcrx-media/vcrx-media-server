@@ -4646,6 +4646,17 @@ components:
             Play one of the item's extras (a trailer) instead of a version. item_id may then be omitted or 0; when
             given it must be the extra's item. Same decision ladder and policy as a version; no watch state is
             written, and theme music is refused (422).
+        subtitle_track_id:
+          type: integer
+          description: >-
+            A picture subtitle (PGS, VobSub, DVB) the viewer picked: an id from the version's subtitle_tracks.
+            Unless the device plays the file directly and lists the track's codec in subtitle_codecs (sidecar
+            files are never drawn by a player), the decision is transcode with the subtitle drawn into the
+            picture, under the same policy and limits as any conversion (403, or 422 when the device takes no
+            converted stream). version_id may be omitted: the track names its version. A text track's id changes
+            nothing; an unknown one is 404. Send it only when a session of this title answered subtitle_burn:
+            an older server rejects the field (400). Ignored with extra_id. The user's subtitle delay is not
+            applied to a drawn subtitle.
     SubtitleSource:
       type: object
       required: [track_id, url, codec, mime_type]
@@ -4669,6 +4680,12 @@ components:
         item_id: { type: integer }
         extra_id: { type: integer, description: Present when the session plays an extra. }
         version: { $ref: "#/components/schemas/Version", description: "The file being played; for an extra, its id is the extra's." }
+        subtitle_burn:
+          type: boolean
+          description: >-
+            Present and true when the version has picture subtitles and this server would draw one into the
+            picture for this device and user: ask again with subtitle_track_id. Not relayed for a friend's title.
+        burned_subtitle_id: { type: integer, description: Present when this picture subtitle is drawn into the stream. }
         stream:
           type: object
           required: [url, protocol]

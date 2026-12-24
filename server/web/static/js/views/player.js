@@ -21,6 +21,11 @@ import { state } from "../app.js";
 // - hls: the same converted stream as an HLS playlist, for Safari, which
 //   cannot play the fmp4 one. It seeks the same way: the seek endpoint starts
 //   a stream at the position and answers with its playlist.
+//
+// A picture subtitle is drawn into the picture by the server, so choosing one
+// or leaving it is a new session at the same position (switchBurn). The
+// session is asked for first, so a refusal leaves playback as it is.
+let handoff = null; // that new session, for the view that plays it
 export async function playerView({ match, params }) {
   // #/peer/<peer>/play/<item> plays a friend's title: the same player, every
   // call under /peers/<peer>, which this server relays to the friend's.
@@ -31,6 +36,8 @@ export async function playerView({ match, params }) {
   const body = { item_id: itemId, capabilities: capabilities() };
   if (params.get("version")) body.version_id = Number(params.get("version"));
   if (params.get("start") !== null) body.start_position_ms = Number(params.get("start")) || 0;
+  // burn=<track id>: play with that picture subtitle drawn in.
+  if (Number(params.get("burn"))) body.subtitle_track_id = Number(params.get("burn"));
   // A trailer or other extra of the item (views/extras.js) plays from its start.
   if (params.get("extra")) Object.assign(body, { extra_id: Number(params.get("extra")), start_position_ms: 0 });
 
@@ -52,9 +59,22 @@ export async function playerView({ match, params }) {
   }
 
   let session, item;
+  const taken = handoff && handoff.hash === location.hash ? handoff : null;
+  handoff = null;
+  // The switch's position is for this view only: a reload resumes from what has
+  // been saved since.
+  if (taken) {
+    const [path, query] = location.hash.split("?");
+    const kept = new URLSearchParams(query);
+    kept.delete("start");
+    history.replaceState(history.state, "", `${path}?${kept}`);
+  }
+  const asked = Promise.resolve(taken ? taken.session : api(`${base}/playback/sessions`, { method: "POST", body }));
   try {
-    [session, item] = await Promise.all([api(`${base}/playback/sessions`, { method: "POST", body }), api(`${base}/items/${itemId}`)]);
+    [session, item] = await Promise.all([asked, api(`${base}/items/${itemId}`)]);
   } catch (err) {
+    asked.then((s) => api(`${base}/playback/sessions/${s.session_id}/events`, { method: "POST", body: { type: "stop", position_ms: s.resume_position_ms || 0 } }))
+      .catch(() => {});
     const why = err instanceof ApiError ? err.message : "The server could not start playback.";
     shell.append(h("div", { class: "top" }, backBtn), h("div", { class: "overlay" },
       errorBox("This cannot play in the browser", why, h("p", { class: "faint" }, "The TV app may still play it."))));
@@ -71,7 +91,10 @@ export async function playerView({ match, params }) {
   const status = h("div", { class: "status", hidden: true });
   const overlay = h("div", { class: "overlay", hidden: true });
   let offsetMs = 0; // where the current converted stream starts in the file
-  const pos = () => offsetMs + Math.round((video.currentTime || 0) * 1000);
+  // The position a converted stream was last asked for, until that stream
+  // plays: before then the element says nothing about where the viewer is.
+  let wanted = null;
+  const pos = () => wanted ?? offsetMs + Math.round((video.currentTime || 0) * 1000);
   const dur = () => (converted ? totalMs || null : Number.isFinite(video.duration) ? Math.round(video.duration * 1000) : null);
 
   // An iPhone puts only a <video> full screen, with its own controls.
@@ -116,14 +139,17 @@ export async function playerView({ match, params }) {
   const subs = session.webvtt_subtitles || [];
   const canSearch = !!(session.subtitle_search && session.subtitle_search.enabled);
   // Picture subtitles (PGS, VobSub, DVB) cannot be drawn in a browser, so the
-  // server sends no WebVTT copy. They are listed greyed out, so the file does
-  // not look as if it had none.
+  // server sends no WebVTT copy. It can draw them into the picture
+  // (subtitle_burn); where it cannot, they are listed greyed out, so the file
+  // does not look as if it had none.
+  const burned = session.burned_subtitle_id || 0;
+  const canBurn = !!session.subtitle_burn;
   const pictureSubs = ((session.version && session.version.subtitle_tracks) || []).filter((t) => t.is_image_based);
   const subSel = subs.length || canSearch || pictureSubs.length ? h("select", { "aria-label": "Subtitles" },
     h("option", { value: "" }, "Subtitles off"),
     subs.map((t, i) => h("option", { value: String(i) }, subLabel(t))),
-    pictureSubs.map((t) => h("option", { value: `picture-${t.id}`, class: "sub-picture", disabled: true, title: PICTURE_SUBS_NOTE },
-      pictureLabel(t))),
+    pictureSubs.map((t) => h("option", { value: `picture-${t.id}`, class: canBurn ? "sub-burn" : "sub-picture", disabled: !canBurn,
+      title: canBurn ? PICTURE_BURN_NOTE : PICTURE_SUBS_NOTE }, pictureLabel(t, canBurn))),
     canSearch ? h("option", { value: "search" }, "Search for subtitles…") : null) : null;
   // Search and timing live in subtitle-tools.js. The server shifts the cues it
   // serves by the saved delay, so a change refetches the chosen track.
@@ -133,7 +159,8 @@ export async function playerView({ match, params }) {
       let i = subs.findIndex((x) => x.track_id === t.track_id);
       if (i < 0) {
         i = subs.push(t) - 1;
-        subSel.insertBefore(h("option", { value: String(i) }, subLabel(t)), subSel.querySelector('option.sub-picture, option[value="search"]'));
+        subSel.insertBefore(h("option", { value: String(i) }, subLabel(t)),
+          subSel.querySelector('option.sub-burn, option.sub-picture, option[value="search"]'));
       }
       subSel.value = String(i);
       subSel.dispatchEvent(new Event("change"));
@@ -141,6 +168,10 @@ export async function playerView({ match, params }) {
   const timing = subSel ? subtitleTiming({ versionId: session.version.id, initialMs: session.subtitle_offset_ms,
     onChange: () => { cueCache.clear(); if (subChoice !== "") subSel.dispatchEvent(new Event("change")); } }) : null;
   if (timing) timing.el.hidden = true;
+  if (burned && subSel) {
+    subChoice = `picture-${burned}`;
+    subSel.value = subChoice;
+  }
   const cueCache = new Map();
   let shownCues = null;
   let textTrack = null;
@@ -162,9 +193,10 @@ export async function playerView({ match, params }) {
   // language this profile last chose in this browser, else the browser's, a
   // full track before a forced one, else the first full track.
   const ccKey = `vcrx.cc.${(state.me && state.me.id) || 0}`;
-  const ccBtn = subs.length ? h("button", { class: "btn btn-small cc-btn", type: "button", "aria-pressed": "false",
+  const ccBtn = subs.length ? h("button", { class: "btn btn-small cc-btn", type: "button", "aria-pressed": String(!!burned),
     title: "Subtitles on or off (C)" }, "CC") : null;
   function toggleCC() {
+    if (burned) { switchBurn(0); return; }
     if (!subSel || !subs.length) return;
     if (subChoice !== "") { subSel.value = ""; subSel.dispatchEvent(new Event("change")); return; }
     const want = [localStorage.getItem(ccKey), navigator.language].filter(Boolean).map(englishLanguage);
@@ -184,6 +216,13 @@ export async function playerView({ match, params }) {
 
   if (subSel) subSel.addEventListener("change", async () => {
     if (subSel.value === "search") { subSel.value = subChoice; finder.open(); return; }
+    const picture = subSel.value.startsWith("picture-") ? Number(subSel.value.slice("picture-".length)) : 0;
+    if (picture || burned) {
+      const text = picture || subSel.value === "" ? null : subs[Number(subSel.value)];
+      subSel.value = subChoice; // until the server says yes
+      switchBurn(picture, text && text.track_id);
+      return;
+    }
     subChoice = subSel.value;
     if (ccBtn) ccBtn.setAttribute("aria-pressed", String(subChoice !== ""));
     const chosen = subChoice === "" ? null : subs[Number(subChoice)];
@@ -216,23 +255,108 @@ export async function playerView({ match, params }) {
   // Converted streams: start or restart at a position, on the chosen audio
   // track (null lets the server pick one the browser decodes).
   let loadSeq = 0;
-  let audioIndex = null;
+  // The stream on the element: the load it answers, the position that load
+  // asked for, and whether it has played.
+  let shown = null;
+  let audioIndex = params.get("audio") ? Number(params.get("audio")) : null;
   async function loadAt(ms) {
     const seq = ++loadSeq;
     showStatus("Loading");
     const target = Math.max(0, Math.min(ms, totalMs ? totalMs - 1000 : ms));
+    wanted = target;
     // The audio track goes on the fmp4 stream's URL, or to the seek that
     // starts an HLS stream.
     const audio = audioIndex === null ? "" : `&audio=${audioIndex}`;
-    const at = await api(`${base}/playback/sessions/${session.session_id}/seek?position_ms=${target}${hls ? audio : ""}`);
+    let at;
+    try {
+      at = await api(`${base}/playback/sessions/${session.session_id}/seek?position_ms=${target}${hls ? audio : ""}`);
+    } catch (e) {
+      if (seq === loadSeq && shown?.played) showStatus(""); // it plays on
+      // The newest load failed, so the stream on the element is current again:
+      // its own position counts once it has played, its target until then.
+      if (seq === loadSeq && shown) {
+        shown.seq = seq;
+        wanted = shown.played ? null : shown.target;
+      }
+      throw e;
+    }
+    // An HLS stream is started by the seek, so one that answers after the
+    // session was stopped has to be stopped again.
+    if (hls && ended) report("stop", { position_ms: unwatched() }, true);
     if (seq !== loadSeq) return;
+    shown = { seq, target, played: false };
     offsetMs = at.start_ms;
     video.src = hls ? at.url : at.url + audio;
     applyCues();
     video.play().catch(() => {});
   }
 
+  // switchBurn plays on with picture subtitle trackId drawn in, or with none
+  // (0), then showing text subtitle textId if one is given. One switch runs at
+  // a time; it resolves false when the server gave no new session.
+  let switching = null;
+  function switchBurn(trackId, textId) {
+    if (trackId !== burned) switching ||= replaceSession(trackId, textId);
+    return switching;
+  }
+  async function replaceSession(trackId, textId) {
+    // A file played directly reports where it is only once it has loaded.
+    const at = converted || started || video.currentTime > 0 ? pos() : session.resume_position_ms || 0;
+    const next = { ...body, version_id: session.version.id, start_position_ms: at, subtitle_track_id: trackId || undefined };
+    let made;
+    try {
+      made = await api(`${base}/playback/sessions`, { method: "POST", body: next });
+    } catch (e) {
+      switching = null;
+      toast(e.message || "Subtitles could not be turned on.");
+      return false;
+    }
+    if (!shell.isConnected || cut) {
+      // The viewer left while it was asked for: nothing will play it.
+      api(`${base}/playback/sessions/${made.session_id}/events`, { method: "POST", body: { type: "stop", position_ms: started ? at : unwatched(), duration_ms: dur() }, keepalive: true })
+        .catch(() => {});
+      return true;
+    }
+    // A seek made while the session was asked for counts too.
+    const now = converted || started || video.currentTime > 0 ? pos() : at;
+    const q = new URLSearchParams(params);
+    q.set("version", String(session.version.id));
+    q.set("start", String(now));
+    q.set("before", "done");
+    if (trackId) q.set("burn", String(trackId));
+    else q.delete("burn");
+    if (audioIndex === null) q.delete("audio");
+    else q.set("audio", String(audioIndex));
+    handoff = { hash: `#${location.hash.slice(1).split("?")[0]}?${q}`, session: { ...made, resume_position_ms: now }, textId };
+    location.replace(handoff.hash);
+    return true;
+  }
+  // A burned stream that never starts (every conversion slot taken) goes back
+  // to playing without the subtitle, and says playback failed if that cannot be
+  // had either.
+  function burnFailed(why) {
+    if (ended) return true; // the viewer left, or the session was stopped
+    if (!burned || started) return false;
+    const msg = why || "Those subtitles could not be turned on. The server may be converting as much as it allows.";
+    toast(msg);
+    switchBurn(0).then((ok) => {
+      if (ok || ended || !shell.isConnected) return;
+      report("error", { message: `web: a burned subtitle stream did not start, nor did playing without it: ${msg}` });
+      ended = true;
+      overlay.replaceChildren(errorBox("Playback failed", msg, h("button", { class: "btn", type: "button", onclick: back }, "Back")));
+      overlay.hidden = false;
+    });
+    return true;
+  }
+
+  // Nothing was watched, so a stop leaves the resume point where it was.
+  function unwatched() {
+    const w = item.watch || {};
+    return w.played ? 0 : w.position_ms || 0;
+  }
+
   const sid = session.session_id;
+  let cut = false; // stopped by an administrator
   let started = false, ended = false, paused = false, lastPos = 0, seekFrom = null;
   const report = (type, extra = {}, keepalive = false) =>
     api(`${base}/playback/sessions/${sid}/events`, { method: "POST", body: { type, position_ms: pos(), duration_ms: dur(), ...extra }, keepalive })
@@ -242,7 +366,7 @@ export async function playerView({ match, params }) {
 
   function terminated(message) {
     if (ended) return;
-    ended = true;
+    ended = cut = true;
     video.pause();
     video.removeAttribute("src");
     video.load();
@@ -304,7 +428,11 @@ export async function playerView({ match, params }) {
     const from = pos();
     if (converted) {
       if (started) report("seek", { from_position_ms: from });
-      loadAt(ms).catch((e) => toast(e.message));
+      loadAt(ms).catch((e) => {
+        if (!shell.isConnected) return;
+        if (shown) toast(e.message);
+        else noStream(e); // it replaced the first load, so nothing is playing
+      });
     } else {
       video.currentTime = ms / 1000;
     }
@@ -318,6 +446,7 @@ export async function playerView({ match, params }) {
     audioSel = h("select", { "aria-label": "Audio" },
       h("option", { value: "" }, "Audio: automatic"),
       tracks.map((t) => h("option", { value: String(t.index) }, audioLabel(t))));
+    audioSel.value = audioIndex === null ? "" : String(audioIndex);
     audioSel.addEventListener("change", () => {
       audioIndex = audioSel.value === "" ? null : Number(audioSel.value);
       loadAt(pos()).catch((e) => toast(e.message));
@@ -344,6 +473,10 @@ export async function playerView({ match, params }) {
   });
   let recoveries = 0;
   video.addEventListener("playing", () => {
+    if (shown) {
+      shown.played = true;
+      if (shown.seq === loadSeq) wanted = null;
+    }
     recoveries = 0;
     showStatus("");
     if (!started) { started = true; report("start"); }
@@ -395,6 +528,7 @@ export async function playerView({ match, params }) {
       const r = await fetch(video.currentSrc, { method: "HEAD", credentials: "same-origin" });
       if (r.status === 410) return terminated();
     } catch { /* fall through */ }
+    if (burnFailed()) return;
     const code = video.error ? video.error.code : 0;
     // A file played directly: a dropped connection (a phone between Wi-Fi and
     // mobile data, a tunnel) loads it again where it stopped, three times,
@@ -409,6 +543,8 @@ export async function playerView({ match, params }) {
     if (hls && code !== 4 && recoveries < 2) {
       recoveries++;
       loadAt(pos()).catch((e) => {
+        // Said to the server, so it frees the stream's place at once.
+        report("error", { message: `web: the stream could not be started again: ${e.message}` });
         ended = true;
         overlay.replaceChildren(errorBox("Playback failed", e.message, h("button", { class: "btn", type: "button", onclick: back }, "Back")));
         overlay.hidden = false;
@@ -440,13 +576,28 @@ export async function playerView({ match, params }) {
   };
   window.addEventListener("online", onOnline);
 
+  // There is no stream on the element and none is coming.
+  function noStream(e) {
+    if (e.code === "session_terminated") return terminated(e.message);
+    if (burnFailed(e.message)) return;
+    showStatus("");
+    overlay.replaceChildren(errorBox("Playback failed", e.message, h("button", { class: "btn", type: "button", onclick: back }, "Back")));
+    overlay.hidden = false;
+  }
+
   if (converted) {
-    loadAt(session.resume_position_ms || 0).catch((e) => {
-      overlay.replaceChildren(errorBox("Playback failed", e.message, h("button", { class: "btn", type: "button", onclick: back }, "Back")));
-      overlay.hidden = false;
-    });
+    loadAt(session.resume_position_ms || 0).catch(noStream);
   } else {
     video.src = session.stream.url;
+  }
+
+  // Coming back from a burned stream to a text subtitle.
+  if (taken && taken.textId && subSel) {
+    const i = subs.findIndex((t) => t.track_id === taken.textId);
+    if (i >= 0) {
+      subSel.value = String(i);
+      subSel.dispatchEvent(new Event("change"));
+    }
   }
 
   const beat = setInterval(() => {
@@ -534,8 +685,12 @@ export async function playerView({ match, params }) {
   };
   document.addEventListener("keydown", onKey);
 
+  // A converted session is stopped even if it never played: its conversion
+  // would otherwise hold one of the server's places until it times out.
   const stop = () => {
-    if (started && !ended) { ended = true; report("stop", {}, true); }
+    if (ended || !(started || converted)) return;
+    ended = true;
+    report("stop", started ? {} : { position_ms: unwatched() }, true);
   };
   window.addEventListener("pagehide", stop);
 
@@ -616,13 +771,15 @@ function subLabel(t) {
 }
 
 const PICTURE_SUBS_NOTE = "Picture subtitles need the TV app";
+const PICTURE_BURN_NOTE = "Drawn into the picture by the server, which converts the video";
 const PICTURE_SUB_FORMATS = { hdmv_pgs_subtitle: "PGS", dvd_subtitle: "VobSub", dvb_subtitle: "DVB", xsub: "XSUB" };
 
-// pictureLabel names a picture subtitle track and says why it cannot be chosen.
-function pictureLabel(t) {
+// pictureLabel names a picture subtitle track and, when it cannot be chosen,
+// says why.
+function pictureLabel(t, canBurn) {
   const lang = t.language ? languageName(t.language) : "Unknown";
   const format = PICTURE_SUB_FORMATS[(t.codec || "").toLowerCase()] || "";
-  return [t.title || lang, format ? `(${format})` : "", t.is_forced ? "(forced)" : "", "·", PICTURE_SUBS_NOTE].filter(Boolean).join(" ");
+  return [t.title || lang, format ? `(${format})` : "", t.is_forced ? "(forced)" : "", ...(canBurn ? [] : ["·", PICTURE_SUBS_NOTE])].filter(Boolean).join(" ");
 }
 
 function audioLabel(t) {
