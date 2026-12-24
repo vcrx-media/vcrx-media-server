@@ -25,6 +25,8 @@ For every server deploy and every TV APK. A box is ticked only when the step ran
       the app checksums to that file; never replace it,** or the server downloads lose theirs:
       `gh release download vX.Y.Z -p SHA256SUMS.txt`, then `shasum -a 256 vcrx-*.apk >> SHA256SUMS.txt`, then
       `gh release upload vX.Y.Z vcrx-*.apk SHA256SUMS.txt --clobber`.
+- [ ] The Mac install points at the release: `scripts/release-formula.sh vX.Y.Z`, then commit
+      `Formula/vcrx.rb` in a pull request and merge it.
 - [ ] The version running now is noted, so there is something to go back to.
 - [ ] A migration is coming: the pre-migration backup will be written to `data/config/backups`; there is free space
       for another copy of the database.
