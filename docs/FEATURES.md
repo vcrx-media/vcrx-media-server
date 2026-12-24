@@ -50,6 +50,7 @@ Open `http://<server>:3750/` in a browser. It is part of the server: no separate
 
 `android/` is a separate Gradle project (`io.github.pete_builds.vcrx.mobile`), built the same way as the TV app (a pinned Docker image, `android/build-apk.sh`, its own signing key) and checked by `.github/workflows/android.yml`. [android/README.md](../android/README.md) has the details.
 
+- **Opening:** a cold start from the app's icon plays a one-second splash, a tracking line that settles the VCRX name on black, in this app and the TV's. Home loads behind it; a tap or a key press ends it. With animations off on the device it is a still frame for half a second.
 - **Sign in:** a server address (plain http to a public host asks first), username and password, password-free on trusted networks, "Who's watching?" with PINs, or **Open an invite link** with the link Settings > Devices copies. An invited device streams and never sees a Download button.
 - **Watch:** Home rows, libraries, details with seasons, episodes and cast, search. The phone sends the decoders it really has, so the server plays the file directly or converts it as it does for the TV; resume, playback events, Skip Intro and Skip Credits, subtitles, picture in picture.
 - **Music:** albums, artists, a queue, shuffle, and background playback with notification and lock screen controls.
@@ -117,6 +118,8 @@ List `overlays` under a library in `vcrx.yaml` and the server draws badges onto 
 | `ribbon` | A diagonal corner ribbon, default `TOP RATED` | `min_rating` (8.0), `min_votes` (25,000 for IMDb), `text` |
 
 All three take `position`: `top_left`, `top_right`, `bottom_left` or `bottom_right`. Badges are VCRX's own lettering, not copies of third-party logos. Kometa's `ribbon` default draws on IMDb Top 250 and Rotten Tomatoes lists that VCRX has no source for, so VCRX's ribbon is a rule on the IMDb rating and vote count instead.
+
+**Technical details:** a movie or episode page shows its credits, studio, country, release date and ratings; each file's name, video, audio, subtitles and size are behind a Technical details button, closed until you press it. The web app, the TV app and the phone app all have it; on the TV, Back closes it while the remote is on it, and otherwise leaves the page.
 
 **Cast:** a details page lists up to 20 actors in billing order, an episode's guests before its show's cast, each with the part they played and a round headshot (initials when there is none). With a TMDb key, a movie's cast comes from its credits and a show's from every season (most episodes first, under the part played most), not only the latest season's regulars. Headshots download once per person at 185 pixels wide into the metadata folder and are served only for the cast of a title the viewer can open. Actors from an NFO keep their names and get no photo.
 
@@ -238,7 +241,7 @@ Rebuilds also follow TMDb: after each enrichment pass that matched anything and 
 
 ## Skip Intro and Skip Credits
 
-A season's episodes share their theme song and usually their end credits. VCRX compares the first 10 minutes of each episode with its neighbours' by audio fingerprint, and the last 8 minutes likewise: the stretch heard in most of them is the intro (or the credits). A cold open before the theme is fine, and a recap ("previously on") is not mistaken for the intro because it repeats only one other episode. Credits followed by a scene end before the scene, so Skip Credits lands on it; credits that run to the end of the file become Next Episode, straight into Up Next. When nothing matches, a final stretch of black picture (5 s or more) or silence (15 s or more) counts as credits. A season that shares nothing gets no markers: a wrong Skip button is worse than none.
+A season's episodes share their theme song and usually their end credits. VCRX compares the first 10 minutes of each episode with its neighbours' by audio fingerprint, and the last 8 minutes likewise: the stretch heard in most of them is the intro (or the credits). A cold open before the theme is fine, and a recap ("previously on") is not mistaken for the intro because it repeats only one other episode. Credits followed by a scene end before the scene, so Skip Credits lands on it; credits that run to the end of the file become Next Episode, straight into Up Next. The TV's Up Next shows the next episode's 16:9 picture, a short description and the countdown as a bar under the picture, with Play now and Back. When nothing matches, a final stretch of black picture (5 s or more) or silence (15 s or more) counts as credits. A season that shares nothing gets no markers: a wrong Skip button is worse than none.
 
 How it stays out of the way: one season at a time, ffmpeg and the matching at `nice 19`, only between `marker_hours` (01:00 to 06:00 local time by default; set `TZ`), never in a library being scanned, and only for episodes it has not seen (fingerprints are cached under `/cache/markers`, about 30 KB per episode). It resumes after a restart. The existing library is backfilled the same way; Settings, Intros shows progress show by show (`GET /api/v1/admin/markers`). `detect_markers: false` turns it off.
 
