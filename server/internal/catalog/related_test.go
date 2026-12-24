@@ -215,16 +215,53 @@ func TestRelatedRanksOnce(t *testing.T) {
 	}
 	f.movie("Visible", mo{year: 1950, genres: g})
 
+	counted := f.countRankings()
+	f.wantRelated(f.friend, "Anchor", "Visible")
+	if n := counted.rankings.Load(); n != 1 {
+		t.Errorf("ranked %d times, want once", n)
+	}
+}
+
+// countRankings has f's catalog read through a connection that counts the
+// rankings.
+func (f *homeFx) countRankings() *countedDB {
+	f.t.Helper()
 	var file string
 	if err := f.db.QueryRow(`SELECT file FROM pragma_database_list WHERE name = 'main'`).Scan(&file); err != nil {
-		t.Fatal(err)
+		f.t.Fatal(err)
 	}
 	counted := &countedDB{driver: f.db.Driver(), dsn: "file:" + file}
 	conn := sql.OpenDB(counted)
-	t.Cleanup(func() { _ = conn.Close() })
+	f.t.Cleanup(func() { _ = conn.Close() })
 	f.c.DB = conn
+	return counted
+}
 
-	f.wantRelated(f.friend, "Anchor", "Visible")
+// Because You Watched ranks the same way, so it must not run the ranking again
+// either, and its row stays in rank order with the hidden titles left out.
+func TestBecauseYouWatchedRanksOnce(t *testing.T) {
+	f := newHomeFx(t)
+	g := []string{"Crime", "Drama"}
+	anchor := f.movie("Anchor", mo{genres: g})
+	for i := range 2*rankedPage + 50 {
+		f.movie(fmt.Sprintf("Hidden %03d", i), mo{genres: g, res: "4K", imdb: 8})
+	}
+	f.movie("Lower", mo{genres: g, imdb: 6})
+	f.movie("Top", mo{genres: g, imdb: 9})
+	f.movie("Middle", mo{genres: g, imdb: 7})
+
+	counted := f.countRankings()
+	r, err := f.c.HomeRowItems(context.Background(), f.friend, f.friendID, "because_you_watched:"+fmt.Sprint(anchor))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, it := range r.Items {
+		got = append(got, it.Title)
+	}
+	if want := []string{"Top", "Middle", "Lower"}; !slices.Equal(got, want) {
+		t.Errorf("row = %q, want %q", got, want)
+	}
 	if n := counted.rankings.Load(); n != 1 {
 		t.Errorf("ranked %d times, want once", n)
 	}
