@@ -167,6 +167,44 @@ class PlaybackEventSenderTest {
         assertEquals(emptyList<Long>(), savedAt())
     }
 
+    /** A stop as it is on disk, saved at [at] and saying that position. */
+    private fun saved(session: String, at: Long) =
+        store.put("$session:$at", """{"session_id":"$session","event":{"type":"stop","position_ms":$at},"peer_id":3}""")
+
+    @Test
+    fun ofTwoSavedStopsForAFriendsSessionOnlyTheNewerIsSent() {
+        clock = 300
+        // Out of order, as a store may give them.
+        saved("friend", 200)
+        saved("friend", 100)
+        val got = mutableListOf<Long>()
+        two { _, e, _ -> got += e.positionMs }.flushPending()
+        assertEquals(listOf(200L), got)
+        assertEquals(emptyList<Long>(), savedAt())
+        two { _, e, _ -> got += e.positionMs }.flushPending()
+        assertEquals(listOf(200L), got)
+    }
+
+    @Test
+    fun aStopSentWhileSavedOnesAreQueuedIsNotFollowedByAnOlderOne() {
+        clock = 300
+        saved("friendA", 100)
+        saved("friendB", 200)
+        val gate = CompletableDeferred<Unit>()
+        val got = mutableListOf<String>()
+        lateinit var sender: PlaybackEventSender
+        sender = two { id, e, _ ->
+            got += "$id ${e.positionMs}"
+            if (id == "friendA") {
+                sender.send("friendB", event("stop", 250))
+                gate.await()
+            }
+        }
+        sender.flushPending()
+        gate.complete(Unit)
+        assertEquals(listOf("friendA 100", "friendB 250"), got)
+    }
+
     @Test
     fun onlyThisServersStopsSayItsResumePlacesChanged() {
         var said = 0

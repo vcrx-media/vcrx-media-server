@@ -29,8 +29,8 @@ import kotlinx.serialization.json.Json
  * much: a stop replaces everything waiting for its session, and only the newest
  * progress report waits. A newer stop also replaces the saved copy of an older
  * one, and an older stop coming back for a retry is dropped. A friend's stop is
- * retried a few times a run and a 400
- * is final. Each friend's saved stops are limited in number and age.
+ * retried a few times a run and a 400 is final. Each friend's saved stops are
+ * limited in number and age.
  */
 class PlaybackEventSender internal constructor(
     private val store: PendingStore,
@@ -118,6 +118,7 @@ class PlaybackEventSender internal constructor(
 
     /** Re-queues stop events that never reached the server. */
     fun flushPending() {
+        forgetSupersededStops()
         pruneFriendStops()
         for ((key, value) in store.all()) {
             val pending = runCatching { json.decodeFromString(Pending.serializer(), value) }.getOrNull()
@@ -125,7 +126,8 @@ class PlaybackEventSender internal constructor(
                 store.remove(key)
                 continue
             }
-            enqueue(Queued(pending.sessionId, pending.event, pending.peerId, key, orders.incrementAndGet()))
+            // Saved before anything this run sends, so never newer than it.
+            enqueue(Queued(pending.sessionId, pending.event, pending.peerId, key, SAVED))
         }
     }
 
@@ -147,12 +149,27 @@ class PlaybackEventSender internal constructor(
         }
     }
 
+    /**
+     * Keeps only the newest saved stop of each friend's session, by the time its
+     * key ends with. An older one can outlive [forgetOlderStops]: removals are
+     * written later, so the process may die with both still on disk.
+     */
+    private fun forgetSupersededStops() {
+        store.all().mapNotNull { (key, value) ->
+            val saved = runCatching { json.decodeFromString(Pending.serializer(), value) }.getOrNull()
+            saved?.peerId?.let { (it to saved.sessionId) to key }
+        }.groupBy({ it.first }, { it.second }).values.forEach { keys ->
+            keys.sortedByDescending(::savedAt).drop(1).forEach(store::remove)
+        }
+    }
+
+    private fun savedAt(key: String): Long = key.substringAfterLast(':').toLongOrNull() ?: 0L
+
     /** Forgets friends' stops past their number or age. This server's own are all kept. */
     private fun pruneFriendStops() {
         store.all().mapNotNull { (key, value) ->
             val peerId = runCatching { json.decodeFromString(Pending.serializer(), value) }.getOrNull()?.peerId
-            // The key ends with when it was saved.
-            peerId?.let { Triple(it, key, key.substringAfterLast(':').toLongOrNull() ?: 0L) }
+            peerId?.let { Triple(it, key, savedAt(key)) }
         }.groupBy { it.first }.values.forEach { stops ->
             stops.sortedByDescending { it.third }.forEachIndexed { index, (_, key, savedAt) ->
                 if (index >= FRIEND_SAVED || now() - savedAt > FRIEND_SAVED_MS) store.remove(key)
@@ -189,7 +206,7 @@ class PlaybackEventSender internal constructor(
         val event: PlaybackEvent,
         val peerId: Long?,
         val pendingKey: String?,
-        /** When it was first queued in this run; a retry keeps it. */
+        /** When it was first queued in this run, or [SAVED]; a retry keeps it. */
         val order: Long,
         val attempt: Int = 0,
     )
@@ -204,6 +221,7 @@ class PlaybackEventSender internal constructor(
 
     private companion object {
         const val TAG = "PlaybackEvents"
+        const val SAVED = 0L
         const val FRIEND_RETRIES = 3
         const val FRIEND_WAITING = 16
         const val FRIEND_SAVED = 20
