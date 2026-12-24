@@ -127,9 +127,8 @@ class MainActivity : ComponentActivity() {
     @SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: KeyEvent): Boolean =
         splash.takes(event) ||
-            darkScreen.key(event.keyCode, event.action == KeyEvent.ACTION_DOWN, SystemClock.elapsedRealtime()) ||
-            audioKey(event) ||
-            super.dispatchKeyEvent(event)
+            darkScreen.key(event.keyCode, event.action == KeyEvent.ACTION_DOWN, event.repeatCount, SystemClock.elapsedRealtime()) ||
+            AudioKey.route(darkScreen.dark.value, event.keyCode, page = { super.dispatchKeyEvent(event) }, audio = { audioKey(event) })
 
     /** The remote's media keys, for whatever is playing or paused: music, an episode or a book. */
     private fun audioKey(event: KeyEvent): Boolean {
@@ -141,11 +140,11 @@ class MainActivity : ComponentActivity() {
         val reading = book.book != null
         if (!reading && song.current == null) return false
         if (event.action != KeyEvent.ACTION_DOWN || event.repeatCount > 0) return true
-        val playing = if (reading) book.playing else song.playing
-        when (key) {
-            AudioKey.TOGGLE -> if (reading) books.toggle() else music.toggle()
-            AudioKey.PLAY -> if (!playing) if (reading) books.toggle() else music.toggle()
-            AudioKey.PAUSE -> if (playing) if (reading) books.toggle() else music.toggle()
+        when (key.resolve(if (reading) books.playWhenReady else music.playWhenReady)) {
+            AudioKey.PLAY -> if (reading) books.resume() else music.resume()
+            AudioKey.PAUSE -> if (reading) books.pause() else music.pause()
+            // Resolved to play or pause above.
+            AudioKey.TOGGLE, AudioKey.STOP -> Unit
             AudioKey.NEXT -> if (reading) books.nextChapter() else music.next()
             AudioKey.PREVIOUS -> if (reading) books.previousChapter() else music.previous()
             AudioKey.FORWARD -> if (reading) books.skip(FORWARD_S.toDouble()) else music.seekBy(FORWARD_S * 1000L)

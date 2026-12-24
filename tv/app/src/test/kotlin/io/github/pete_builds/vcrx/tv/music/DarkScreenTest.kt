@@ -11,15 +11,15 @@ class DarkScreenTest {
     private val screen = DarkScreen()
     private var now = 1_000_000L
 
-    private fun run(ms: Long, playing: Boolean = true) {
+    private fun run(ms: Long, playing: Boolean = true, covered: Boolean = false) {
         val until = now + ms
         while (now < until) {
             now += 1_000
-            screen.tick(playing, now)
+            screen.tick(playing, covered, now)
         }
     }
 
-    private fun press(code: Int, down: Boolean = true) = screen.key(code, down, now)
+    private fun press(code: Int, down: Boolean = true, repeat: Int = 0) = screen.key(code, down, repeat, now)
 
     private fun goDark() = run(DarkScreen.IDLE_MS + 2_000)
 
@@ -62,9 +62,55 @@ class DarkScreenTest {
         goDark()
         assertTrue(press(KeyEvent.KEYCODE_DPAD_CENTER))
         assertFalse(screen.dark.value)
-        assertTrue(press(KeyEvent.KEYCODE_DPAD_CENTER))
+        assertTrue(press(KeyEvent.KEYCODE_DPAD_CENTER, repeat = 1))
         assertTrue(press(KeyEvent.KEYCODE_DPAD_CENTER, down = false))
         assertFalse(press(KeyEvent.KEYCODE_DPAD_CENTER))
+    }
+
+    @Test
+    fun `a waking key whose release never came does not eat the next press`() {
+        goDark()
+        assertTrue(press(KeyEvent.KEYCODE_DPAD_CENTER))
+        assertFalse(press(KeyEvent.KEYCODE_DPAD_CENTER))
+    }
+
+    @Test
+    fun `under a dialog or the keyboard the time does not run, and starts again after`() {
+        run(DarkScreen.IDLE_MS * 2, covered = true)
+        assertFalse(screen.dark.value)
+        run(DarkScreen.IDLE_MS - 2_000)
+        assertFalse(screen.dark.value)
+        run(4_000)
+        assertTrue(screen.dark.value)
+        run(1_000, covered = true)
+        assertFalse(screen.dark.value)
+        assertFalse(press(KeyEvent.KEYCODE_DPAD_CENTER))
+    }
+
+    @Test
+    fun `pause pauses a player that is still buffering, stop only pauses`() {
+        assertEquals(AudioKey.PAUSE, AudioKey.TOGGLE.resolve(playWhenReady = true))
+        assertEquals(AudioKey.PLAY, AudioKey.TOGGLE.resolve(playWhenReady = false))
+        assertEquals(AudioKey.PAUSE, AudioKey.PAUSE.resolve(playWhenReady = true))
+        assertEquals(AudioKey.PAUSE, AudioKey.of(KeyEvent.KEYCODE_MEDIA_STOP)?.resolve(playWhenReady = true))
+        assertEquals(AudioKey.PAUSE, AudioKey.STOP.resolve(playWhenReady = false))
+        assertEquals(AudioKey.NEXT, AudioKey.NEXT.resolve(playWhenReady = true))
+    }
+
+    /** Who was asked, in order, when the page does or does not take the key. */
+    private fun asked(dark: Boolean, code: Int, pageTakes: Boolean): List<String> {
+        val who = mutableListOf<String>()
+        AudioKey.route(dark, code, page = { who += "page"; pageTakes }, audio = { who += "audio"; true })
+        return who
+    }
+
+    @Test
+    fun `a page that uses a media key keeps it, the dark screen gives it to the player`() {
+        val forward = KeyEvent.KEYCODE_MEDIA_FAST_FORWARD
+        assertEquals(listOf("page"), asked(dark = false, forward, pageTakes = true))
+        assertEquals(listOf("page", "audio"), asked(dark = false, forward, pageTakes = false))
+        assertEquals(listOf("audio"), asked(dark = true, forward, pageTakes = true))
+        assertEquals(listOf("page"), asked(dark = false, KeyEvent.KEYCODE_DPAD_UP, pageTakes = false))
     }
 
     @Test

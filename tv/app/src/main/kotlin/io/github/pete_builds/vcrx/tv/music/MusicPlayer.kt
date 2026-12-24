@@ -327,6 +327,13 @@ class MusicPlayer private constructor(private val context: Context, private val 
         Repeat.One -> Player.REPEAT_MODE_ONE
     }
 
+    /** Meant to play, even while it still buffers. */
+    val playWhenReady: Boolean get() = player?.playWhenReady == true
+
+    fun resume() { player?.play() }
+
+    fun pause() { player?.pause() }
+
     fun toggle() {
         val p = player ?: return
         if (p.isPlaying) p.pause() else p.play()

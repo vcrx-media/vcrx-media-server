@@ -20,10 +20,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.compose.foundation.layout.widthIn
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
@@ -42,9 +45,13 @@ fun DarkScreenView(screen: DarkScreen) {
     val music = remember { MusicPlayer.get(context.graph, context) }
     val books = remember { AudiobookPlayer.get(context.graph, context) }
     val dark by screen.dark.collectAsState()
-    LaunchedEffect(screen) {
+    val view = LocalView.current
+    LaunchedEffect(screen, view) {
         while (true) {
-            screen.tick(music.state.value.playing || books.state.value.playing, SystemClock.elapsedRealtime())
+            // A dialog takes the window's focus; the keyboard is a window of its own too.
+            val covered = !view.hasWindowFocus() ||
+                ViewCompat.getRootWindowInsets(view)?.isVisible(WindowInsetsCompat.Type.ime()) == true
+            screen.tick(music.state.value.playing || books.state.value.playing, covered, SystemClock.elapsedRealtime())
             delay(1_000)
         }
     }

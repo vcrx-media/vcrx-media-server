@@ -169,6 +169,13 @@ class AudiobookPlayer private constructor(private val context: Context, private 
 
     private fun currentFile(): AudiobookFile? = player?.let { files.getOrNull(it.currentMediaItemIndex) }
 
+    /** Meant to play, even while it still buffers. */
+    val playWhenReady: Boolean get() = player?.playWhenReady == true
+
+    fun resume() { player?.play() }
+
+    fun pause() { player?.pause() }
+
     fun toggle() {
         val p = player ?: return
         if (p.isPlaying) p.pause() else p.play()
