@@ -1027,6 +1027,97 @@ async function main() {
     if (exceptions.length) fail("picture subtitles", `threw: ${exceptions[0]}`);
   }
 
+  // A burned stream that has not played yet: its session holds a conversion
+  // place, so changing or leaving must stop it, and a change keeps the position
+  // last asked for, also while the server has not answered a seek.
+  if (ids.direct) {
+    console.log(`subtitles: changing or leaving before a burned stream plays (#/play/${ids.direct})`);
+    exceptions = [];
+    for (const then of ["off", "leave", "off before the seek answers"]) {
+      await s("Page.navigate", { url: `${base}/#/` });
+      await sleep(500);
+      await s("Page.navigate", { url: `${base}/#/play/${ids.direct}?start=0` });
+      await evaluate(`${wait(`document.querySelector(".player video") && document.querySelector(".player video").currentTime > 1`)} return true;`);
+      const lateSeek = then === "off before the seek answers";
+      let session = "", asked = null;
+      const held = [], stopped = [];
+      await net.intercept("*/api/v1/playback/sessions*", "Request", async (p) => {
+        const { url, method, postData = "" } = p.request;
+        const stream = /sessions\/([0-9a-f]+)\/stream\.mp4/.exec(url);
+        if (stream && !lateSeek) { session = stream[1]; held.push(p.requestId); return; }
+        if (stream) session = stream[1];
+        if (url.includes("/seek?") && lateSeek && session) { held.push(p.requestId); return; }
+        if (url.endsWith("/events") && postData.includes('"type":"stop"')) stopped.push(url);
+        if (method === "POST" && url.endsWith("/playback/sessions")) asked = JSON.parse(postData);
+        await s("Fetch.continueRequest", { requestId: p.requestId });
+      });
+      await evaluate(`
+        const menu = document.querySelector('.player select[aria-label="Subtitles"]');
+        menu.value = [...menu.options].find((o) => o.value.startsWith("picture-")).value;
+        menu.dispatchEvent(new Event("change"));
+        return true;`);
+      if (lateSeek) await evaluate(`${wait(`location.hash.includes("burn=") && document.querySelector(".player video").currentTime > 1`)} return true;`);
+      else for (let i = 0; i < 60 && !held.length; i++) await sleep(150);
+      const burnedSession = session;
+      const target = await evaluate(`
+        const bar = document.querySelector(".player .pc-bar");
+        const to = Math.floor(Number(bar.max) / 2000) * 1000;
+        bar.value = String(to);
+        bar.dispatchEvent(new Event("change"));
+        return to;`);
+      await sleep(300);
+      asked = null;
+      await evaluate(then === "leave" ? `location.hash = "#/"; return true;` : `
+        const menu = document.querySelector('.player select[aria-label="Subtitles"]');
+        menu.value = "";
+        menu.dispatchEvent(new Event("change"));
+        return true;`);
+      for (let i = 0; i < 30 && !stopped.some((u) => u.includes(burnedSession)); i++) await sleep(150);
+      await net.stopIntercepting();
+      for (const requestId of held) await s("Fetch.continueRequest", { requestId }).catch(() => {});
+      const what = `picture subtitles, ${then}`;
+      if (!burnedSession) fail(what, "no burned stream was asked for");
+      else if (!stopped.some((u) => u.includes(burnedSession))) fail(what, "the burned session was not stopped");
+      else if (then !== "leave" && (!asked || asked.start_position_ms !== target)) fail(what, `asked to go on at ${asked && asked.start_position_ms}, want ${target}`);
+      else console.log(`  ${then}: the burned session is stopped${then === "leave" ? "" : ", the position kept"}`);
+    }
+
+    // The new session takes a moment: a seek made meanwhile is where it starts.
+    await s("Page.navigate", { url: `${base}/#/` });
+    await sleep(500);
+    await s("Page.navigate", { url: `${base}/#/play/${ids.direct}?start=0` });
+    await evaluate(`${wait(`document.querySelector(".player video") && document.querySelector(".player video").currentTime > 1`)} return true;`);
+    await evaluate(`
+      const menu = document.querySelector('.player select[aria-label="Subtitles"]');
+      menu.value = [...menu.options].find((o) => o.value.startsWith("picture-")).value;
+      menu.dispatchEvent(new Event("change"));
+      return true;`);
+    await evaluate(`${wait(`location.hash.includes("burn=") && document.querySelector(".player video").currentTime > 1`)} return true;`);
+    let pending = "";
+    await net.intercept("*/api/v1/playback/sessions", "Request", async (p) => { pending = p.requestId; });
+    await evaluate(`
+      const menu = document.querySelector('.player select[aria-label="Subtitles"]');
+      menu.value = "";
+      menu.dispatchEvent(new Event("change"));
+      return true;`);
+    for (let i = 0; i < 40 && !pending; i++) await sleep(150);
+    const target = await evaluate(`
+      const bar = document.querySelector(".player .pc-bar");
+      const to = Math.floor(Number(bar.max) / 2000) * 1000;
+      bar.value = String(to);
+      bar.dispatchEvent(new Event("change"));
+      return to;`);
+    if (pending) await s("Fetch.continueRequest", { requestId: pending });
+    await net.stopIntercepting();
+    const landed = await evaluate(`
+      ${wait(`!location.hash.includes("burn=") && document.querySelector(".player video").currentSrc.includes("/file") && document.querySelector(".player video").currentTime > 1`)}
+      return document.querySelector(".player video").currentTime * 1000;`);
+    if (!pending) fail("picture subtitles", "turning it off asked for no session");
+    else if (!(landed >= target - 1000)) fail("picture subtitles", `a seek while the session was asked for was lost: playing at ${landed}, want ${target}`);
+    else console.log("  a seek while the new session is asked for is kept");
+    if (exceptions.length) fail("picture subtitles", `threw: ${exceptions[0]}`);
+  }
+
   // Subtitles: "Search for subtitles…" (the dev server's offline stub, never
   // OpenSubtitles), download and switch in one click, then the timing control,
   // which must change the cues the server serves, and Delete on the item page.

@@ -81,7 +81,10 @@ export async function playerView({ match, params }) {
   const status = h("div", { class: "status", hidden: true });
   const overlay = h("div", { class: "overlay", hidden: true });
   let offsetMs = 0; // where the current converted stream starts in the file
-  const pos = () => offsetMs + Math.round((video.currentTime || 0) * 1000);
+  // The position a converted stream was last asked for, until that stream
+  // plays: before then the element says nothing about where the viewer is.
+  let wanted = null;
+  const pos = () => wanted ?? offsetMs + Math.round((video.currentTime || 0) * 1000);
   const dur = () => (converted ? totalMs || null : Number.isFinite(video.duration) ? Math.round(video.duration * 1000) : null);
 
   // An iPhone puts only a <video> full screen, with its own controls.
@@ -241,17 +244,30 @@ export async function playerView({ match, params }) {
 
   // Converted streams: start or restart at a position, on the chosen audio
   // track (null lets the server pick one the browser decodes).
-  let loadSeq = 0;
+  let loadSeq = 0, srcSeq = 0, srcPlayed = false;
   let audioIndex = params.get("audio") ? Number(params.get("audio")) : null;
   async function loadAt(ms) {
     const seq = ++loadSeq;
     showStatus("Loading");
     const target = Math.max(0, Math.min(ms, totalMs ? totalMs - 1000 : ms));
+    wanted = target;
     // The audio track goes on the fmp4 stream's URL, or to the seek that
     // starts an HLS stream.
     const audio = audioIndex === null ? "" : `&audio=${audioIndex}`;
-    const at = await api(`${base}/playback/sessions/${session.session_id}/seek?position_ms=${target}${hls ? audio : ""}`);
+    let at;
+    try {
+      at = await api(`${base}/playback/sessions/${session.session_id}/seek?position_ms=${target}${hls ? audio : ""}`);
+    } catch (e) {
+      // The stream that was playing goes on, so its own position counts again.
+      if (seq === loadSeq && srcPlayed) wanted = null;
+      throw e;
+    }
+    // An HLS stream is started by the seek, so one that answers after the
+    // session was stopped has to be stopped again.
+    if (hls && ended) report("stop", { position_ms: unwatched() }, true);
     if (seq !== loadSeq) return;
+    srcSeq = seq;
+    srcPlayed = false;
     offsetMs = at.start_ms;
     video.src = hls ? at.url : at.url + audio;
     applyCues();
@@ -267,7 +283,8 @@ export async function playerView({ match, params }) {
     return switching;
   }
   async function replaceSession(trackId, textId) {
-    const at = started ? pos() : session.resume_position_ms || 0;
+    // A file played directly reports where it is only once it has loaded.
+    const at = converted || started || video.currentTime > 0 ? pos() : session.resume_position_ms || 0;
     const next = { ...body, version_id: session.version.id, start_position_ms: at, subtitle_track_id: trackId || undefined };
     let made;
     try {
@@ -279,19 +296,21 @@ export async function playerView({ match, params }) {
     }
     if (!shell.isConnected) {
       // The viewer left while it was asked for: nothing will play it.
-      api(`${base}/playback/sessions/${made.session_id}/events`, { method: "POST", body: { type: "stop", position_ms: at, duration_ms: dur() }, keepalive: true })
+      api(`${base}/playback/sessions/${made.session_id}/events`, { method: "POST", body: { type: "stop", position_ms: started ? at : unwatched(), duration_ms: dur() }, keepalive: true })
         .catch(() => {});
       return true;
     }
+    // A seek made while the session was asked for counts too.
+    const now = converted || started || video.currentTime > 0 ? pos() : at;
     const q = new URLSearchParams(params);
     q.set("version", String(session.version.id));
-    q.set("start", String(at));
+    q.set("start", String(now));
     q.set("before", "done");
     if (trackId) q.set("burn", String(trackId));
     else q.delete("burn");
     if (audioIndex === null) q.delete("audio");
     else q.set("audio", String(audioIndex));
-    handoff = { hash: `#${location.hash.slice(1).split("?")[0]}?${q}`, session: made, textId };
+    handoff = { hash: `#${location.hash.slice(1).split("?")[0]}?${q}`, session: { ...made, resume_position_ms: now }, textId };
     location.replace(handoff.hash);
     return true;
   }
@@ -310,6 +329,12 @@ export async function playerView({ match, params }) {
       overlay.hidden = false;
     });
     return true;
+  }
+
+  // Nothing was watched, so a stop leaves the resume point where it was.
+  function unwatched() {
+    const w = item.watch || {};
+    return w.played ? 0 : w.position_ms || 0;
   }
 
   const sid = session.session_id;
@@ -425,6 +450,8 @@ export async function playerView({ match, params }) {
   });
   let recoveries = 0;
   video.addEventListener("playing", () => {
+    srcPlayed = true;
+    if (srcSeq === loadSeq) wanted = null;
     recoveries = 0;
     showStatus("");
     if (!started) { started = true; report("start"); }
@@ -491,6 +518,8 @@ export async function playerView({ match, params }) {
     if (hls && code !== 4 && recoveries < 2) {
       recoveries++;
       loadAt(pos()).catch((e) => {
+        // Said to the server, so it frees the stream's place at once.
+        report("error", { message: `web: the stream could not be started again: ${e.message}` });
         ended = true;
         overlay.replaceChildren(errorBox("Playback failed", e.message, h("button", { class: "btn", type: "button", onclick: back }, "Back")));
         overlay.hidden = false;
@@ -626,8 +655,12 @@ export async function playerView({ match, params }) {
   };
   document.addEventListener("keydown", onKey);
 
+  // A converted session is stopped even if it never played: its conversion
+  // would otherwise hold one of the server's places until it times out.
   const stop = () => {
-    if (started && !ended) { ended = true; report("stop", {}, true); }
+    if (ended || !(started || converted)) return;
+    ended = true;
+    report("stop", started ? {} : { position_ms: unwatched() }, true);
   };
   window.addEventListener("pagehide", stop);
 
