@@ -2,9 +2,13 @@ package catalog
 
 import (
 	"context"
+	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -83,6 +87,51 @@ func TestRelatedLeavesOutCopies(t *testing.T) {
 	f.wantRelated(f.admin, "Anchor", "Other", "unmatched")
 }
 
+// A film held twice is often matched in one library and not in the other.
+func TestRelatedListsAHalfMatchedFilmOnce(t *testing.T) {
+	g := []string{"Crime", "Drama"}
+	ms := func(f *homeFx) int64 { return f.now.UnixMilli() }
+	add := func(f *homeFx, lib int64, key, title string, year int, tmdb any, imdb string) {
+		id := f.exec(`INSERT INTO items (library_id, kind, group_key, title, sort_title, year, tmdb_id, imdb_id, added_at, updated_at)
+			VALUES (?, 'movie', ?, ?, ?, ?, ?, NULLIF(?, ''), ?, ?)`, lib, key, title, title, year, tmdb, imdb, ms(f), ms(f))
+		f.version(id, lib, "1080p", ms(f))
+		f.tags(id, mo{genres: g})
+	}
+	for _, unmatchedFirst := range []bool{false, true} {
+		f := newHomeFx(t)
+		f.movie("Anchor", mo{year: 2000, genres: g, tmdb: 1})
+		second := f.exec(`INSERT INTO libraries (name, kind, root_path, created_at, updated_at) VALUES ('Second', 'movie', '/s', ?, ?)`, ms(f), ms(f))
+		matched := func() { add(f, f.movies, "m", "Twice Held", 2000, 2, "") }
+		unmatched := func() { add(f, second, "u", "TWICE HELD", 2000, nil, "") }
+		if unmatchedFirst {
+			unmatched()
+			matched()
+		} else {
+			matched()
+			unmatched()
+		}
+		// The matched copy is the one listed, whichever was added first.
+		f.wantRelated(f.admin, "Anchor", "Twice Held")
+
+		// Two films that only share a title and year both stay, and the
+		// unmatched copy adds no third.
+		add(f, f.movies, "r", "Twice Held ", 2001, 3, "")
+		add(f, second, "r2", "Twice Held", 2000, 4, "")
+		if got := f.related(f.admin, "Anchor"); len(got) != 3 || slices.Contains(got, "TWICE HELD") {
+			t.Errorf("unmatched first %v: got %q, want the three matched films", unmatchedFirst, got)
+		}
+	}
+
+	// An IMDb id the two share makes them one, as it does for the anchor.
+	f := newHomeFx(t)
+	f.movie("Anchor", mo{year: 2000, genres: g, tmdb: 1})
+	add(f, f.movies, "a", "One Name", 2000, 2, "tt5")
+	add(f, f.movies, "b", "Another Name", 2000, nil, "tt5")
+	add(f, f.movies, "c", "Third Name", 2000, 3, "tt6")
+	add(f, f.movies, "d", "Fourth Name", 2000, 4, "tt6")
+	f.wantRelated(f.admin, "Anchor", "Fourth Name", "One Name")
+}
+
 func TestRelatedIsCapped(t *testing.T) {
 	f := newHomeFx(t)
 	g := []string{"Crime", "Drama"}
@@ -122,6 +171,122 @@ func TestRelatedFollowsTheCallersAccess(t *testing.T) {
 	for _, hidden := range []string{"Rated R", "Unrated"} {
 		if _, err := f.c.Related(context.Background(), f.kid, f.kidID, f.ids[hidden]); !errors.Is(err, ErrNotFound) {
 			t.Errorf("kid asking about %s: %v, want ErrNotFound", hidden, err)
+		}
+	}
+}
+
+// countedDB is f's database, counting the queries that rank by alikeCTE.
+type countedDB struct {
+	driver   driver.Driver
+	dsn      string
+	rankings atomic.Int32
+}
+
+func (d *countedDB) Connect(context.Context) (driver.Conn, error) {
+	conn, err := d.driver.Open(d.dsn)
+	if err != nil {
+		return nil, err
+	}
+	return countedConn{conn, d}, nil
+}
+
+func (d *countedDB) Driver() driver.Driver { return d.driver }
+
+type countedConn struct {
+	driver.Conn
+	db *countedDB
+}
+
+func (c countedConn) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
+	if strings.Contains(query, alikeCTE) {
+		c.db.rankings.Add(1)
+	}
+	return c.Conn.(driver.QueryerContext).QueryContext(ctx, query, args)
+}
+
+// A profile that may see little of the library must not have the ranking run
+// again for each batch of titles it hides.
+func TestRelatedRanksOnce(t *testing.T) {
+	f := newHomeFx(t)
+	g := []string{"Crime", "Drama"}
+	f.movie("Anchor", mo{year: 2000, genres: g})
+	for i := range 2*rankedPage + 50 {
+		f.movie(fmt.Sprintf("Hidden %03d", i), mo{year: 2000, genres: g, res: "4K"})
+	}
+	f.movie("Visible", mo{year: 1950, genres: g})
+
+	var file string
+	if err := f.db.QueryRow(`SELECT file FROM pragma_database_list WHERE name = 'main'`).Scan(&file); err != nil {
+		t.Fatal(err)
+	}
+	counted := &countedDB{driver: f.db.Driver(), dsn: "file:" + file}
+	conn := sql.OpenDB(counted)
+	t.Cleanup(func() { _ = conn.Close() })
+	f.c.DB = conn
+
+	f.wantRelated(f.friend, "Anchor", "Visible")
+	if n := counted.rankings.Load(); n != 1 {
+		t.Errorf("ranked %d times, want once", n)
+	}
+}
+
+// Two films with their own TMDb ids are two films, whatever they are called.
+func TestRelatedKeepsANamesake(t *testing.T) {
+	f := newHomeFx(t)
+	g := []string{"Crime", "Drama"}
+	f.movie("Anchor", mo{year: 2000, genres: g, tmdb: 1})
+	ms := f.now.UnixMilli()
+	id := f.exec(`INSERT INTO items (library_id, kind, group_key, title, sort_title, year, tmdb_id, added_at, updated_at)
+		VALUES (?, 'movie', 'namesake', 'Anchor', 'Anchor', 2000, 2, ?, ?)`, f.movies, ms, ms)
+	f.version(id, f.movies, "1080p", ms)
+	f.tags(id, mo{genres: g})
+	f.wantRelated(f.admin, "Anchor", "Anchor")
+}
+
+// Two films of a series from one year go by release date, not by name.
+func TestRelatedSeriesByReleaseDate(t *testing.T) {
+	f := newHomeFx(t)
+	f.movie("Anchor", mo{year: 2000, coll: 5})
+	f.movie("A Winter", mo{year: 2004, coll: 5, premiere: "2004-12-01"})
+	f.movie("B Spring", mo{year: 2004, coll: 5, premiere: "2004-03-01"})
+	f.wantRelated(f.admin, "Anchor", "B Spring", "A Winter")
+}
+
+// A director counts three shared genres, and a shared lead actor one.
+func TestRelatedCountsDirectorsAndActors(t *testing.T) {
+	f := newHomeFx(t)
+	three, ana := []string{"Crime", "Drama", "Mystery"}, []string{"Ana Voss"}
+	actors := func(title string, position int, names ...string) {
+		for i, name := range names {
+			f.exec(`INSERT INTO item_tags (item_id, kind, value, position) VALUES (?, 'actor', ?, ?)`, f.ids[title], name, position+i)
+		}
+	}
+	f.movie("Anchor", mo{year: 2000, genres: three, directors: ana})
+	actors("Anchor", 0, "Bo Lind", "Cy Marr")
+	f.movie("Three Genres", mo{year: 2000, genres: three})
+	f.movie("Director", mo{year: 1990, directors: ana})
+	f.movie("Two Genres", mo{year: 2000, genres: three[:2]})
+	f.movie("Two Actors", mo{year: 1980})
+	actors("Two Actors", 0, "Bo Lind", "Cy Marr")
+	f.movie("Small Parts", mo{year: 2000})
+	actors("Small Parts", 8, "Bo Lind", "Cy Marr")
+	f.wantRelated(f.admin, "Anchor", "Three Genres", "Director", "Two Genres", "Two Actors")
+}
+
+func TestRelatedHasNoRowForSeasonsAndEpisodes(t *testing.T) {
+	f := newHomeFx(t)
+	g := []string{"Crime", "Drama"}
+	show, episodes := f.show("A Show", mo{genres: g}, []int{1}, []time.Duration{day})
+	f.show("Other Show", mo{genres: g}, []int{1}, []time.Duration{day})
+	var season int64
+	if err := f.db.QueryRow(`SELECT id FROM items WHERE kind = 'season' AND parent_id = ?`, show).Scan(&season); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []int64{season, episodes[0][0]} {
+		f.tags(id, mo{genres: g})
+		items, err := f.c.Related(context.Background(), f.admin, f.admin.UserID, id)
+		if err != nil || items == nil || len(items) != 0 {
+			t.Errorf("item %d: %v, %v, want an empty list", id, items, err)
 		}
 	}
 }

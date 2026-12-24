@@ -102,6 +102,7 @@ import io.github.pete_builds.vcrx.tv.ui.graphViewModel
 import io.github.pete_builds.vcrx.tv.ui.theme.Gray
 import io.github.pete_builds.vcrx.tv.ui.theme.Motion
 import io.github.pete_builds.vcrx.tv.ui.theme.White
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class DetailsViewModel(private val graph: AppGraph, private val itemId: Long) : ViewModel() {
@@ -126,8 +127,8 @@ class DetailsViewModel(private val graph: AppGraph, private val itemId: Long) : 
     val episodeDetails = mutableStateMapOf<Long, Item>()
 
     /** The Related row, fetched after the page; empty is no row. */
-    var related by mutableStateOf<List<Item>>(emptyList())
-        private set
+    private val relatedState = RelatedState { graph.api.relatedItems(it) }
+    val related: List<Item> get() = relatedState.items
 
     /** The related title opened from this page, whose card takes focus on the way back. */
     var openedRelated: Long? = null
@@ -169,16 +170,11 @@ class DetailsViewModel(private val graph: AppGraph, private val itemId: Long) : 
                 if (quiet) focusedId?.let { id -> runCatching { episodeDetails[id] = graph.api.item(id) } }
                 state = LoadState.Ready(item)
                 loadedAt = SystemClock.elapsedRealtime()
-                if (related.isEmpty()) loadRelated(item)
+                viewModelScope.launch { relatedState.load(item) }
             } catch (e: ApiException) {
                 if (!quiet || state !is LoadState.Ready) state = LoadState.Failed(e)
             }
         }
-    }
-
-    private fun loadRelated(item: Item) {
-        val id = relatedIdOf(item) ?: return
-        viewModelScope.launch { related = graph.api.relatedItems(id) }
     }
 
     fun refreshIfStale() {
@@ -375,7 +371,18 @@ private fun Details(item: Item, vm: DetailsViewModel, rowScroll: BringIntoViewSp
                 item(key = "extras") { keepRowScroll { ExtrasRow(item, PAGE_EDGE) } }
             }
             if (item.cast.isNotEmpty() || item.crew.isNotEmpty()) item(key = "cast") { keepRowScroll { CastRow(item) } }
-            if (vm.related.isNotEmpty()) item(key = "related") { keepRowScroll { RelatedRow(vm) } }
+            if (vm.related.isNotEmpty()) item(key = "related") {
+                keepRowScroll {
+                    // Play is in the header, which has to be back on screen to take focus.
+                    RelatedRow(vm, onCardGone = {
+                        scope.launch {
+                            list.scrollToItem(0)
+                            delay(50)
+                            runCatching { primaryFocus.requestFocus() }
+                        }
+                    })
+                }
+            }
             val facts = webFacts(item)
             if (facts.about.isNotEmpty()) item(key = "facts") { FactsList(facts.about) }
             if (facts.file.isNotEmpty()) item(key = TECHNICAL) {

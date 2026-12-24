@@ -80,6 +80,7 @@ internal fun ShowDetails(item: Item, vm: DetailsViewModel, rowScroll: BringIntoV
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val stripReveal = remember { BringIntoViewRequester() }
+    val stripFocus = remember { FocusRequester() }
     val episodes = (vm.episodes as? LoadState.Ready)?.value.orEmpty()
     val focusedId = vm.focusedId?.takeIf { id -> episodes.any { it.id == id } } ?: startEpisode(item, episodes)?.id
     // The header follows focus along the strip; the full details (date, director,
@@ -112,7 +113,7 @@ internal fun ShowDetails(item: Item, vm: DetailsViewModel, rowScroll: BringIntoV
             item(key = "strip") {
                 // Back up to the strip from below: the whole top of the page again, header included.
                 Box(
-                    Modifier.bringIntoViewRequester(stripReveal).onFocusChanged { state ->
+                    Modifier.focusRequester(stripFocus).bringIntoViewRequester(stripReveal).onFocusChanged { state ->
                         if (state.hasFocus && (list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > 0)) {
                             scope.launch {
                                 stripReveal.bringIntoView()
@@ -127,7 +128,18 @@ internal fun ShowDetails(item: Item, vm: DetailsViewModel, rowScroll: BringIntoV
             // The focused episode's cast (its guests, then the show's) once known, else the show's.
             val people = episode?.takeIf { it.cast.isNotEmpty() || it.crew.isNotEmpty() } ?: item
             if (people.cast.isNotEmpty() || people.crew.isNotEmpty()) item(key = "cast") { keepRowScroll { CastRow(people) } }
-            if (vm.related.isNotEmpty()) item(key = "related") { keepRowScroll { RelatedRow(vm) } }
+            if (vm.related.isNotEmpty()) item(key = "related") {
+                keepRowScroll {
+                    // The episode strip is what plays on this page: back to it, on screen again.
+                    RelatedRow(vm, onCardGone = {
+                        scope.launch {
+                            list.scrollToItem(0)
+                            delay(50)
+                            runCatching { stripFocus.requestFocus() }
+                        }
+                    })
+                }
+            }
             val facts = episode?.let { webFacts(it) } ?: DetailFacts()
             if (facts.about.isNotEmpty()) item(key = "facts") { FactsList(facts.about) }
             if (facts.file.isNotEmpty()) item(key = TECHNICAL) {

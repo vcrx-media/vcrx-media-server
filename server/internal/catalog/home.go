@@ -502,14 +502,7 @@ const rankedPage = 200
 // library; the check itself is the same ItemCond every other query uses.
 // Arguments as for ids.
 func (q *homeQuery) ranked(query string, args ...any) ([]int64, error) {
-	var base []any
-	for _, a := range args {
-		if s, ok := a.(sqlArgs); ok {
-			base = append(base, []any(s)...)
-			continue
-		}
-		base = append(base, a)
-	}
+	base := flatten(args)
 	out := []int64{}
 	for offset := 0; len(out) < q.limit; offset += rankedPage {
 		cands, err := q.c.queryIDs(q.ctx, query, append(append([]any{}, base...), rankedPage, offset)...)
@@ -530,6 +523,30 @@ func (q *homeQuery) ranked(query string, args ...any) ([]int64, error) {
 		}
 	}
 	return out, nil
+}
+
+// rankedOnce is ranked for a ranking too costly to run again for each page. The
+// query has no LIMIT: every candidate is read in one pass, and they are checked
+// in order until the row is full.
+func (q *homeQuery) rankedOnce(query string, args ...any) ([]int64, error) {
+	cands, err := q.c.queryIDs(q.ctx, query, flatten(args)...)
+	if err != nil {
+		return nil, err
+	}
+	return q.visibleTop(cands)
+}
+
+// flatten puts each sqlArgs in args in its place.
+func flatten(args []any) []any {
+	var out []any
+	for _, a := range args {
+		if s, ok := a.(sqlArgs); ok {
+			out = append(out, []any(s)...)
+			continue
+		}
+		out = append(out, a)
+	}
+	return out
 }
 
 // visibleSet reports which of ids, of any kind, the caller may see.

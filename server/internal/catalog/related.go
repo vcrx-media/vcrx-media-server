@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -36,7 +37,7 @@ func (c *Catalog) Related(ctx context.Context, pol policy.Policy, userID, itemID
 	}
 	// A copy shares the TMDb or IMDb id, or, where either has no TMDb id, the
 	// title and year.
-	ids, err := q.ranked(`WITH `+alikeCTE+`,
+	ids, err := q.rankedOnce(`WITH `+alikeCTE+`,
 		an AS (SELECT tmdb_id, imdb_id, title, year FROM items WHERE id = ?)
 		SELECT i.id FROM s JOIN items i ON i.id = s.id CROSS JOIN an
 		WHERE s.score >= `+strconv.Itoa(minAlikeScore)+` AND i.parent_id IS NULL AND i.kind = ? AND `+q.libCond+`
@@ -45,7 +46,7 @@ func (c *Catalog) Related(ctx context.Context, pol policy.Policy, userID, itemID
 		ORDER BY s.series DESC,
 			CASE WHEN s.series THEN COALESCE(i.year, 9999) END, CASE WHEN s.series THEN COALESCE(i.premiere_date, '') END,
 			s.score DESC, ABS(i.year - an.year) IS NULL, ABS(i.year - an.year),
-			`+scoreOf+` IS NULL, `+scoreOf+` DESC, i.sort_title COLLATE NOCASE, i.id LIMIT ? OFFSET ?`,
+			`+scoreOf+` IS NULL, `+scoreOf+` DESC, i.sort_title COLLATE NOCASE, i.id`,
 		itemID, itemID, itemID, itemID, kind, sqlArgs(q.libArgs))
 	if err != nil {
 		return nil, err
@@ -57,42 +58,66 @@ func (c *Catalog) Related(ctx context.Context, pol policy.Policy, userID, itemID
 	return c.Summaries(ctx, pol, userID, ids)
 }
 
-// oneCopyEach keeps the first of each title among ids, up to n. The ids are
+// filmID is what tells one title's copies from another title.
+type filmID struct {
+	tmdb, year  sql.NullInt64
+	imdb, title string
+}
+
+// sameTitle reports whether two items are copies: they share a TMDb or IMDb
+// id, or, where either has no TMDb id, the title and year. Related's query
+// leaves out the anchor's copies by the same rule.
+func (a filmID) sameTitle(b filmID) bool {
+	if a.tmdb.Valid && b.tmdb.Valid && a.tmdb == b.tmdb || a.imdb != "" && a.imdb == b.imdb {
+		return true
+	}
+	return (!a.tmdb.Valid || !b.tmdb.Valid) && a.title == b.title && a.year == b.year
+}
+
+// oneCopyEach keeps one of each title among ids, in order, up to n: the first
+// copy with a TMDb id, or the first of all when none has one. The ids are
 // already filtered by the caller's policy, so a hidden copy never decides
 // which one stays.
 func (q *homeQuery) oneCopyEach(ids []int64, n int) ([]int64, error) {
 	if len(ids) == 0 {
 		return ids, nil
 	}
-	rows, err := q.c.DB.QueryContext(q.ctx, `SELECT id, tmdb_id, title, year FROM items WHERE id IN (`+placeholders(len(ids))+`)`,
-		int64Args(ids)...)
+	rows, err := q.c.DB.QueryContext(q.ctx, `SELECT id, tmdb_id, COALESCE(imdb_id, ''), title, year FROM items
+		WHERE id IN (`+placeholders(len(ids))+`)`, int64Args(ids)...)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
-	key := make(map[int64]string, len(ids))
+	films := make(map[int64]filmID, len(ids))
 	err = each(rows, func() error {
 		var id int64
-		var tmdb, year sql.NullInt64
-		var title string
-		if err := rows.Scan(&id, &tmdb, &title, &year); err != nil {
+		var f filmID
+		if err := rows.Scan(&id, &f.tmdb, &f.imdb, &f.title, &f.year); err != nil {
 			return err
 		}
-		if tmdb.Valid {
-			key[id] = strconv.FormatInt(tmdb.Int64, 10)
-		} else {
-			key[id] = strings.ToLower(title) + "\x00" + strconv.FormatInt(year.Int64, 10)
-		}
+		f.title = strings.ToLower(f.title)
+		films[id] = f
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
+	// Matched copies are chosen first, so that one without a TMDb id never
+	// stands for, and so removes, two different films of its name.
+	kept := map[int64]bool{}
+	var chosen []filmID
+	for _, matched := range []bool{true, false} {
+		for _, id := range ids {
+			f := films[id]
+			if f.tmdb.Valid == matched && !slices.ContainsFunc(chosen, f.sameTitle) {
+				chosen = append(chosen, f)
+				kept[id] = true
+			}
+		}
+	}
 	out := []int64{}
-	seen := map[string]bool{}
 	for _, id := range ids {
-		if len(out) < n && !seen[key[id]] {
-			seen[key[id]] = true
+		if kept[id] && len(out) < n {
 			out = append(out, id)
 		}
 	}
