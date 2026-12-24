@@ -3,6 +3,7 @@ package io.github.pete_builds.vcrx.tv.ui
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.os.Bundle
+import android.os.SystemClock
 import android.util.Log
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
@@ -31,7 +32,9 @@ import io.github.pete_builds.vcrx.tv.graph
 import io.github.pete_builds.vcrx.tv.homescreen.CardPress
 import io.github.pete_builds.vcrx.tv.homescreen.RoomRules
 import io.github.pete_builds.vcrx.tv.homescreen.TvWatchNext
+import io.github.pete_builds.vcrx.tv.music.AudioKey
 import io.github.pete_builds.vcrx.tv.music.AudiobookPlayer
+import io.github.pete_builds.vcrx.tv.music.DarkScreen
 import io.github.pete_builds.vcrx.tv.music.MusicPlayer
 import io.github.pete_builds.vcrx.tv.ui.browse.BrowseScreen
 import io.github.pete_builds.vcrx.tv.ui.connect.ConnectScreen
@@ -45,6 +48,7 @@ import io.github.pete_builds.vcrx.tv.ui.guide.GuideScreen
 import io.github.pete_builds.vcrx.tv.ui.audiobooks.AudiobookNav
 import io.github.pete_builds.vcrx.tv.ui.audiobooks.LocalAudiobookNav
 import io.github.pete_builds.vcrx.tv.ui.audiobooks.audiobookScreens
+import io.github.pete_builds.vcrx.tv.ui.music.DarkScreenView
 import io.github.pete_builds.vcrx.tv.ui.music.LocalMusicNav
 import io.github.pete_builds.vcrx.tv.ui.music.MusicNav
 import io.github.pete_builds.vcrx.tv.ui.music.musicScreens
@@ -64,6 +68,9 @@ import io.github.pete_builds.vcrx.tv.ui.theme.BrandTheme
 class MainActivity : ComponentActivity() {
     private lateinit var splash: ColdStartSplash
 
+    /** Black over the page while audio plays and the remote rests. */
+    private val darkScreen = DarkScreen()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         splash = ColdStartSplash.of(intent, savedInstanceState)
@@ -80,6 +87,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             BrandTheme {
                 NearbyDevicesGate { App(start) }
+                DarkScreenView(darkScreen)
                 splash.Cover(painterResource(R.drawable.brand_wordmark), stringResource(R.string.app_name), Accent)
             }
         }
@@ -117,7 +125,34 @@ class MainActivity : ComponentActivity() {
     // The splash takes the key that ends it. Activity.dispatchKeyEvent is public API;
     // androidx.core marks its override restricted, which lint reports.
     @SuppressLint("RestrictedApi")
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean = splash.takes(event) || super.dispatchKeyEvent(event)
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean =
+        splash.takes(event) ||
+            darkScreen.key(event.keyCode, event.action == KeyEvent.ACTION_DOWN, SystemClock.elapsedRealtime()) ||
+            audioKey(event) ||
+            super.dispatchKeyEvent(event)
+
+    /** The remote's media keys, for whatever is playing or paused: music, an episode or a book. */
+    private fun audioKey(event: KeyEvent): Boolean {
+        val key = AudioKey.of(event.keyCode) ?: return false
+        val music = MusicPlayer.get(graph, this)
+        val books = AudiobookPlayer.get(graph, this)
+        val song = music.state.value
+        val book = books.state.value
+        val reading = book.book != null
+        if (!reading && song.current == null) return false
+        if (event.action != KeyEvent.ACTION_DOWN || event.repeatCount > 0) return true
+        val playing = if (reading) book.playing else song.playing
+        when (key) {
+            AudioKey.TOGGLE -> if (reading) books.toggle() else music.toggle()
+            AudioKey.PLAY -> if (!playing) if (reading) books.toggle() else music.toggle()
+            AudioKey.PAUSE -> if (playing) if (reading) books.toggle() else music.toggle()
+            AudioKey.NEXT -> if (reading) books.nextChapter() else music.next()
+            AudioKey.PREVIOUS -> if (reading) books.previousChapter() else music.previous()
+            AudioKey.FORWARD -> if (reading) books.skip(FORWARD_S.toDouble()) else music.seekBy(FORWARD_S * 1000L)
+            AudioKey.BACK -> if (reading) books.skip(-BACK_S.toDouble()) else music.seekBy(-BACK_S * 1000L)
+        }
+        return true
+    }
 
     @Composable
     private fun App(start: Any) {
@@ -178,6 +213,7 @@ class MainActivity : ComponentActivity() {
         // its listen rather than playing on with nothing on screen to stop it.
         // The home screen may be what comes next: bring its row up to date.
         if (!isChangingConfigurations) {
+            darkScreen.wake(SystemClock.elapsedRealtime())
             graph.updateHomeScreen()
             MusicPlayer.stopIfRunning()
             AudiobookPlayer.stopIfRunning()
@@ -206,3 +242,7 @@ private fun KeepScreenOnWhileMusicPlays() {
         onDispose { view.keepScreenOn = false }
     }
 }
+
+/** The skips of the audiobook and podcast players, used for music's too. */
+private const val BACK_S = 15
+private const val FORWARD_S = 30
