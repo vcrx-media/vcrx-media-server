@@ -822,16 +822,14 @@ func housekeeping(ctx context.Context, log *slog.Logger, pb *playback.Service, a
 	}
 }
 
-// newestNightly is when dir's newest nightly backup was taken, by the UTC
-// timestamp in its name, or the zero time when there is none. A file without a
-// valid timestamp is not a backup the server made and does not count.
+// newestNightly is when dir's newest nightly backup was taken, by its name, or
+// the zero time when there is none. Only names db.BackupTime knows count.
 func newestNightly(dir string) time.Time {
 	var newest time.Time
 	// The pattern is fixed, so the only error Glob has cannot happen.
 	matches, _ := filepath.Glob(filepath.Join(dir, "vcrx-nightly-*.db"))
 	for _, m := range matches {
-		at, err := time.Parse("vcrx-nightly-20060102T150405Z.db", filepath.Base(m))
-		if err == nil && at.After(newest) {
+		if at, ok := db.BackupTime(m, "nightly"); ok && at.After(newest) {
 			newest = at
 		}
 	}

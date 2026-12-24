@@ -233,6 +233,56 @@ func TestNightlyIgnoresStrayNames(t *testing.T) {
 	}
 }
 
+// A nightly pass keeps seven real backups however many other files sit beside
+// them, and deletes none of those files.
+func TestNightlyPassWithStrayFiles(t *testing.T) {
+	dir := t.TempDir()
+	conn, err := db.Open(filepath.Join(dir, "vcrx.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	ctx := context.Background()
+	if _, err := db.Migrate(ctx, conn, "", log); err != nil {
+		t.Fatal(err)
+	}
+	backups := filepath.Join(dir, "backups")
+	if err := os.Mkdir(backups, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	write := func(name string) string {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(backups, name), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return name
+	}
+	now := time.Now().UTC()
+	var old, strays []string // old is newest first
+	for i := 1; i <= 7; i++ {
+		old = append(old, write("vcrx-nightly-"+now.AddDate(0, 0, -i).Format("20060102T150405Z")+".db"))
+	}
+	for _, s := range []string{"old", "copy", "before-upgrade", "1", "2", "x", "20200101T000000Z-keep"} {
+		strays = append(strays, write("vcrx-nightly-"+s+".db"))
+	}
+
+	(&nightlyBackup{dir: backups}).maybe(ctx, log, conn, now)
+
+	for _, n := range append(strays, old[:6]...) {
+		if _, err := os.Stat(filepath.Join(backups, n)); err != nil {
+			t.Errorf("gone: %v", err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(backups, old[6])); err == nil {
+		t.Errorf("the oldest of eight was kept: %s", old[6])
+	}
+	// Six old ones, tonight's and the seven other files.
+	if all, _ := filepath.Glob(filepath.Join(backups, "vcrx-nightly-*.db")); len(all) != 14 {
+		t.Errorf("left %d files: %v", len(all), all)
+	}
+}
+
 type fakeScans struct{ live bool }
 
 func (f *fakeScans) Shutdown(ctx context.Context) error {
