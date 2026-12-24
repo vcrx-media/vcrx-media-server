@@ -63,10 +63,10 @@ func (s *Service) InitAuto(ctx context.Context) error {
 	return s.forgetFailedTries(ctx)
 }
 
-// forgetFailedTries gives versions whose tries ended in an error another
+// forgetFailedTries gives versions whose last try ended in an error another
 // chance when the credentials are not the ones last seen, because a refused
-// key used to count as a try. Tries that spent a download on a broken link
-// are kept.
+// key used to count as a try. Other tries are kept: a broken link spent a
+// download, and a "gave_up" row does not say what its last try met.
 func (s *Service) forgetFailedTries(ctx context.Context) error {
 	if s.Account == "" {
 		return nil
@@ -79,7 +79,7 @@ func (s *Service) forgetFailedTries(ctx context.Context) error {
 	if last == s.Account {
 		return nil
 	}
-	if _, err := s.DB.ExecContext(ctx, `DELETE FROM subtitle_fetch_attempts WHERE last_result IN ('error', 'gave_up')`); err != nil {
+	if _, err := s.DB.ExecContext(ctx, `DELETE FROM subtitle_fetch_attempts WHERE last_result = 'error'`); err != nil {
 		return err
 	}
 	_, err = s.DB.ExecContext(ctx, `INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
@@ -278,9 +278,6 @@ func (s *Service) recordAttempt(ctx context.Context, c candidate, result string)
 	}
 	attempts++
 	done := result == "downloaded" || attempts >= MaxAutoAttempts
-	if done && result != "downloaded" {
-		result = "gave_up"
-	}
 	_, err = s.DB.ExecContext(ctx, `INSERT INTO subtitle_fetch_attempts (version_id, language, attempts, done, last_result, next_attempt_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (version_id, language) DO UPDATE SET attempts = excluded.attempts, done = excluded.done,

@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -419,7 +418,7 @@ func TestAutoFetchOncePerNewVersionWithBackoff(t *testing.T) {
 			t.Fatalf("after waiting %s: attempts %d -> %d", wait, before, after)
 		}
 	}
-	if a, done, res := attempt(); a != MaxAutoAttempts || !done || res != "gave_up" {
+	if a, done, res := attempt(); a != MaxAutoAttempts || !done || res != "none" {
 		t.Fatalf("final: %d %v %s", a, done, res)
 	}
 	e.now = e.now.Add(365 * 24 * time.Hour)
@@ -567,31 +566,42 @@ func TestNewCredentialsForgetFailedTries(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
 	_, v := e.movie("The Film", "tt1234567", 200_000)
-	for i, result := range []string{"error", "gave_up", "link_failed", "downloaded", "none"} {
-		e.exec(`INSERT INTO subtitle_fetch_attempts (version_id, language, attempts, done, last_result, next_attempt_at, updated_at)
-			VALUES (?, ?, 4, 1, ?, 0, 0)`, v, fmt.Sprint("l", i), result)
+	// Each gives up after its last try; "gave_up" is a row from before the
+	// last result was kept.
+	for _, result := range []string{"error", "link_failed", "none", "downloaded", "gave_up"} {
+		for range MaxAutoAttempts {
+			if err := e.svc.recordAttempt(ctx, candidate{v, result}, result); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
-	tries := func() int { return e.count(`SELECT COUNT(*) FROM subtitle_fetch_attempts`) }
+	left := func() string {
+		var got string
+		if err := e.db.QueryRow(`SELECT group_concat(language, ' ' ORDER BY language) FROM subtitle_fetch_attempts`).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
 
 	e.svc.Account = AccountID("key", "viewer", "old")
 	if err := e.svc.InitAuto(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if n := tries(); n != 3 {
-		t.Fatalf("%d tries left, want the link, download and nothing-found ones", n)
+	if got := left(); got != "downloaded gave_up link_failed none" {
+		t.Fatalf("left %q, want all but the error", got)
 	}
-	e.exec(`UPDATE subtitle_fetch_attempts SET last_result = 'error' WHERE last_result = 'none'`)
+	e.exec(`UPDATE subtitle_fetch_attempts SET last_result = 'error' WHERE language = 'none'`)
 	if err := e.svc.InitAuto(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if n := tries(); n != 3 {
-		t.Fatalf("the same credentials forgot tries: %d left", n)
+	if got := left(); got != "downloaded gave_up link_failed none" {
+		t.Fatalf("the same credentials left %q", got)
 	}
 	e.svc.Account = AccountID("key", "viewer", "new")
 	if err := e.svc.InitAuto(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if n := tries(); n != 2 {
-		t.Fatalf("new credentials left %d tries, want 2", n)
+	if got := left(); got != "downloaded gave_up link_failed" {
+		t.Fatalf("new credentials left %q", got)
 	}
 }
