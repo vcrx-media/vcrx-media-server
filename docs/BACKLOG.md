@@ -122,7 +122,7 @@ Also asked the same day: item 1 above, changed to a splash animation, and items 
 
 **Shape of the work:** server and web. Let an admin rename a library in Settings > Libraries, keeping its id, items, grants and watch history, and make a library declared in `vcrx.yaml` keep its link after the rename, so the next restart does not add it again. Every app then shows the new name with no change of its own. Also change the library type's label from "TV" to "TV Shows" in `views/manage.js` and `views/dlna.js`. Test that a rename followed by a restart leaves one library with its watch history.
 
-### 11. A full IPTV guide
+### 11. A full IPTV guide (the TV grid is built in #277; the web grid is left)
 
 **Asked:** the guide grid left over from item 6.
 
@@ -130,7 +130,7 @@ Also asked the same day: item 1 above, changed to a splash animation, and items 
 
 **Shape of the work:** TV first, then the web. Channels down the side and time across the top, opening on now, with the same groups and favourites as the IPTV screen. Choosing what is on now plays the channel; choosing something later shows its details. Load only the channels and hours on screen, since a guide can hold tens of thousands of programmes.
 
-### 12. Continue Watching on Google TV's home screen
+### 12. ~~Continue Watching on Google TV's home screen~~ (built in #287)
 
 **Asked:** VCRX's Continue Watching in Google TV's own row, so an episode resumes without opening the app first.
 
@@ -138,13 +138,15 @@ Also asked the same day: item 1 above, changed to a splash animation, and items 
 
 **Shape of the work:** TV only. Publish what VCRX's Continue Watching holds, and remove an entry when it is finished or removed there. Google TV's home screen is shared by everyone in the room, so settle first which profile's row it shows. A kid's profile must never bring up an adult's titles, and a PIN-protected profile must still ask for its PIN.
 
-### 13. A screensaver from the library
+### 13. ~~A screensaver from the library~~ (built in #289)
 
 **Asked:** slow crossfades of the library's backdrops with the title in the corner, as a Google TV screensaver.
 
 **Shape of the work:** TV only, a DreamService. It shows only titles the current profile may see, and nothing when signed out. The title moves around the screen so it does not burn in.
 
-### 14. Picture-based subtitles on the TV
+### 14. Picture-based subtitles on the TV (built on the server only, #273)
+
+**Built:** the server draws a chosen picture subtitle into a converted video, and the web app can pick one. The TV and phone apps cannot yet. Speed on a 4K HDR file is not measured.
 
 **Asked:** image subtitles (PGS, the kind on most 4K discs) when the video has to be converted.
 

@@ -288,10 +288,11 @@ func (h *HLS) giveable(j *hlsJob) ([]byte, bool) {
 // hlsArgs write the converted stream as an HLS EVENT playlist of fMP4
 // segments into dir. temp_file makes every file appear whole or not at all.
 func (s *Service) hlsArgs(o Options, dir string) []string {
-	return append(s.convertArgs(o), "-f", "hls", "-hls_time", strconv.Itoa(HLSSegmentSeconds), "-hls_playlist_type", "event",
+	a := append(s.convertArgs(o), "-f", "hls", "-hls_time", strconv.Itoa(HLSSegmentSeconds), "-hls_playlist_type", "event",
 		"-hls_segment_type", "fmp4", "-hls_fmp4_init_filename", "init.mp4",
 		"-hls_segment_filename", filepath.Join(dir, "seg%05d.m4s"), "-hls_flags", "temp_file+independent_segments",
 		"-start_number", "0", filepath.Join(dir, HLSPlaylist))
+	return append(a, heartbeatArgs(o)...)
 }
 
 // finish stops a job that is no longer in the map and deletes its files.

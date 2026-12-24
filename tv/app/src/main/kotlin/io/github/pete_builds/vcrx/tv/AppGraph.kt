@@ -4,7 +4,9 @@ import android.content.Context
 import io.github.pete_builds.vcrx.discovery.ServerDiscovery
 import android.content.res.Resources
 import android.os.Build
+import android.os.SystemClock
 import coil3.ImageLoader
+import coil3.SingletonImageLoader
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.crossfade
 import io.github.pete_builds.vcrx.data.PlaybackEventSender
@@ -14,11 +16,25 @@ import io.github.pete_builds.vcrx.data.SettingsStore
 import io.github.pete_builds.vcrx.data.TokenStore
 import io.github.pete_builds.vcrx.dlna.DlnaClient
 import io.github.pete_builds.vcrx.dlna.DlnaHome
+import io.github.pete_builds.vcrx.net.Item
+import io.github.pete_builds.vcrx.tv.homescreen.CardInbox
+import io.github.pete_builds.vcrx.tv.homescreen.HomeScreenJob
+import io.github.pete_builds.vcrx.tv.homescreen.RoomRules
+import io.github.pete_builds.vcrx.tv.homescreen.TvWatchNext
+import io.github.pete_builds.vcrx.tv.homescreen.WatchNextSource
+import io.github.pete_builds.vcrx.tv.homescreen.WatchNextSync
+import io.github.pete_builds.vcrx.tv.ui.browse.ShowRows
+import java.io.IOException
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.Request
 import io.github.pete_builds.vcrx.tv.live.LiveRequests
 import io.github.pete_builds.vcrx.tv.music.AudiobookPlayer
 import io.github.pete_builds.vcrx.tv.music.MusicPlayer
 import io.github.pete_builds.vcrx.net.AuthInterceptor
 import io.github.pete_builds.vcrx.net.ServerApi
+import io.github.pete_builds.vcrx.net.friendImageClient
+import io.github.pete_builds.vcrx.net.friendSessions
 import io.github.pete_builds.vcrx.net.ApiJson
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
@@ -51,10 +67,14 @@ class AppGraph(context: Context) {
     val settings = SettingsStore(context)
     // Music outlives screens, not sessions: a sign-out, a 401, or a switch of
     // profile stops whatever the previous session was playing.
-    val tokens = TokenStore(context).apply {
+    val tokens: TokenStore = TokenStore(context).apply {
         onSessionChange = {
             MusicPlayer.stopIfRunning()
             AudiobookPlayer.stopIfRunning()
+            // Sign-out, another server, another profile, a refused session: the
+            // home screen is emptied at once, then filled if the new one may.
+            watchNext.clear()
+            updateHomeScreen()
         }
     }
     val profilePrefs = ProfilePrefs(context)
@@ -101,6 +121,18 @@ class AppGraph(context: Context) {
             .build()
     }
 
+    /** Pictures from friends' servers, in a queue of their own ([friendImageClient]). */
+    val friendImages: ImageLoader by lazy {
+        val client = friendImageClient(httpClient)
+        ImageLoader.Builder(appContext)
+            .components { add(OkHttpNetworkFetcherFactory(callFactory = { client })) }
+            // The app's one memory cache: a second would take a second share of a small TV's memory.
+            .memoryCache { SingletonImageLoader.get(appContext).memoryCache }
+            .diskCache(null)
+            .crossfade(true)
+            .build()
+    }
+
     private val signedOutEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
 
     /** Emits when any request gets a 401; the UI returns to the Login screen. */
@@ -124,8 +156,61 @@ class AppGraph(context: Context) {
         if (rewound != null) rewindState.value = rewound else signedOutEvents.tryEmit(Unit)
     }
 
-    val playbackEvents = PlaybackEventSender(context, api, json, appScope)
+    val playbackEvents = PlaybackEventSender(context, api, json, appScope, friends = friendSessions(api)).apply {
+        // The server has the new place by now.
+        onStopSent = { updateHomeScreen() }
+    }
+
+    /** A card pressed on the home screen, waiting for the app to open it. */
+    val cardInbox = CardInbox(SystemClock::elapsedRealtime)
+
+    /** Continue Watching on the TV's own home screen. */
+    val watchNext: WatchNextSync = WatchNextSync(
+        session = {
+            val server = settings.serverUrl
+            val token = tokens.token()
+            if (server == null || token == null) null else RoomRules.tag("$server\u0000$token")
+        },
+        server = { RoomRules.tag(settings.serverUrl.orEmpty()) },
+        source = object : WatchNextSource {
+            override suspend fun me() = api.me()
+
+            override suspend fun profiles() = api.profiles().profiles
+
+            override suspend fun continueWatching(): List<Item> =
+                if (ShowRows.CONTINUE in preferences.flow.value.home.hidden) {
+                    emptyList()
+                } else {
+                    api.home().firstOrNull { it.id == ShowRows.CONTINUE }?.items.orEmpty()
+                }
+
+            override suspend fun picture(itemId: Long, kind: String): ByteArray? {
+                val url = api.artworkUrl(itemId, kind, if (kind == "poster") POSTER_WIDTH else WIDE_WIDTH) ?: return null
+                return try {
+                    withContext(Dispatchers.IO) {
+                        httpClient.newCall(Request.Builder().url(url).build()).execute().use { response ->
+                            if (response.isSuccessful) response.body.bytes() else null
+                        }
+                    }
+                } catch (e: IOException) {
+                    null
+                }
+            }
+        },
+        screen = TvWatchNext(app),
+        now = System::currentTimeMillis,
+    )
+
+    /** Brings the home screen's row up to date, and keeps looking while signed in. */
+    fun updateHomeScreen() {
+        HomeScreenJob.keep(app, tokens.token() != null)
+        appScope.launch { watchNext.sync() }
+    }
 
     /** IPTV watch and leave requests, in order across every player screen (see [LiveRequests]). */
     val liveRequests = LiveRequests(appScope, { id, small -> api.liveWatch(id, small) }, { id, run -> api.liveLeave(id, run) })
 }
+
+/** Pictures for the home screen's cards: no larger than a card is drawn. */
+private const val WIDE_WIDTH = 640
+private const val POSTER_WIDTH = 400

@@ -1,6 +1,7 @@
 package io.github.pete_builds.vcrx.tv.ui.browse
 
 import android.text.format.DateFormat
+import android.view.KeyEvent
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
@@ -37,10 +38,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
@@ -58,6 +65,8 @@ import io.github.pete_builds.vcrx.tv.AppGraph
 import io.github.pete_builds.vcrx.tv.graph
 import io.github.pete_builds.vcrx.tv.live.LivePlayerActivity
 import io.github.pete_builds.vcrx.tv.live.LiveTv
+import io.github.pete_builds.vcrx.tv.ui.LocalAppActions
+import io.github.pete_builds.vcrx.tv.ui.components.BrandButton
 import io.github.pete_builds.vcrx.net.ApiException
 import io.github.pete_builds.vcrx.net.LiveChannel
 import io.github.pete_builds.vcrx.tv.ui.components.EmptyView
@@ -104,6 +113,9 @@ class LiveViewModel(private val graph: AppGraph) : ViewModel() {
 
     /** The channel the hero shows: whichever card has focus. */
     var heroId by mutableStateOf<Long?>(null)
+
+    /** Each row's scroll, by row id. Kept here so a card is still in view on Back from the guide. */
+    val rowStates = HashMap<String, LazyListState>()
 
     /** Favourite changes on their way to the server, one write per channel at a time. */
     private val writes = FavouriteWrites(
@@ -244,8 +256,13 @@ fun LiveSection(focus: BrowseFocus) {
         }
         val list = rememberLazyListState()
         // Each row's scroll, by row id, so a card can be brought into view from outside its row.
-        val rowStates = remember { HashMap<String, LazyListState>() }
+        val rowStates = vm.rowStates
         val focused = remember { FocusedCard() }
+        // Coming from the rail, only the first card takes the handover: a saved
+        // sideways scroll would leave it out of the row, so the row starts over.
+        LaunchedEffect(focus.toContent) {
+            if (focus.toContent && focus.restoreItemId == null) rowStates[rows.firstOrNull()?.id]?.requestScrollToItem(0)
+        }
         // A reload can move the focused card (Back from the player puts its
         // channel first in Recently Watched): bring it back into view.
         LaunchedEffect(rows) {
@@ -274,8 +291,32 @@ fun LiveSection(focus: BrowseFocus) {
             }
             vm.toggleFavourite(c.id)
         }
-        Column(Modifier.fillMaxSize()) {
-            if (hero != null) LiveHero(hero, favourite = hero.id in vm.favourites, now = now)
+        val actions = LocalAppActions.current
+        val guideButton = remember { FocusRequester() }
+        // Back from the guide lands where it was opened from: its button, or (the
+        // remote's Guide key) the card that had focus.
+        val openGuide = { fromButton: Boolean ->
+            focus.restoreItemId = if (fromButton) GUIDE_BUTTON else focused.channelId
+            focus.restoreRowId = if (fromButton) GUIDE_ROW else focused.rowId
+            actions.openGuide(if (fromButton) hero?.id ?: -1L else focused.channelId)
+        }
+        Column(
+            Modifier.fillMaxSize().onPreviewKeyEvent {
+                if (it.nativeKeyEvent.keyCode != KeyEvent.KEYCODE_GUIDE) return@onPreviewKeyEvent false
+                if (it.type == KeyEventType.KeyDown) openGuide(false)
+                true
+            },
+        ) {
+            Box {
+                if (hero != null) LiveHero(hero, favourite = hero.id in vm.favourites, now = now)
+                BrandButton(
+                    "Guide",
+                    onClick = { openGuide(true) },
+                    modifier = Modifier.align(Alignment.TopEnd).padding(top = 16.dp, end = 24.dp)
+                        .focusRequester(guideButton)
+                        .then(itemFocus(focus, GUIDE_BUTTON, first = false, rowId = GUIDE_ROW)),
+                )
+            }
             // As on Home: the row with focus sits right under the hero.
             CompositionLocalProvider(LocalBringIntoViewSpec provides RowsSnapThemselves) {
                 LazyColumn(
@@ -314,7 +355,9 @@ fun LiveSection(focus: BrowseFocus) {
                                                 focus.restoreRowId = row.id
                                                 context.startActivity(LivePlayerActivity.intent(context, c.id))
                                             },
-                                            modifier = itemFocus(focus, c.id, first = index == 0 && i == 0, rowId = row.id),
+                                            modifier = itemFocus(focus, c.id, first = index == 0 && i == 0, rowId = row.id)
+                                                // Up from the first row reaches the Guide button, wherever the card is.
+                                                .focusProperties { if (index == 0) up = guideButton },
                                         )
                                     }
                                 }
@@ -328,7 +371,11 @@ fun LiveSection(focus: BrowseFocus) {
 }
 
 /** The card with focus, for bringing it back into view after a reload; not state, so it draws nothing. */
-private class FocusedCard(var rowId: String? = null, var channelId: Long = 0)
+private class FocusedCard(var rowId: String? = null, var channelId: Long = -1)
+
+/** The Guide button's place in [BrowseFocus], which names cards by id and row. */
+private const val GUIDE_BUTTON = -1L
+private const val GUIDE_ROW = "guide"
 
 /** A channel's tile colour: a dark tint of its own, so a row of logos is not one grey band. */
 private fun tint(c: LiveChannel): Color = Color.hsv(Math.floorMod(c.name.hashCode(), 360).toFloat(), 0.35f, 0.22f)
@@ -377,7 +424,7 @@ private fun ChannelCard(
                     }
                 }
                 if (favourite) {
-                    Icon(Icons.Filled.Star, contentDescription = "Favourite", tint = Accent,
+                    Icon(Icons.Filled.Star, contentDescription = "Favorite", tint = Accent,
                         modifier = Modifier.align(Alignment.TopEnd).padding(6.dp).size(18.dp))
                 }
             }
@@ -430,7 +477,7 @@ private fun LiveHero(c: LiveChannel, favourite: Boolean, now: Long) {
             Column(Modifier.width(520.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Label(LiveTv.label(c), style = MaterialTheme.typography.labelMedium, color = Accent, caps = true)
-                    if (favourite) Icon(Icons.Filled.Star, contentDescription = "Favourite", tint = Accent, modifier = Modifier.size(16.dp))
+                    if (favourite) Icon(Icons.Filled.Star, contentDescription = "Favorite", tint = Accent, modifier = Modifier.size(16.dp))
                 }
                 Text(p?.title ?: c.name, style = MaterialTheme.typography.headlineSmall, color = White, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (p != null) {
@@ -450,7 +497,7 @@ private fun LiveHero(c: LiveChannel, favourite: Boolean, now: Long) {
                 LiveTv.nextLine(c) { time.format(java.util.Date(it)) }.takeIf { it.isNotEmpty() }?.let {
                     Label(it, style = MaterialTheme.typography.labelMedium, color = Gray)
                 }
-                Label(if (favourite) "Hold OK to remove from Favourites" else "Hold OK to add to Favourites",
+                Label(if (favourite) "Hold OK to remove from Favorites" else "Hold OK to add to Favorites",
                     style = MaterialTheme.typography.labelSmall, color = Gray.copy(alpha = 0.7f))
             }
         }

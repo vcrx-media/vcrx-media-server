@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/pete-builds/vcrx-media-server/server/internal/activity"
+	"github.com/pete-builds/vcrx-media-server/server/internal/notify"
 )
 
 type exportBody struct {
@@ -35,6 +36,80 @@ func (f *fixture) play(tok string, item int64, pos int64) {
 		if r.code != 204 {
 			f.t.Fatalf("event %s: %d %s", ev.typ, r.code, r.body)
 		}
+	}
+}
+
+// A session that never said it played was not watched: a seek or a stop leaves
+// what is kept about the title and the history alone, and says nothing stopped.
+// Any report of playing counts, also when the start was lost.
+func TestStopBeforeStartLeavesWatchAlone(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	var told []notify.Notice
+	f.srv.Playback.Notify = func(n notify.Notice) { told = append(told, n) }
+	f.play(f.adminTok, f.movieID, 5_700_000) // finished
+	f.play(f.adminTok, f.episodeID, 600_000) // half way
+	watch := func() (kept string) {
+		t.Helper()
+		if err := f.db.QueryRow(`SELECT group_concat(item_id || ':' || position_ms || ':' || played || ':' || last_played_at || ':' || updated_at)
+			FROM (SELECT * FROM watch_state ORDER BY item_id)`).Scan(&kept); err != nil {
+			t.Fatal(err)
+		}
+		return kept
+	}
+	listed := func() int {
+		t.Helper()
+		var h activity.History
+		f.do("GET", "/api/v1/admin/activity/history", f.adminTok, nil).json(t, &h)
+		return len(h.Sessions)
+	}
+	open := func(item int64) string {
+		t.Helper()
+		var s struct {
+			SessionID string `json:"session_id"`
+		}
+		f.do("POST", "/api/v1/playback/sessions", f.adminTok, map[string]any{"item_id": item, "capabilities": tclCaps()}).json(t, &s)
+		return s.SessionID
+	}
+	send := func(session, typ string, pos int64) {
+		t.Helper()
+		r := f.do("POST", "/api/v1/playback/sessions/"+session+"/events", f.adminTok,
+			map[string]any{"type": typ, "position_ms": pos, "duration_ms": 6_000_000})
+		if r.code != 204 {
+			t.Fatalf("%s: %d %s", typ, r.code, r.body)
+		}
+	}
+	before, notices, history := watch(), len(told), listed()
+	time.Sleep(5 * time.Millisecond) // so a write would show in the times
+	for _, item := range []int64{f.movieID, f.episodeID} {
+		s := open(item)
+		send(s, "seek", 200_000)
+		send(s, "stop", 300_000)
+		send(s, "stop", 300_000) // a retried stop is fine
+		var state string
+		if err := f.db.QueryRow(`SELECT state FROM playback_sessions WHERE id = ?`, s).Scan(&state); err != nil || state != "stopped" {
+			t.Fatalf("the session is %q, %v", state, err)
+		}
+	}
+	if after := watch(); after != before {
+		t.Errorf("watch state changed:\n%s\n%s", before, after)
+	}
+	if n := listed(); n != history {
+		t.Errorf("%d sessions in the history, want %d", n, history)
+	}
+	if len(told) != notices {
+		t.Errorf("told of %v", told[notices:])
+	}
+
+	lost := open(f.episodeID)
+	send(lost, "progress", 900_000)
+	send(lost, "stop", 900_000)
+	var pos int64
+	if err := f.db.QueryRow(`SELECT position_ms FROM watch_state WHERE item_id = ?`, f.episodeID).Scan(&pos); err != nil || pos != 900_000 {
+		t.Errorf("after progress and stop with no start: %d, %v", pos, err)
+	}
+	if n := listed(); n != history+1 {
+		t.Errorf("%d sessions in the history, want %d", n, history+1)
 	}
 }
 
@@ -270,8 +345,10 @@ func TestFinishSurvivesAnIdleSession(t *testing.T) {
 
 	// Opened after the finish: its report counts even without moving.
 	finishElsewhere()
-	send(open(300_000), "stop", 300_000)
-	want("new session, stop only", false, 300_000)
+	late := open(300_000)
+	send(late, "start", 300_000)
+	send(late, "stop", 300_000)
+	want("new session, stopped where it opened", false, 300_000)
 
 	tv = paused()
 	mark(true)
