@@ -199,13 +199,30 @@ func TestRenameRefused(t *testing.T) {
 	// Rename and create share one rule.
 	for _, name := range []string{"", "   ", strings.Repeat("\u00e9", 101), "TV\nShows", "TV\x00", "TV\tShows", "TV\u0085Shows",
 		"TV\u2028Shows", "TV\u2029Shows", "TV\u202eShows", "TV\u2067Shows", "TV\u200fShows", "TV\u200bShows", "\ufeffTV", "\u200b",
-		"\u3164", "\u2800 \u2800", "\u0301", "TV\xffShows"} {
+		"\u3164", "\u2800 \u2800", "\u0301", "\u200c", "\u200d \u200c\u200d", "TV\xffShows"} {
 		if _, _, err := a.RenameLibrary(ctx, id, name); err == nil || errors.Is(err, ErrConflict) {
 			t.Errorf("rename to %q = %v, want refused", name, err)
 		}
 		if _, err := a.CreateLibrary(ctx, LibraryInput{Name: name, Kind: "show", RootPath: a.MediaRoots[0]}); err == nil || errors.Is(err, ErrConflict) {
 			t.Errorf("create as %q = %v, want refused", name, err)
 		}
+	}
+	// The joiners spell words and emoji: a Persian word, a Hindi pair that
+	// differs only by one, and the family.
+	for _, name := range []string{"\u0645\u06cc\u200c\u0634\u0648\u062f", "\u0915\u094d\u200d\u0937 \u0915\u094d\u200c\u0937",
+		"\U0001F468\u200d\U0001F469\u200d\U0001F467"} {
+		l, err := a.CreateLibrary(ctx, LibraryInput{Name: name, Kind: "show", RootPath: a.MediaRoots[0]})
+		if err != nil || l.Name != name {
+			t.Errorf("create as %q = %q, %v", name, l.Name, err)
+			continue
+		}
+		if _, err := a.DB.Exec(`DELETE FROM libraries WHERE id = ?`, l.ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, got, err := a.RenameLibrary(ctx, films.ID, name); err != nil || got.Name != name {
+			t.Errorf("rename to %q = %q, %v", name, got.Name, err)
+		}
+		rename(t, a, films.ID, "Films")
 	}
 	if _, _, err := a.RenameLibrary(ctx, 999, "Other"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("unknown library = %v", err)

@@ -103,13 +103,20 @@ func cleanName(name string) (string, error) {
 	if name == "" || utf8.RuneCountInString(name) > 100 {
 		return "", errors.New("library name must be 1 to 100 characters")
 	}
-	if !utf8.ValidString(name) || strings.ContainsFunc(name, func(r rune) bool { return federation.Unsafe(r) || unicode.Is(unicode.Cf, r) }) {
+	if !utf8.ValidString(name) || strings.ContainsFunc(name, hidden) {
 		return "", errors.New("library name must not contain control characters, line breaks or invisible formatting marks")
 	}
 	if !strings.ContainsFunc(name, visible) {
 		return "", errors.New("library name has nothing visible in it")
 	}
 	return name, nil
+}
+
+// hidden reports a rune a new name may not hold. The zero width joiner and
+// non-joiner are format marks too, but Persian and Hindi words and joined
+// emoji are spelled with them.
+func hidden(r rune) bool {
+	return federation.Unsafe(r) || (unicode.Is(unicode.Cf, r) && r != '\u200c' && r != '\u200d')
 }
 
 // visible reports a rune that draws something on its own: not a space, a

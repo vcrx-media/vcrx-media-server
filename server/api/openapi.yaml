@@ -1663,7 +1663,8 @@ paths:
         library declared in vcrx.yaml stays matched to its entry under the old
         name, so the file needs no edit. The name is trimmed, 1 to 100
         characters, with something visible, and without control characters,
-        line separators or formatting marks; the same rule holds for a new
+        line separators or formatting marks (the zero width joiner and
+        non-joiner are allowed); the same rule holds for a new
         library. No other library may be shown by it, or have been listed
         under it in vcrx.yaml, whatever the letter case (409).
       parameters:
