@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"time"
 )
@@ -41,6 +42,8 @@ const (
 	maxPrograms     = 200000
 	// MaxGuideWindow is the longest span one guide request may ask for.
 	MaxGuideWindow = 24 * time.Hour
+	// MaxGuideChannels is the most channels one guide request may name.
+	MaxGuideChannels = 100
 )
 
 // DefaultGuideInterval is how often guides are read when vcrx.yaml does not say.
@@ -356,9 +359,14 @@ func (s *Store) NowNext(ctx context.Context, channels []Channel) error {
 }
 
 // Guide lists, for each channel a viewer may watch, the programmes that
-// overlap [from, to). Without the grant it is empty.
-func (s *Store) Guide(ctx context.Context, allowed bool, from, to time.Time) ([]ChannelGuide, error) {
+// overlap [from, to). Without the grant it is empty. only, when given,
+// narrows it to those channel ids, still in channel order; an id the viewer
+// may not see is left out.
+func (s *Store) Guide(ctx context.Context, allowed bool, from, to time.Time, only ...int64) ([]ChannelGuide, error) {
 	channels, err := s.Channels(ctx, allowed)
+	if len(only) > 0 {
+		channels = slices.DeleteFunc(channels, func(c Channel) bool { return !slices.Contains(only, c.ID) })
+	}
 	if err != nil || len(channels) == 0 {
 		return []ChannelGuide{}, err
 	}
@@ -368,11 +376,19 @@ func (s *Store) Guide(ctx context.Context, allowed bool, from, to time.Time) ([]
 		out[i] = ChannelGuide{Channel: c, Programs: []Program{}}
 		idx[c.ID] = i
 	}
+	where := `c.enabled = 1 AND c.gone = 0 AND p.stop_ms > ? AND p.start_ms < ?`
+	args := []any{from.UnixMilli(), to.UnixMilli()}
+	if len(only) > 0 {
+		where += ` AND p.channel_id IN (?` + strings.Repeat(`, ?`, len(only)-1) + `)`
+		for _, id := range only {
+			args = append(args, id)
+		}
+	}
 	rows, err := s.DB.QueryContext(ctx, `SELECT p.channel_id, 0, p.start_ms, p.stop_ms, p.title, p.sub_title, p.description, p.categories, p.episode,
 			p.icon_url IS NOT NULL
 		FROM programs p JOIN channels c ON c.id = p.channel_id
-		WHERE c.enabled = 1 AND c.gone = 0 AND p.stop_ms > ? AND p.start_ms < ?
-		ORDER BY p.channel_id, p.start_ms`, from.UnixMilli(), to.UnixMilli())
+		WHERE `+where+`
+		ORDER BY p.channel_id, p.start_ms`, args...)
 	if err != nil {
 		return nil, err
 	}

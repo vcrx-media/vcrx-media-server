@@ -122,7 +122,7 @@ Also asked the same day: item 1 above, changed to a splash animation, and items 
 
 **Shape of the work:** server and web. Let an admin rename a library in Settings > Libraries, keeping its id, items, grants and watch history, and make a library declared in `vcrx.yaml` keep its link after the rename, so the next restart does not add it again. Every app then shows the new name with no change of its own. Also change the library type's label from "TV" to "TV Shows" in `views/manage.js` and `views/dlna.js`. Test that a rename followed by a restart leaves one library with its watch history.
 
-### 11. A full IPTV guide
+### 11. A full IPTV guide (the TV grid is built in #277; the web grid is left)
 
 **Asked:** the guide grid left over from item 6.
 

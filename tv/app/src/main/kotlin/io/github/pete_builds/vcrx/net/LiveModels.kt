@@ -45,6 +45,13 @@ data class LiveChannelsResponse(
     val providers: List<LiveProvider> = emptyList(),
 )
 
+/** One channel's programmes in a GET /live/guide answer. */
+@Serializable
+data class LiveGuideChannel(val id: Long, val programs: List<LiveProgram> = emptyList())
+
+@Serializable
+data class LiveGuideResponse(val channels: List<LiveGuideChannel> = emptyList())
+
 /** POST /live/channels/{id}/watch: the server's own live HLS playlist. */
 @Serializable
 data class LiveWatch(val run: String, val playlist: String)

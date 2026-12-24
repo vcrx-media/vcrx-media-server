@@ -45,6 +45,10 @@ object RewindRoute
 @Serializable
 data class FriendRoute(val peerId: Long, val itemId: Long, val peerName: String)
 
+/** The IPTV guide grid, opening on [channelId]'s row; -1 for the first. */
+@Serializable
+data class GuideRoute(val channelId: Long = -1)
+
 /** Navigation any screen may need, without threading callbacks through every layer. */
 class AppActions(private val nav: NavController, private val activity: Activity) {
     /** Connect on top of the current screen; Back returns to it. */
@@ -66,6 +70,8 @@ class AppActions(private val nav: NavController, private val activity: Activity)
     fun playFriend(friend: Friend, itemId: Long, versionId: Long?, title: String) {
         activity.startActivity(PlayerActivity.friendIntent(activity, friend, itemId, versionId, title))
     }
+
+    fun openGuide(channelId: Long) = nav.navigate(GuideRoute(channelId)) { launchSingleTop = true }
 
     fun openSettings(page: String) = nav.navigate(SettingsRoute(page)) { launchSingleTop = true }
 
