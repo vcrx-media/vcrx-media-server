@@ -27,7 +27,7 @@ type RowSlot struct {
 var HomeSlots = []RowSlot{
 	{"continue_watching", "Continue Watching", "Titles in progress, the next episode of shows you are watching and the next film of series you have started.", true},
 	{"recently_added_movies", "Recently Added Movies", "The newest films, one row per movie library.", true},
-	{"recently_added_tv", "Recently Added TV", "Shows with new episodes, one row per TV library.", true},
+	{"recently_added_tv", "Recently Added TV Shows", "Shows with new episodes, one row per TV library.", true},
 	{"seasonal", "Holiday and Seasonal Picks", "Halloween, Thanksgiving, Christmas, Valentine's Day and summer, in their season.", true},
 	{"new_seasons", "New Seasons", "Shows you watch that have a season added since you last watched.", true},
 	{"because_you_watched", "Because You Watched", "Titles like the ones you finished most recently.", true},
