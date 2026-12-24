@@ -344,7 +344,33 @@ func TestLiveGuide(t *testing.T) {
 	if r := f.do("GET", fmt.Sprintf("/api/v1/live/guide?from=%d", later), f.friendTok, nil); strings.Contains(string(r.body), "Walk Bulletin") {
 		t.Errorf("guide an hour on: %s", r.body)
 	}
-	for _, q := range []string{"from=soon", "to=later", fmt.Sprintf("from=%d&to=%d", later, later), fmt.Sprintf("from=%d&to=%d", later, later+int64(25*time.Hour/time.Millisecond))} {
+	// channels narrows the answer to the ids named, in channel order.
+	var all struct{ Channels []struct{ ID int64 } }
+	r.json(t, &all)
+	first, second := all.Channels[0].ID, all.Channels[1].ID
+	for q, want := range map[string]int{
+		fmt.Sprint(second):                  1,
+		fmt.Sprintf("%d,%d", second, first): 2,
+		fmt.Sprintf("%d,%d", first, 999999): 1,
+		"999999":                            0,
+	} {
+		var named struct {
+			Channels []struct {
+				ID       int64
+				Programs []struct{ Title string }
+			}
+		}
+		r := f.do("GET", "/api/v1/live/guide?channels="+q, f.friendTok, nil)
+		r.json(t, &named)
+		if r.code != 200 || len(named.Channels) != want {
+			t.Errorf("guide?channels=%s: %d %s", q, r.code, r.body)
+		}
+		if want == 2 && (named.Channels[0].ID != first || len(named.Channels[0].Programs) != 1) {
+			t.Errorf("guide?channels=%s not in channel order with programmes: %s", q, r.body)
+		}
+	}
+	tooMany := strings.Repeat("1,", live.MaxGuideChannels) + "1"
+	for _, q := range []string{"channels=", "channels=news", "channels=1,,2", "channels=" + tooMany, "from=soon", "to=later", fmt.Sprintf("from=%d&to=%d", later, later), fmt.Sprintf("from=%d&to=%d", later, later+int64(25*time.Hour/time.Millisecond))} {
 		if r := f.do("GET", "/api/v1/live/guide?"+q, f.friendTok, nil); r.code != 400 {
 			t.Errorf("guide?%s: %d, want 400", q, r.code)
 		}

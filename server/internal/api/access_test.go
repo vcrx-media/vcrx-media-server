@@ -798,6 +798,8 @@ func (w *walkFixture) liveProbes() []probe {
 	return []probe{
 		at("GET /api/v1/live/channels").hides("Walk News", "Walk Weather", "Walk Bulletin"),
 		at("GET /api/v1/live/guide").hides("Walk News", "Walk Weather", "Walk Bulletin"),
+		// Naming a channel asks no more than the whole guide would give.
+		at("GET /api/v1/live/guide").query(fmt.Sprintf("channels=%d", w.channel)).hides("Walk News", "Walk Bulletin"),
 		at("GET /api/v1/live/channels/{channel_id}/logo", w.channel),
 		at("GET /api/v1/live/channels/{channel_id}/art", w.channel).query(fmt.Sprintf("start=%d", bulletinStart(w.t, w.fixture))),
 		at("PUT /api/v1/live/channels/{channel_id}/favourite", w.channel),
