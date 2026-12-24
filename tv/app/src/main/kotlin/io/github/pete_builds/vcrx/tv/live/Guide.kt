@@ -246,6 +246,22 @@ object Guide {
 }
 
 /**
+ * The favourite and recently watched channels the group bar is built from. A
+ * read that fails (null) keeps what was known, so its group stays.
+ */
+class GuideExtras {
+    var favourites: Set<Long> = emptySet()
+        private set
+    var recent: List<Long> = emptyList()
+        private set
+
+    fun take(favourites: List<Long>?, recent: List<Long>?) {
+        favourites?.let { this.favourites = it.toSet() }
+        recent?.let { this.recent = it }
+    }
+}
+
+/**
  * OK acts on release, and only of a press that began on the grid: the repeats of
  * a key held since the group bar do not start one.
  */
@@ -360,8 +376,11 @@ class GuideCache(private val capacity: Int = 3000) {
 
     fun loading(): Boolean = entries.values.any { it.pending }
 
-    /** Whether any read of these channels has failed and not yet succeeded. */
-    fun anyFailed(channels: List<Long>): Boolean = channels.toHashSet().let { ids -> entries.any { it.key.channel in ids && it.value.failedAt != null } }
+    /** Whether a read of these channels between [from] and [to] has failed and not yet succeeded. */
+    fun anyFailed(channels: List<Long>, from: Long, to: Long): Boolean =
+        channels.any { id ->
+            generateSequence(chunk(from)) { it + CHUNK_MS }.takeWhile { it < to }.any { entries[Key(id, it)]?.failedAt != null }
+        }
 
     /** The channel's line from [from] to [to]. */
     fun line(channel: Long, from: Long, to: Long): List<GuideCell> {

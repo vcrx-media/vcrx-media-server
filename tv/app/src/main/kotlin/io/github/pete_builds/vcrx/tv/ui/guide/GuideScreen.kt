@@ -59,6 +59,7 @@ import io.github.pete_builds.vcrx.tv.live.GuideAction
 import io.github.pete_builds.vcrx.tv.live.GuideCache
 import io.github.pete_builds.vcrx.tv.live.GuideCell
 import io.github.pete_builds.vcrx.tv.live.GuideCursor
+import io.github.pete_builds.vcrx.tv.live.GuideExtras
 import io.github.pete_builds.vcrx.tv.live.GuideKey
 import io.github.pete_builds.vcrx.tv.live.LivePlayerActivity
 import io.github.pete_builds.vcrx.tv.live.LiveTv
@@ -108,6 +109,7 @@ private class GuideViewModel(private val graph: AppGraph, private val startChann
     var rows by mutableIntStateOf(1)
 
     val cache = GuideCache()
+    private val extras = GuideExtras()
     private var placed = false
     private var loads = 0
 
@@ -126,12 +128,13 @@ private class GuideViewModel(private val graph: AppGraph, private val startChann
             try {
                 val list = graph.api.liveChannels()
                 // The groups are extras: without them the grid still lists every channel.
-                val favourites = extra { graph.api.liveFavourites() }.map { it.id }.toSet()
-                val recent = extra { graph.api.liveRecent() }.map { it.id }
+                val favourites = extra { graph.api.liveFavourites() }?.map { it.id }
+                val recent = extra { graph.api.liveRecent() }?.map { it.id }
                 if (load != loads) return@launch
+                extras.take(favourites, recent)
                 val focused = if (placed) channels.getOrNull(cursor.row)?.id else startChannel
                 groups = listOf(GuideGroup(Guide.ALL, "All channels", list)) +
-                    LiveRows.build(list, favourites, recent).map { GuideGroup(it.id, it.title, it.channels) }
+                    LiveRows.build(list, extras.favourites, extras.recent).map { GuideGroup(it.id, it.title, it.channels) }
                 val row = channels.indexOfFirst { it.id == focused }.takeIf { it >= 0 } ?: cursor.row
                 val moved = cursor.copy(group = group?.id ?: Guide.ALL, row = row, top = if (placed) cursor.top else row)
                 cursor = Guide.settle(moved, channels.size, rows, now, zone)
@@ -143,11 +146,11 @@ private class GuideViewModel(private val graph: AppGraph, private val startChann
         }
     }
 
-    private suspend fun extra(call: suspend () -> List<LiveChannel>): List<LiveChannel> =
+    private suspend fun extra(call: suspend () -> List<LiveChannel>): List<LiveChannel>? =
         try {
             call()
         } catch (_: ApiException) {
-            emptyList()
+            null
         }
 
     /** Reads whatever near the screen is missing or old. */
@@ -286,7 +289,9 @@ private fun Grid(vm: GuideViewModel) {
             .semantics { contentDescription = description }
             .padding(horizontal = 32.dp, vertical = 16.dp),
     ) {
-        Info(channel, focused, now, zone, clock, onGroups = cursor.onGroups, failed = vm.cache.anyFailed(vm.channels.map { it.id }))
+        Info(channel, focused, now, zone, clock, onGroups = cursor.onGroups, failed = vm.cache.anyFailed(
+            vm.channels.drop(cursor.top).take(vm.rows).map { it.id }, cursor.view, cursor.view + Guide.SPAN_MS,
+        ))
         GroupBar(vm.groups, cursor)
         // The day of what is on screen, then the half hours.
         BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 8.dp).weight(1f)) {

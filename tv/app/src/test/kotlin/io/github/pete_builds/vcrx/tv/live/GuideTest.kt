@@ -290,6 +290,19 @@ class GuideTest {
     }
 
     @Test
+    fun aFailedReadOfFavouritesOrRecentKeepsWhatWasKnown() {
+        val extras = GuideExtras()
+        extras.take(listOf(1, 2), listOf(3, 1))
+        extras.take(null, null)
+        assertEquals(setOf(1L, 2L), extras.favourites)
+        assertEquals(listOf(3L, 1L), extras.recent)
+        // An empty answer is an answer: the last favourite was removed.
+        extras.take(emptyList(), listOf(4))
+        assertEquals(emptySet<Long>(), extras.favourites)
+        assertEquals(listOf(4L), extras.recent)
+    }
+
+    @Test
     fun aKeyHeldFromElsewhereDoesNotPressOk() {
         val ok = OkPress()
         // Held since the group bar: only repeats arrive, then the release.
@@ -316,7 +329,11 @@ class GuideTest {
         val req = cache.wanted(lineup, 0, 6, view, now).single()
         cache.begin(req)
         cache.failed(req, now)
-        assertTrue(cache.anyFailed(lineup))
+        assertTrue(cache.anyFailed(lineup, view, view + Guide.SPAN_MS))
+        // Only what is on screen is reported: not other channels, nor other hours.
+        assertEquals(false, cache.anyFailed((100L..110L).toList(), view, view + Guide.SPAN_MS))
+        val later = view + 2 * GuideCache.CHUNK_MS
+        assertEquals(false, cache.anyFailed(lineup, later, later + Guide.SPAN_MS))
         assertEquals(listOf(GuideCell.Kind.Failed), cache.line(1, view, view + Guide.SPAN_MS).map { it.kind })
         assertEquals(emptyList<GuideRequest>(), cache.wanted(lineup, 0, 6, view, now + GuideCache.RETRY_MS - 1))
         assertEquals(1, cache.wanted(lineup, 0, 6, view, now + GuideCache.RETRY_MS).size)
