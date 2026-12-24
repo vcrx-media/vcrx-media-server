@@ -20,13 +20,14 @@ func TestCheckIPRefusesEveryNonPublicAddress(t *testing.T) {
 		"2002:7f00:1::1", "fec0::1",
 		"2002:7f00:1::1%eth0", "64:ff9b::7f00:1%eth0", "64:ff9b:1::1%1", "fec0::1%eth0", "::7f00:1", "::a00:5%eth0",
 		"0.1.2.3", "::ffff:0.1.2.3", "240.0.0.1", "250.1.2.3",
+		"2001::1", "2001:0:5ef5:79fd::1", "::ffff:0:7f00:1", "::ffff:0:a00:5",
 	}
 	for _, s := range refused {
 		if err := CheckIP(netip.MustParseAddr(s)); !Refused(err) {
 			t.Errorf("%s: %v, want refused", s, err)
 		}
 	}
-	for _, s := range []string{"203.0.113.10", "198.51.100.7", "2001:db8::1"} {
+	for _, s := range []string{"203.0.113.10", "198.51.100.7", "2001:db8::1", "2001:4860:4860::8888", "2001:1::1"} {
 		if err := CheckIP(netip.MustParseAddr(s)); err != nil {
 			t.Errorf("%s: %v, want allowed", s, err)
 		}
@@ -39,7 +40,8 @@ func TestParseURLRefusals(t *testing.T) {
 	for _, raw := range []string{"ftp://feeds.example.com/x.xml", "file:///etc/passwd", "gopher://feeds.example.com/", "javascript:alert(1)",
 		"https://user:pass@feeds.example.com/x.xml", "http://localhost/feed", "http://router/feed", "http://127.0.0.1/feed",
 		"http://[::1]:8080/feed", "http://10.0.0.5/feed", "http://169.254.169.254/latest/meta-data/", "https://", "not a url",
-		"http://app.localhost/feed", "https://feeds.example.com/" + strings.Repeat("a", 3000)} {
+		"http://app.localhost/feed", "http://[fec0::1%25eth0]/feed",
+		"https://feeds.example.com/" + strings.Repeat("a", 3000)} {
 		if _, err := g.ParseURL(raw); !Refused(err) {
 			t.Errorf("%q: %v, want refused", raw, err)
 		}
