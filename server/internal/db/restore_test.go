@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -75,5 +76,53 @@ func TestRestoreDrill(t *testing.T) {
 	}
 	if left, _ := filepath.Glob(filepath.Join(restored, "backups", "vcrx-pre-migrate-v5-*.db")); len(left) != 1 {
 		t.Fatalf("no pre-migration copy of the restored database: %v", left)
+	}
+}
+
+// The same drill with a backup written by a newer VCRX, as after going back to
+// an older image: the start is refused with what to do, and the restored file
+// is left as it was, with no pre-migration copy of it.
+func TestRestoreDrillRefusesANewerBackup(t *testing.T) {
+	ctx := context.Background()
+	live := t.TempDir()
+	conn, err := Open(filepath.Join(live, "vcrx.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	if _, err := Migrate(ctx, conn, "", quiet()); err != nil {
+		t.Fatal(err)
+	}
+	newer := LatestVersion() + 1
+	if _, err := conn.Exec(`INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, 'future.sql', 0)`, newer); err != nil {
+		t.Fatal(err)
+	}
+	backup, err := Backup(ctx, conn, filepath.Join(live, "backups"), "nightly")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	restored := t.TempDir()
+	raw, err := os.ReadFile(backup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(restored, "vcrx.db"), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rc, err := Open(filepath.Join(restored, "vcrx.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rc.Close() }()
+	_, err = Migrate(ctx, rc, filepath.Join(restored, "backups"), quiet())
+	if err == nil || !strings.Contains(err.Error(), "newer database") || !strings.Contains(err.Error(), "restore a backup") {
+		t.Fatalf("err = %v, want a refusal that says what to do", err)
+	}
+	if v, err := CurrentVersion(ctx, rc); err != nil || v != newer {
+		t.Fatalf("the restored copy is at version %d, %v; want it left at %d", v, err, newer)
+	}
+	if left, _ := filepath.Glob(filepath.Join(restored, "backups", "*.db")); len(left) != 0 {
+		t.Fatalf("a refused start copied the database: %v", left)
 	}
 }

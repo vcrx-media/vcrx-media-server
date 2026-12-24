@@ -182,7 +182,9 @@ Each fix comes with a test that fails before it. The rest of the scan's findings
 
 **Shape of the work:** a short list of real files played on a real TV: Dolby Vision 5 and 8, HDR10 at 4K, and surround sound (AC-3, E-AC-3, DTS, TrueHD) through the TV or receiver. Write down for each what VCRX decided, what the screen and speakers did, and the TV's model. The files stay out of the repository.
 
-### 19. An ARM image and a Linux installer
+### 19. ~~An ARM image and a Linux installer~~ (built in #266, #263, #264 with Synology, #265 with Mac)
+
+**Untested:** publishing from a real tag; the ARM image and the Linux download on real hardware, and `amd64` Linux natively; anything on a real Synology; `brew services start`, the macOS permission prompts and the Linux-built Mac program.
 
 **Today:** the released image is `linux/amd64` only, and Docker is the only documented way to run the server. The server builds for Linux, macOS and Windows on a developer's machine (checked 2026-12-24); only the Linux image is run.
 

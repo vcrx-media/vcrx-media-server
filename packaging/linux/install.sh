@@ -211,7 +211,7 @@ swapping=0
 
 # serve backs up and migrates the database before it listens, which takes long
 # for a large one. The wait goes on while the service runs and ends early when
-# it has failed or keeps restarting. The unit is Type=simple, so systemd puts no
+# it has failed, keeps restarting or was stopped by hand. The unit is Type=simple, so systemd puts no
 # time limit on this.
 restarts() { systemctl show -p NRestarts --value vcrx.service; }
 before=$(restarts)
@@ -225,6 +225,11 @@ for i in $(seq 1 "$limit"); do
     broken=1
     break
   fi
+  # Stopped by hand: a service waiting to be restarted is "activating" instead.
+  if [ "$(systemctl show -p ActiveState --value vcrx.service)" = inactive ]; then
+    broken=2
+    break
+  fi
   if [ $((i % 30)) = 0 ]; then say "still waiting for $new to answer; it may be upgrading the database"; fi
   sleep 1
 done
@@ -233,5 +238,8 @@ if [ "$broken" = 0 ]; then
 fi
 if [ -n "$saved" ]; then
   say "to go back, see \"Go back to an older version\" in docs/INSTALL-LINUX.md; the database from before this update is in $saved" >&2
+fi
+if [ "$broken" = 2 ]; then
+  die "vcrx.service was stopped before $new answered. Start it with: sudo systemctl start vcrx"
 fi
 die "$new did not answer. See: journalctl -u vcrx -n 50 (if it says the address is in use, another program holds port $port)"

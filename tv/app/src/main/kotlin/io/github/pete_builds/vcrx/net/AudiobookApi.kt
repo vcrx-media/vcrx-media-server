@@ -12,13 +12,6 @@ private val JSON = "application/json; charset=utf-8".toMediaType()
 suspend fun ServerApi.audiobooks(libraryId: Long, sort: String = "title", limit: Int = 200): AudiobookPage =
     get("/api/v1/audiobooks/libraries/$libraryId/books?sort=$sort&limit=$limit", AudiobookPage.serializer())
 
-/** Books in progress; empty from a server without audiobooks, which answers 404. */
-suspend fun ServerApi.audiobooksInProgress(): List<AudiobookBook> = try {
-    get("/api/v1/audiobooks/continue", AudiobookContinue.serializer()).books
-} catch (e: ApiException.Http) {
-    if (e.status == 404) emptyList() else throw e
-}
-
 suspend fun ServerApi.audiobook(bookId: Long): AudiobookDetail =
     get("/api/v1/audiobooks/books/$bookId", AudiobookDetail.serializer())
 

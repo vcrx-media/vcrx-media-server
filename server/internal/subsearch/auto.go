@@ -20,6 +20,10 @@ import (
 
 const autoWatermark = "subtitles.auto_fetch_after_version_id"
 
+// quotaWait is how long the automatic fetch pauses after a quota refusal that
+// does not say when the quota resets.
+const quotaWait = 24 * time.Hour
+
 // MaxAutoAttempts is how many searches a version gets before giving up.
 const MaxAutoAttempts = 4
 
@@ -87,6 +91,9 @@ func (s *Service) AutoPass(ctx context.Context) (int, error) {
 	if q := s.Provider.LastQuota(); q.Known && q.Remaining <= 0 && q.ResetAt.After(s.now()) {
 		return 0, &opensubtitles.QuotaError{Quota: q}
 	}
+	if s.now().Before(s.quotaPause) {
+		return 0, &opensubtitles.QuotaError{Quota: opensubtitles.Quota{Known: true, ResetAt: s.quotaPause}}
+	}
 	var after int64
 	var v string
 	err := s.DB.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = ?`, autoWatermark).Scan(&v)
@@ -132,6 +139,7 @@ func (s *Service) AutoPass(ctx context.Context) (int, error) {
 		}
 		if err != nil {
 			if stopsPass(err) {
+				s.pauseForQuota(err)
 				return fetched, err
 			}
 			s.Log.Warn("automatic subtitle fetch failed", "version", c.version, "language", c.lang, "err", err)
@@ -145,6 +153,19 @@ func (s *Service) AutoPass(ctx context.Context) (int, error) {
 		}
 	}
 	return fetched, nil
+}
+
+// pauseForQuota holds the automatic fetch after a quota refusal until the
+// reset the provider named, or for quotaWait when it named none.
+func (s *Service) pauseForQuota(err error) {
+	var qe *opensubtitles.QuotaError
+	if !errors.As(err, &qe) {
+		return
+	}
+	s.quotaPause = s.now().Add(quotaWait)
+	if qe.Quota.ResetAt.After(s.now()) {
+		s.quotaPause = qe.Quota.ResetAt
+	}
 }
 
 // missing lists up to 25 versions above the watermark with no full subtitle

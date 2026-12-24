@@ -69,15 +69,16 @@ class ColdStartSplash private constructor(showing: Boolean) {
         // Back registers two frames in, after the screen underneath has registered its own, so this one wins.
         var takeBack by remember { mutableStateOf(false) }
         LaunchedEffect(Unit) {
+            val length = SplashPlan.durationMs(still)
             if (still) {
                 withFrameMillis {}
                 withFrameMillis {}
                 takeBack = true
-                delay(SplashPlan.STILL_MS)
+                delay(length)
             } else {
                 val start = withFrameMillis { it }
                 var frames = 0
-                while (ms < SplashPlan.MOVING_MS) {
+                while (ms < length) {
                     ms = withFrameMillis { it } - start
                     if (++frames == 2) takeBack = true
                 }

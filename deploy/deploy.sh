@@ -146,7 +146,7 @@ if [ -n "$release" ]; then
   set_image "$image"
   VCRX_IMAGE="$image" docker compose up -d --no-build
 else
-  version="$(git describe --always --dirty)"
+  version="$(git describe --tags --always --dirty)"
   VCRX_IMAGE=vcrx-media-server:local VCRX_VERSION="$version" docker compose build > "${TMPDIR:-/tmp}/vcrx-build.log" 2>&1 ||
     { tail -30 "${TMPDIR:-/tmp}/vcrx-build.log"; die "build failed"; }
   dry_run vcrx-media-server:local

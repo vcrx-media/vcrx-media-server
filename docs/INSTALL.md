@@ -5,7 +5,7 @@ Everything about the server after the README's quick start: users and access, th
 ## Run the server
 Needs Docker with Compose on a Linux host that can read your media.
 
-Without Docker, on a Linux computer with systemd: [INSTALL-LINUX.md](INSTALL-LINUX.md). On a Synology NAS: [SYNOLOGY.md](SYNOLOGY.md).
+Without Docker, on a Linux computer with systemd: [INSTALL-LINUX.md](INSTALL-LINUX.md). On a Synology NAS: [SYNOLOGY.md](SYNOLOGY.md). On a Mac: [INSTALL-MAC.md](INSTALL-MAC.md).
 
 ```bash
 git clone https://github.com/vcrx-media/vcrx-media-server.git
@@ -85,9 +85,9 @@ Environment variables (`deploy/.env.example`) and `/config/vcrx.yaml` (`deploy/v
 1. `docker compose stop vcrx`.
 2. Move `vcrx.db`, `vcrx.db-wal` and `vcrx.db-shm` out of `/config`. Never leave an old `-wal` or `-shm` beside a restored database: SQLite would replay it into the restored file.
 3. Copy the backup you want (for example `backups/vcrx-nightly-20261031T201000Z.db`) to `/config/vcrx.db`.
-4. `docker compose start vcrx`. A backup from before an upgrade is migrated forward at startup, and copied to `backups` first.
+4. `docker compose start vcrx`. A backup from before an upgrade is migrated forward at startup, and copied to `backups` first. A backup from a newer VCRX than the one starting is refused: the server stops with `refusing to run an older VCRX against a newer database` and changes nothing. Run the newer version, or restore an older backup.
 
-Anything written after the backup was taken is gone, so pick the newest one from before the problem. `TestRestoreDrill` in `server/internal/db` runs these steps against a backup taken at an older schema.
+Anything written after the backup was taken is gone, so pick the newest one from before the problem. `TestRestoreDrill` in `server/internal/db` runs these steps against a backup taken at an older schema, and `TestRestoreDrillRefusesANewerBackup` against one from a newer schema.
 
 ## Video conversion on Intel graphics (optional)
 
@@ -130,7 +130,7 @@ Set `VCRX_OPENSUBTITLES_API_KEY` in `.env` to a consumer key from [OpenSubtitles
 
 - **Downloads** need `VCRX_OPENSUBTITLES_USERNAME` and `VCRX_OPENSUBTITLES_PASSWORD` too, because the daily quota belongs to an account (20 a day on a free one, shared by everyone on the server). Admins may download; for anyone else tick **May download subtitles** in Settings, Users. Anyone who can play a title can search and use subtitles already downloaded for it.
 - **Where they go:** under `/config/subtitles/<version id>/`, never beside the media, which is mounted read-only. Each becomes a subtitle track every client lists, the TV app included, and scans leave it alone. An admin sees them on the movie or episode page with the quota left and can delete them.
-- **Automatic:** with `subtitle_auto_fetch: true`, files added from then on that have no subtitle in `subtitle_languages` (default `en`) get the best hash or id match, once per file. Nothing found is retried after 6 hours, a day, 4 days and 16 days, then left alone. It stops for the day when the quota runs out.
+- **Automatic:** with `subtitle_auto_fetch: true`, files added from then on that have no subtitle in `subtitle_languages` (default `en`) get the best hash or id match, once per file. Nothing found is retried after 6 hours, a day, 4 days and 16 days, then left alone. It stops when the quota runs out, until the reset the provider names, or for a day when it names none.
 - **Offline:** search says OpenSubtitles cannot be reached; nothing else changes.
 
 **Subtitle timing:** in the player, Subtitle timing moves subtitles 250 ms earlier (−) or later (+), and Reset puts them back. The delay is kept per user and per file on the server, which shifts the WebVTT cues it serves, and the playback start response carries it as `subtitle_offset_ms` for players that read the subtitle files themselves.
