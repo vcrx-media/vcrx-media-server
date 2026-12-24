@@ -19,6 +19,7 @@ import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okio.Buffer
+import java.util.concurrent.ConcurrentHashMap
 
 /** The /api/v1 routes this client uses. Every call throws [ApiException] on failure. */
 class ServerApi(
@@ -213,12 +214,34 @@ class ServerApi(
         send<Unit>((if (on) request.put(EMPTY_BODY) else request.delete()).build(), null)
     }
 
-    suspend fun startPlayback(request: PlaybackRequest): PlaybackSession =
-        send(post("/api/v1/playback/sessions", request, PlaybackRequest.serializer()), PlaybackSession.serializer())
+    /**
+     * Opens a playback session; with [peerId], on a friend's server, which this
+     * server relays. Its events are sent under that friend from then on.
+     */
+    suspend fun startPlayback(request: PlaybackRequest, peerId: Long? = null): PlaybackSession {
+        val session = send(post("${apiBase(peerId)}/playback/sessions", request, PlaybackRequest.serializer()), PlaybackSession.serializer())
+        if (peerId != null) friendSessions[session.sessionId] = peerId
+        return session
+    }
 
     suspend fun postEvent(sessionId: String, event: PlaybackEvent) {
-        send<Unit>(post("/api/v1/playback/sessions/$sessionId/events", event, PlaybackEvent.serializer()), null)
+        val base = apiBase(friendSessions[sessionId])
+        send<Unit>(post("$base/playback/sessions/$sessionId/events", event, PlaybackEvent.serializer()), null)
     }
+
+    /** Sessions open on friends' servers, by session id. */
+    private val friendSessions = ConcurrentHashMap<String, Long>()
+
+    private fun apiBase(peerId: Long?): String = if (peerId == null) "/api/v1" else "/api/v1/peers/$peerId"
+
+    /** The newest titles friends' servers share with this viewer, and each server's state. */
+    suspend fun peersHome(): PeersHome = get("/api/v1/peers/home", PeersHome.serializer())
+
+    /** A friend's title's page, with only what this viewer may see. */
+    suspend fun peerItem(peerId: Long, itemId: Long): Item = get("${apiBase(peerId)}/items/$itemId", Item.serializer())
+
+    suspend fun peerChildren(peerId: Long, itemId: Long): List<Item> =
+        get("${apiBase(peerId)}/items/$itemId/children", ItemsResponse.serializer()).items
 
     /** For a converted session: where a stream asked for at [positionMs] starts, and its URL. */
     suspend fun convertedStart(seekPath: String, positionMs: Long): ConvertedStart {
@@ -276,8 +299,9 @@ class ServerApi(
     }
 
     /** Absolute artwork URL; the server answers 404 when there is none and the card draws a placeholder. */
-    fun artworkUrl(itemId: Long, kind: String, width: Int): String? =
-        baseUrl()?.let { ServerAddress.resolve(it, "/api/v1/items/$itemId/artwork/$kind?width=$width")?.toString() }
+    /** [peerId]: the title is on that friend's server. */
+    fun artworkUrl(itemId: Long, kind: String, width: Int, peerId: Long? = null): String? =
+        baseUrl()?.let { ServerAddress.resolve(it, "${apiBase(peerId)}/items/$itemId/artwork/$kind?width=$width")?.toString() }
 
     /** Absolute URL of an actor's headshot on [itemId]'s cast; 404 when there is none. */
     fun castPhotoUrl(itemId: Long, personId: Long): String? =

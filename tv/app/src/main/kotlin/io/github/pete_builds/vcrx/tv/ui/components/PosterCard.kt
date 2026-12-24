@@ -111,7 +111,16 @@ fun episodeCode(item: Item): String? {
  * image leaves the placeholder showing.
  */
 @Composable
-fun Artwork(itemId: Long, kind: String, hasArt: Boolean, title: String, requestWidth: Int, modifier: Modifier = Modifier) {
+fun Artwork(
+    itemId: Long,
+    kind: String,
+    hasArt: Boolean,
+    title: String,
+    requestWidth: Int,
+    modifier: Modifier = Modifier,
+    /** The title is on this friend's server. */
+    peerId: Long? = null,
+) {
     val api = LocalContext.current.graph.api
     Box(
         modifier
@@ -128,7 +137,7 @@ fun Artwork(itemId: Long, kind: String, hasArt: Boolean, title: String, requestW
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(12.dp),
         )
-        val url = if (hasArt) api.artworkUrl(itemId, kind, requestWidth) else null
+        val url = if (hasArt) api.artworkUrl(itemId, kind, requestWidth, peerId) else null
         if (url != null) {
             AsyncImage(
                 model = url,

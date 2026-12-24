@@ -115,6 +115,8 @@ class PlaybackController(
     private val extraId: Long? = null,
     /** Set when playing a file from another media server on the home network rather than a VCRX item. */
     private val dlna: DlnaVideo? = null,
+    /** Set when the item is on a friend's server; [itemId] is its id there. */
+    val peerId: Long? = null,
 ) {
     private val graph = activity.graph
 
@@ -282,7 +284,11 @@ class PlaybackController(
             try {
                 // Details give the show (for subtitle choices), Up Next and the saved position.
                 // A failure or a slow answer never blocks playback; the server still resumes.
-                val item = async { withTimeoutOrNull(DETAILS_TIMEOUT_MS) { runCatching { graph.api.item(itemId) }.getOrNull() } }
+                val item = async {
+                    withTimeoutOrNull(DETAILS_TIMEOUT_MS) {
+                        runCatching { peerId?.let { graph.api.peerItem(it, itemId) } ?: graph.api.item(itemId) }.getOrNull()
+                    }
+                }
                 val probed = async(Dispatchers.Default) { CapabilityProbe.probe(activity) }
                 details = item.await()
                 nextEpisode = details?.takeIf { it.kind == "episode" }?.nextEpisode
@@ -321,7 +327,7 @@ class PlaybackController(
     }
 
     private suspend fun open(capabilities: Capabilities, startMs: Long?) {
-        val created = graph.api.startPlayback(PlaybackRequest(itemId, versionId, startMs, capabilities, extraId))
+        val created = graph.api.startPlayback(PlaybackRequest(itemId, versionId, startMs, capabilities, extraId), peerId)
         if (released) return
         markers = created.markers
         skipMode = created.skipMarkers
@@ -689,7 +695,9 @@ class PlaybackController(
         val next = (phase as? Phase.UpNext)?.next ?: return
         countdown?.cancel()
         val title = listOfNotNull(next.showTitle, episodeCode(next), next.title).joinToString("  ")
-        activity.startActivity(PlayerActivity.intent(activity, next.id, null, StartRequest.Default, title))
+        val intent = peerId?.let { PlayerActivity.friendIntent(activity, it, next.id, null, title) }
+            ?: PlayerActivity.intent(activity, next.id, null, StartRequest.Default, title)
+        activity.startActivity(intent)
         activity.finish()
     }
 
@@ -904,12 +912,12 @@ class PlaybackController(
 
     /** The viewer chose [candidate] (null: off). Applies it and remembers it for this title and its show. */
     private fun chooseSubtitle(candidate: SubtitleCandidate?) {
-        if (dlna == null) graph.preferences.rememberSubtitle(itemId, details?.showId, SubtitlePicker.sticky(candidate))
+        if (dlna == null && peerId == null) graph.preferences.rememberSubtitle(itemId, details?.showId, SubtitlePicker.sticky(candidate))
         val subs = converted
         if (subs != null) selectConverted(candidate?.let { subs.source(it) }) else selectDirect(candidate)
     }
 
-    private fun sticky(): StickyChoice? = if (dlna != null) null else graph.preferences.stickySubtitle(itemId, details?.showId)
+    private fun sticky(): StickyChoice? = if (dlna != null || peerId != null) null else graph.preferences.stickySubtitle(itemId, details?.showId)
 
     private fun subtitleLabel(candidate: SubtitleCandidate): String {
         converted?.let { subs -> subs.source(candidate)?.let { return subs.label(it) } }

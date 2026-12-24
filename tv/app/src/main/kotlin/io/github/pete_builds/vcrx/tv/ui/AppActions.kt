@@ -43,6 +43,10 @@ data class SettingsRoute(val page: String)
 @Serializable
 object RewindRoute
 
+/** A title on a friend's server, by its id there. */
+@Serializable
+data class FriendRoute(val peerId: Long, val itemId: Long, val peerName: String)
+
 /** Navigation any screen may need, without threading callbacks through every layer. */
 class AppActions(private val nav: NavController, private val activity: Activity) {
     /** Connect on top of the current screen; Back returns to it. */
@@ -57,6 +61,13 @@ class AppActions(private val nav: NavController, private val activity: Activity)
     fun openDetails(itemId: Long, fromContinue: Boolean = false) = nav.navigate(DetailsRoute(itemId, fromContinue))
 
     fun openCollection(collectionId: Long, name: String) = nav.navigate(CollectionRoute(collectionId, name))
+
+    fun openFriend(peerId: Long, itemId: Long, peerName: String) = nav.navigate(FriendRoute(peerId, itemId, peerName))
+
+    /** Plays a friend's title, from their server through this one. */
+    fun playFriend(peerId: Long, itemId: Long, versionId: Long?, title: String) {
+        activity.startActivity(PlayerActivity.friendIntent(activity, peerId, itemId, versionId, title))
+    }
 
     fun openAbout() = nav.navigate(AboutRoute) { launchSingleTop = true }
 

@@ -40,6 +40,12 @@ import io.github.pete_builds.vcrx.tv.graph
 import io.github.pete_builds.vcrx.net.ApiException
 import io.github.pete_builds.vcrx.net.HomeRow
 import io.github.pete_builds.vcrx.net.Item
+import io.github.pete_builds.vcrx.net.PeerTitle
+import io.github.pete_builds.vcrx.net.PeersHome
+import io.github.pete_builds.vcrx.tv.ui.friends.FRIENDS_ROW
+import io.github.pete_builds.vcrx.tv.ui.friends.FriendHero
+import io.github.pete_builds.vcrx.tv.ui.friends.Friends
+import io.github.pete_builds.vcrx.tv.ui.friends.FriendsRow
 import io.github.pete_builds.vcrx.tv.settings.HomeLayout
 import io.github.pete_builds.vcrx.tv.ui.LocalAppActions
 import io.github.pete_builds.vcrx.tv.ui.components.CardShape
@@ -64,6 +70,30 @@ class HomeViewModel(private val graph: AppGraph) : ViewModel() {
     var heroFeatured by mutableStateOf(true)
         private set
     private var featuredId: Long? = null
+
+    /** The friends' row; null until their servers have been asked, or with none to show. */
+    var friends by mutableStateOf<PeersHome?>(null)
+        private set
+
+    /** The friend's title the hero shows, while its card has focus. */
+    var friendHero by mutableStateOf<PeerTitle?>(null)
+
+    private var friendsJob: Job? = null
+
+    /**
+     * Asked apart from Home's own rows, so a friend's server that is off or slow
+     * never holds them up. A device the server will not show them to gets none.
+     */
+    private fun loadFriends() {
+        friendsJob?.cancel()
+        friendsJob = viewModelScope.launch {
+            try {
+                friends = graph.api.peersHome().takeIf { it.peers.isNotEmpty() }
+            } catch (e: ApiException) {
+                if (e !is ApiException.Unreachable) friends = null
+            }
+        }
+    }
     private val details = HashMap<Long, Item>()
     private var heroJob: Job? = null
 
@@ -74,6 +104,7 @@ class HomeViewModel(private val graph: AppGraph) : ViewModel() {
      */
     fun showInHero(item: Item, featured: Boolean = false) {
         heroFeatured = featured
+        friendHero = null
         hero = details[item.id] ?: item
         heroJob?.cancel()
         if (details.containsKey(item.id)) return
@@ -108,6 +139,7 @@ class HomeViewModel(private val graph: AppGraph) : ViewModel() {
     /** [quiet] keeps the current rows on screen and on failure, for refreshes after playback. */
     fun load(quiet: Boolean = false) {
         if (!quiet) state = LoadState.Loading
+        loadFriends()
         viewModelScope.launch {
             state = try {
                 LoadState.Ready(HomeRows.toShow(graph.api.home())).also {
@@ -140,9 +172,10 @@ fun HomeSection(focus: BrowseFocus, onRetry: () -> Unit) {
     }
     LoadStateContent(vm.state, onRetry = { vm.load(); onRetry() }) { loaded ->
         val rows = HomeLayout.arrange(loaded, homePrefs.home) { it.id }
-        if (rows.isEmpty() && loaded.isNotEmpty()) {
+        val friends = vm.friends
+        if (rows.isEmpty() && loaded.isNotEmpty() && friends == null) {
             EmptyView("Every row is hidden", "Show them again in Settings, Home screen.")
-        } else if (rows.isEmpty()) {
+        } else if (rows.isEmpty() && friends == null) {
             EmptyView(
                 "Nothing here yet",
                 "Add a library on the server and scan it, or ask the server admin to grant you one.",
@@ -153,7 +186,8 @@ fun HomeSection(focus: BrowseFocus, onRetry: () -> Unit) {
             val scope = rememberCoroutineScope()
             val rowScroll = LocalBringIntoViewSpec.current
             Column(Modifier.fillMaxSize()) {
-                if (heroItem != null) HomeHero(heroItem, vm.heroFeatured)
+                val friend = vm.friendHero
+                if (friend != null) FriendHero(friend) else if (heroItem != null) HomeHero(heroItem, vm.heroFeatured)
                 // The row with focus sits at the top of the list, right under the
                 // hero; the rows above it go behind the hero whole. The TV's own
                 // scroll stopped wherever the focused card came into view, which
@@ -166,13 +200,28 @@ fun HomeSection(focus: BrowseFocus, onRetry: () -> Unit) {
                         contentPadding = PaddingValues(top = if (heroItem != null) 8.dp else 24.dp, bottom = 48.dp),
                         verticalArrangement = Arrangement.spacedBy(20.dp),
                     ) {
-                        itemsIndexed(rows, key = { _, row -> row.id }) { index, row ->
-                            // The hero has no buttons, so the rail hands over to the first card.
-                            HomeRowView(
-                                row, focus, firstRow = index == 0, onFocused = { vm.showInHero(it) },
-                                rowScroll = rowScroll,
-                                modifier = Modifier.onFocusChanged { if (it.hasFocus) scope.launch { list.animateScrollToItem(index) } },
-                            )
+                        // The friends' row, when there is one, takes its place among the others.
+                        val friendsAt = if (friends == null) -1 else Friends.rowPosition(rows.map { it.id })
+                        val snap = { at: Int -> Modifier.onFocusChanged { if (it.hasFocus) scope.launch { list.animateScrollToItem(at) } } }
+                        fun homeRows(from: Int, part: List<HomeRow>, shift: Int) {
+                            itemsIndexed(part, key = { _, row -> row.id }) { i, row ->
+                                // The hero has no buttons, so the rail hands over to the first card.
+                                HomeRowView(
+                                    row, focus, firstRow = from + i == 0, onFocused = { vm.showInHero(it) },
+                                    rowScroll = rowScroll,
+                                    modifier = snap(from + i + shift),
+                                )
+                            }
+                        }
+                        if (friends == null) {
+                            homeRows(0, rows, 0)
+                        } else {
+                            homeRows(0, rows.take(friendsAt), 0)
+                            item(key = FRIENDS_ROW) {
+                                FriendsRow(friends, focus, firstRow = friendsAt == 0, onFocused = { vm.friendHero = it }, rowScroll = rowScroll,
+                                    modifier = snap(friendsAt))
+                            }
+                            homeRows(friendsAt, rows.drop(friendsAt), 1)
                         }
                     }
                 }

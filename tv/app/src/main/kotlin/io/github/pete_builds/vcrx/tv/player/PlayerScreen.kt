@@ -87,7 +87,7 @@ fun PlayerScreen(controller: PlaybackController, onExit: () -> Unit) {
                     secondary = "Back" to onExit,
                 )
             }
-            is Phase.UpNext -> BlackField { UpNext(phase, onPlay = controller::playNext, onExit = onExit) }
+            is Phase.UpNext -> BlackField { UpNext(phase, controller.peerId, onPlay = controller::playNext, onExit = onExit) }
             is Phase.AskResume -> BlackField {
                 MessageView(
                     "Resume?",
@@ -118,11 +118,13 @@ fun PlayerScreen(controller: PlaybackController, onExit: () -> Unit) {
  * moves a button. Neither is waited for: the countdown runs on its own.
  */
 @Composable
-private fun UpNext(phase: Phase.UpNext, onPlay: () -> Unit, onExit: () -> Unit) {
+private fun UpNext(phase: Phase.UpNext, peerId: Long?, onPlay: () -> Unit, onExit: () -> Unit) {
     val next = phase.next
     val api = LocalContext.current.graph.api
     // The next episode's summary carries no description; its details do.
-    val overview by produceState<String?>(null, next.id) { value = runCatching { api.item(next.id).overview }.getOrNull() }
+    val overview by produceState<String?>(null, next.id) {
+        value = runCatching { (peerId?.let { api.peerItem(it, next.id) } ?: api.item(next.id)).overview }.getOrNull()
+    }
     val focus = remember { FocusRequester() }
     Column(
         Modifier.fillMaxSize().padding(horizontal = 48.dp, vertical = 24.dp),
@@ -134,7 +136,7 @@ private fun UpNext(phase: Phase.UpNext, onPlay: () -> Unit, onExit: () -> Unit) 
         // The server cuts a frame from the file for an episode with no picture of
         // its own; if even that fails, the tile shows the episode's code.
         Box(Modifier.size(width = PICTURE_WIDTH, height = PICTURE_WIDTH * 9 / 16)) {
-            Artwork(next.id, "thumb", true, episodeCode(next).orEmpty(), 780)
+            Artwork(next.id, "thumb", true, episodeCode(next).orEmpty(), 780, peerId = peerId)
         }
         Spacer(Modifier.height(6.dp))
         CountdownBar(phase.secondsLeft, phase.ofSeconds)
