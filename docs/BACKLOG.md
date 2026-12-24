@@ -31,7 +31,7 @@ What VCRX lacks most is maturity rather than features. In this order:
 
 **Shape of the work:** the TV app first, then the phone. One short animation of the VCRX name on black, about a second, in the brand's phosphor green, played only on a cold start. It never adds waiting: Home loads behind it, and it ends when its second is up, with the usual cursor if Home is not ready yet. A tap or key press skips it, and reduced motion shows a still frame. One idea for the look is a VCR tracking line that settles into `VCRX`. Leave `LoadingCursor`, the web's `.load-cursor` and `NoSpinnerTest` as they are.
 
-### 2. ~~Related movies on each movie~~ (built in #TBD)
+### 2. ~~Related movies on each movie~~ (built in #268)
 
 **Asked:** related titles on every movie page. **Widened 2026-12-24:** on every TV show page too, below the title, in the web app and the Android apps.
 
