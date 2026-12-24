@@ -248,7 +248,7 @@ export async function inviteView({ match }) {
     h("h1", {}, "You're invited"),
     h("p", { class: "muted" }, `${server.name || "A VCRX server"} has invited this device. Join to watch what it shares with you: `,
       "no account, no password."),
-    state.me ? h("p", { class: "faint" }, `This browser is signed in as ${state.me.display_name || state.me.username}. Joining signs it in as the invited device instead.`) : null,
+    ...(state.me ? [h("p", { class: "faint" }, `This browser is signed in as ${state.me.display_name || state.me.username}. Joining signs it in as the invited device instead.`)] : []),
     h("div", { class: "actions" }, join, state.me ? h("a", { class: "btn", href: "#/" }, "Go to Home") : null),
     err,
     h("p", { class: "faint" }, "Watching on a TV? Do not type this link there. Open VCRX on the TV, choose “Pair with a phone”, ",

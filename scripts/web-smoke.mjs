@@ -2428,6 +2428,7 @@ async function inviteLoop(s, evaluate, getExceptions, setExceptions) {
     if (asked.why) fail("invite", asked.why);
     else {
       if (!/Ask the owner for a new link/.test(asked.err)) fail("invite", `a used up link told a signed-out browser "${asked.err}" on ${asked.hash}`);
+      if (/\b(null|undefined|NaN)\b/.test(asked.page)) fail("invite", `the invite page shows junk: ${asked.page}`);
       if (!/Pair with a phone/.test(asked.page)) fail("invite", `the invite page does not say how a TV signs in: ${asked.page}`);
     }
 
