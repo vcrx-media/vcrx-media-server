@@ -13,6 +13,7 @@ import androidx.media3.exoplayer.scheduler.Scheduler
 import io.github.pete_builds.vcrx.mobile.R
 import io.github.pete_builds.vcrx.mobile.graph
 import io.github.pete_builds.vcrx.mobile.ui.MainActivity
+import io.github.pete_builds.vcrx.mobile.ui.NotificationOpen
 
 /**
  * Runs downloads in the foreground with a progress notification. No scheduler:
@@ -36,7 +37,7 @@ class VcrxDownloadService : DownloadService(
     override fun getForegroundNotification(downloads: MutableList<Download>, notMetRequirements: Int): Notification {
         val open = PendingIntent.getActivity(
             this,
-            0,
+            NotificationOpen.Downloads.requestCode,
             Intent(this, MainActivity::class.java).putExtra(MainActivity.EXTRA_OPEN, MainActivity.OPEN_DOWNLOADS),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
