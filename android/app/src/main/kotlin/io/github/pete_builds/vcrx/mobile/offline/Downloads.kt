@@ -19,11 +19,11 @@ import androidx.media3.exoplayer.offline.DownloadRequest
 import androidx.media3.exoplayer.offline.DownloadService
 import androidx.media3.exoplayer.scheduler.Requirements
 import io.github.pete_builds.vcrx.mobile.AppGraph
-import io.github.pete_builds.vcrx.mobile.net.ApiJson
-import io.github.pete_builds.vcrx.mobile.net.AudiobookDetail
-import io.github.pete_builds.vcrx.mobile.net.Item
-import io.github.pete_builds.vcrx.mobile.net.MusicAlbumDetail
-import io.github.pete_builds.vcrx.mobile.net.PodcastEpisode
+import io.github.pete_builds.vcrx.net.ApiJson
+import io.github.pete_builds.vcrx.net.AudiobookDetail
+import io.github.pete_builds.vcrx.net.Item
+import io.github.pete_builds.vcrx.net.MusicAlbumDetail
+import io.github.pete_builds.vcrx.net.PodcastEpisode
 import java.io.File
 import java.util.concurrent.Executors
 import kotlinx.coroutines.Dispatchers

@@ -1,9 +1,9 @@
 package io.github.pete_builds.vcrx.mobile.player
 
-import io.github.pete_builds.vcrx.mobile.net.PlaybackEvent
-import io.github.pete_builds.vcrx.mobile.net.PlaybackSession
-import io.github.pete_builds.vcrx.mobile.net.StreamInfo
-import io.github.pete_builds.vcrx.mobile.net.Version
+import io.github.pete_builds.vcrx.net.PlaybackEvent
+import io.github.pete_builds.vcrx.net.PlaybackSession
+import io.github.pete_builds.vcrx.net.StreamInfo
+import io.github.pete_builds.vcrx.net.Version
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull

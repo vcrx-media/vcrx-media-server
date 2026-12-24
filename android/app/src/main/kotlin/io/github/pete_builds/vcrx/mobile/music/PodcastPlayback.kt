@@ -1,6 +1,6 @@
 package io.github.pete_builds.vcrx.mobile.music
 
-import io.github.pete_builds.vcrx.mobile.net.PodcastEpisode
+import io.github.pete_builds.vcrx.net.PodcastEpisode
 
 /**
  * The rules of playing a podcast episode, kept apart from Media3 so they are

@@ -1,7 +1,7 @@
 package io.github.pete_builds.vcrx.mobile.offline
 
-import io.github.pete_builds.vcrx.mobile.net.Item
-import io.github.pete_builds.vcrx.mobile.net.User
+import io.github.pete_builds.vcrx.net.Item
+import io.github.pete_builds.vcrx.net.User
 
 /**
  * Who may keep a copy. Accounts and household profiles are the household's own

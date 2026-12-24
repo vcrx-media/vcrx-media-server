@@ -172,3 +172,124 @@ func TestWatchExportEndpoint(t *testing.T) {
 		t.Fatalf("export signed out: %d, want 401", r.code)
 	}
 }
+
+// A title finished on one device stays finished when a session that was already
+// open elsewhere only pauses or stops, and becomes resumable again as soon as
+// anyone really plays it.
+func TestFinishSurvivesAnIdleSession(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	// The clock starts in the past, so a mark made by hand (on the real clock)
+	// comes after the sessions it follows.
+	clock := time.Now().Add(-time.Hour)
+	f.srv.Playback.Now = func() time.Time { clock = clock.Add(time.Second); return clock }
+
+	open := func(from ...int64) string {
+		t.Helper()
+		body := map[string]any{"item_id": f.movieID, "capabilities": tclCaps()}
+		if len(from) > 0 {
+			body["start_position_ms"] = from[0]
+		}
+		r := f.do("POST", "/api/v1/playback/sessions", f.adminTok, body)
+		if r.code != 201 {
+			t.Fatalf("start: %d %s", r.code, r.body)
+		}
+		var s struct {
+			SessionID string `json:"session_id"`
+		}
+		r.json(t, &s)
+		return s.SessionID
+	}
+	send := func(session, typ string, pos int64) {
+		t.Helper()
+		r := f.do("POST", "/api/v1/playback/sessions/"+session+"/events", f.adminTok,
+			map[string]any{"type": typ, "position_ms": pos, "duration_ms": 6_000_000})
+		if r.code != 204 {
+			t.Fatalf("event %s: %d %s", typ, r.code, r.body)
+		}
+	}
+	mark := func(played bool) {
+		t.Helper()
+		if r := f.do("PUT", fmt.Sprintf("/api/v1/items/%d/watched", f.movieID), f.adminTok, map[string]any{"played": played}); r.code != 204 {
+			t.Fatalf("mark: %d %s", r.code, r.body)
+		}
+	}
+	want := func(step string, played bool, pos int64) {
+		t.Helper()
+		var gotPlayed bool
+		var gotPos int64
+		if err := f.db.QueryRow(`SELECT played, position_ms FROM watch_state WHERE item_id = ?`, f.movieID).Scan(&gotPlayed, &gotPos); err != nil {
+			t.Fatal(err)
+		}
+		if gotPlayed != played || gotPos != pos {
+			t.Fatalf("%s: played=%v position=%d, want played=%v position=%d", step, gotPlayed, gotPos, played, pos)
+		}
+	}
+	// paused opens a session on a fresh resume point and leaves it paused.
+	paused := func() string {
+		t.Helper()
+		mark(false)
+		s := open()
+		send(s, "start", 0)
+		send(s, "progress", 2_400_000)
+		send(s, "pause", 2_400_000)
+		return s
+	}
+	finishElsewhere := func() {
+		t.Helper()
+		s := open()
+		send(s, "start", 0)
+		send(s, "stop", 5_900_000)
+		want("finish on the other device", true, 0)
+	}
+
+	tv := paused()
+	finishElsewhere()
+	// A hidden web page reports progress even while paused, and a paused
+	// player's position may settle by a few milliseconds.
+	send(tv, "progress", 2_400_000)
+	send(tv, "pause", 2_400_000)
+	send(tv, "stop", 2_400_200)
+	want("idle session closed", true, 0)
+
+	tv = paused()
+	finishElsewhere()
+	send(tv, "resume", 2_400_000)
+	send(tv, "progress", 2_410_000)
+	want("playing on after the finish", false, 2_410_000)
+	send(tv, "stop", 2_410_000)
+	want("then stopping", false, 2_410_000)
+
+	paused()
+	finishElsewhere()
+	again := open()
+	send(again, "start", 0)
+	send(again, "progress", 600_000)
+	send(again, "stop", 600_000)
+	want("watching it again", false, 600_000)
+
+	// Opened after the finish: its report counts even without moving.
+	finishElsewhere()
+	send(open(300_000), "stop", 300_000)
+	want("new session, stop only", false, 300_000)
+
+	tv = paused()
+	mark(true)
+	send(tv, "stop", 2_400_000)
+	want("marked played while paused", true, 0)
+
+	// Marking unplayed leaves no finish to protect.
+	tv = paused()
+	finishElsewhere()
+	mark(false)
+	send(tv, "stop", 2_400_000)
+	want("marked unplayed while paused", false, 2_400_000)
+
+	// A session's own finish does not stop it from going back.
+	mark(false)
+	own := open()
+	send(own, "start", 0)
+	send(own, "progress", 5_900_000)
+	send(own, "seek", 1_200_000)
+	want("seek back after finishing", false, 1_200_000)
+}

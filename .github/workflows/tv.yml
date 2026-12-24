@@ -9,11 +9,13 @@ on:
   push:
     paths:
       - "tv/**"
+      - "shared/**"
       - "server/api/openapi.yaml"
       - ".github/workflows/tv.yml"
   pull_request:
     paths:
       - "tv/**"
+      - "shared/**"
       - "server/api/openapi.yaml"
       - ".github/workflows/tv.yml"
 
@@ -43,8 +45,11 @@ jobs:
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: tv
-          # The API contract, which the unit tests check every request body against.
-          build-contexts: openapi=server/api
+          # The API contract, which the unit tests check every request body against,
+          # and the Kotlin both apps compile.
+          build-contexts: |
+            openapi=server/api
+            shared=shared
           target: check
           push: false
           provenance: false

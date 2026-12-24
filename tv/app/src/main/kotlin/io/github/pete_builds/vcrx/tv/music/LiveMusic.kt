@@ -1,12 +1,12 @@
 package io.github.pete_builds.vcrx.tv.music
 
-import io.github.pete_builds.vcrx.tv.net.LmaArtistYears
-import io.github.pete_builds.vcrx.tv.net.LmaHome
-import io.github.pete_builds.vcrx.tv.net.LmaRecording
-import io.github.pete_builds.vcrx.tv.net.LmaShow
-import io.github.pete_builds.vcrx.tv.net.LmaUpload
-import io.github.pete_builds.vcrx.tv.net.MusicStream
-import io.github.pete_builds.vcrx.tv.net.MusicTrack
+import io.github.pete_builds.vcrx.net.LmaArtistYears
+import io.github.pete_builds.vcrx.net.LmaHome
+import io.github.pete_builds.vcrx.net.LmaRecording
+import io.github.pete_builds.vcrx.net.LmaShow
+import io.github.pete_builds.vcrx.net.LmaUpload
+import io.github.pete_builds.vcrx.net.MusicStream
+import io.github.pete_builds.vcrx.net.MusicTrack
 
 /**
  * The rules of the Live Music Archive screens, kept apart from Compose and

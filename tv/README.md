@@ -210,13 +210,21 @@ tv/
   build-apk.sh            the one command
   Dockerfile              pinned toolchain; stages sdk, ffmpeg, deps, check, release, apk
   ffmpeg/                 Gradle module compiling the staged extension; stage-extension.sh
+  app/src/main/kotlin/io/github/pete_builds/vcrx/
+    net/                  contract models and API client, as this app needs them
+    data/                 preferences, Keystore token store
+    caps/                 capability probe
+    music/                a place in a book across its files and chapters
   app/src/main/kotlin/io/github/pete_builds/vcrx/tv/
-    net/                  contract models, API client, auth interceptor, server address rules
-    data/                 settings, Keystore token store, reliable playback event sender
-    caps/                 capability probe and the MIME and profile to FFprobe name mapping
     ui/                   Compose for TV screens, brand components, theme
     player/               player activity, controller, event reporter, chrome
-    dlna/                 DLNA client for Home network: SSDP, descriptions, Browse and DIDL-Lite, address rules
   app/src/test/           JVM unit tests (mapping, merge rules, contract decoding, events)
   scripts/                emulator smoke test
+shared/src/               Kotlin this app and the phone app both compile (package io.github.pete_builds.vcrx.*)
+  net/                    errors, auth interceptor, server address rules, music, Live Music and profile calls
+  data/                   settings, reliable playback event sender
+  caps/                   the MIME and profile to FFprobe name mapping, and the capabilities sent
+  music/                  the play queue's rules
+  discovery/              finds servers on the local network (mDNS)
+  dlna/                   DLNA client for Home network: SSDP, descriptions, Browse and DIDL-Lite, address rules
 ```

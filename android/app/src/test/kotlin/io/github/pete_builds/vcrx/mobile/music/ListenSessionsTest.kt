@@ -1,6 +1,6 @@
 package io.github.pete_builds.vcrx.mobile.music
 
-import io.github.pete_builds.vcrx.mobile.net.User
+import io.github.pete_builds.vcrx.net.User
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse

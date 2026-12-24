@@ -262,7 +262,7 @@ Like Tautulli, without a second program. Every play request is logged with the d
 | `GET /api/v1/admin/activity/users` | Every account with its totals and when and where it was last seen |
 | `POST /api/v1/admin/activity/sessions/{id}/terminate` | Stop a stream now, with a message the viewer sees |
 
-A play counts in stats once 30 seconds have actually played, and is watched at 90%. Days and hours follow the container's `TZ`. Each chart on the Stats page has a "Show as a table" view with the same numbers.
+A play counts in stats once 30 seconds have actually played, and is watched at 90%. A finished title stays finished when a player that was already open on it elsewhere only pauses or closes; it gets a resume point again once someone really plays it. Days and hours follow the container's `TZ`. Each chart on the Stats page has a "Show as a table" view with the same numbers.
 
 Addresses are labelled by the kind of network they are on: This server, Local network, Tailscale (100.64.0.0/10 and its IPv6 prefix) or Internet. That works offline; public addresses are not placed on a map.
 

@@ -1,18 +1,18 @@
 package io.github.pete_builds.vcrx.mobile.auto
 
-import io.github.pete_builds.vcrx.mobile.dlna.LanHosts
+import io.github.pete_builds.vcrx.dlna.LanHosts
 import io.github.pete_builds.vcrx.mobile.music.ListenSessions
-import io.github.pete_builds.vcrx.mobile.net.AudiobookBook
-import io.github.pete_builds.vcrx.mobile.net.AudiobookChapter
-import io.github.pete_builds.vcrx.mobile.net.Library
-import io.github.pete_builds.vcrx.mobile.net.MusicAlbum
-import io.github.pete_builds.vcrx.mobile.net.MusicArtist
-import io.github.pete_builds.vcrx.mobile.net.MusicTrack
-import io.github.pete_builds.vcrx.mobile.net.Podcast
-import io.github.pete_builds.vcrx.mobile.net.PodcastEpisode
-import io.github.pete_builds.vcrx.mobile.net.User
-import io.github.pete_builds.vcrx.mobile.net.inProgress
-import io.github.pete_builds.vcrx.mobile.net.line
+import io.github.pete_builds.vcrx.net.AudiobookBook
+import io.github.pete_builds.vcrx.net.AudiobookChapter
+import io.github.pete_builds.vcrx.net.Library
+import io.github.pete_builds.vcrx.net.MusicAlbum
+import io.github.pete_builds.vcrx.net.MusicArtist
+import io.github.pete_builds.vcrx.net.MusicTrack
+import io.github.pete_builds.vcrx.net.Podcast
+import io.github.pete_builds.vcrx.net.PodcastEpisode
+import io.github.pete_builds.vcrx.net.User
+import io.github.pete_builds.vcrx.net.inProgress
+import io.github.pete_builds.vcrx.net.line
 
 /** How Android Auto draws a list: rows, or a grid of square art. */
 enum class Style { List, Grid }

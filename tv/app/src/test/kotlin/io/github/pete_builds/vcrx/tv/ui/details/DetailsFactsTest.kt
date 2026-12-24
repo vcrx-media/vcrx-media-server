@@ -1,8 +1,8 @@
 package io.github.pete_builds.vcrx.tv.ui.details
 
-import io.github.pete_builds.vcrx.tv.net.ApiJson
-import io.github.pete_builds.vcrx.tv.net.Item
-import io.github.pete_builds.vcrx.tv.net.WatchState
+import io.github.pete_builds.vcrx.net.ApiJson
+import io.github.pete_builds.vcrx.net.Item
+import io.github.pete_builds.vcrx.net.WatchState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue

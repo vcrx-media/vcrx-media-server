@@ -22,7 +22,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.pete_builds.vcrx.mobile.graph
-import io.github.pete_builds.vcrx.mobile.net.LiveProgram
+import io.github.pete_builds.vcrx.net.LiveProgram
 import io.github.pete_builds.vcrx.mobile.player.VideoPlayerActivity
 import java.text.DateFormat
 import java.util.Date

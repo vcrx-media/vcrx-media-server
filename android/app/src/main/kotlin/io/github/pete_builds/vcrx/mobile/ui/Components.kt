@@ -31,7 +31,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
-import io.github.pete_builds.vcrx.mobile.net.Item
+import io.github.pete_builds.vcrx.net.Item
 
 /** What a screen's data is doing. */
 sealed interface Load<out T> {
