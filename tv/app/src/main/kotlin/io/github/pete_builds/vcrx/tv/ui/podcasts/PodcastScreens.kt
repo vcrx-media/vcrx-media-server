@@ -72,9 +72,9 @@ import io.github.pete_builds.vcrx.net.podcastProgress
 import io.github.pete_builds.vcrx.net.podcastSearch
 import io.github.pete_builds.vcrx.net.podcastSetCategories
 import io.github.pete_builds.vcrx.net.podcastSetPlayed
-import io.github.pete_builds.vcrx.net.podcastShow
 import io.github.pete_builds.vcrx.net.podcastSubscribe
 import io.github.pete_builds.vcrx.net.podcasts
+import io.github.pete_builds.vcrx.net.wholePodcastShow
 import io.github.pete_builds.vcrx.tv.ui.browse.BrowseFocus
 import io.github.pete_builds.vcrx.tv.ui.browse.PODCASTS
 import io.github.pete_builds.vcrx.tv.ui.browse.inFrontNow
@@ -934,7 +934,7 @@ class PodcastShowViewModel(private val graph: AppGraph, private val podcastId: L
         if (!quiet) state = LoadState.Loading
         viewModelScope.launch {
             state = try {
-                LoadState.Ready(graph.api.podcastShow(podcastId))
+                LoadState.Ready(graph.api.wholePodcastShow(podcastId))
             } catch (e: ApiException) {
                 if (quiet && state is LoadState.Ready) state else LoadState.Failed(e)
             }

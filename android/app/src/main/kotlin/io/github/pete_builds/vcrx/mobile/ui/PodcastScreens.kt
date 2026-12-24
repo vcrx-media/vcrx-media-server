@@ -91,9 +91,9 @@ import io.github.pete_builds.vcrx.net.podcastRefresh
 import io.github.pete_builds.vcrx.net.podcastSearch
 import io.github.pete_builds.vcrx.net.podcastSetCategories
 import io.github.pete_builds.vcrx.net.podcastSetPlayed
-import io.github.pete_builds.vcrx.net.podcastShow
 import io.github.pete_builds.vcrx.net.podcastSubscribe
 import io.github.pete_builds.vcrx.net.podcasts
+import io.github.pete_builds.vcrx.net.wholePodcastShow
 import io.github.pete_builds.vcrx.mobile.offline.DownloadEligibility
 import io.github.pete_builds.vcrx.mobile.offline.DownloadKeys
 import java.text.DateFormat
@@ -636,7 +636,7 @@ fun ShowScreen(podcastId: Long, remote: MusicRemote?, onPlaying: () -> Unit, onG
     LaunchedEffect(podcastId) {
         if (graph.podcastSubscribing.running(podcastId)?.await()?.isSuccess == true) onGone()
     }
-    Loadable(podcastId to reload, { graph.api.podcastShow(podcastId) }) { show ->
+    Loadable(podcastId to reload, { graph.api.wholePodcastShow(podcastId) }) { show ->
         val p = show.podcast
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
             item {

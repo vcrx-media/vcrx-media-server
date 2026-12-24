@@ -50,6 +50,7 @@ import io.github.pete_builds.vcrx.mobile.music.AudiobookDashboard
 import io.github.pete_builds.vcrx.net.ApiException
 import io.github.pete_builds.vcrx.net.AudiobookBook
 import io.github.pete_builds.vcrx.net.AudiobookDetail
+import io.github.pete_builds.vcrx.net.allAudiobooks
 import io.github.pete_builds.vcrx.net.audiobook
 import io.github.pete_builds.vcrx.net.audiobookCoverUrl
 import io.github.pete_builds.vcrx.net.audiobooks
@@ -165,7 +166,7 @@ private fun GroupRow(libraryId: Long, group: AudiobookDashboard.Group, onBook: (
 fun AllBooksScreen(libraryId: Long, onBook: (Long) -> Unit) {
     val graph = LocalContext.current.graph
     var sort by rememberSaveable { mutableStateOf(BookSort.Title) }
-    Loadable("books$libraryId${sort.key}", { graph.api.audiobooks(libraryId, sort.key).books }) { books ->
+    Loadable("books$libraryId${sort.key}", { graph.api.allAudiobooks(libraryId, sort.key) }) { books ->
         LazyVerticalGrid(
             columns = GridCells.Adaptive(150.dp),
             contentPadding = PaddingValues(16.dp),
