@@ -24,11 +24,11 @@ Each item says what was asked, what exists today, and the shape of the work, so 
 
 ### 2. Related movies on each movie
 
-**Asked:** related titles on every movie page.
+**Asked:** related titles on every movie page. **Widened 2026-12-24:** on every TV show page too, below the title, in the web app and the Android apps.
 
 **Today:** no per-title related route. Home's "Because You Watched" row (`becauseYouWatched` in `server/internal/catalog/home.go`) already scores titles of the same kind against one finished title: shared franchise 4, director 3, genre or lead actor 1 each, finished titles skipped. TMDb enrichment and franchise collections already run.
 
-**Shape of the work:** server first, then web and TV. A "More like this" row built only from titles in the library (never a title the server does not have), in this order: the rest of its TMDb collection, then TMDb's recommendations for it filtered to owned titles (fetched during enrichment and stored as ids, so the page makes no TMDb call; check enrichment does not already fetch them), then the local score. Reuse `becauseYouWatched`'s scoring with the page's title as the anchor rather than writing a second one, so the two rows never disagree about what is alike. It goes through the same access policy as every other list, so a restricted profile never sees a title it cannot open, and the access walk in `server/internal/api/access_test.go` covers the new route. Shows can use the same row afterwards.
+**Shape of the work:** server first, then the web, TV and phone apps. A "More like this" row built only from titles in the library (never a title the server does not have), in this order: the rest of its TMDb collection, then TMDb's recommendations for it filtered to owned titles (fetched during enrichment and stored as ids, so the page makes no TMDb call; check enrichment does not already fetch them), then the local score. Reuse `becauseYouWatched`'s scoring with the page's title as the anchor rather than writing a second one, so the two rows never disagree about what is alike. It goes through the same access policy as every other list, so a restricted profile never sees a title it cannot open, and the access walk in `server/internal/api/access_test.go` covers the new route. Shows get the same row in the same slice, holding shows only.
 
 ### 3. A 16x9 thumbnail on the "Up next" countdown
 
@@ -40,11 +40,11 @@ Each item says what was asked, what exists today, and the shape of the work, so 
 
 ### 4. File details behind an expand button
 
-**Asked:** the file's technical details hidden behind a details button instead of always showing.
+**Asked:** the file's technical details hidden behind a details button instead of always showing. **Widened 2026-12-24:** on the web and the Android apps, for movies and TV shows, hidden until the button is clicked.
 
-**Today:** `ui/details/DetailsScreen.kt` and `ShowDetails.kt` both put `FactsList(webFacts(...))` on the page whenever the title has a file. `webFacts` (`ui/details/DetailsFacts.kt`) mixes two kinds of fact: credits and context (Directed by, Written by, Studio or Network, Country, Released or Aired, Ratings) and, per version, the file's own (File, Video, Audio, Subtitles, Size with bitrate and container).
+**Today:** `ui/details/DetailsScreen.kt` and `ShowDetails.kt` both put `FactsList(webFacts(...))` on the page whenever the title has a file. `webFacts` (`ui/details/DetailsFacts.kt`) mixes two kinds of fact: credits and context (Directed by, Written by, Studio or Network, Country, Released or Aired, Ratings) and, per version, the file's own (File, Video, Audio, Subtitles, Size with bitrate and container). The web does the same in `techFacts` (`server/web/static/js/views/item.js`). The phone's `ui/DetailsScreen.kt` shows no file facts at all.
 
-**Shape of the work:** TV only. Split `webFacts` in two. The credits and ratings stay on the page as now. The file facts go behind a "Technical details" button at the foot of the movie and episode pages that opens them in place, closed by default and closed again on Back. Focus lands on the first fact when it opens and returns to the button when it closes. The hero's chips (4K, HDR, audio) stay where they are, since they are the summary.
+**Shape of the work:** TV, web and phone. On the TV, split `webFacts` in two. The credits and ratings stay on the page as now. The file facts go behind a "Technical details" button at the foot of the movie and episode pages that opens them in place, closed by default and closed again on Back. Focus lands on the first fact when it opens and returns to the button when it closes. The hero's chips (4K, HDR, audio) stay where they are, since they are the summary. The web splits `techFacts` the same way, with the same button, closed by default and usable from the keyboard. The phone gains the same button and facts, so the three apps match.
 
 ### 5. ~~Movies library with rows, like TV shows~~ (built in #194)
 
@@ -100,6 +100,18 @@ Each item says what was asked, what exists today, and the shape of the work, so 
 **TV (built in #193):** Podcasts on the TV (`tv/.../ui/podcasts/PodcastScreens.kt`, rules in `PodcastDashboard.kt`) is the same dashboard in the same order: Search and Categories buttons on top and Popular at the end only with `podcasts.search` on, Continue listening cards (artwork, progress, time left; one press plays from the place the server has now), the first five New episodes then All new episodes, Your shows, then a "Popular in" row per pick; an empty row is not drawn. The picker opens on first open (Save, or Skip, which saves a choice of none) and from Categories. Search is its own page with the on-screen keyboard. Subscribed is the web's way: the person's own list of shows matched by feed URL, reloaded after every subscribe, no marks kept on the TV. No server change. The TV still has no Unsubscribe on a show page.
 
 **Still to build:** the phone's per-row audiobook calls could pass `facets=0` too (#180). Android Auto's Continue listening could read `/podcasts/continue` instead of filtering episodes on the phone.
+
+## Asked for (Pete, 2026-12-24)
+
+Also asked the same day: items 2 and 4 above, widened to movies and TV shows on the web and Android apps.
+
+### 10. Call the TV library "TV Shows"
+
+**Asked:** rename the "TV" entry in the navigation to "TV Shows".
+
+**Today:** the web's top bar and tab bar (`server/web/static/js/app.js`), the TV app's rail (`BrowseScreen.kt`) and the phone's library list all show the library's own name, which is "TV" on Pete's server. Nothing renames a library. `SyncConfigLibraries` (`server/internal/admin/admin.go`) matches libraries in `vcrx.yaml` by name, so changing the name there adds a second library beside the old one and leaves the watch history on the old one. **Do not rename it by editing `vcrx.yaml` alone.**
+
+**Shape of the work:** server and web. Let an admin rename a library in Settings > Libraries, keeping its id, items, grants and watch history, and make a library declared in `vcrx.yaml` keep its link after the rename, so the next restart does not add it again. Every app then shows the new name with no change of its own. Also change the library type's label from "TV" to "TV Shows" in `views/manage.js` and `views/dlna.js`. Test that a rename followed by a restart leaves one library with its watch history.
 
 ## Asked for earlier (Pete, 2026-11-03)
 
