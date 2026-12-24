@@ -466,17 +466,26 @@ func TestReopeningByCookieNeedsTheClientHeader(t *testing.T) {
 }
 
 // Every link that does not work gets the same answer, byte for byte, so
-// nobody learns whether one ever existed; and the log never holds a secret.
+// nobody learns whether one ever existed; and the log never holds a secret,
+// neither an invite's nor the session token a redeem answers with.
 func TestInviteRefusalsAreAlikeAndNeverLogged(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	var logged bytes.Buffer
 	f.srv.Log = slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	_, spent, _ := f.mint(nil)
+	var sessions []string
 	for range 3 {
-		if r := f.redeem(spent); r.code != 200 {
+		r := f.redeem(spent)
+		if r.code != 200 {
 			t.Fatalf("redeem: %d", r.code)
 		}
+		var out struct{ Token string }
+		r.json(t, &out)
+		if out.Token == "" {
+			t.Fatal("redeem gave no session token")
+		}
+		sessions = append(sessions, out.Token)
 	}
 	revokedID, revoked, _ := f.mint(nil)
 	f.do("DELETE", fmt.Sprintf("/api/v1/admin/devices/%d", revokedID), f.adminTok, nil)
@@ -505,6 +514,11 @@ func TestInviteRefusalsAreAlikeAndNeverLogged(t *testing.T) {
 	for what, secret := range secrets {
 		if strings.Contains(out, secret) {
 			t.Errorf("the log holds the %s invite's secret", what)
+		}
+	}
+	for _, token := range sessions {
+		if strings.Contains(out, strings.ToLower(token)) {
+			t.Error("the log holds a session token from a redeem")
 		}
 	}
 }
