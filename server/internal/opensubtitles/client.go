@@ -39,6 +39,9 @@ var (
 	ErrUnavailable = errors.New("opensubtitles: service unavailable")
 	// ErrRefused means the API key or the account was refused (401 or 403).
 	ErrRefused = errors.New("opensubtitles: the key or account was refused")
+	// ErrDownloadRefused is a 401 or 403 for one download after the login
+	// worked, which may be about that file alone.
+	ErrDownloadRefused = errors.New("opensubtitles: the download was refused")
 )
 
 // RateLimitError means OpenSubtitles asked us to slow down. Until is when the
@@ -213,6 +216,8 @@ type apiError struct {
 	Status  int
 	Message string
 	Body    []byte
+	// login marks an answer to /login, which is always about the account.
+	login bool
 }
 
 func (e *apiError) Error() string {
@@ -378,9 +383,13 @@ func (c *Client) login(ctx context.Context) (string, error) {
 		return "", err
 	}
 	if status == http.StatusUnauthorized {
-		return "", &apiError{Status: status, Message: "the OpenSubtitles username or password is wrong"}
+		return "", &apiError{Status: status, Message: "the OpenSubtitles username or password is wrong", login: true}
 	}
 	if err := c.decode(status, data, hdr, &res); err != nil {
+		var ae *apiError
+		if errors.As(err, &ae) {
+			ae.login = true
+		}
 		return "", err
 	}
 	if res.Token == "" {
@@ -520,6 +529,10 @@ func (c *Client) Download(ctx context.Context, fileID int64) (File, error) {
 		_ = json.Unmarshal(ae.Body, &body)
 		q := c.noteQuota(0, 0, body.ResetTimeUTC)
 		return File{}, &QuotaError{Quota: q}
+	}
+	if errors.As(err, &ae) && !ae.login && errors.Is(ae, ErrRefused) {
+		// The text only, so that it no longer matches ErrRefused.
+		return File{}, fmt.Errorf("%w: %s", ErrDownloadRefused, err.Error())
 	}
 	if err != nil {
 		return File{}, err

@@ -763,9 +763,6 @@ func subtitleSearch(ctx context.Context, a *app, version string) *subsearch.Serv
 		provider = opensubtitles.New(cfg.OpenSubtitlesAPIKey, cfg.OpenSubtitlesUsername, cfg.OpenSubtitlesPassword, "VCRX v"+version)
 	}
 	subs := subsearch.New(a.db, provider, cfg.SubtitleDownloadDir(), cfg.SubtitleLanguages, log.With("component", "subsearch"))
-	if cfg.OpenSubtitlesAPIKey != "" {
-		subs.Account = subsearch.AccountID(cfg.OpenSubtitlesAPIKey, cfg.OpenSubtitlesUsername, cfg.OpenSubtitlesPassword)
-	}
 	switch {
 	case provider == nil:
 		log.Info("subtitle search is off: set VCRX_OPENSUBTITLES_API_KEY to search OpenSubtitles")

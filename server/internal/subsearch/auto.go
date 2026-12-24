@@ -2,11 +2,9 @@ package subsearch
 
 import (
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"errors"
+	"log/slog"
 	"strconv"
 	"time"
 
@@ -27,15 +25,9 @@ const autoWatermark = "subtitles.auto_fetch_after_version_id"
 // account, or a quota refusal that does not say when the quota resets.
 const refusalWait = 24 * time.Hour
 
-const autoAccount = "subtitles.auto_fetch_account"
-
-// AccountID names a set of credentials without holding them: it changes when
-// any of them does, and cannot be checked against a password without the key.
-func AccountID(apiKey, username, password string) string {
-	mac := hmac.New(sha256.New, []byte(apiKey))
-	mac.Write([]byte(username + "\x00" + password))
-	return hex.EncodeToString(mac.Sum(nil))
-}
+// autoCleaned marks that the tries an older version counted for a refused key
+// have been forgotten.
+const autoCleaned = "subtitles.auto_fetch_errors_cleared"
 
 // MaxAutoAttempts is how many searches a version gets before giving up.
 const MaxAutoAttempts = 4
@@ -60,31 +52,23 @@ func (s *Service) InitAuto(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	return s.forgetFailedTries(ctx)
+	return s.forgetOldErrors(ctx)
 }
 
-// forgetFailedTries gives versions whose last try ended in an error another
-// chance when the credentials are not the ones last seen, because a refused
-// key used to count as a try. Other tries are kept: a broken link spent a
-// download, and a "gave_up" row does not say what its last try met.
-func (s *Service) forgetFailedTries(ctx context.Context) error {
-	if s.Account == "" {
-		return nil
-	}
-	var last string
-	err := s.DB.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = ?`, autoAccount).Scan(&last)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+// forgetOldErrors gives versions whose last try ended in an error another
+// chance, once: a refused key used to count as such a try. Other tries are
+// kept: a broken link spent a download, and a "gave_up" row does not say what
+// its last try met.
+func (s *Service) forgetOldErrors(ctx context.Context) error {
+	var done int
+	if err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM settings WHERE key = ?`, autoCleaned).Scan(&done); err != nil || done > 0 {
 		return err
-	}
-	if last == s.Account {
-		return nil
 	}
 	if _, err := s.DB.ExecContext(ctx, `DELETE FROM subtitle_fetch_attempts WHERE last_result = 'error'`); err != nil {
 		return err
 	}
-	_, err = s.DB.ExecContext(ctx, `INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
-		ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
-		autoAccount, s.Account, s.now().UnixMilli())
+	_, err := s.DB.ExecContext(ctx, `INSERT INTO settings (key, value, updated_at) VALUES (?, '1', ?) ON CONFLICT (key) DO NOTHING`,
+		autoCleaned, s.now().UnixMilli())
 	return err
 }
 
@@ -108,9 +92,8 @@ func (s *Service) RunAuto(ctx context.Context, interval time.Duration) {
 		case <-s.kick:
 		case <-t.C:
 		}
-		if n, err := s.AutoPass(ctx); errors.Is(err, opensubtitles.ErrRefused) {
-			s.Log.Warn("automatic subtitle fetch paused: OpenSubtitles refused the key or account; check the API key, username and password", "why", err.Error())
-		} else if err != nil {
+		// A pause is logged once, when it starts.
+		if n, err := s.AutoPass(ctx); err != nil && !s.now().Before(s.pauseUntil) {
 			s.Log.Info("automatic subtitle fetch paused", "fetched", n, "why", err.Error())
 		} else if n > 0 {
 			s.Log.Info("automatic subtitle fetch", "fetched", n)
@@ -160,7 +143,7 @@ func (s *Service) AutoPass(ctx context.Context) (int, error) {
 		}
 	}
 
-	fetched := 0
+	fetched, refused := 0, 0
 	for _, c := range todo {
 		if ctx.Err() != nil {
 			return fetched, ctx.Err()
@@ -178,6 +161,19 @@ func (s *Service) AutoPass(ctx context.Context) (int, error) {
 			// VPN or DNS filter), so every other file would be refused too.
 			if link.Transient || podcasts.Refused(err) {
 				return fetched, err
+			}
+			continue
+		}
+		if errors.Is(err, opensubtitles.ErrDownloadRefused) {
+			// The search and the login worked, so this may be about the one
+			// file. A second one in the same pass is about the account.
+			if refused++; refused > 1 {
+				s.pause(err)
+				return fetched, err
+			}
+			s.Log.Warn("automatic subtitle download refused", "version", c.version, "language", c.lang, "err", err)
+			if rerr := s.recordAttempt(ctx, c, "refused"); rerr != nil {
+				return fetched, rerr
 			}
 			continue
 		}
@@ -204,14 +200,22 @@ func (s *Service) AutoPass(ctx context.Context) (int, error) {
 // restart, which ends the pause.
 func (s *Service) pause(err error) {
 	var qe *opensubtitles.QuotaError
-	quota := errors.As(err, &qe)
-	if !quota && !errors.Is(err, opensubtitles.ErrRefused) {
+	level, msg := slog.LevelWarn, "automatic subtitle fetch paused: OpenSubtitles refused "
+	switch {
+	case errors.As(err, &qe):
+		level, msg = slog.LevelInfo, "automatic subtitle fetch paused: the download quota is used up"
+	case errors.Is(err, opensubtitles.ErrRefused):
+		msg += "the key or account; check the API key, username and password"
+	case errors.Is(err, opensubtitles.ErrDownloadRefused):
+		msg += "two downloads; check the account"
+	default:
 		return
 	}
 	s.pauseUntil, s.pauseWhy = s.now().Add(refusalWait), err
-	if quota && qe.Quota.ResetAt.After(s.now()) {
+	if qe != nil && qe.Quota.ResetAt.After(s.now()) {
 		s.pauseUntil = qe.Quota.ResetAt
 	}
+	s.Log.Log(context.Background(), level, msg, "until", s.pauseUntil.UTC().Format(time.RFC3339), "why", err.Error())
 }
 
 // missing lists up to 25 versions above the watermark with no full subtitle
