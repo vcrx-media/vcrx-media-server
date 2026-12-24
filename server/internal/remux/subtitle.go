@@ -165,12 +165,13 @@ func subtitleFrame(v Video) (w, h int) {
 // these bound it: how long one look may take, how many run at once, and how
 // long a request waits for its turn.
 const (
-	canvasTries  = 5 * time.Second
-	inspections  = 2
-	inspectWait  = 15 * time.Second
-	startTries   = 10 * time.Second
-	unsureFor    = time.Minute
-	factsEntries = 1000
+	canvasTries     = 5 * time.Second
+	inspections     = 2
+	inspectWait     = 15 * time.Second
+	startTries      = 10 * time.Second
+	unsureFor       = 10 * time.Minute
+	headerFailedFor = time.Minute
+	factsEntries    = 1000
 )
 
 // subtitleFacts is what a look at one stream found: a subtitle sidecar's first
@@ -200,7 +201,11 @@ func (s *Service) InspectSubtitle(ctx context.Context, o Options) error {
 	}
 	pixel, err := s.look(ctx, o.Path, "v:0", func() (subtitleFacts, error) {
 		var f subtitleFacts
-		f.w, f.h = s.pixelShape(ctx, o.Path)
+		var err error
+		if f.w, f.h, err = s.pixelShape(ctx, o.Path); err != nil {
+			// Reading a header is cheap: ask again soon.
+			f.until = time.Now().Add(headerFailedFor)
+		}
 		return f, ctx.Err()
 	})
 	if err != nil {
@@ -238,7 +243,7 @@ func (s *Service) look(ctx context.Context, file, sel string, find func() (subti
 	if err != nil {
 		return f, err
 	}
-	if f.w <= 0 || f.h <= 0 {
+	if (f.w <= 0 || f.h <= 0) && f.until.IsZero() {
 		f.until = time.Now().Add(unsureFor)
 	}
 	s.factsMu.Lock()
@@ -250,20 +255,20 @@ func (s *Service) look(ctx context.Context, file, sel string, find func() (subti
 	return f, nil
 }
 
-// pixelShape is the video's sample aspect ratio, 0, 0 when it states none.
-func (s *Service) pixelShape(ctx context.Context, file string) (int, int) {
+// pixelShape is the video's sample aspect ratio, 1, 1 when it states none.
+func (s *Service) pixelShape(ctx context.Context, file string) (int, int, error) {
 	ctx, cancel := context.WithTimeout(ctx, canvasTries)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, s.FFprobe, "-v", "error", "-select_streams", "v:0",
 		"-show_entries", "stream=sample_aspect_ratio", "-of", "csv=p=0", file).Output()
 	if err != nil {
-		return 0, 0
+		return 0, 0, err
 	}
 	var num, den int
-	if _, err := fmt.Sscanf(string(out), "%d:%d", &num, &den); err != nil {
-		return 0, 0
+	if _, err := fmt.Sscanf(string(out), "%d:%d", &num, &den); err != nil || num <= 0 || den <= 0 {
+		return 1, 1, nil
 	}
-	return num, den
+	return num, den, nil
 }
 
 // defaultCanvas is taken for a track that does not state a likely size: a

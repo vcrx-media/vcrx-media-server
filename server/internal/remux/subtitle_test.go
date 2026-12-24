@@ -424,6 +424,29 @@ func TestInspectSubtitleLooksAgain(t *testing.T) {
 	}
 }
 
+// Reading where a sidecar starts gives up, so a file that does not answer does
+// not hold one of the few places for looking.
+func TestInspectSubtitleSidecarThatDoesNotAnswer(t *testing.T) {
+	ff, fp := tools(t)
+	s := New(ff, fp, 2, nil)
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	}))
+	t.Cleanup(srv.Close)
+	t.Cleanup(func() { close(release) }) // runs first
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+	defer cancel()
+	began := time.Now()
+	err := s.InspectSubtitle(ctx, burnOptions("film.mkv", Subtitle{Codec: pgsCodec, Sidecar: srv.URL}, 320, 180, 0))
+	if took := time.Since(began); err == nil || took > 25*time.Second {
+		t.Fatalf("after %v: %v; want an error after about 10 s", took.Round(time.Second), err)
+	}
+}
+
 // Looking at a track is bounded and remembered, and a size no disc has is not
 // taken from it.
 func TestInspectSubtitle(t *testing.T) {
