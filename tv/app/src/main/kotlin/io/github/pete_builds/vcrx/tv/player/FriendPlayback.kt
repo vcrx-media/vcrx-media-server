@@ -48,6 +48,13 @@ fun friendRefusal(friend: Friend, status: Int, code: String): Phase = ourWords(f
     else -> Phase.Failed("${friend.name} could not play this (HTTP $status).", unreachable = false)
 }
 
+/**
+ * A 404 once the film was playing: the friend's server, or this one, no longer
+ * has the stream, though the title itself was there to be started.
+ */
+fun friendStreamGone(friend: Friend): Phase.Failed =
+    Phase.Failed("The stream from ${friend.name} ended. Start it again.", unreachable = false)
+
 /** [error] for a friend's page: our own words, but for what is this server's to say. */
 fun friendError(error: ApiException, name: String): ApiException = when (error) {
     is ApiException.Unreachable, is ApiException.Unauthorized -> error

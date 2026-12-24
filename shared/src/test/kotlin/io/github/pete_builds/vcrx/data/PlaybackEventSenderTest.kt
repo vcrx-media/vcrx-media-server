@@ -5,6 +5,8 @@ import io.github.pete_builds.vcrx.net.ApiJson
 import io.github.pete_builds.vcrx.net.PlaybackEvent
 import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -124,6 +126,45 @@ class PlaybackEventSenderTest {
         quiet.flushPending()
         assertEquals(emptyList<String>(), saved("friend"))
         assertEquals(30, saved("mine").size)
+    }
+
+    private fun savedAt() = store.all().values.map { Regex(""""position_ms":(\d+)""").find(it)!!.groupValues[1].toLong() }.sorted()
+
+    @Test
+    fun aFriendsNewerStopReplacesTheSavedOneAndThisServersStopsAllStay() {
+        val quiet = two { _, _, _ -> awaitCancellation() }
+        for (at in 1L..3L) {
+            clock++
+            quiet.send("friend", event("stop", at))
+        }
+        assertEquals(listOf(3L), savedAt())
+        for (at in 4L..5L) {
+            clock++
+            quiet.send("mine", event("stop", at))
+        }
+        assertEquals(listOf(3L, 4L, 5L), savedAt())
+    }
+
+    @Test
+    fun aRetryOfAnOlderStopNeverFollowsANewerOne() = runBlocking {
+        val got = mutableListOf<Long>()
+        val retry = CompletableDeferred<Unit>()
+        var fail = true
+        val sender = PlaybackEventSender(store, ApiJson, scope(), { 3L }, { 20 }, { clock }) { _, e, _ ->
+            if (fail) {
+                fail = false
+                retry.complete(Unit)
+                throw ApiException.Unreachable(IOException("down"))
+            }
+            got += e.positionMs
+        }
+        sender.send("friend", event("stop", 1))
+        retry.await()
+        clock++
+        sender.send("friend", event("stop", 2))
+        delay(200)
+        assertEquals(listOf(2L), got)
+        assertEquals(emptyList<Long>(), savedAt())
     }
 
     @Test

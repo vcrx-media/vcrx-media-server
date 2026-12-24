@@ -68,6 +68,17 @@ class FriendPlaybackTest {
     }
 
     @Test
+    fun aStreamGoneInTheMiddleOfAFilmSaysToStartItAgain() {
+        val gone = ApiException.Http(404, "not_found", "Unknown playback session.")
+        val again = "The stream from Robin's server ended. Start it again."
+        assertEquals(again, streamFailure(404, """{"error":"not_found","message":"x"}""".toByteArray(), ApiJson, robin).message)
+        assertEquals(again, (phaseFor(gone, robin, playing = true) as Phase.Failed).message)
+        assertEquals("This is not available to you from Robin's server.", (phaseFor(gone, robin) as Phase.Failed).message)
+        val own = """{"error":"not_found","message":"Unknown playback session."}""".toByteArray()
+        assertEquals("The server refused the stream (HTTP 404).", streamFailure(404, own, ApiJson).message)
+    }
+
+    @Test
     fun whatIsThisServersToSayIsStillSaid() {
         val away = ApiException.Unreachable(IOException("down"))
         assertTrue((phaseFor(away, robin) as Phase.Failed).unreachable)

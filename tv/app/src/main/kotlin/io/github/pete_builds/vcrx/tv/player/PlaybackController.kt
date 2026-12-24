@@ -502,7 +502,7 @@ class PlaybackController(
                 positionMs = position()
                 if (phase == Phase.Starting) phase = Phase.Playing
             } catch (e: ApiException) {
-                if (!released && timeline.isCurrent(seek)) convertedFailed(phaseFor(e, friend))
+                if (!released && timeline.isCurrent(seek)) convertedFailed(phaseFor(e, friend, playing = true))
             }
         }
     }

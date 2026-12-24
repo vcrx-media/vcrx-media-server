@@ -5,6 +5,7 @@ import android.util.Log
 import io.github.pete_builds.vcrx.net.ApiException
 import io.github.pete_builds.vcrx.net.ServerApi
 import io.github.pete_builds.vcrx.net.PlaybackEvent
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -26,7 +27,9 @@ import kotlinx.serialization.json.Json
  * Each friend's events go in a lane of their own, so a friend that does not
  * answer never delays this server's or another friend's. A lane holds only so
  * much: a stop replaces everything waiting for its session, and only the newest
- * progress report waits. A friend's stop is retried a few times a run and a 400
+ * progress report waits. A newer stop also replaces the saved copy of an older
+ * one, and an older stop coming back for a retry is dropped. A friend's stop is
+ * retried a few times a run and a 400
  * is final. Each friend's saved stops are limited in number and age.
  */
 class PlaybackEventSender internal constructor(
@@ -58,6 +61,10 @@ class PlaybackEventSender internal constructor(
     /** Each friend's events waiting, in order, while something is sending them; guarded by itself. */
     private val friendLanes = HashMap<Long, ArrayDeque<Queued>>()
 
+    /** The newest friend's stop of each session, by [Queued.order]; guarded by [friendLanes]. */
+    private val newestStop = HashMap<String, Long>()
+    private val orders = AtomicLong()
+
     init {
         scope.launch {
             for (item in queue) deliver(item)
@@ -71,6 +78,11 @@ class PlaybackEventSender internal constructor(
             return
         }
         val idle = synchronized(friendLanes) {
+            if (item.event.type == "stop") {
+                // A retry of a stop that a newer one has replaced says an old place.
+                if (item.order < (newestStop[item.sessionId] ?: 0)) return
+                newestStop[item.sessionId] = item.order
+            }
             val running = friendLanes[peerId]
             val lane = running ?: ArrayDeque<Queued>().also { friendLanes[peerId] = it }
             when (item.event.type) {
@@ -101,7 +113,7 @@ class PlaybackEventSender internal constructor(
     fun send(sessionId: String, event: PlaybackEvent) {
         val peerId = peerOf(sessionId)
         val key = if (event.type == "stop") persist(sessionId, event, peerId) else null
-        enqueue(Queued(sessionId, event, peerId, key))
+        enqueue(Queued(sessionId, event, peerId, key, orders.incrementAndGet()))
     }
 
     /** Re-queues stop events that never reached the server. */
@@ -113,15 +125,26 @@ class PlaybackEventSender internal constructor(
                 store.remove(key)
                 continue
             }
-            enqueue(Queued(pending.sessionId, pending.event, pending.peerId, key))
+            enqueue(Queued(pending.sessionId, pending.event, pending.peerId, key, orders.incrementAndGet()))
         }
     }
 
     private fun persist(sessionId: String, event: PlaybackEvent, peerId: Long?): String {
         val key = "$sessionId:${now()}"
         store.put(key, json.encodeToString(Pending.serializer(), Pending(sessionId, event, peerId)))
-        if (peerId != null) pruneFriendStops()
+        if (peerId != null) {
+            forgetOlderStops(sessionId, peerId, key)
+            pruneFriendStops()
+        }
         return key
+    }
+
+    /** A friend's session needs only its newest stop saved. */
+    private fun forgetOlderStops(sessionId: String, peerId: Long, newest: String) {
+        store.all().forEach { (key, value) ->
+            val saved = runCatching { json.decodeFromString(Pending.serializer(), value) }.getOrNull()
+            if (key != newest && saved?.sessionId == sessionId && saved.peerId == peerId) store.remove(key)
+        }
     }
 
     /** Forgets friends' stops past their number or age. This server's own are all kept. */
@@ -166,6 +189,8 @@ class PlaybackEventSender internal constructor(
         val event: PlaybackEvent,
         val peerId: Long?,
         val pendingKey: String?,
+        /** When it was first queued in this run; a retry keeps it. */
+        val order: Long,
         val attempt: Int = 0,
     )
 
