@@ -157,6 +157,8 @@ func guideReadError(err error) error {
 	switch {
 	case errors.Is(err, ErrNotXMLTV):
 		return ErrNotXMLTV
+	case errors.Is(err, errGuideEntryTooLarge):
+		return errGuideEntryTooLarge
 	case errors.As(err, &syntax):
 		return fmt.Errorf("the guide is not valid XML (line %d)", syntax.Line)
 	case errors.Is(err, gzip.ErrHeader), errors.Is(err, gzip.ErrChecksum), errors.As(err, &corrupt):

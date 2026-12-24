@@ -30,7 +30,12 @@ type verRow struct {
 	external     []string
 }
 
-type artRow struct{ source, path string }
+type artRow struct {
+	source, path string
+	// there is staleArt's last look at a file other than the one just found,
+	// taken before the write transaction.
+	there bool
+}
 
 type itemRow struct {
 	id, parent   int64
@@ -590,7 +595,8 @@ func artChanges(it *itemRow, found map[string]string) bool {
 	return false
 }
 
-// staleArt finds local artwork rows whose file has gone, per item and kind.
+// staleArt finds local artwork rows whose file has gone, per item and kind,
+// and notes which are there, so applyArt needs no stat of its own.
 func (wr *writer) staleArt(item, season, show *itemRow, sc sidecars) map[int64]map[string]bool {
 	out := map[int64]map[string]bool{}
 	check := func(it *itemRow, found map[string]string) {
@@ -601,7 +607,10 @@ func (wr *writer) staleArt(item, season, show *itemRow, sc sidecars) map[int64]m
 			if a.source != "local" || found[kind] == a.path {
 				continue
 			}
-			if fileGone(a.path) {
+			there, gone := artStat(a.path)
+			a.there = there
+			it.art[kind] = a
+			if gone {
 				if out[it.id] == nil {
 					out[it.id] = map[string]bool{}
 				}
@@ -628,18 +637,19 @@ func fileExists(p string) bool {
 	return err == nil && fi.Mode().IsRegular()
 }
 
-// fileGone reports whether p is known to be gone: it does not exist, or is no
-// longer a regular file. Any other stat error (EIO, ESTALE, EACCES on a flaky
-// share) says nothing either way, so the file is not treated as gone.
-func fileGone(p string) bool {
+// artStat reports whether the artwork at p is there, and whether it is known to
+// be gone: it does not exist, or is no longer a regular file. Any other stat
+// error (EIO, ESTALE, EACCES on a flaky share) says nothing either way, so the
+// file is neither.
+func artStat(p string) (there, gone bool) {
 	if p == "" {
-		return true
+		return false, true
 	}
 	fi, err := statFile(p)
 	if err != nil {
-		return errors.Is(err, fs.ErrNotExist)
+		return false, errors.Is(err, fs.ErrNotExist)
 	}
-	return !fi.Mode().IsRegular()
+	return fi.Mode().IsRegular(), !fi.Mode().IsRegular()
 }
 
 // fields are the filename-derived values an item is created with.
@@ -873,7 +883,7 @@ func (t *txw) applyArt(it *itemRow, found map[string]string, gone map[string]boo
 		if !ok || it.locked[kind] {
 			continue
 		}
-		if a, ok := it.art[kind]; ok && a.source == "local" && (a.path == p || (!gone[kind] && fileExists(a.path))) {
+		if a, ok := it.art[kind]; ok && a.source == "local" && (a.path == p || a.there) {
 			continue
 		}
 		if err := t.exec(`INSERT INTO artwork (item_id, kind, source, source_path, updated_at) VALUES (?, ?, 'local', ?, ?)
