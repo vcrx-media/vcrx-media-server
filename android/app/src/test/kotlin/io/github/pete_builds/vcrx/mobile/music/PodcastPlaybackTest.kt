@@ -23,8 +23,6 @@ class PodcastPlaybackTest {
         assertEquals(0.8f, PodcastPlayback.clampSpeed(0.1f), 0f)
         assertEquals(2.5f, PodcastPlayback.clampSpeed(9f), 0f)
         assertEquals(1.0f, PodcastPlayback.clampSpeed(Float.NaN), 0f)
-        assertEquals(1.2f, PodcastPlayback.nextSpeed(1.0f), 0f)
-        assertEquals(0.8f, PodcastPlayback.nextSpeed(2.5f), 0f)
         assertTrue(PodcastPlayback.SPEEDS.all { it in PodcastPlayback.MIN_SPEED..PodcastPlayback.MAX_SPEED })
         assertEquals("1.5×", PodcastPlayback.speedLabel(1.5f))
         assertEquals("1×", PodcastPlayback.speedLabel(1.0f))

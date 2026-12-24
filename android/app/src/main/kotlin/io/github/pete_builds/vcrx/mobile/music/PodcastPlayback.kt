@@ -22,9 +22,6 @@ object PodcastPlayback {
     /** Any speed within the offered range. */
     fun clampSpeed(speed: Float): Float = if (speed.isNaN()) 1.0f else speed.coerceIn(MIN_SPEED, MAX_SPEED)
 
-    /** The speed after [current] in [SPEEDS], back to the slowest after the fastest. */
-    fun nextSpeed(current: Float): Float = SPEEDS.firstOrNull { it > current + 0.001f } ?: SPEEDS.first()
-
     /** "1.5×", "1×". */
     fun speedLabel(speed: Float): String {
         val s = if (speed % 1f == 0f) speed.toInt().toString() else speed.toString().trimEnd('0')

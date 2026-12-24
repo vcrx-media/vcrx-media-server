@@ -46,7 +46,6 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.map
 import io.github.pete_builds.vcrx.tv.ui.profiles.StartScreen
 import io.github.pete_builds.vcrx.tv.ui.profiles.startScreen
-import io.github.pete_builds.vcrx.tv.ui.settings.AboutScreen
 import io.github.pete_builds.vcrx.tv.ui.settings.SettingsScreen
 import io.github.pete_builds.vcrx.tv.ui.theme.Accent
 import io.github.pete_builds.vcrx.tv.ui.theme.BrandTheme
@@ -107,7 +106,6 @@ class MainActivity : ComponentActivity() {
                     val route = entry.toRoute<FriendRoute>()
                     FriendScreen(route.peerId, route.itemId, route.peerName)
                 }
-                composable<AboutRoute> { AboutScreen() }
                 composable<ProfilesRoute> { ProfilePickerScreen() }
                 composable<PairRoute> { PairScreen() }
                 composable<SettingsRoute> { entry -> SettingsScreen(entry.toRoute<SettingsRoute>().page) }

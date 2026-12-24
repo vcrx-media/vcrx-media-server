@@ -43,6 +43,8 @@ jobs:
         run: ../packaging/linux/install_test.sh
       - name: Release downloads hold the right binaries and checksums
         run: ../scripts/release-archives_test.sh
+      - name: Homebrew formula takes the release's own checksum
+        run: ../scripts/release-formula_test.sh
       - name: A release moves 0.x and latest forward only
         run: ../scripts/release-tags_test.sh
       - name: Shipped migrations only ever grow (the check, then the check against the base branch)
@@ -90,6 +92,7 @@ jobs:
           docker run --rm vcrx-media-server:ci version
           docker run --rm --entrypoint ffprobe vcrx-media-server:ci -version | head -1
           docker compose -f deploy/compose.yaml config -q
+          docker compose -f packaging/synology/compose.yaml config -q
           # The container keeps its memory and process limits, and VCRX_CPUS reaches it.
           docker compose -f deploy/compose.yaml config --format json |
             jq -e '.services.vcrx | (.mem_limit | tonumber) >= 1073741824 and .pids_limit > 0' > /dev/null

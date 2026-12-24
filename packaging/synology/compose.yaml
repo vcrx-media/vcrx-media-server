@@ -1,0 +1,37 @@
+# VCRX Media Server on a Synology NAS, as a Container Manager project.
+# The steps are in docs/SYNOLOGY.md. Change the lines marked CHANGE.
+name: vcrx
+
+services:
+  vcrx:
+    # The version to run, from the releases page. To update, change it.
+    image: ghcr.io/vcrx-media/vcrx-media-server:0.4.1 # CHANGE
+    container_name: vcrx
+    # The DSM user that reads the media: put its uid from `id vcrx` for SET_UID
+    # (100 is the gid of users). The project does not start until you do.
+    user: "SET_UID:100" # CHANGE
+    # Host networking: the server sees each device's own address, which the
+    # local-network-only settings depend on.
+    network_mode: host
+    init: true
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    # No CPU or process limits: many Synology kernels refuse them.
+    mem_limit: 4g # CHANGE: leave DSM at least 2 GB
+    tmpfs:
+      - /tmp:size=64m
+    environment:
+      VCRX_PORT: "3750"
+      TZ: America/New_York # CHANGE
+    volumes:
+      - /volume1/docker/vcrx/config:/config
+      - /volume1/docker/vcrx/cache:/cache
+      # Your media, read-only. CHANGE the left side; add a line per folder.
+      - /volume1/video/Movies:/media/Movies:ro # CHANGE
+      - /volume1/video/TV:/media/TV:ro # CHANGE
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+    stop_grace_period: 15s
