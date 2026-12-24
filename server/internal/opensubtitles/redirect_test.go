@@ -1,10 +1,12 @@
 package opensubtitles
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/pete-builds/vcrx-media-server/server/internal/podcasts"
 )
@@ -53,5 +55,19 @@ func TestDownloadRedirectRule(t *testing.T) {
 	}
 	if !podcasts.Refused(err) {
 		t.Errorf("dialling loopback: err %v, want refused", err)
+	}
+}
+
+// The first link passes the URL check too, not only its redirects, and the
+// whole fetch is bounded in time.
+func TestDownloadFirstLinkAndTimeout(t *testing.T) {
+	for _, link := range []string{"https://user@files.example.invalid/a", "https://intranet/a"} {
+		_, err := (&Client{}).fetch(context.Background(), link)
+		if !podcasts.Refused(err) {
+			t.Errorf("%s: err %v, want refused", link, err)
+		}
+	}
+	if got := (&Client{}).fileClient().Timeout; got != 20*time.Second {
+		t.Errorf("timeout %v, want 20s", got)
 	}
 }
