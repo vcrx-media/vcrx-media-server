@@ -53,6 +53,12 @@ android {
         }
     }
 
+    // The Kotlin the TV and phone apps share: each app compiles it as its own source.
+    sourceSets {
+        getByName("main").kotlin.directories.add(rootProject.file("../shared/src/main/kotlin").path)
+        getByName("test").kotlin.directories.add(rootProject.file("../shared/src/test/kotlin").path)
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

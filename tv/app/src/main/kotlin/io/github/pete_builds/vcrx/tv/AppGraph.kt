@@ -12,8 +12,8 @@ import io.github.pete_builds.vcrx.tv.data.PreferencesStore
 import io.github.pete_builds.vcrx.tv.data.ProfilePrefs
 import io.github.pete_builds.vcrx.tv.data.SettingsStore
 import io.github.pete_builds.vcrx.tv.data.TokenStore
-import io.github.pete_builds.vcrx.tv.dlna.DlnaClient
-import io.github.pete_builds.vcrx.tv.dlna.DlnaHome
+import io.github.pete_builds.vcrx.dlna.DlnaClient
+import io.github.pete_builds.vcrx.dlna.DlnaHome
 import io.github.pete_builds.vcrx.tv.live.LiveRequests
 import io.github.pete_builds.vcrx.tv.music.AudiobookPlayer
 import io.github.pete_builds.vcrx.tv.music.MusicPlayer
