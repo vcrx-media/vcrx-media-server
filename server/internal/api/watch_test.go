@@ -102,11 +102,20 @@ func TestStopBeforeStartLeavesWatchAlone(t *testing.T) {
 	}
 
 	lost := open(f.episodeID)
+	saved := func() (pos int64) {
+		t.Helper()
+		if err := f.db.QueryRow(`SELECT position_ms FROM watch_state WHERE item_id = ?`, f.episodeID).Scan(&pos); err != nil {
+			t.Fatal(err)
+		}
+		return pos
+	}
 	send(lost, "progress", 900_000)
-	send(lost, "stop", 900_000)
-	var pos int64
-	if err := f.db.QueryRow(`SELECT position_ms FROM watch_state WHERE item_id = ?`, f.episodeID).Scan(&pos); err != nil || pos != 900_000 {
-		t.Errorf("after progress and stop with no start: %d, %v", pos, err)
+	if pos := saved(); pos != 900_000 {
+		t.Errorf("after progress with no start: %d", pos)
+	}
+	send(lost, "stop", 960_000)
+	if pos := saved(); pos != 960_000 {
+		t.Errorf("after progress and stop with no start: %d", pos)
 	}
 	if n := listed(); n != history+1 {
 		t.Errorf("%d sessions in the history, want %d", n, history+1)

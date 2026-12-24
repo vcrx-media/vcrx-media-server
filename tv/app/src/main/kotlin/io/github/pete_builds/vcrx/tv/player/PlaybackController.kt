@@ -35,11 +35,13 @@ import io.github.pete_builds.vcrx.caps.CapabilityPolicy
 import io.github.pete_builds.vcrx.caps.CapabilityProbe
 import io.github.pete_builds.vcrx.dlna.DlnaMediaSourceFactory
 import io.github.pete_builds.vcrx.dlna.DlnaUri
+import io.github.pete_builds.vcrx.player.BurnSwitch
 import io.github.pete_builds.vcrx.tv.graph
 import io.github.pete_builds.vcrx.net.ApiException
 import io.github.pete_builds.vcrx.net.Capabilities
 import io.github.pete_builds.vcrx.net.Item
 import io.github.pete_builds.vcrx.net.Marker
+import io.github.pete_builds.vcrx.net.PlaybackEvent
 import io.github.pete_builds.vcrx.net.PlaybackRequest
 import io.github.pete_builds.vcrx.net.PlaybackSession
 import io.github.pete_builds.vcrx.net.PlaybackSettings
@@ -48,6 +50,9 @@ import io.github.pete_builds.vcrx.tv.settings.Languages
 import io.github.pete_builds.vcrx.tv.settings.Preferences
 import io.github.pete_builds.vcrx.tv.settings.SubtitleStyle
 import java.util.Locale
+import io.github.pete_builds.vcrx.net.Track
+import io.github.pete_builds.vcrx.net.httpError
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -192,6 +197,18 @@ class PlaybackController(
     val player: ExoPlayer
     private var session: PlaybackSession? = null
     private var reporter: PlaybackReporter? = null
+
+    /** Changes of the picture subtitle drawn in by the server, for the playback on screen. */
+    private var burn: BurnSwitch<PlaybackSession>? = null
+
+    /** What this playback was asked for with, to ask again when the drawn subtitle changes. */
+    private var asked: Capabilities? = null
+
+    /** The text track to show (null: none) once a session without a drawn subtitle arrives. */
+    private var textAfterSwitch: SubtitleCandidate? = null
+
+    /** Converted: the file's picture subtitle tracks, when the server can draw them in. */
+    private var pictureTracks: List<Track> = emptyList()
     private var released = false
     private var heartbeat: Job? = null
     private var ticker: Job? = null
@@ -328,13 +345,117 @@ class PlaybackController(
     private suspend fun open(capabilities: Capabilities, startMs: Long?) {
         val created = graph.api.startPlayback(PlaybackRequest(itemId, versionId, startMs, capabilities, extraId), friend?.peerId)
         if (released) return
+        asked = capabilities
+        burn?.close()
+        burn = burnSwitch()
         markers = created.markers
         skipMode = created.skipMarkers
         play(created)
     }
 
+    private fun burnSwitch() = BurnSwitch<PlaybackSession>(
+        // Not the activity's scope: a session asked for is stopped even after Back.
+        scope = CoroutineScope(graph.appScope.coroutineContext + Dispatchers.Main.immediate),
+        alive = { checkNotStopped() },
+        request = { trackId -> askFor(trackId) },
+        burnedIn = { it.burnedSubtitleId },
+        playable = { StreamKinds.isPlayable(it) },
+        discard = { stopUnplayed(it) },
+        adopt = ::switchTo,
+        refused = ::switchRefused,
+    )
+
+    /** Throws when the server has stopped the session on screen, so nothing replaces it. */
+    private suspend fun checkNotStopped() {
+        val current = session ?: return
+        if (released) return
+        val type = if (player.playWhenReady) "progress" else "pause"
+        try {
+            graph.api.postEvent(current.sessionId, PlaybackEvent(type = type, positionMs = shownPosition(), durationMs = duration()))
+        } catch (e: ApiException) {
+            if (e is ApiException.Http && e.code == "session_terminated") throw e
+        }
+    }
+
+    /** A session like the one on screen, at the same place, with [trackId] drawn in (null: none). */
+    private suspend fun askFor(trackId: Long?): PlaybackSession {
+        val current = checkNotNull(session)
+        val capabilities = checkNotNull(asked)
+        return graph.api.startPlayback(
+            PlaybackRequest(
+                itemId, current.version.id, shownPosition(),
+                // With no picture codecs the server draws the track in rather than leaving it to the player.
+                if (trackId == null) capabilities else capabilities.copy(subtitleCodecs = emptyList()),
+                extraId, trackId,
+            ),
+        )
+    }
+
+    /** Stops a session that nothing will play, before the next one is asked for: it holds a conversion slot. */
+    private suspend fun stopUnplayed(made: PlaybackSession) {
+        val stop = PlaybackEvent(type = "stop", positionMs = made.resumePositionMs, durationMs = made.version.durationMs)
+        try {
+            graph.api.postEvent(made.sessionId, stop)
+        } catch (e: ApiException) {
+            graph.playbackEvents.send(made.sessionId, stop)
+        }
+    }
+
+    /** Puts [next] on screen at the place the viewer is now, and stops the old session. */
+    private fun switchTo(next: PlaybackSession) {
+        val at = shownPosition()
+        val playing = player.playWhenReady
+        reporter?.stop(at, duration())
+        reporter = null
+        heartbeat?.cancel()
+        seekJob?.cancel()
+        timeline.cancelSeeks()
+        pendingSeekMs = null
+        reloading = false
+        player.stop()
+        player.clearMediaItems()
+        if (phase != Phase.Playing) phase = Phase.Starting
+        markers = next.markers
+        skipMode = next.skipMarkers
+        val text = textAfterSwitch
+        play(next.copy(resumePositionMs = at), afterSwitch = true, text = text)
+        player.playWhenReady = playing
+    }
+
+    private fun switchRefused(why: ApiException?, dead: Boolean) {
+        if (released) return
+        val message = why?.message ?: PICTURE_SUBTITLES_REFUSED
+        if (!dead) {
+            say(message)
+            return
+        }
+        // A seek still being answered must not set a new stream behind the failure.
+        // The place it was headed stays, for Retry.
+        timeline.cancelSeeks()
+        seekJob?.cancel()
+        val failed = if (why != null) phaseFor(why, friend, playing = true) else Phase.Failed(message, false)
+        if (failed is Phase.Failed) reporter?.onError(failed.message, shownPosition(), duration())
+        reloading = false
+        player.stop()
+        phase = failed
+    }
+
+    /** A stream of the drawn-in kind failed before it played: true when something else is on the way. */
+    private fun burnCovers(): Boolean {
+        if (burn?.failed() != true) {
+            // A pick still waiting must not bring a failed playback back.
+            burn?.close()
+            return false
+        }
+        reloading = false
+        player.stop()
+        say(PICTURE_SUBTITLES_REFUSED)
+        return true
+    }
+
     fun retry() {
         val at = if (session != null || dlna != null) shownPosition() else null
+        burn?.close()
         reporter?.stop(shownPosition(), duration())
         reporter = null
         session = null
@@ -357,20 +478,22 @@ class PlaybackController(
         convertedCues = null
         subtitleCues = emptyList()
         pictureSubtitlesUnavailable = false
+        pictureTracks = emptyList()
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
             .clearOverridesOfType(C.TRACK_TYPE_TEXT)
             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
             .build()
     }
 
-    private fun play(created: PlaybackSession) {
+    /** [afterSwitch]: [created] replaces the session on screen, and shows [text] or no text subtitle. */
+    private fun play(created: PlaybackSession, afterSwitch: Boolean = false, text: SubtitleCandidate? = null) {
         resetSubtitles()
         if (!StreamKinds.isPlayable(created)) {
             phase = Phase.Failed("The server sent a kind of stream this app cannot play. Update the app.", false)
             return
         }
         if (StreamKinds.isConverted(created)) {
-            playConverted(created)
+            playConverted(created, afterSwitch, text)
             return
         }
         timeline = directTimeline()
@@ -445,9 +568,11 @@ class PlaybackController(
      * ([ConvertedSubtitles]). Picture subtitles cannot be drawn that way and need
      * direct play.
      */
-    private fun playConverted(created: PlaybackSession) {
+    private fun playConverted(created: PlaybackSession, afterSwitch: Boolean, text: SubtitleCandidate?) {
         converted = ConvertedSubtitles(graph.api, created.webVttSubtitles)
-        pictureSubtitlesUnavailable = created.version.subtitleTracks.any { it.isImageBased }
+        val pictures = created.version.subtitleTracks.filter { it.isImageBased }
+        pictureTracks = if (created.subtitleBurn) pictures else emptyList()
+        pictureSubtitlesUnavailable = pictures.isNotEmpty() && !created.subtitleBurn
         convertedAudioIndex = PlaybackPolicy.convertedAudioIndex(created.version.audioTracks, prefs.audio, deviceLanguage)
         timeline = StreamTimeline(
             converted = true,
@@ -463,7 +588,10 @@ class PlaybackController(
         startReporting(created)
         val audioLanguage = PlaybackPolicy.convertedAudioLanguage(created.version.audioTracks, convertedAudioIndex)
         val chosen = SubtitlePicker.choose(prefs.subtitles, converted?.candidates.orEmpty(), audioLanguage, sticky(), deviceLanguage)
-        selectConverted(chosen?.let { converted?.source(it) })
+        val show = if (afterSwitch) text else chosen
+        // Nothing over a drawn-in subtitle.
+        selectConverted(if (created.burnedSubtitleId != null) null else show?.let { converted?.source(it) })
+        if (created.burnedSubtitleId != null) subtitlesOn = true
     }
 
     /**
@@ -502,7 +630,9 @@ class PlaybackController(
                 positionMs = position()
                 if (phase == Phase.Starting) phase = Phase.Playing
             } catch (e: ApiException) {
-                if (!released && timeline.isCurrent(seek)) convertedFailed(phaseFor(e, friend, playing = true))
+                if (released || !timeline.isCurrent(seek)) return@launch
+                if (e is ApiException.Http && e.code == "session_terminated") burn?.close()
+                convertedFailed(phaseFor(e, friend, playing = true))
             }
         }
     }
@@ -512,6 +642,7 @@ class PlaybackController(
      * A pending seek target is kept, so Retry and the final stop use where the viewer was going.
      */
     private fun convertedFailed(failed: Phase) {
+        if (burnCovers()) return
         reloading = false
         player.stop()
         if (failed is Phase.Failed) reporter?.onError(failed.message, shownPosition(), duration())
@@ -546,6 +677,7 @@ class PlaybackController(
     fun finishPlayback() {
         if (released) return
         released = true
+        burn?.close()
         reporter?.stop(shownPosition(), duration())
         timeline.cancelSeeks()
         seekJob?.cancel()
@@ -619,6 +751,7 @@ class PlaybackController(
             updateKeepScreenOn()
             buffering = state == Player.STATE_BUFFERING
             when (state) {
+                Player.STATE_READY -> burn?.played()
                 Player.STATE_BUFFERING -> if (player.playWhenReady) reporter?.onBuffering(position(), duration())
                 Player.STATE_ENDED -> {
                     if (timeline.endedEarly()) {
@@ -626,6 +759,7 @@ class PlaybackController(
                         convertedFailed(Phase.Failed("The converted stream stopped before the end.", false))
                         return
                     }
+                    burn?.close()
                     reporter?.stop(duration() ?: position(), duration())
                     val next = nextEpisode
                     if (next != null) upNext(next) else activity.finish()
@@ -651,6 +785,8 @@ class PlaybackController(
 
         override fun onPlayerError(error: PlaybackException) {
             val failed = describe(error)
+            if (stoppedByServer(error)) burn?.close()
+            if (burnCovers()) return
             reporter?.onError(failed.message, position(), duration())
             phase = failed
         }
@@ -672,7 +808,14 @@ class PlaybackController(
         }
     }
 
+    private fun stoppedByServer(error: PlaybackException): Boolean {
+        val http = generateSequence(error.cause) { it.cause }.filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull() ?: return false
+        val answer = httpError(http.responseCode, http.responseBody.toString(Charsets.UTF_8), graph.json)
+        return (answer as? ApiException.Http)?.code == "session_terminated"
+    }
+
     private fun upNext(next: Item) {
+        burn?.close()
         countdown?.cancel()
         val seconds = PlaybackPolicy.countdownSeconds(prefs.playback)
         if (seconds == null) {
@@ -882,8 +1025,21 @@ class PlaybackController(
                 ) { chooseSubtitle(candidate) }
             }
         }
-        val off = TrackOption("Off", selected = !subtitlesOn, supported = true) { chooseSubtitle(null) }
-        return listOf(off) + options
+        val drawn = burn?.selected
+        val pictures = pictureTracks.map { track ->
+            TrackOption(pictureLabel(track), selected = drawn == track.id, supported = true) { choosePicture(track.id) }
+        }
+        // While a drawn-in subtitle is leaving, the menu marks what will replace it.
+        val leaving = drawn == null && burn?.shown != null
+        val off = TrackOption("Off", selected = drawn == null && if (leaving) textAfterSwitch == null else !subtitlesOn, supported = true) { chooseSubtitle(null) }
+        val text = options.map { option ->
+            when {
+                drawn != null -> option.copy(selected = false)
+                leaving -> option.copy(selected = textAfterSwitch?.let { subtitleLabel(it) } == option.label)
+                else -> option
+            }
+        }
+        return listOf(off) + text + pictures
     }
 
     /**
@@ -891,13 +1047,19 @@ class PlaybackController(
      * track for the viewer's languages. Remembered like a pick from the list.
      */
     fun toggleSubtitles() {
-        if (subtitlesOn || convertedChoice != null) {
+        if (if (burn?.asking == true) burn?.selected != null else subtitlesOn || convertedChoice != null) {
             chooseSubtitle(null)
             say("Subtitles off")
             return
         }
         val candidates = converted?.candidates ?: directCandidates(player.currentTracks)
         val chosen = SubtitlePicker.forToggleOn(prefs.subtitles, candidates, deviceLanguage)
+        if (chosen == null && pictureTracks.isNotEmpty()) {
+            val pictures = pictureTracks.map { SubtitleCandidate(it.id.toString(), it.language, forced = it.isForced, isDefault = it.isDefault, label = it.title, supported = true) }
+            val id = SubtitlePicker.forToggleOn(prefs.subtitles, pictures, deviceLanguage)?.id?.toLong() ?: pictureTracks.first().id
+            choosePicture(id)
+            return
+        }
         if (chosen == null) {
             say(if (pictureSubtitlesUnavailable) PICTURE_SUBTITLES_NOTE else "This title has no subtitles")
             return
@@ -909,9 +1071,32 @@ class PlaybackController(
     /** The viewer chose [candidate] (null: off). Applies it and remembers it for this title and its show. */
     private fun chooseSubtitle(candidate: SubtitleCandidate?) {
         if (keepsSubtitleChoices(dlna != null, friend)) graph.preferences.rememberSubtitle(itemId, details?.showId, SubtitlePicker.sticky(candidate))
+        val switch = burn
+        if (switch != null && (switch.shown != null || switch.asking)) {
+            textAfterSwitch = candidate
+            val drawn = switch.shown != null
+            switch.pick(null)
+            // With a subtitle drawn in, the text track waits for the session without it.
+            if (drawn) return
+        }
         val subs = converted
         if (subs != null) selectConverted(candidate?.let { subs.source(it) }) else selectDirect(candidate)
     }
+
+    /** Asks for the picture track [trackId] to be drawn in. Not remembered: it costs a conversion, so each playback picks it. */
+    private fun choosePicture(trackId: Long) {
+        val switch = burn ?: return
+        if (switch.selected == trackId) return
+        textAfterSwitch = null
+        say("Loading picture subtitles")
+        switch.pick(trackId)
+    }
+
+    private fun pictureLabel(track: Track): String = listOfNotNull(
+        track.title ?: track.language?.let { TrackLabels.language(it) } ?: "Track ${track.id}",
+        "forced".takeIf { track.isForced },
+        "picture",
+    ).joinToString(", ")
 
     private fun sticky(): StickyChoice? = if (!keepsSubtitleChoices(dlna != null, friend)) null else graph.preferences.stickySubtitle(itemId, details?.showId)
 
@@ -1032,6 +1217,7 @@ class PlaybackController(
         const val DETAILS_TIMEOUT_MS = 4_000L
         const val NOTICE_MS = 3_000L
         const val PICTURE_SUBTITLES_NOTE = "Picture subtitles (PGS, VobSub) show only when the file plays directly"
+        const val PICTURE_SUBTITLES_REFUSED = "Those subtitles could not be turned on."
         const val INFO_MS = 3_000L
         const val CONTROLS_MS = 6_000L
     }

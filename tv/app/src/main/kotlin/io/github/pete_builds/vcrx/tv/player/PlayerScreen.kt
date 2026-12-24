@@ -371,7 +371,7 @@ private fun TrackDialog(controller: PlaybackController, kind: TrackKind) {
             Label("No tracks in this file", style = MaterialTheme.typography.labelMedium)
         }
         if (kind == TrackKind.Subtitles && controller.pictureSubtitlesUnavailable) {
-            // Converted streams show text subtitles only; picture ones would need burning into the video.
+            // A converted stream has picture subtitles only drawn in by a server that can.
             Label("Picture subtitles (PGS, VobSub) need direct play", style = MaterialTheme.typography.labelMedium)
         }
         options.forEachIndexed { index, option ->

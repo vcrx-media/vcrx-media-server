@@ -319,6 +319,11 @@ data class PlaybackRequest(
     val capabilities: Capabilities,
     /** Plays one of the item's extras (a trailer) instead of a version. */
     @SerialName("extra_id") val extraId: Long? = null,
+    /**
+     * A picture subtitle for the server to draw into the picture. Sent only after a
+     * session said [PlaybackSession.subtitleBurn]: an older server refuses the field.
+     */
+    @SerialName("subtitle_track_id") val subtitleTrackId: Long? = null,
 )
 
 @Serializable
@@ -376,6 +381,10 @@ data class PlaybackSession(
     val markers: List<Marker> = emptyList(),
     /** This user's choice: button, auto or off. Set on the web. */
     @SerialName("skip_markers") val skipMarkers: String = PlaybackSettings.BUTTON,
+    /** The server can draw this version's picture subtitles into the picture, for this device and user. */
+    @SerialName("subtitle_burn") val subtitleBurn: Boolean = false,
+    /** The picture subtitle drawn into this stream. */
+    @SerialName("burned_subtitle_id") val burnedSubtitleId: Long? = null,
 )
 
 @Serializable

@@ -35,4 +35,23 @@ class ConvertedModelsTest {
         assertEquals(1_198_000L, answer.startMs)
         assertEquals("/api/v1/playback/sessions/s2/stream.mp4?start_ms=1198000", answer.url)
     }
+
+    @Test
+    fun drawnInSubtitlesAreAskedForOnlyWhenSaid() {
+        val body = """
+            {"session_id": "s3", "item_id": 5, "subtitle_burn": true, "burned_subtitle_id": 41,
+             "version": {"id": 9}, "stream": {"url": "/x", "protocol": "fmp4"}}
+        """.trimIndent()
+        val session = json.decodeFromString(PlaybackSession.serializer(), body)
+        assertEquals(true, session.subtitleBurn)
+        assertEquals(41L, session.burnedSubtitleId)
+        // An older server says neither, and then nothing new is sent to it.
+        val old = json.decodeFromString(PlaybackSession.serializer(), """{"session_id": "s4", "item_id": 5,
+            "version": {"id": 9}, "stream": {"url": "/x"}}""")
+        assertEquals(false, old.subtitleBurn)
+        assertNull(old.burnedSubtitleId)
+        val request = PlaybackRequest(5, capabilities = Capabilities(emptyList(), emptyList(), emptyList()))
+        assertEquals(false, "subtitle_track_id" in json.encodeToString(PlaybackRequest.serializer(), request))
+        assertEquals(true, "\"subtitle_track_id\":41" in json.encodeToString(PlaybackRequest.serializer(), request.copy(subtitleTrackId = 41)))
+    }
 }
