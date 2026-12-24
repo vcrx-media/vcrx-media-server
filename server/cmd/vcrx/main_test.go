@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/pete-builds/vcrx-media-server/server/internal/db"
+	"github.com/pete-builds/vcrx-media-server/server/internal/remux"
 )
 
 func withStdin(t *testing.T, input string) {
@@ -361,5 +362,33 @@ func TestMigrateCheckCommand(t *testing.T) {
 	}
 	if err := migrateCheck(nil); err == nil || !strings.Contains(err.Error(), "usage") {
 		t.Fatalf("no -db: err = %v", err)
+	}
+}
+
+// Hardware conversion is off without a device. A device that does not work is
+// logged once with the reason and leaves the server to start on the CPU, and
+// one is not even tried when transcoding is off.
+func TestProbeHardwareStatus(t *testing.T) {
+	var out bytes.Buffer
+	log := slog.New(slog.NewTextHandler(&out, nil))
+	rmx := remux.New("ffmpeg-not-here", "ffprobe", 1, log)
+	ctx := context.Background()
+	if st := probeHardware(ctx, rmx, "", true, log); st != nil || out.Len() != 0 {
+		t.Fatalf("no device: %+v %s", st, out.String())
+	}
+	device := filepath.Join(t.TempDir(), "renderD128")
+	if err := os.WriteFile(device, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if st := probeHardware(ctx, rmx, device, false, log); st == nil || st.Active || st.Reason != "video transcoding is off" {
+		t.Fatalf("transcoding off: %+v", st)
+	}
+	out.Reset()
+	st := probeHardware(ctx, rmx, device, true, log)
+	if st == nil || st.Active || !strings.Contains(st.Reason, "test encode") {
+		t.Fatalf("no ffmpeg: %+v", st)
+	}
+	if strings.Count(out.String(), "\n") != 1 || !strings.Contains(out.String(), "the graphics chip is not used") {
+		t.Fatalf("log: %s", out.String())
 	}
 }

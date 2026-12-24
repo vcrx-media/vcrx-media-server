@@ -2282,6 +2282,14 @@ paths:
                   direct_play: { type: integer }
                   converting: { type: integer }
                   bandwidth_bps: { type: integer, description: Sum of the bitrates of sessions that are not paused. }
+                  hardware:
+                    type: object
+                    description: The graphics device set to convert video (transcode_device), as it tested at startup. Absent when none is set.
+                    required: [device, active]
+                    properties:
+                      device: { type: string }
+                      active: { type: boolean, description: "False when the test failed, so the processor converts video." }
+                      reason: { type: string, description: Why it is not active. }
         "403": { $ref: "#/components/responses/Error" }
 
   /api/v1/admin/activity/history:
