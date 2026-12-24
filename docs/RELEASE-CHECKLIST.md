@@ -36,16 +36,74 @@ For every server deploy and every TV APK. A box is ticked only when the step ran
 
 ## Rolling back
 
-1. Stop the container.
-2. Copy `data/config/backups/vcrx-pre-migrate-v<N>-*.db` over `data/config/vcrx.db` (N is the schema version before
-   the deploy) and delete the `-wal` and `-shm` files beside it.
-3. `deploy/deploy.sh --release <previous version>` (it pulls that image and records it in `.env`).
-4. Check the served version and the smoke test, as above.
+A server refuses a database newer than itself. So going back past a migration means putting back an older copy of
+the database, and **everything written after that copy was made is lost**: watch progress, new invites, changed
+passwords and limits. A device revoked since then works again until it is revoked again, which is why the server
+stays closed to clients until step 7. When the data since matters, roll forward with a fix instead.
 
-Step 2 was drilled on 2026-11-01 against copies of real backups, never the live database: a pre-migration backup
-one schema version older started, migrated forward and kept every row. Step 3 was drilled on 2026-11-02 on the
-live host with the first two releases (no migration between them): `--release v0.1.0` served v0.1.0 with the old
-stylesheet and passed the smoke test, then `--release v0.2.0` served v0.2.0 again and passed it too.
+`T` below is the release to go back to. Commands run on the host, in `deploy/`. Do steps 1 to 4 while the current
+server is still up; nothing in them touches it.
+
+1. **Compare schemas.** The live one is the `schema` number in the server's `starting` log line
+   (`docker compose logs vcrx | grep '"starting"' | tail -1`). The target's is its highest migration number:
+   `git ls-tree --name-only T ../server/internal/db/migrations/ | tail -1`. If they are equal, no database needs to go back:
+   skip steps 2 and 5, and in step 4 rehearse on a copy of the newest backup.
+2. **Pick the backup by the target's schema**, not by what the last deploy printed. In `data/config/backups` take the
+   `vcrx-pre-migrate-v<N>-<time>.db` with the highest `N` that is not above the target's schema. The last deploy may
+   have printed `29 -> 29` because an earlier local build already migrated; the copy needed is then an older one. No
+   such file means there is no rollback to that release. The time in its name (UTC) is the moment everything after
+   which is lost.
+3. **Write down what must be redone** since that time. Access taken away comes first: devices revoked, lent tapes
+   returned, friends' servers unlinked, users disabled, and passwords, PINs, limits and library access changed. Then
+   invites made and libraries shared over DLNA. Read the migrations between the two schemas as well, because one can
+   take access away by itself: going back below schema 29 gives kids' profiles their music and audiobook libraries
+   back (`0029_kids_no_audio_by_default.sql`), so those must be unticked again for every kid's profile.
+4. **Rehearse with the target's own binary**, on a copy. This checks the config as well as the database: the target
+   refuses keys it does not know, and values too (v0.2.0 knows `kind` but refuses `kind: audiobook`).
+
+   ```bash
+   image=ghcr.io/vcrx-media/vcrx-media-server:X.Y.Z   # v0.1.0 and v0.2.0: ghcr.io/pete-builds/vcrx-media-server
+   try=$(mktemp -d)
+   cp data/config/backups/vcrx-pre-migrate-v<N>-<time>.db "$try/vcrx.db"
+   cp data/config/vcrx.yaml "$try/vcrx.yaml"            # then edit this copy until the command below passes
+   docker run --rm --network none --user "$(id -u):$(id -g)" -v "$try:/config" "$image" migrate
+   ```
+
+   It must end with `schema version N -> T's schema`. Run it as a user who can read the config folder. If
+   `vcrx.yaml` names secret files in the config folder, copy those too. `deploy.sh` does its own dry run only for
+   images that have `migrate-check` (v0.3.0 and later); for v0.2.0 it prints a warning and goes on, so this step is
+   the only check. The folder holds a copy of the database: delete it when the rollback is done.
+5. **Stop and restore.** `docker compose stop vcrx`. Move `data/config/vcrx.db`, `vcrx.db-wal` and `vcrx.db-shm`
+   aside together (the way forward again, if this goes wrong), then copy the chosen backup to `data/config/vcrx.db`
+   with the same owner.
+6. **Start it closed to clients.** Stop the reverse proxy if there is one (`docker compose stop` in `deploy/caddy`):
+   it reaches the server over loopback, so the next line does not shut it out. Put the edited `vcrx.yaml` in place, set
+   `VCRX_BIND=127.0.0.1` in `.env`, and run `./deploy.sh --force --release T`. `--force` is needed because the server is
+   stopped, so the "is anyone watching" check cannot sign in. Nothing but the host itself can connect now. DLNA is the
+   exception: when it is on, it opens its own port on the home network, with the shared libraries the backup had.
+7. **Redo step 3's list**, revocations first, from the host or through a tunnel (`ssh -L 3750:127.0.0.1:3750 HOST`,
+   then `http://localhost:3750`). Go on only when Settings > Devices shows every device on the list as revoked, Settings >
+   Friends no longer lists an unlinked server you watched and shows one that watched yours as Revoked, returned tapes
+   show as returned, Settings > Users shows each profile's libraries and limits as they were, and every changed
+   password and PIN is set again.
+8. **Open it.** Put `VCRX_BIND` back in `.env`, `docker compose up -d --no-build`, start the reverse proxy, then check
+   the served version, `/readyz` and the smoke test, as above.
+
+A build deployed without `--release` has nothing to roll back to but a release, which is why deploys go by release.
+
+Drills:
+
+- **2026-11-01:** a restore on copies of real backups, never the live database. A pre-migration backup one schema
+  version older started, migrated forward and kept every row.
+- **2026-11-02:** `deploy.sh --release` on the live host between v0.1.0 and v0.2.0 (no migration between them).
+- **2026-12-11:** the database half across one real migration (0029), on a copy of a schema-28 dev database.
+- **2026-12-24:** v0.3.0 back to v0.2.0 across eleven migrations (schema 29 to 18), with the released images on
+  throwaway data, started with `docker run` rather than `deploy.sh`. v0.2.0 refused the schema 29 database and refused
+  `kind: audiobook`; the rehearsal then passed. After the restore a device revoked under v0.3.0 was signed in again,
+  while the port was closed to everything outside the container. Revoked again and opened, it got 401 and another device
+  still got 200.
+
+Not yet drilled: the whole list on the live host, between two releases with a migration between them.
 
 ## TV APK
 
