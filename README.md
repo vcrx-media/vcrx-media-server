@@ -64,7 +64,7 @@ docker compose pull && docker compose up -d --no-build
 docker compose logs -f vcrx                # watch the first scan
 ```
 
-That runs the released image, which is `linux/amd64` only. To build it from source instead, leave out the `VCRX_IMAGE` line and run `docker compose up -d --build`. Update with `deploy/deploy.sh --release vX.Y.Z`; [docs/INSTALL.md](docs/INSTALL.md) says why the version matters.
+That runs the released image: `linux/amd64`, and `linux/arm64` too from the release after v0.4.1. To build it from source instead, leave out the `VCRX_IMAGE` line and run `docker compose up -d --build`. Update with `deploy/deploy.sh --release vX.Y.Z`; [docs/INSTALL.md](docs/INSTALL.md) says why the version matters.
 
 Then open `http://<server-ip>:3750/` in a browser on the same network. A new server opens on **Set up**: choose the admin's username and password, and you land in Settings, Libraries, signed in. Setup is offered only while the server has no account and only on its local network; once it has run, everyone gets the normal sign-in. Finish it before exposing the server to the internet. (No browser handy? `docker compose exec vcrx vcrx user add -username you -admin` does the same.) Your media is mounted read-only, so VCRX never changes it, and any other media server on the same host keeps running untouched.
 

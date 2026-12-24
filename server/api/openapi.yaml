@@ -647,6 +647,27 @@ paths:
                             year: { type: [integer, "null"] }
                             duration_ms: { type: [integer, "null"] }
         "404": { $ref: "#/components/responses/Error" }
+  /api/v1/items/{item_id}/related:
+    get:
+      operationId: getRelatedItems
+      summary: >-
+        Titles in the library related to a movie or a show, of the same kind, at most
+        20, under the caller's access: the rest of its film series first, then titles
+        sharing a director, genres or lead actors. Never the title itself or another
+        copy of it. The order is stable. Empty when nothing is related, and for a
+        season or an episode.
+      parameters: [{ $ref: "#/components/parameters/ItemID" }]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/ItemSummary" } }
+        "404": { $ref: "#/components/responses/Error" }
   /api/v1/preroll:
     get:
       operationId: getPreroll

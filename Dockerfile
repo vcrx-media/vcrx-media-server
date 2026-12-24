@@ -1,15 +1,18 @@
 # VCRX Media Server. Built from the repo root:
 #   docker build -t vcrx-media-server .
 # Runtime is Debian with vanilla FFmpeg from the Debian archive.
+# Released for linux/amd64 and linux/arm64: the build stage runs on the
+# builder's own architecture and cross-compiles, so Go is never emulated.
 
-FROM golang:1.26.12-trixie@sha256:a4e5273a163a48d467ecdf092c9c56e64c3c5d239912fd283b6185c7876da915 AS build
+FROM --platform=$BUILDPLATFORM golang:1.26.12-trixie@sha256:a4e5273a163a48d467ecdf092c9c56e64c3c5d239912fd283b6185c7876da915 AS build
 WORKDIR /src
 COPY server/go.mod server/go.sum ./
 RUN --mount=type=cache,target=/go/pkg/mod go mod download
 COPY server/ ./
 ARG VERSION=dev
+ARG TARGETOS TARGETARCH
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
-    CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /out/vcrx ./cmd/vcrx
+    CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /out/vcrx ./cmd/vcrx
 
 # intel-media-va-driver-non-free is Intel's VA-API driver for video conversion
 # on its graphics (VCRX_TRANSCODE_DEVICE). Only amd64 has it. It is MIT licensed but in
