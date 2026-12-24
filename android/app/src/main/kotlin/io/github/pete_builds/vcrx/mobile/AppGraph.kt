@@ -14,9 +14,9 @@ import io.github.pete_builds.vcrx.mobile.data.PlaybackEventSender
 import io.github.pete_builds.vcrx.mobile.data.SessionGate
 import io.github.pete_builds.vcrx.mobile.data.SettingsStore
 import io.github.pete_builds.vcrx.mobile.data.TokenStore
-import io.github.pete_builds.vcrx.mobile.dlna.DlnaClient
-import io.github.pete_builds.vcrx.mobile.dlna.DlnaHome
-import io.github.pete_builds.vcrx.mobile.dlna.HomeNetworkAccess
+import io.github.pete_builds.vcrx.dlna.DlnaClient
+import io.github.pete_builds.vcrx.dlna.DlnaHome
+import io.github.pete_builds.vcrx.dlna.HomeNetworkAccess
 import io.github.pete_builds.vcrx.mobile.music.PodcastSubscribing
 import io.github.pete_builds.vcrx.mobile.net.ApiException
 import io.github.pete_builds.vcrx.mobile.net.ApiJson

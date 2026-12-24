@@ -1,4 +1,4 @@
-package io.github.pete_builds.vcrx.tv.dlna
+package io.github.pete_builds.vcrx.dlna
 
 import okhttp3.HttpUrl
 import org.w3c.dom.Element

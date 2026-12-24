@@ -1,4 +1,4 @@
-package io.github.pete_builds.vcrx.tv.dlna
+package io.github.pete_builds.vcrx.dlna
 
 import android.content.Context
 import android.net.ConnectivityManager

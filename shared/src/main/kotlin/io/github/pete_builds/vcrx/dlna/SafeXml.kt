@@ -1,4 +1,4 @@
-package io.github.pete_builds.vcrx.tv.dlna
+package io.github.pete_builds.vcrx.dlna
 
 import java.io.IOException
 import java.io.StringReader

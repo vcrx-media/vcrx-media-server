@@ -1,4 +1,4 @@
-package io.github.pete_builds.vcrx.tv.dlna
+package io.github.pete_builds.vcrx.dlna
 
 /**
  * Who gets Home network (other DLNA servers), the same rule on the TV and the

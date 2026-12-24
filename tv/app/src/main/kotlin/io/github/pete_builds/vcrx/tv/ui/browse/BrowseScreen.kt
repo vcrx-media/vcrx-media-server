@@ -72,7 +72,7 @@ import io.github.pete_builds.vcrx.tv.ui.theme.Surfaces
 import io.github.pete_builds.vcrx.tv.ui.theme.White
 import io.github.pete_builds.vcrx.tv.ui.audiobooks.AudiobookSection
 import io.github.pete_builds.vcrx.tv.ui.dlna.DlnaSection
-import io.github.pete_builds.vcrx.tv.dlna.HomeNetworkAccess
+import io.github.pete_builds.vcrx.dlna.HomeNetworkAccess
 import io.github.pete_builds.vcrx.tv.ui.music.MusicSection
 import io.github.pete_builds.vcrx.tv.ui.lma.LmaSection
 import io.github.pete_builds.vcrx.tv.ui.podcasts.PodcastsSection

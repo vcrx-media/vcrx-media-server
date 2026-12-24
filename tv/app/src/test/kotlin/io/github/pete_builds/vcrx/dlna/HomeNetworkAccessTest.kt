@@ -1,4 +1,4 @@
-package io.github.pete_builds.vcrx.tv.dlna
+package io.github.pete_builds.vcrx.dlna
 
 import io.github.pete_builds.vcrx.tv.net.ApiJson
 import io.github.pete_builds.vcrx.tv.net.User

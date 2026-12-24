@@ -69,8 +69,8 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import io.github.pete_builds.vcrx.mobile.AppGraph
 import io.github.pete_builds.vcrx.mobile.R
-import io.github.pete_builds.vcrx.mobile.dlna.DlnaMediaSourceFactory
-import io.github.pete_builds.vcrx.mobile.dlna.DlnaUri
+import io.github.pete_builds.vcrx.dlna.DlnaMediaSourceFactory
+import io.github.pete_builds.vcrx.dlna.DlnaUri
 import io.github.pete_builds.vcrx.mobile.graph
 import io.github.pete_builds.vcrx.mobile.net.ApiException
 import io.github.pete_builds.vcrx.mobile.net.PlaybackRequest

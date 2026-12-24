@@ -216,7 +216,8 @@ tv/
     caps/                 capability probe and the MIME and profile to FFprobe name mapping
     ui/                   Compose for TV screens, brand components, theme
     player/               player activity, controller, event reporter, chrome
-    dlna/                 DLNA client for Home network: SSDP, descriptions, Browse and DIDL-Lite, address rules
   app/src/test/           JVM unit tests (mapping, merge rules, contract decoding, events)
   scripts/                emulator smoke test
+shared/src/               Kotlin this app and the phone app both compile (package io.github.pete_builds.vcrx.*)
+  dlna/                   DLNA client for Home network: SSDP, descriptions, Browse and DIDL-Lite, address rules
 ```

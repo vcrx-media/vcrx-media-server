@@ -1,4 +1,4 @@
-package io.github.pete_builds.vcrx.tv.dlna
+package io.github.pete_builds.vcrx.dlna
 
 /**
  * A folder's rows, a page at a time, for a screen that loads more as the

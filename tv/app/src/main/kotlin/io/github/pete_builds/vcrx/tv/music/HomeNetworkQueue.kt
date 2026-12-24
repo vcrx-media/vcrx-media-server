@@ -1,8 +1,8 @@
 package io.github.pete_builds.vcrx.tv.music
 
-import io.github.pete_builds.vcrx.tv.dlna.DlnaEntry
-import io.github.pete_builds.vcrx.tv.dlna.DlnaKind
-import io.github.pete_builds.vcrx.tv.dlna.DlnaUri
+import io.github.pete_builds.vcrx.dlna.DlnaEntry
+import io.github.pete_builds.vcrx.dlna.DlnaKind
+import io.github.pete_builds.vcrx.dlna.DlnaUri
 import io.github.pete_builds.vcrx.tv.net.MusicStream
 import io.github.pete_builds.vcrx.tv.net.MusicTrack
 

@@ -1,6 +1,6 @@
 package io.github.pete_builds.vcrx.mobile.auto
 
-import io.github.pete_builds.vcrx.mobile.dlna.LanHosts
+import io.github.pete_builds.vcrx.dlna.LanHosts
 import io.github.pete_builds.vcrx.mobile.music.ListenSessions
 import io.github.pete_builds.vcrx.mobile.net.AudiobookBook
 import io.github.pete_builds.vcrx.mobile.net.AudiobookChapter

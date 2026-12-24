@@ -1,4 +1,4 @@
-package io.github.pete_builds.vcrx.mobile.dlna
+package io.github.pete_builds.vcrx.dlna
 
 import io.github.pete_builds.vcrx.mobile.net.ApiJson
 import io.github.pete_builds.vcrx.mobile.net.User
