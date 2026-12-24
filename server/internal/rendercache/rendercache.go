@@ -34,8 +34,9 @@ const (
 	// defaultWait is how long a lookup waits on the share before it settles
 	// for the last copy.
 	defaultWait = 2 * time.Second
-	// maxStats bounds the lookups in flight. A stalled mount holds a thread
-	// per lookup until it answers.
+	// maxStats bounds the lookups in flight under one root. A stalled mount
+	// holds a thread per lookup until it answers, and must not use up the
+	// lookups of the other roots.
 	maxStats = 256
 	// hashLen is the length of Hash's result.
 	hashLen = 16
@@ -69,6 +70,8 @@ type Cache struct {
 
 	mu    sync.Mutex
 	stats map[string]*statCall
+	// busy counts the lookups in flight under each root that has any.
+	busy map[string]int
 }
 
 type statCall struct {
@@ -125,7 +128,7 @@ func (c *Cache) Find(ctx context.Context, prefix, root, path string, stat Stat) 
 }
 
 // lookup joins the lookup in flight for an original or starts one. nil means
-// too many are stuck to start another.
+// too many are stuck under its root to start another.
 func (c *Cache) lookup(root, path string, stat Stat) *statCall {
 	key := root + "\x00" + path
 	c.mu.Lock()
@@ -133,20 +136,24 @@ func (c *Cache) lookup(root, path string, stat Stat) *statCall {
 	if call := c.stats[key]; call != nil {
 		return call
 	}
-	if len(c.stats) >= maxStats {
+	if c.busy[root] >= maxStats {
 		return nil
 	}
 	if c.stats == nil {
-		c.stats = map[string]*statCall{}
+		c.stats, c.busy = map[string]*statCall{}, map[string]int{}
 	}
 	call := &statCall{done: make(chan struct{}), started: time.Now()}
 	c.stats[key] = call
+	c.busy[root]++
 	go func() {
 		call.path, call.info, call.err = stat()
 		call.gone = errors.Is(call.err, fsafe.ErrOutsideRoot) ||
 			(errors.Is(call.err, fs.ErrNotExist) && answers(root))
 		c.mu.Lock()
 		delete(c.stats, key)
+		if c.busy[root]--; c.busy[root] == 0 {
+			delete(c.busy, root)
+		}
 		c.mu.Unlock()
 		close(call.done)
 	}()
