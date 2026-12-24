@@ -2,6 +2,7 @@ package api
 
 import (
 	"fmt"
+	"net/http/httptest"
 	"os"
 	osexec "os/exec"
 	"path/filepath"
@@ -10,6 +11,8 @@ import (
 	"testing"
 
 	"github.com/pete-builds/vcrx-media-server/server/internal/admin"
+	"github.com/pete-builds/vcrx-media-server/server/internal/catalog"
+	"github.com/pete-builds/vcrx-media-server/server/internal/playback"
 	"github.com/pete-builds/vcrx-media-server/server/internal/remux"
 )
 
@@ -196,5 +199,100 @@ func TestPictureSubtitleSidecarStream(t *testing.T) {
 		if r := f.do("POST", "/api/v1/playback/sessions/"+sess.SessionID+"/events", f.adminTok, map[string]any{"type": "stop", "position_ms": 0}); r.code != 204 {
 			t.Fatalf("stop: %d %s", r.code, fmt.Sprint(string(r.body)))
 		}
+	}
+}
+
+// The .sub of a .idx is found beside the file the .idx link leads to, whatever
+// its case, and has to be inside the library too.
+func TestPictureSubtitleSubFile(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	root, outside := t.TempDir(), t.TempDir()
+	write := func(path string) string {
+		t.Helper()
+		if err := os.WriteFile(path, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	link := func(to, name string) {
+		t.Helper()
+		if err := os.Symlink(to, name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Mkdir(filepath.Join(root, "store"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	away := write(filepath.Join(outside, "away.sub"))
+	write(filepath.Join(root, "upper.idx"))
+	write(filepath.Join(root, "upper.SUB"))
+	write(filepath.Join(root, "escape.idx"))
+	link(away, filepath.Join(root, "escape.sub"))
+	// The .idx link has a good .sub beside it, the file it leads to does not.
+	write(filepath.Join(root, "store", "real.idx"))
+	link(away, filepath.Join(root, "store", "real.sub"))
+	link(filepath.Join(root, "store", "real.idx"), filepath.Join(root, "linked.idx"))
+	write(filepath.Join(root, "linked.sub"))
+
+	for _, c := range []struct{ idx, want string }{
+		{"upper.idx", "upper.SUB"},
+		{"escape.idx", ""},
+		{"linked.idx", ""},
+	} {
+		res, err := f.db.Exec(`INSERT INTO media_streams (version_id, kind, codec, is_external, external_path, is_image_based)
+			VALUES (?, 'subtitle', 'dvd_subtitle', 1, ?, 1)`, f.v1080, filepath.Join(root, c.idx))
+		if err != nil {
+			t.Fatal(err)
+		}
+		id, _ := res.LastInsertId()
+		codec := "dvd_subtitle"
+		v := catalog.Version{SubtitleTracks: []catalog.Track{{ID: id, Codec: &codec, IsExternal: true, IsImageBased: true}}}
+		sub, err := f.srv.pictureSubtitle(t.Context(), v, root, id)
+		if c.want == "" {
+			if err == nil {
+				t.Errorf("%s: opened with %s", c.idx, sub.SubFile)
+			}
+			continue
+		}
+		if err != nil || filepath.Base(sub.SubFile) != c.want {
+			t.Errorf("%s: %+v %v, want %s", c.idx, sub, err, c.want)
+		}
+	}
+}
+
+// HDR is tone mapped under a drawn subtitle even for a display that shows HDR.
+func TestPictureSubtitleToneMapsForAnHDRDisplay(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.srv.Remux = remux.New("ffmpeg-not-here", "ffprobe-not-here", 1, nil)
+	codec, index := "hdmv_pgs_subtitle", int64(2)
+	v := catalog.Version{SubtitleTracks: []catalog.Track{{ID: 7, Codec: &codec, Index: &index, IsImageBased: true}}}
+	opts := remux.Options{Path: "film.mkv", Video: &remux.Video{SrcWidth: 3840, SrcHeight: 2160, HDR: "hdr10"}}
+	ss := playback.StreamSession{BurnSubtitleID: 7}
+	if !f.srv.drawSubtitle(httptest.NewRecorder(), httptest.NewRequest("GET", "/", nil), &opts, ss, v, "/") {
+		t.Fatal("refused")
+	}
+	if !opts.Video.ToneMap || opts.Video.Subtitle == nil {
+		t.Errorf("options: %+v", opts.Video)
+	}
+}
+
+// A file whose picture size is not known yet cannot have a subtitle drawn in.
+func TestPictureSubtitleNeedsTheVideoSize(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.srv.Playback.CanRemux, f.srv.Playback.CanTranscode = true, true
+	res, err := f.db.Exec(`INSERT INTO media_streams (version_id, stream_index, kind, codec, is_image_based) VALUES (?, 2, 'subtitle', 'hdmv_pgs_subtitle', 1)`, f.v1080)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, _ := res.LastInsertId()
+	if _, err := f.db.Exec(`UPDATE media_versions SET width = NULL, height = NULL WHERE id = ?`, f.v1080); err != nil {
+		t.Fatal(err)
+	}
+	r := f.do("POST", "/api/v1/playback/sessions", f.adminTok, map[string]any{"item_id": f.movieID, "version_id": f.v1080, "subtitle_track_id": id, "capabilities": browserCaps(true)})
+	if r.code != 422 || !strings.Contains(string(r.body), "until the server has inspected it") {
+		t.Fatalf("size unknown: %d %s", r.code, r.body)
 	}
 }

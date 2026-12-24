@@ -3,7 +3,9 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -81,14 +83,18 @@ func (s *Server) drawSubtitle(w http.ResponseWriter, r *http.Request, opts *remu
 	}
 	sub, err := s.pictureSubtitle(r.Context(), v, root, ss.BurnSubtitleID)
 	if err == nil {
-		err = s.Remux.InspectSubtitle(r.Context(), opts.Path, sub, opts.StartMs)
+		opts.Video.Subtitle = sub
+		err = s.Remux.InspectSubtitle(r.Context(), *opts)
 	}
-	if err != nil {
+	switch {
+	case errors.Is(err, remux.ErrBusy):
+		writeError(w, http.StatusServiceUnavailable, "busy", "The server is converting as many streams as it allows. Try again shortly.")
+		return false
+	case err != nil:
 		s.Log.Warn("picture subtitle", "session", r.PathValue("session_id"), "track", ss.BurnSubtitleID, "err", err)
 		writeError(w, http.StatusNotFound, "file_unavailable", "Those subtitles cannot be read right now.")
 		return false
 	}
-	opts.Video.Subtitle = sub
 	// White drawn into an HDR picture would glare, so it is tone mapped even
 	// for a display that shows HDR.
 	opts.Video.ToneMap = opts.Video.HDR != ""
@@ -118,14 +124,10 @@ func (s *Server) pictureSubtitle(ctx context.Context, v catalog.Version, root st
 		if err != nil {
 			return nil, err
 		}
-		// ffmpeg opens a .idx file's .sub by itself, so that one has to be in
-		// the library too.
-		if e := filepath.Ext(path); strings.EqualFold(e, ".idx") {
-			other := ".sub"
-			if e == ".IDX" {
-				other = ".SUB"
-			}
-			if _, err := fsafe.ResolveUnder(root, strings.TrimSuffix(ext, e)+other); err != nil {
+		// ffmpeg reads a .idx file's .sub too, so that one has to be in the
+		// library as well.
+		if strings.EqualFold(filepath.Ext(path), ".idx") {
+			if sub.SubFile, err = subBeside(root, path); err != nil {
 				return nil, err
 			}
 		}
@@ -133,6 +135,23 @@ func (s *Server) pictureSubtitle(ctx context.Context, v catalog.Version, root st
 		return sub, nil
 	}
 	return nil, errors.New("the file no longer has that subtitle track")
+}
+
+// subBeside finds the .sub of the .idx file at the resolved path idx, ignoring
+// case as the library scan does, and resolves it under root.
+func subBeside(root, idx string) (string, error) {
+	dir, name := filepath.Split(idx)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return "", err
+	}
+	want := strings.TrimSuffix(name, filepath.Ext(name)) + ".sub"
+	for _, e := range entries {
+		if strings.EqualFold(e.Name(), want) {
+			return fsafe.ResolveUnder(root, filepath.Join(dir, e.Name()))
+		}
+	}
+	return "", fmt.Errorf("%s: %w", want, os.ErrNotExist)
 }
 
 // convertedSeek answers where a stream asked for at position_ms starts: the

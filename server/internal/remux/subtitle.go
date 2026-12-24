@@ -13,7 +13,9 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"math"
+	"os"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -27,6 +29,9 @@ type Subtitle struct {
 	// Sidecar is the subtitle file beside the media (.sup or .idx), empty for
 	// a track inside it.
 	Sidecar string
+	// SubFile is the .sub beside a .idx sidecar. It is named to ffmpeg, which
+	// would otherwise look for it by a rule of its own about upper case.
+	SubFile string
 	// Index is the stream index of a track inside the media file.
 	Index int
 	// CanvasWidth and CanvasHeight are the size of the picture the subtitle
@@ -44,6 +49,20 @@ const pgsCodec = "hdmv_pgs_subtitle"
 // on screen for longer than this is missed until the next one.
 const subtitleLead = 20 * time.Second
 
+// An MPEG transport or program stream (.ts, .m2ts, .mpg, .vob) lets its times
+// jump, and ffmpeg takes a jump over 10 s for such a break and moves it. The
+// lead is a longer one, so a seek raises that limit past it, or the subtitle
+// would come about that much late. The option is ffmpeg's for every input.
+const jumpLimit = "100"
+
+// maxCanvasPixels is the largest picture a subtitle is taken to be drawn for.
+// The decoder is told too: a track's own packets can state any size, and each
+// picture of that size is held in memory.
+const (
+	maxCanvasWidth, maxCanvasHeight = 4096, 2304
+	maxCanvasPixels                 = maxCanvasWidth * maxCanvasHeight
+)
+
 // sidecarFormat names the demuxer for a sidecar, so ffmpeg never guesses one
 // from what the file holds.
 func (t *Subtitle) sidecarFormat() string {
@@ -53,10 +72,19 @@ func (t *Subtitle) sidecarFormat() string {
 	return "vobsub"
 }
 
+// sidecarArgs open a sidecar file as an input, after any options for it.
+func (t *Subtitle) sidecarArgs() []string {
+	var a []string
+	if t.SubFile != "" {
+		a = append(a, "-sub_name", t.SubFile)
+	}
+	return append(a, "-f", t.sidecarFormat())
+}
+
 // inputArgs open the input the subtitle is read from, for a stream of path
 // starting at startMs.
 func (t *Subtitle) inputArgs(path string, startMs int64) []string {
-	var a []string
+	a := []string{"-max_pixels", strconv.Itoa(maxCanvasPixels)}
 	start := float64(startMs) / 1000
 	switch {
 	case t.Sidecar != "":
@@ -65,13 +93,13 @@ func (t *Subtitle) inputArgs(path string, startMs int64) []string {
 	case startMs > 0:
 		from := math.Max(0, start-subtitleLead.Seconds())
 		// Not accurate: ffmpeg would drop the cue that starts before the video.
-		a = append(a, "-itsoffset", seconds(from-start), "-noaccurate_seek", "-ss", seconds(from))
+		a = append(a, "-dts_delta_threshold", jumpLimit, "-itsoffset", seconds(from-start), "-noaccurate_seek", "-ss", seconds(from))
 	}
 	if t.CanvasWidth > 0 && t.CanvasHeight > 0 {
 		a = append(a, "-canvas_size", fmt.Sprintf("%dx%d", t.CanvasWidth, t.CanvasHeight))
 	}
 	if t.Sidecar != "" {
-		return append(a, "-f", t.sidecarFormat(), "-i", t.Sidecar)
+		return append(append(a, t.sidecarArgs()...), "-i", t.Sidecar)
 	}
 	return append(a, "-i", path)
 }
@@ -119,53 +147,144 @@ func subtitleFrame(v Video) (w, h int) {
 	return max(w, even(h*cw/ch)), h
 }
 
-// canvasTries bounds each look for a subtitle's first packet, which reads on
-// to the next cue.
-const canvasTries = 5 * time.Second
+// Looking at a subtitle track runs ffmpeg before a conversion has its slot, so
+// these bound it: how long one look may take, how many run at once, and how
+// long a request waits for its turn.
+const (
+	canvasTries  = 5 * time.Second
+	inspections  = 2
+	inspectWait  = 15 * time.Second
+	factsEntries = 1000
+)
 
-// InspectSubtitle fills in what drawing t needs to know, for a stream of path
-// starting at startMs: a sidecar's first cue, and the canvas size. A PGS track
-// states its size only in its packets; one that cannot be read in time is
-// taken to be a Blu-ray's 1920x1080.
-func (s *Service) InspectSubtitle(ctx context.Context, path string, t *Subtitle, startMs int64) error {
-	file, sel := path, strconv.Itoa(t.Index)
+// subtitleFacts is what a look at a subtitle track found: a sidecar's first
+// cue, and the canvas size, 0 when unknown.
+type subtitleFacts struct {
+	start float64
+	w, h  int
+}
+
+// InspectSubtitle fills in what drawing o's picture subtitle needs to know: a
+// sidecar's first cue, and the canvas size. What a track's file says is kept,
+// so each seek does not read it again. ErrBusy means too many tracks are being
+// looked at.
+func (s *Service) InspectSubtitle(ctx context.Context, o Options) error {
+	t := o.Video.Subtitle
+	file, sel := o.Path, strconv.Itoa(t.Index)
 	if t.Sidecar != "" {
 		file, sel = t.Sidecar, "s:0"
-		start, err := s.startTime(ctx, "-f", t.sidecarFormat(), file)
-		if err != nil {
-			return fmt.Errorf("read subtitle file: %w", err)
-		}
-		t.StartSec = start
 	}
-	if t.Codec != pgsCodec {
-		t.CanvasWidth, t.CanvasHeight = s.streamSize(ctx, t, file, sel)
-		return nil
+	key := file + "\x00" + sel
+	if fi, err := os.Stat(file); err == nil {
+		key += fmt.Sprintf("\x00%d\x00%d", fi.Size(), fi.ModTime().UnixNano())
 	}
-	from := []float64{0}
-	if t.Sidecar == "" && startMs > 0 {
-		from = []float64{math.Max(0, float64(startMs)/1000-subtitleLead.Seconds()), 0}
-	}
-	for _, at := range from {
-		c, cancel := context.WithTimeout(ctx, canvasTries)
-		args := []string{"-nostdin", "-hide_banner", "-loglevel", "error", "-ss", seconds(at)}
-		if t.Sidecar != "" {
-			args = append(args, "-f", "sup")
-			sel = "0"
+	facts, ok := s.knownFacts(key)
+	if !ok {
+		if !acquire(ctx, s.isem, inspectWait) {
+			return ErrBusy
 		}
-		// A few packets: MPEG-TS hands the parts of one cue over separately.
-		args = append(args, "-i", file, "-map", "0:"+sel, "-c", "copy", "-frames:s", "8", "-f", "sup", "pipe:1")
-		out, _ := exec.CommandContext(c, s.FFmpeg, args...).Output()
-		cancel()
-		if w, h, ok := pgsCanvas(out); ok {
-			t.CanvasWidth, t.CanvasHeight = w, h
-			return nil
-		}
-		if ctx.Err() != nil {
-			return ctx.Err()
+		defer func() { <-s.isem }()
+		// Another request for this track may have looked while this one waited.
+		if facts, ok = s.knownFacts(key); !ok {
+			var err error
+			if facts, err = s.lookAt(ctx, t, file, sel); err != nil {
+				return err
+			}
+			s.factsMu.Lock()
+			if s.facts == nil || len(s.facts) >= factsEntries {
+				s.facts = map[string]subtitleFacts{}
+			}
+			s.facts[key] = facts
+			s.factsMu.Unlock()
 		}
 	}
-	t.CanvasWidth, t.CanvasHeight = 1920, 1080
+	t.StartSec, t.CanvasWidth, t.CanvasHeight = facts.start, facts.w, facts.h
+	if t.CanvasWidth <= 0 || t.CanvasHeight <= 0 || t.CanvasWidth > maxCanvasWidth || t.CanvasHeight > maxCanvasHeight {
+		t.CanvasWidth, t.CanvasHeight = defaultCanvas(t.Codec, o.Video.SrcHeight)
+	}
 	return nil
+}
+
+// defaultCanvas is taken for a track that does not state a likely size: a
+// Blu-ray's for PGS, and for a DVD's subtitle, which in a .vob or .mpg never
+// states one and is not drawn without, the DVD picture of the video's kind.
+func defaultCanvas(codec string, videoHeight int) (int, int) {
+	switch {
+	case codec == pgsCodec:
+		return 1920, 1080
+	case codec != "dvd_subtitle":
+		return 0, 0
+	case videoHeight > 0 && videoHeight <= 480:
+		return 720, 480
+	}
+	return 720, 576
+}
+
+func (s *Service) knownFacts(key string) (subtitleFacts, bool) {
+	s.factsMu.Lock()
+	defer s.factsMu.Unlock()
+	f, ok := s.facts[key]
+	return f, ok
+}
+
+func (s *Service) lookAt(ctx context.Context, t *Subtitle, file, sel string) (subtitleFacts, error) {
+	var f subtitleFacts
+	if t.Sidecar != "" {
+		start, err := s.startTime(ctx, append(t.sidecarArgs(), file)...)
+		if err != nil {
+			return f, fmt.Errorf("read subtitle file: %w", err)
+		}
+		f.start = start
+	}
+	switch {
+	case t.Codec != pgsCodec:
+		f.w, f.h = s.streamSize(ctx, t, file, sel)
+	case t.Sidecar != "":
+		in, err := os.Open(file)
+		if err != nil {
+			return f, fmt.Errorf("read subtitle file: %w", err)
+		}
+		defer func() { _ = in.Close() }()
+		f.w, f.h = readCanvas(in)
+	default:
+		f.w, f.h = s.trackCanvas(ctx, file, sel)
+	}
+	// A look cut short by the request says nothing about the track.
+	return f, ctx.Err()
+}
+
+// trackCanvas reads a PGS track inside a media file up to the first packet
+// that states the canvas size, 0, 0 if none comes in time.
+func (s *Service) trackCanvas(ctx context.Context, file, sel string) (int, int) {
+	ctx, cancel := context.WithTimeout(ctx, canvasTries)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, s.FFmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-i", file,
+		"-map", "0:"+sel, "-c", "copy", "-flush_packets", "1", "-f", "sup", "pipe:1")
+	out, err := cmd.StdoutPipe()
+	if err != nil || cmd.Start() != nil {
+		return 0, 0
+	}
+	w, h := readCanvas(out)
+	cancel() // the rest of the track is not wanted
+	_ = cmd.Wait()
+	return w, h
+}
+
+// readCanvas reads .sup data until it states a canvas size.
+func readCanvas(r io.Reader) (int, int) {
+	var seen []byte
+	buf := make([]byte, 4096)
+	for len(seen) < 1<<20 {
+		n, err := r.Read(buf)
+		seen = append(seen, buf[:n]...)
+		if w, h, ok := pgsCanvas(seen); ok {
+			return w, h
+		}
+		if err != nil {
+			break
+		}
+	}
+	return 0, 0
 }
 
 // pgsCanvas reads the canvas size from the first presentation segment (0x16)
@@ -194,7 +313,7 @@ func (s *Service) streamSize(ctx context.Context, t *Subtitle, file, sel string)
 	defer cancel()
 	args := []string{"-v", "error"}
 	if t.Sidecar != "" {
-		args = append(args, "-f", t.sidecarFormat())
+		args = append(args, t.sidecarArgs()...)
 	}
 	args = append(args, "-select_streams", sel, "-show_entries", "stream=width,height", "-of", "csv=p=0", file)
 	out, err := exec.CommandContext(ctx, s.FFprobe, args...).Output()

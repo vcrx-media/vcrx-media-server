@@ -949,6 +949,40 @@ async function main() {
     if (exceptions.length) fail("picture subtitles", `threw: ${exceptions[0]}`);
   }
 
+  // A viewer who leaves while the converted session is being made leaves no
+  // session behind: it is stopped, as the one that was playing is.
+  if (ids.direct) {
+    console.log(`subtitles: leaving while a picture subtitle starts stops the new session (#/play/${ids.direct})`);
+    exceptions = [];
+    await s("Page.navigate", { url: `${base}/#/` });
+    await sleep(500);
+    await s("Page.navigate", { url: `${base}/#/play/${ids.direct}?start=0` });
+    await evaluate(`${wait(`document.querySelector(".player video") && document.querySelector(".player video").currentTime > 1`)} return true;`);
+    let held = null;
+    const stopped = new Set();
+    await net.intercept("*/api/v1/playback/sessions*", "Request", async (p) => {
+      const { url, method, postData = "" } = p.request;
+      if (method === "POST" && url.endsWith("/playback/sessions")) { held = p.requestId; return; }
+      if (url.endsWith("/events") && postData.includes('"type":"stop"')) stopped.add(url);
+      await s("Fetch.continueRequest", { requestId: p.requestId });
+    });
+    await evaluate(`
+      const menu = document.querySelector('.player select[aria-label="Subtitles"]');
+      menu.value = [...menu.options].find((o) => o.value.startsWith("picture-")).value;
+      menu.dispatchEvent(new Event("change"));
+      return true;`);
+    for (let i = 0; i < 40 && !held; i++) await sleep(150);
+    await evaluate(`location.hash = "#/"; return true;`);
+    await sleep(500);
+    if (held) await s("Fetch.continueRequest", { requestId: held });
+    for (let i = 0; i < 30 && stopped.size < 2; i++) await sleep(150);
+    await net.stopIntercepting();
+    if (!held) fail("picture subtitles", "no new session was asked for");
+    else if (stopped.size !== 2) fail("picture subtitles", `${stopped.size} sessions stopped after leaving, want the old one and the new one`);
+    else console.log("  both sessions are stopped");
+    if (exceptions.length) fail("picture subtitles", `threw: ${exceptions[0]}`);
+  }
+
   // Subtitles: "Search for subtitles…" (the dev server's offline stub, never
   // OpenSubtitles), download and switch in one click, then the timing control,
   // which must change the cues the server serves, and Delete on the item page.

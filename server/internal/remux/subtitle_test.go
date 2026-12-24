@@ -145,7 +145,7 @@ func shown(t *testing.T, frames []bool, cues ...[2]float64) {
 func burned(t *testing.T, s *Service, o Options, hls bool) string {
 	t.Helper()
 	ctx := context.Background()
-	if err := s.InspectSubtitle(ctx, o.Path, o.Video.Subtitle, o.StartMs); err != nil {
+	if err := s.InspectSubtitle(ctx, o); err != nil {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
@@ -225,6 +225,12 @@ func TestPictureSubtitleBurnedIn(t *testing.T) {
 	ffrun(t, ff, "-i", tmp, "-map", "0", "-c", "copy", "-copyts", vob) // interleaves by time again
 
 	// The pixel is in the middle of the box, as each canvas maps to 320x180.
+	// The .sub is named to ffmpeg, so it is the one found whatever it is called.
+	idx := writeIdx(t, ff, fp, vob)
+	named := filepath.Join(filepath.Dir(idx), "named.bin")
+	if err := os.Rename(strings.TrimSuffix(idx, ".idx")+".sub", named); err != nil {
+		t.Fatal(err)
+	}
 	cases := []struct {
 		name, path string
 		sub        Subtitle
@@ -233,7 +239,7 @@ func TestPictureSubtitleBurnedIn(t *testing.T) {
 		{"PGS in the file", pgs, Subtitle{Codec: pgsCodec, Index: 2}, 160, 158},
 		{"PGS sidecar", pgs, Subtitle{Codec: pgsCodec, Sidecar: sup}, 160, 158},
 		{"VobSub in the file", vob, Subtitle{Codec: "dvd_subtitle", Index: 2}, 160, 156},
-		{"VobSub sidecar", vob, Subtitle{Codec: "dvd_subtitle", Sidecar: writeIdx(t, ff, fp, vob)}, 160, 156},
+		{"VobSub sidecar", vob, Subtitle{Codec: "dvd_subtitle", Sidecar: idx, SubFile: named}, 160, 156},
 	}
 	seeks := []struct {
 		ms   int64
@@ -257,6 +263,104 @@ func TestPictureSubtitleBurnedIn(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+// A transport or program stream lets its times jump, and ffmpeg moves one of
+// over 10 s unless told not to: after a seek past the lead, the subtitle still
+// comes on time. So does a cue that began most of the lead before the seek.
+func TestPictureSubtitleAfterASeekInAStream(t *testing.T) {
+	ff, fp := tools(t)
+	s := New(ff, fp, 2, nil)
+	needX264(t, s)
+	cues := [][2]float64{{4, 6}, {40, 50}, {70, 72}}
+	sup := filepath.Join(t.TempDir(), "in.sup")
+	writeSup(t, sup, 1920, 1080, hdBox, cues...)
+	mkv := blackVideo(t, ff, "320x180", 80, sup)
+	dvdSup := filepath.Join(t.TempDir(), "dvd.sup")
+	writeSup(t, dvdSup, 720, 480, box{260, 400, 200, 40}, cues...)
+	dvd := filepath.Join(t.TempDir(), "dvd.mkv")
+	ffrun(t, ff, "-fix_sub_duration", "-i", blackVideo(t, ff, "320x180", 80, dvdSup), "-map", "0", "-c", "copy",
+		"-c:s", "dvdsub", "-s:s", "720x480", "-copyts", dvd)
+
+	dir := t.TempDir()
+	ts, m2ts, vob := filepath.Join(dir, "dvb.ts"), filepath.Join(dir, "pgs.m2ts"), filepath.Join(dir, "dvd.vob")
+	ffrun(t, ff, "-fix_sub_duration", "-i", mkv, "-map", "0", "-c", "copy", "-c:s", "dvbsub", "-copyts", "-f", "mpegts", ts)
+	ffrun(t, ff, "-i", mkv, "-map", "0", "-c", "copy", "-copyts", "-mpegts_m2ts_mode", "1", "-f", "mpegts", m2ts)
+	// A .vob states no size for its subtitle: the DVD picture is assumed.
+	ffrun(t, ff, "-i", dvd, "-map", "0", "-c:v", "mpeg2video", "-g", "48", "-c:a", "ac3", "-c:s", "copy", "-f", "vob", vob)
+
+	idx := writeIdx(t, ff, fp, dvd)
+	longSup := filepath.Join(t.TempDir(), "long.sup")
+	writeSup(t, longSup, 1920, 1080, hdBox, [2]float64{40, 60}, [2]float64{70, 72})
+	long := blackVideo(t, ff, "320x180", 80, longSup)
+
+	seek := [][2]float64{{0, 8}, {28, 30}}
+	for _, c := range []struct {
+		name, path, codec string
+		y                 int
+		ms                int64
+		want              [][2]float64
+		sidecar           string
+	}{
+		{"DVB in .ts", ts, "dvb_subtitle", 158, 42000, seek, ""},
+		{"PGS in .m2ts", m2ts, pgsCodec, 158, 42000, seek, ""},
+		{"DVD in .vob", vob, "dvd_subtitle", 157, 42000, seek, ""},
+		{"a cue 18 s old", long, pgsCodec, 158, 58000, [][2]float64{{0, 2}, {12, 14}}, ""},
+		{"VobSub sidecar", mkv, "dvd_subtitle", 157, 42000, seek, idx},
+	} {
+		for _, hls := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s from %d ms hls=%v", c.name, c.ms, hls), func(t *testing.T) {
+				if c.sidecar == "" && !strings.Contains(probe(t, fp, c.path, "stream=codec_name"), c.codec) {
+					t.Skipf("this ffmpeg cannot write %s", c.name)
+				}
+				out := burned(t, s, burnOptions(c.path, Subtitle{Codec: c.codec, Index: 2, Sidecar: c.sidecar}, 320, 180, c.ms), hls)
+				shown(t, lit(t, ff, out, 160, c.y), c.want...)
+			})
+		}
+	}
+}
+
+// Looking at a track is bounded and remembered, and a size no disc has is not
+// taken from it.
+func TestInspectSubtitle(t *testing.T) {
+	ff, fp := tools(t)
+	s := New(ff, fp, 2, nil)
+	inspect := func(path string, sub Subtitle, height int) (Subtitle, error) {
+		o := burnOptions(path, sub, 320, height, 0)
+		err := s.InspectSubtitle(context.Background(), o)
+		return *o.Video.Subtitle, err
+	}
+	sup := filepath.Join(t.TempDir(), "huge.sup")
+	writeSup(t, sup, 65535, 720, hdBox, [2]float64{1, 2})
+	got, err := inspect("film.mkv", Subtitle{Codec: pgsCodec, Sidecar: sup}, 180)
+	if err != nil || got.CanvasWidth != 1920 || got.CanvasHeight != 1080 {
+		t.Fatalf("an unlikely canvas: %dx%d %v", got.CanvasWidth, got.CanvasHeight, err)
+	}
+	a := got.inputArgs("film.mkv", 0)
+	if i := slices.Index(a, "-max_pixels"); i < 0 || a[i+1] != strconv.Itoa(4096*2304) || i > slices.Index(a, "-i") {
+		t.Errorf("the decoder is not limited: %v", a)
+	}
+	for _, c := range []struct{ h, wantH int }{{180, 480}, {576, 576}} {
+		got, err := inspect("no-such.vob", Subtitle{Codec: "dvd_subtitle", Index: 2}, c.h)
+		if err != nil || got.CanvasWidth != 720 || got.CanvasHeight != c.wantH {
+			t.Errorf("a DVD subtitle with no size on %d lines: %dx%d %v", c.h, got.CanvasWidth, got.CanvasHeight, err)
+		}
+	}
+
+	// With every place to look taken, a track not seen before is refused and
+	// one already seen needs no ffmpeg.
+	for range cap(s.isem) {
+		s.isem <- struct{}{}
+	}
+	if got, err := inspect("film.mkv", Subtitle{Codec: pgsCodec, Sidecar: sup}, 180); err != nil || got.CanvasWidth != 1920 {
+		t.Errorf("a track seen before: %+v %v", got, err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	o := burnOptions("other.mkv", Subtitle{Codec: pgsCodec, Index: 2}, 320, 180, 0)
+	if err := s.InspectSubtitle(ctx, o); !errors.Is(err, ErrBusy) {
+		t.Errorf("with every place taken: %v", err)
 	}
 }
 
@@ -379,6 +483,77 @@ func TestPictureSubtitleDoesNotWaitForTheNextCue(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	url := stalled(t, data)
+
+	// The canvas is read from the first packet that states it, without reading
+	// on to the next cue.
+	o := burnOptions(url, Subtitle{Codec: pgsCodec, Index: 2}, 320, 180, 0)
+	began := time.Now()
+	if err := s.InspectSubtitle(context.Background(), o); err != nil || o.Video.Subtitle.CanvasWidth != 1920 {
+		t.Fatalf("canvas: %+v %v", o.Video.Subtitle, err)
+	}
+	if took := time.Since(began); took > canvasTries-time.Second {
+		t.Errorf("reading the canvas took %s", took)
+	}
+
+	o = burnOptions(url, Subtitle{Codec: pgsCodec, Index: 2, CanvasWidth: 1920, CanvasHeight: 1080}, 320, 180, 0)
+	for _, hls := range []bool{false, true} {
+		t.Run(fmt.Sprintf("hls=%v", hls), func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			var got lockedBuffer
+			dir := t.TempDir()
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				if hls {
+					_ = exec.CommandContext(ctx, ff, s.hlsArgs(o, dir)...).Run()
+				} else {
+					_ = s.Stream(ctx, &got, o)
+				}
+			}()
+			defer func() { cancel(); <-done }()
+
+			var reached float64
+			for deadline := time.Now().Add(30 * time.Second); reached < 30 && time.Now().Before(deadline); time.Sleep(250 * time.Millisecond) {
+				if hls {
+					reached = playlistSeconds(filepath.Join(dir, HLSPlaylist))
+					continue
+				}
+				out := filepath.Join(dir, "part.mp4")
+				if err := os.WriteFile(out, got.bytes(), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				// The last fragment may be half written; ffprobe reads what is whole.
+				times, _ := exec.Command(fp, "-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts_time", "-of", "csv=p=0", out).Output()
+				for _, f := range strings.Fields(string(times)) {
+					if v, err := strconv.ParseFloat(strings.TrimSuffix(f, ","), 64); err == nil {
+						reached = math.Max(reached, v)
+					}
+				}
+			}
+			if reached < 30 {
+				t.Fatalf("with half a 120 s file readable, the stream reached only %.1f s", reached)
+			}
+		})
+	}
+}
+
+// playlistSeconds is how much video an HLS playlist lists so far.
+func playlistSeconds(path string) (total float64) {
+	b, _ := os.ReadFile(path)
+	for _, line := range strings.Split(string(b), "\n") {
+		if v, ok := strings.CutPrefix(line, "#EXTINF:"); ok {
+			d, _ := strconv.ParseFloat(strings.TrimSuffix(v, ","), 64)
+			total += d
+		}
+	}
+	return total
+}
+
+// stalled serves data over HTTP up to half way and then waits, so whatever
+// reads past the half stops there until the test ends.
+func stalled(t *testing.T, data []byte) string {
+	t.Helper()
 	release := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		from, _ := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(r.Header.Get("Range"), "bytes="), "-"))
@@ -400,33 +575,9 @@ func TestPictureSubtitleDoesNotWaitForTheNextCue(t *testing.T) {
 		}
 		_, _ = w.Write(data[from:])
 	}))
-	defer srv.Close()
-	defer close(release)
-
-	o := burnOptions(srv.URL, Subtitle{Codec: pgsCodec, Index: 2, CanvasWidth: 1920, CanvasHeight: 1080}, 320, 180, 0)
-	ctx, cancel := context.WithCancel(context.Background())
-	var got lockedBuffer
-	done := make(chan struct{})
-	go func() { defer close(done); _ = s.Stream(ctx, &got, o) }()
-	defer func() { cancel(); <-done }()
-
-	out := filepath.Join(t.TempDir(), "part.mp4")
-	var reached float64
-	for deadline := time.Now().Add(30 * time.Second); reached < 30 && time.Now().Before(deadline); time.Sleep(250 * time.Millisecond) {
-		if err := os.WriteFile(out, got.bytes(), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		// The last fragment may be half written; ffprobe reads what is whole.
-		times, _ := exec.Command(fp, "-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts_time", "-of", "csv=p=0", out).Output()
-		for _, f := range strings.Fields(string(times)) {
-			if v, err := strconv.ParseFloat(strings.TrimSuffix(f, ","), 64); err == nil {
-				reached = math.Max(reached, v)
-			}
-		}
-	}
-	if reached < 30 {
-		t.Fatalf("with half a 120 s file readable, the stream reached only %.1f s", reached)
-	}
+	t.Cleanup(func() { srv.Close() })
+	t.Cleanup(func() { close(release) }) // runs first
+	return srv.URL
 }
 
 type lockedBuffer struct {

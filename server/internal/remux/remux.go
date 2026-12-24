@@ -25,6 +25,7 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -81,6 +82,11 @@ type Service struct {
 	// next track while one plays, so music has its own slots rather than
 	// taking the video streams'.
 	asem chan struct{}
+	// isem limits looks at picture subtitle tracks (subtitle.go), and facts
+	// keeps what they found, under factsMu.
+	isem    chan struct{}
+	factsMu sync.Mutex
+	facts   map[string]subtitleFacts
 	// Opus is true when ffmpeg has libopus, so music can convert to Opus as
 	// well as AAC. DetectAudio sets it.
 	Opus bool
@@ -106,6 +112,7 @@ func New(ffmpeg, ffprobe string, maxStreams int, log *slog.Logger) *Service {
 	}
 	return &Service{FFmpeg: ffmpeg, FFprobe: ffprobe, Log: log, sem: make(chan struct{}, maxStreams),
 		tsem: make(chan struct{}, DefaultMaxTranscodes), asem: make(chan struct{}, DefaultMaxAudio),
+		isem:      make(chan struct{}, inspections),
 		maxHeight: DefaultMaxTranscodeHeight}
 }
 

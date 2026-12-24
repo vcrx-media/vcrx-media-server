@@ -277,7 +277,12 @@ export async function playerView({ match, params }) {
       toast(e.message || "Subtitles could not be turned on.");
       return false;
     }
-    if (!shell.isConnected) return true; // the viewer left while it was asked for
+    if (!shell.isConnected) {
+      // The viewer left while it was asked for: nothing will play it.
+      api(`${base}/playback/sessions/${made.session_id}/events`, { method: "POST", body: { type: "stop", position_ms: at, duration_ms: dur() }, keepalive: true })
+        .catch(() => {});
+      return true;
+    }
     const q = new URLSearchParams(params);
     q.set("version", String(session.version.id));
     q.set("start", String(at));
