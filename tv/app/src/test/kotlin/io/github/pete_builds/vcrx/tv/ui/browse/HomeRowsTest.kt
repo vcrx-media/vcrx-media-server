@@ -1,8 +1,8 @@
 package io.github.pete_builds.vcrx.tv.ui.browse
 
-import io.github.pete_builds.vcrx.tv.net.ApiJson
-import io.github.pete_builds.vcrx.tv.net.HomeLayout
-import io.github.pete_builds.vcrx.tv.net.HomeResponse
+import io.github.pete_builds.vcrx.net.ApiJson
+import io.github.pete_builds.vcrx.net.HomeLayout
+import io.github.pete_builds.vcrx.net.HomeResponse
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue

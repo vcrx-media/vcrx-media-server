@@ -1,8 +1,8 @@
 package io.github.pete_builds.vcrx.tv.settings
 
-import io.github.pete_builds.vcrx.tv.caps.CapabilityBuilder
-import io.github.pete_builds.vcrx.tv.caps.CodecNames
-import io.github.pete_builds.vcrx.tv.net.Capabilities
+import io.github.pete_builds.vcrx.caps.CapabilityBuilder
+import io.github.pete_builds.vcrx.caps.CodecNames
+import io.github.pete_builds.vcrx.net.Capabilities
 import java.util.Locale
 
 /**

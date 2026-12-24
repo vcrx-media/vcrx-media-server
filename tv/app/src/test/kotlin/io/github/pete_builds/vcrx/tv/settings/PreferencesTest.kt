@@ -1,10 +1,10 @@
 package io.github.pete_builds.vcrx.tv.settings
 
-import io.github.pete_builds.vcrx.tv.caps.CapabilityBuilder
-import io.github.pete_builds.vcrx.tv.caps.CodecNames
-import io.github.pete_builds.vcrx.tv.net.AudioCodecCapability
-import io.github.pete_builds.vcrx.tv.net.Capabilities
-import io.github.pete_builds.vcrx.tv.net.VideoCodecCapability
+import io.github.pete_builds.vcrx.caps.CapabilityBuilder
+import io.github.pete_builds.vcrx.caps.CodecNames
+import io.github.pete_builds.vcrx.net.AudioCodecCapability
+import io.github.pete_builds.vcrx.net.Capabilities
+import io.github.pete_builds.vcrx.net.VideoCodecCapability
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull

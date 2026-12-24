@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Tests scripts/check-shared-kotlin.sh in a made-up repo: a copy that differs only
-# in its package and imports fails, and one that differs in its code passes.
+# in its package and imports fails, one that differs in its code passes, and a
+# listed copy must stay the same in both apps.
 set -euo pipefail
 src="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/check-shared-kotlin.sh"
 work=$(mktemp -d)
@@ -13,8 +14,12 @@ check() { # expected-exit what
 }
 git init -q "$work"
 mkdir -p "$work"/{scripts,tv/net,android/net,shared/net}
-cp "$src" "$work/scripts/"
+# The real script with one listed file in place of its own list.
+awk '/^known=.$/ { print; print "player/P.kt"; inside = 1; next } inside && /^.$/ { inside = 0 } !inside' "$src" > "$work/scripts/check-shared-kotlin.sh"
 check 2 "no Kotlin at all"
+mkdir -p "$work"/{tv/pete_builds/vcrx/tv,android/pete_builds/vcrx/mobile}/player
+printf 'package a.tv.player\n\nfun p() = 1\n' > "$work/tv/pete_builds/vcrx/tv/player/P.kt"
+printf 'package a.mobile.player\n\nfun p() = 1\n' > "$work/android/pete_builds/vcrx/mobile/player/P.kt"
 printf 'package a.tv.net\n\nimport a.tv.X\n\nfun f() = 1\n' > "$work/tv/net/A.kt"
 printf 'package a.mobile.net\n\nfun f() = 2\n' > "$work/android/net/A.kt"
 check 0 "code that differs"
@@ -25,4 +30,8 @@ grep -q "tv/net/A.kt is a copy of android/net/B.kt" "$work/out" || fail "the cop
 rm "$work/android/net/B.kt"
 printf 'package a.net\n\nfun f() = 1\n' > "$work/shared/net/A.kt"
 check 1 "an app's copy of a shared file"
+rm "$work/shared/net/A.kt"
+echo 'fun fixed() = 1' >> "$work/tv/pete_builds/vcrx/tv/player/P.kt"
+check 1 "a listed copy changed in one app"
+grep -q "player/P.kt is no longer the same" "$work/out" || fail "the changed copy is not named: $(cat "$work/out")"
 echo "check-shared-kotlin_test: ok"

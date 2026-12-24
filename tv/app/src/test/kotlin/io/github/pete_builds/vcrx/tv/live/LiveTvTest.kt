@@ -2,13 +2,13 @@ package io.github.pete_builds.vcrx.tv.live
 
 import android.view.KeyEvent
 import androidx.media3.common.PlaybackException
-import io.github.pete_builds.vcrx.tv.net.ApiException
-import io.github.pete_builds.vcrx.tv.net.ApiJson
-import io.github.pete_builds.vcrx.tv.net.LiveChannel
-import io.github.pete_builds.vcrx.tv.net.LiveChannelsResponse
-import io.github.pete_builds.vcrx.tv.net.LiveProgram
-import io.github.pete_builds.vcrx.tv.net.LiveProvider
-import io.github.pete_builds.vcrx.tv.net.User
+import io.github.pete_builds.vcrx.net.ApiException
+import io.github.pete_builds.vcrx.net.ApiJson
+import io.github.pete_builds.vcrx.net.LiveChannel
+import io.github.pete_builds.vcrx.net.LiveChannelsResponse
+import io.github.pete_builds.vcrx.net.LiveProgram
+import io.github.pete_builds.vcrx.net.LiveProvider
+import io.github.pete_builds.vcrx.net.User
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull

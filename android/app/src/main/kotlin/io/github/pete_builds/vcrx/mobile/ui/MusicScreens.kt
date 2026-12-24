@@ -57,14 +57,14 @@ import io.github.pete_builds.vcrx.mobile.auto.PlaybackService
 import io.github.pete_builds.vcrx.mobile.graph
 import io.github.pete_builds.vcrx.mobile.music.PodcastPlayback
 import io.github.pete_builds.vcrx.mobile.music.SleepTimer
-import io.github.pete_builds.vcrx.mobile.net.MusicAlbum
-import io.github.pete_builds.vcrx.mobile.net.albumCoverUrl
-import io.github.pete_builds.vcrx.mobile.net.artistImageUrl
-import io.github.pete_builds.vcrx.mobile.net.line
-import io.github.pete_builds.vcrx.mobile.net.musicAlbum
-import io.github.pete_builds.vcrx.mobile.net.musicAlbums
-import io.github.pete_builds.vcrx.mobile.net.musicArtist
-import io.github.pete_builds.vcrx.mobile.net.musicArtists
+import io.github.pete_builds.vcrx.net.MusicAlbum
+import io.github.pete_builds.vcrx.net.albumCoverUrl
+import io.github.pete_builds.vcrx.net.artistImageUrl
+import io.github.pete_builds.vcrx.net.line
+import io.github.pete_builds.vcrx.net.musicAlbum
+import io.github.pete_builds.vcrx.net.musicAlbums
+import io.github.pete_builds.vcrx.net.musicArtist
+import io.github.pete_builds.vcrx.net.musicArtists
 import io.github.pete_builds.vcrx.mobile.offline.DownloadKeys
 
 /** Music: recently added albums, every album, and artists, from the first music library. */

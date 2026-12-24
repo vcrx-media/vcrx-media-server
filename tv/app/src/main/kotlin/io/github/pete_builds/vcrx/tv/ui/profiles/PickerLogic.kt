@@ -1,7 +1,7 @@
 package io.github.pete_builds.vcrx.tv.ui.profiles
 
-import io.github.pete_builds.vcrx.tv.net.Profile
-import io.github.pete_builds.vcrx.tv.net.ProfilesResponse
+import io.github.pete_builds.vcrx.net.Profile
+import io.github.pete_builds.vcrx.net.ProfilesResponse
 
 /**
  * What "Who's watching?" shows. Plain data, so the remote's every press can be

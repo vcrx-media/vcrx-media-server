@@ -1,8 +1,8 @@
 package io.github.pete_builds.vcrx.mobile.music
 
-import io.github.pete_builds.vcrx.mobile.net.OpmlFailure
-import io.github.pete_builds.vcrx.mobile.net.OpmlImportResult
-import io.github.pete_builds.vcrx.mobile.net.User
+import io.github.pete_builds.vcrx.net.OpmlFailure
+import io.github.pete_builds.vcrx.net.OpmlImportResult
+import io.github.pete_builds.vcrx.net.User
 import java.io.ByteArrayInputStream
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse

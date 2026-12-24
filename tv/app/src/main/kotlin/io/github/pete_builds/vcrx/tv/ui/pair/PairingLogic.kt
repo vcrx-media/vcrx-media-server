@@ -1,7 +1,7 @@
 package io.github.pete_builds.vcrx.tv.ui.pair
 
-import io.github.pete_builds.vcrx.tv.net.PairPollResponse
-import io.github.pete_builds.vcrx.tv.net.PairStartResponse
+import io.github.pete_builds.vcrx.net.PairPollResponse
+import io.github.pete_builds.vcrx.net.PairStartResponse
 
 /**
  * Pairing with a phone, as plain data so every step can be checked in unit tests

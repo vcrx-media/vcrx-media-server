@@ -47,12 +47,12 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import coil3.compose.AsyncImage
 import io.github.pete_builds.vcrx.tv.AppGraph
-import io.github.pete_builds.vcrx.tv.data.DeviceInfo
+import io.github.pete_builds.vcrx.data.DeviceInfo
 import io.github.pete_builds.vcrx.tv.graph
-import io.github.pete_builds.vcrx.tv.net.ApiException
-import io.github.pete_builds.vcrx.tv.net.Profile
-import io.github.pete_builds.vcrx.tv.net.ProfilesResponse
-import io.github.pete_builds.vcrx.tv.net.SwitchRequest
+import io.github.pete_builds.vcrx.net.ApiException
+import io.github.pete_builds.vcrx.net.Profile
+import io.github.pete_builds.vcrx.net.ProfilesResponse
+import io.github.pete_builds.vcrx.net.SwitchRequest
 import io.github.pete_builds.vcrx.tv.ui.LocalAppActions
 import io.github.pete_builds.vcrx.tv.ui.components.BrandButton
 import io.github.pete_builds.vcrx.tv.ui.components.BrandRow

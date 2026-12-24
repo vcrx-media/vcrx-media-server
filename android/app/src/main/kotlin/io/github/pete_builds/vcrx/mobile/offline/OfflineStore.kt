@@ -1,11 +1,11 @@
 package io.github.pete_builds.vcrx.mobile.offline
 
 import android.content.Context
-import io.github.pete_builds.vcrx.mobile.net.ApiJson
-import io.github.pete_builds.vcrx.mobile.net.Capabilities
-import io.github.pete_builds.vcrx.mobile.net.PlaybackEvent
-import io.github.pete_builds.vcrx.mobile.net.PlaybackRequest
-import io.github.pete_builds.vcrx.mobile.net.ServerApi
+import io.github.pete_builds.vcrx.net.ApiJson
+import io.github.pete_builds.vcrx.net.Capabilities
+import io.github.pete_builds.vcrx.net.PlaybackEvent
+import io.github.pete_builds.vcrx.net.PlaybackRequest
+import io.github.pete_builds.vcrx.net.ServerApi
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.builtins.ListSerializer
