@@ -87,3 +87,42 @@ func TestAnotherFoldersArtworkReplacesAnUnreadableOne(t *testing.T) {
 		t.Errorf("poster = %s, want the readable one", got)
 	}
 }
+
+// A show and its season keep the posters of the first folder while those files
+// exist, when the only episode left to read is in a second folder with its own.
+func TestShowAndSeasonPostersStayWithTheFirstFolder(t *testing.T) {
+	const a, b = "A/Quiet Street (2001)/", "B/Quiet Street (2001)/"
+	const s = "Season 01/"
+	e := newEnv(t, KindShow, "title_year", map[string]string{
+		a + s + "Quiet Street - S01E01.mkv": "one",
+		a + "poster.jpg":                    "jpg",
+		a + s + "poster.jpg":                "jpg",
+	})
+	e.scan(Options{})
+	// A scan takes a show's own art from the first of its folders it reads, so
+	// the first folder keeps its posters and loses its episode.
+	e.remove(a + s + "Quiet Street - S01E01.mkv")
+	e.write(map[string]string{
+		b + s + "Quiet Street - S01E02.mkv": "two",
+		b + "poster.jpg":                    "jpg",
+		b + s + "poster.jpg":                "jpg",
+	})
+	// Forced: half of the indexed episodes are gone, which stops a plain scan.
+	e.scan(Options{Force: true})
+	if n := e.count(`SELECT COUNT(*) FROM items WHERE kind IN ('show', 'season')`); n != 2 {
+		t.Fatalf("%d shows and seasons, want the two folders joined into one of each", n)
+	}
+	for kind, want := range map[string]string{"show": e.path(a + "poster.jpg"), "season": e.path(a + s + "poster.jpg")} {
+		if got := e.str(`SELECT w.source_path FROM artwork w JOIN items i ON i.id = w.item_id WHERE i.kind = ? AND w.kind = 'poster'`, kind); got != want {
+			t.Errorf("%s poster = %s, want %s", kind, got, want)
+		}
+	}
+}
+
+// A folder where the recorded artwork was is not the artwork.
+func TestADirectoryIsNotArtworkThatIsThere(t *testing.T) {
+	there, gone := artStat(t.TempDir())
+	if there || !gone {
+		t.Errorf("a directory: there %v, gone %v; want false, true", there, gone)
+	}
+}
