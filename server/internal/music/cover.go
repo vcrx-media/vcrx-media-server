@@ -73,9 +73,8 @@ func (c *Covers) Render(ctx context.Context, root, rel string, width int) (strin
 
 func (c *Covers) render(ctx context.Context, src *coverSource, width int) (string, error) {
 	rel := cleanRel(src.Path)
-	variant := rendercache.Hash(fmt.Sprintf("%s|%s|%d", src.Root, rel, width))
 	// A folder per variant keeps finding the last copy cheap.
-	prefix := filepath.Join(c.CacheDir, variant, "cover")
+	prefix := filepath.Join(c.CacheDir, coverVariant(src.Root, rel, width), "cover")
 	found, err := c.copies.Find(ctx, prefix, src.Root, rel, func() (string, fs.FileInfo, error) {
 		abs, err := fsafe.ResolveUnder(src.Root, rel)
 		if err != nil {
@@ -134,6 +133,7 @@ func (c *Covers) render(ctx context.Context, src *coverSource, width int) (strin
 	if err := os.Rename(tmp.Name(), out); err != nil {
 		return "", err
 	}
+	rendercache.Supersede(prefix, out)
 	return out, nil
 }
 

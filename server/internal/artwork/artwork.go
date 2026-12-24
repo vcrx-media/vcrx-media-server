@@ -162,6 +162,7 @@ func (s *Service) Get(ctx context.Context, pol policy.Policy, itemID int64, kind
 		}
 		return "", err
 	}
+	rendercache.Supersede(prefix, out)
 	return out, nil
 }
 
