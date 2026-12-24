@@ -2646,6 +2646,36 @@ async function profilePicker(s, evaluate, getExceptions, setExceptions) {
   await s("Emulation.clearDeviceMetricsOverride");
 }
 
+// Close link: one device has joined, the admin closes its invite from Settings
+// > Devices, and the link lets nobody else in while the device stays signed in.
+async function closeLink(s, evaluate) {
+  await s("Page.navigate", { url: `${base}/#/settings/devices?close=1` });
+  const out = await evaluate(`const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    const post = (p, body, credentials) => fetch("/api/v1" + p, { method: "POST", credentials, body: JSON.stringify(body),
+      headers: { "X-VCRX-Client": "web", "Content-Type": "application/json" } });
+    const libs = (await (await fetch("/api/v1/libraries")).json()).libraries;
+    const m = await (await post("/admin/devices", { name: "Close Me", library_ids: [libs[0].id], expires_in_days: 1 }, "same-origin")).json();
+    const redeem = () => post("/invites/redeem", { invite: m.invite, device: { name: "Kept phone" } }, "omit");
+    const joined = await (await redeem()).json();
+    location.hash = "#/settings/devices?close=2";
+    const find = () => document.querySelector('.device-row[data-id="' + m.device.id + '"][data-state="active"]');
+    for (let i = 0; i < 40 && !find(); i++) await sleep(150);
+    if (!find()) return { why: "the joined device is not listed as active" };
+    const button = [...find().querySelectorAll("button")].find((b) => b.textContent === "Close link");
+    if (!button) return { why: "an open invite has no Close link button: " + find().innerText };
+    window.confirm = () => true;
+    button.click();
+    for (let i = 0; i < 40 && !(find() && /link closed/.test(find().innerText)); i++) await sleep(150);
+    const row = find();
+    const me = await fetch("/api/v1/me", { credentials: "omit", headers: { Authorization: "Bearer " + joined.token } });
+    return { row: row ? row.innerText : "", another: (await redeem()).status, me: me.status };`);
+  if (out.why) return fail("close link", out.why);
+  if (!/link closed/.test(out.row)) fail("close link", `after Close link the row reads: ${out.row}`);
+  if (/Close link/.test(out.row)) fail("close link", "a closed link still offers Close link");
+  if (out.another !== 401) fail("close link", `a new device after closing answered ${out.another}, not 401`);
+  if (out.me !== 200) fail("close link", `the device that had joined answered ${out.me}, not 200`);
+}
+
 // The invite is the account: the admin mints an invite for Movies only, a
 // second browser (its own cookie jar, so not the admin) opens the link and
 // joins with no password, sees Movies and nothing else, never the profile
@@ -2655,6 +2685,7 @@ async function profilePicker(s, evaluate, getExceptions, setExceptions) {
 // the admin's phone page and the TV's poll gets its session.
 async function inviteLoop(s, evaluate, getExceptions, setExceptions) {
   console.log("invite: mint, redeem, scope, revoke; pair a TV");
+  await closeLink(s, evaluate);
   setExceptions([]);
   const helpers = `
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

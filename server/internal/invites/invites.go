@@ -42,6 +42,9 @@ var (
 	// revoked or expired. One error for all four, so a guesser learns
 	// nothing about which secrets once existed.
 	ErrInvalid = errors.New("this invite is not valid: it may have been used up, revoked, or expired")
+	// ErrUnused is closing an invite nobody has joined with: there is no
+	// device to keep, so it is cancelled instead.
+	ErrUnused = errors.New("no device has joined with this invite")
 )
 
 // SecretBytes is the invite secret's size: 160 random bits, comfortably above
@@ -605,6 +608,30 @@ func (s *Store) Get(ctx context.Context, id int64) (Device, error) {
 	return list[0], nil
 }
 
+// closeInvite stops the invite a device came from taking any more.
+const closeInvite = `UPDATE device_tokens SET redeem_until = 0
+	WHERE id = (SELECT COALESCE(invite_id, id) FROM device_tokens WHERE id = ?)`
+
+// CloseLink stops the invite a device came from taking new devices, and
+// touches no device that joined with it. Closing twice is harmless. An invite
+// nobody has used is left as it is, with ErrUnused: cancelling it is Revoke,
+// which also brings back a lent tape.
+func (s *Store) CloseLink(ctx context.Context, id int64) (Device, error) {
+	res, err := s.DB.ExecContext(ctx, closeInvite+` AND devices_used > 0`, id)
+	if err != nil {
+		return Device{}, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return Device{}, err
+	}
+	d, err := s.Get(ctx, id)
+	if err == nil && n == 0 {
+		err = ErrUnused
+	}
+	return d, err
+}
+
 // Revoke ends a device for good: the token is marked revoked, its sessions
 // are deleted, and its open playback sessions are ended with a message. It
 // returns those playback session ids, so the caller can cut their open streams
@@ -631,8 +658,7 @@ func (s *Store) Revoke(ctx context.Context, id int64, by string) ([]string, erro
 		WHERE id = ?`, now, nullStr(by), id); err != nil {
 		return nil, err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE device_tokens SET redeem_until = 0
-		WHERE id = (SELECT COALESCE(invite_id, id) FROM device_tokens WHERE id = ?)`, id); err != nil {
+	if _, err := tx.ExecContext(ctx, closeInvite, id); err != nil {
 		return nil, err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM auth_sessions WHERE user_id = ?`, userID); err != nil {

@@ -109,6 +109,20 @@ function deviceRow(d, redraw) {
       redraw();
     });
   }
+  // A pending invite has Cancel; this is for one some of its devices use.
+  const close = d.state === "active" && d.invite_open_until ? h("button", { class: "btn btn-small", type: "button" }, "Close link") : null;
+  if (close) {
+    close.addEventListener("click", async () => {
+      if (!confirm(`Close the invite link for ${d.name}? No new device can join with it. Devices that already joined stay signed in.`)) return;
+      try {
+        await api(`/admin/devices/${d.id}/close-link`, { method: "POST" });
+        toast(`Closed the invite link for ${d.name}`);
+      } catch (e) {
+        toast(e.message);
+      }
+      redraw();
+    });
+  }
   const what = [d.device_name, d.platform && d.platform.replace(/_/g, " ")].filter(Boolean).join(" · ");
   const seen = d.last_seen_at ? `Last seen ${when(d.last_seen_at)}${d.last_ip ? " from " + d.last_ip : ""}` : "Never seen";
   return h("div", { class: "panel device-row", "data-id": String(d.id), "data-state": d.state },
@@ -116,7 +130,7 @@ function deviceRow(d, redraw) {
       h("strong", {}, d.name),
       h("span", { class: `pill device-state ${d.state}` }, stateNames[d.state] || d.state),
       h("span", { class: "faint" }, d.source === "pairing" ? "Paired TV" : "Invite link"),
-      revoke),
+      close, revoke),
     h("p", { class: "user-summary" }, d.summary),
     h("p", { class: "faint" }, [what, inviteUse(d), live ? seen : null,
       d.state === "revoked" ? `Revoked ${when(d.revoked_at)}${d.revoked_by ? " by " + d.revoked_by : ""}` : `Expires ${when(d.scope.expires_at)}`]

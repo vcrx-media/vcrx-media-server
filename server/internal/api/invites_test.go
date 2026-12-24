@@ -269,6 +269,47 @@ func TestInviteCoversThreeDevices(t *testing.T) {
 	}
 }
 
+// Closing a link keeps new devices out and signs nobody out, whichever of its
+// devices it is closed from.
+func TestCloseLink(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	closeLink := func(id int64) resp {
+		return f.do("POST", fmt.Sprintf("/api/v1/admin/devices/%d/close-link", id), f.adminTok, nil)
+	}
+	for from := range 2 {
+		id, secret, _ := f.mint(nil)
+		wantError(t, "closing an unused invite", closeLink(id), 409, "invite_unused")
+		var in []invited
+		for _, name := range []string{"Phone", "Laptop"} {
+			d, r := f.phoneNamed(secret, name) // the first also proves the refusal changed nothing
+			if r.code != 200 {
+				t.Fatalf("%s: %d %s", name, r.code, r.body)
+			}
+			in = append(in, d)
+		}
+		// The second time finds it closed already.
+		for range 2 {
+			if r := closeLink(in[from].id); r.code != 200 {
+				t.Fatalf("close: %d %s", r.code, r.body)
+			}
+		}
+		if _, r := f.phoneNamed(secret, "Stranger"); r.code != 401 {
+			t.Errorf("a new device after closing: %d %s", r.code, r.body)
+		}
+		list := f.listDevices()
+		for _, d := range in {
+			if got := list[d.id]; got.State != "active" || got.InviteOpenUntil != nil || got.DevicesUsed != 2 {
+				t.Errorf("device %d after closing: %+v, want active, 2 used, closed", d.id, got)
+			}
+			if r := f.do("GET", "/api/v1/me", d.token, nil); r.code != 200 {
+				t.Errorf("device %d was signed out: %d", d.id, r.code)
+			}
+		}
+	}
+	wantError(t, "no such device", closeLink(999999), 404, "not_found")
+}
+
 // A device that gives its invite up needs a new one to come back, as
 // Settings on it says, though its invite had devices left.
 func TestLeavingClosesTheInvite(t *testing.T) {
@@ -785,6 +826,7 @@ func TestOnlyAdminsMint(t *testing.T) {
 		wantError(t, who+" mints", f.do("POST", "/api/v1/admin/devices", tok, body), 403, "forbidden")
 		wantError(t, who+" approves", f.do("POST", "/api/v1/admin/pairings/"+p.UserCode+"/approve", tok, body), 403, "forbidden")
 		wantError(t, who+" lists", f.do("GET", "/api/v1/admin/devices", tok, nil), 403, "forbidden")
+		wantError(t, who+" closes a link", f.do("POST", fmt.Sprintf("/api/v1/admin/devices/%d/close-link", d.id), tok, nil), 403, "forbidden")
 		wantError(t, who+" revokes", f.do("DELETE", fmt.Sprintf("/api/v1/admin/devices/%d", d.id), tok, nil), 403, "forbidden")
 	}
 	// Control: the admin can.

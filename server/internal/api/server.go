@@ -299,10 +299,11 @@ func (s *Server) Routes() []route {
 		{"DELETE", "/api/v1/admin/profiles/{user_id}/pin", adminOnly, s.adminClearPIN},
 		{"PUT", "/api/v1/admin/profiles/{user_id}/avatar", adminOnly, s.adminSetAvatar},
 		{"DELETE", "/api/v1/admin/profiles/{user_id}/avatar", adminOnly, s.adminDeleteAvatar},
-		// Invited devices: mint, list, revoke, and approve a TV's pairing code.
+		// Invited devices: mint, list, revoke, close a link, and approve a TV's pairing code.
 		{"GET", "/api/v1/admin/devices", adminOnly, s.adminDevices},
 		{"POST", "/api/v1/admin/devices", adminOnly, s.adminMintInvite},
 		{"DELETE", "/api/v1/admin/devices/{device_id}", adminOnly, s.adminRevokeDevice},
+		{"POST", "/api/v1/admin/devices/{device_id}/close-link", adminOnly, s.adminCloseInviteLink},
 		{"GET", "/api/v1/admin/pairings/{code}", adminOnly, s.adminPairing},
 		{"POST", "/api/v1/admin/pairings/{code}/approve", adminOnly, s.adminApprovePairing},
 		{"DELETE", "/api/v1/admin/pairings/{code}", adminOnly, s.adminDenyPairing},

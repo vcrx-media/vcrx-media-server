@@ -310,6 +310,27 @@ func (s *Server) adminRevokeDevice(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"device": d, "streams_stopped": cut})
 }
 
+// adminCloseInviteLink stops an invite's link taking new devices. Those that
+// joined with it stay signed in.
+func (s *Server) adminCloseInviteLink(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r, "device_id")
+	if !ok {
+		return
+	}
+	d, err := s.Invites.CloseLink(r.Context(), id)
+	switch {
+	case errors.Is(err, invites.ErrNotFound):
+		writeError(w, http.StatusNotFound, "not_found", "No such device.")
+	case errors.Is(err, invites.ErrUnused):
+		writeError(w, http.StatusConflict, "invite_unused", "No device has joined with this invite yet. Cancel the invite instead.")
+	case err != nil:
+		s.internal(w, r, err)
+	default:
+		s.Log.Info("invite link closed", "device_token", id, "by", info(r).Session.User.Username)
+		writeJSON(w, http.StatusOK, map[string]any{"device": d})
+	}
+}
+
 // revokeDevice revokes a token and cuts its open streams at once, through the
 // same stream registry Activity's Stop uses. Its sessions are already gone, so
 // the device's very next request is refused too.

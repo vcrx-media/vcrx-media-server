@@ -15,6 +15,7 @@
 .device-row p { margin: 0; }
 .device-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .device-head .btn { margin-left: auto; }
+.device-head .btn + .btn { margin-left: 0; }
 .device-state.active { color: var(--good); border-color: var(--good); }
 .device-state.revoked, .device-state.expired { color: var(--faint); }
 .pair-form { display: flex; gap: 8px; flex-wrap: wrap; }
