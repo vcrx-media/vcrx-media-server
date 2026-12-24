@@ -35,5 +35,6 @@ check() { # target files...
 linux=(vcrx LICENSE install.sh vcrx.service vcrx.env vcrx.yaml)
 check linux-amd64 "${linux[@]}"
 check linux-arm64 "${linux[@]}"
+check darwin-arm64 vcrx LICENSE
 [ -x vcrx-server-v9.8.7-linux-amd64/install.sh ] || fail "install.sh is not executable"
 echo "release-archives_test: ok"
