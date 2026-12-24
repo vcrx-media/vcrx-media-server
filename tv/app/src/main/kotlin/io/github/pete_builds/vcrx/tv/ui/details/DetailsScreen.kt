@@ -492,13 +492,10 @@ internal const val TECHNICAL = "technical"
 /** Whether the technical details are open, and whether focus is in them or on their button. */
 internal class TechnicalPanel {
     var open by mutableStateOf(false)
-    var hasFocus = false
+    var hasFocus by mutableStateOf(false)
 
-    /** Closes them, calling [toButton] first when focus would otherwise go with them. */
-    inline fun close(toButton: () -> Unit) {
-        if (hasFocus) toButton()
-        open = false
-    }
+    /** Back is theirs only while focus is in them: from further up the page, closing them would show nothing. */
+    val catchesBack: Boolean get() = open && hasFocus
 }
 
 /**
@@ -539,11 +536,13 @@ internal fun TechnicalDetails(facts: List<Fact>, panel: TechnicalPanel, button: 
     }
 }
 
-/** Back closes open technical details before it leaves the page. Focus moves to their button only from inside them. */
+/** Back from inside open technical details closes them and lands on their button; from anywhere else it leaves the page. */
 @Composable
 internal fun CloseTechnicalOnBack(panel: TechnicalPanel, button: FocusRequester) {
-    BackHandler(enabled = panel.open) {
-        panel.close { runCatching { button.requestFocus() } }
+    BackHandler(enabled = panel.catchesBack) {
+        // Focus first: it must not be on a fact when the facts go.
+        runCatching { button.requestFocus() }
+        panel.open = false
     }
 }
 

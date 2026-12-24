@@ -117,7 +117,7 @@ List `overlays` under a library in `vcrx.yaml` and the server draws badges onto 
 
 All three take `position`: `top_left`, `top_right`, `bottom_left` or `bottom_right`. Badges are VCRX's own lettering, not copies of third-party logos. Kometa's `ribbon` default draws on IMDb Top 250 and Rotten Tomatoes lists that VCRX has no source for, so VCRX's ribbon is a rule on the IMDb rating and vote count instead.
 
-**Technical details:** a movie or episode page shows its credits, studio, country, release date and ratings; each file's name, video, audio, subtitles and size are behind a Technical details button, closed until you press it. The web app, the TV app and the phone app all have it; on the TV, Back closes it before leaving the page.
+**Technical details:** a movie or episode page shows its credits, studio, country, release date and ratings; each file's name, video, audio, subtitles and size are behind a Technical details button, closed until you press it. The web app, the TV app and the phone app all have it; on the TV, Back closes it while the remote is on it, and otherwise leaves the page.
 
 **Cast:** a details page lists up to 20 actors in billing order, an episode's guests before its show's cast, each with the part they played and a round headshot (initials when there is none). With a TMDb key, a movie's cast comes from its credits and a show's from every season (most episodes first, under the part played most), not only the latest season's regulars. Headshots download once per person at 185 pixels wide into the metadata folder and are served only for the cast of a title the viewer can open. Actors from an NFO keep their names and get no photo.
 
