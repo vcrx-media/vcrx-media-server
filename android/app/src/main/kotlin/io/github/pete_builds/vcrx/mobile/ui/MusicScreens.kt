@@ -266,6 +266,7 @@ fun NowPlayingScreen(remote: MusicRemote?) {
         val length = if (book != null) (book.durationS * 1000).toLong() else remote.durationMs
         var drag by remember { mutableStateOf<Float?>(null) }
         Slider(
+            enabled = now.seekable,
             value = drag ?: if (length > 0) (at.toFloat() / length).coerceIn(0f, 1f) else 0f,
             onValueChange = { drag = it },
             onValueChangeFinished = {

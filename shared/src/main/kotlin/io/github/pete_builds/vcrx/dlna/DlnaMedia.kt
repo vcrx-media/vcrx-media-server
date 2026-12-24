@@ -3,14 +3,17 @@ package io.github.pete_builds.vcrx.dlna
 import android.net.Uri
 import androidx.annotation.OptIn
 import androidx.media3.common.MediaItem
+import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.drm.DrmSessionManagerProvider
+import androidx.media3.exoplayer.source.ForwardingTimeline
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.exoplayer.source.WrappingMediaSource
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.extractor.DefaultExtractorsFactory
 import java.io.IOException
@@ -142,6 +145,25 @@ class DlnaMediaSourceFactory(
         DlnaUri.Route.Normal -> normal
     }
 
-    override fun createMediaSource(mediaItem: MediaItem): MediaSource =
-        factoryFor(mediaItem.localConfiguration?.uri?.toString().orEmpty()).createMediaSource(mediaItem)
+    override fun createMediaSource(mediaItem: MediaItem): MediaSource {
+        val source = factoryFor(mediaItem.localConfiguration?.uri?.toString().orEmpty()).createMediaSource(mediaItem)
+        return if (mediaItem.mediaMetadata.extras?.getBoolean(NO_SEEK) == true) UnseekableSource(source) else source
+    }
+
+    companion object {
+        /** A metadata extra on a marked item whose server says it answers no byte ranges. */
+        const val NO_SEEK = "vcrx.dlna.no_seek"
+    }
+}
+
+/** [source], with a timeline that offers no seek: the player, its notification and its controllers follow it. */
+@OptIn(UnstableApi::class)
+private class UnseekableSource(source: MediaSource) : WrappingMediaSource(source) {
+    override fun onChildSourceInfoRefreshed(newTimeline: Timeline) = refreshSourceInfo(UnseekableTimeline(newTimeline))
+}
+
+@OptIn(UnstableApi::class)
+internal class UnseekableTimeline(timeline: Timeline) : ForwardingTimeline(timeline) {
+    override fun getWindow(windowIndex: Int, window: Window, defaultPositionProjectionUs: Long): Window =
+        super.getWindow(windowIndex, window, defaultPositionProjectionUs).also { it.isSeekable = false }
 }
