@@ -3,9 +3,9 @@ name: server
 on:
   push:
     branches: [main]
-    paths: ["server/**", "Dockerfile", ".dockerignore", "deploy/**", "scripts/**", ".github/workflows/server.yml"]
+    paths: ["server/**", "Dockerfile", ".dockerignore", "deploy/**", "scripts/**", "packaging/**", ".github/workflows/server.yml"]
   pull_request:
-    paths: ["server/**", "Dockerfile", ".dockerignore", "deploy/**", "scripts/**", ".github/workflows/server.yml"]
+    paths: ["server/**", "Dockerfile", ".dockerignore", "deploy/**", "scripts/**", "packaging/**", ".github/workflows/server.yml"]
 
 permissions:
   contents: read
@@ -39,6 +39,10 @@ jobs:
         run: web/check-js.sh
       - name: Deploy script refuses mid-stream and labels the build
         run: ../deploy/deploy_test.sh
+      - name: Linux installer keeps settings and data, and backs up before an update
+        run: ../packaging/linux/install_test.sh
+      - name: Release downloads hold the right binaries and checksums
+        run: ../scripts/release-archives_test.sh
       - name: A release moves 0.x and latest forward only
         run: ../scripts/release-tags_test.sh
       - name: Shipped migrations only ever grow (the check, then the check against the base branch)

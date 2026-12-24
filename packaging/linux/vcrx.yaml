@@ -1,0 +1,4 @@
+# VCRX settings file. Add libraries in the web app (Settings > Libraries), or
+# list them here. Variables in vcrx.env win over this file. All options:
+# https://github.com/vcrx-media/vcrx-media-server/blob/main/deploy/vcrx.example.yaml
+server_name: VCRX

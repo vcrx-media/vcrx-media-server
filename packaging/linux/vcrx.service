@@ -1,0 +1,47 @@
+# VCRX Media Server. install.sh replaces this file on every update; put your
+# own changes in a drop-in: sudo systemctl edit vcrx
+[Unit]
+Description=VCRX Media Server
+Documentation=https://github.com/vcrx-media/vcrx-media-server
+Wants=network-online.target
+After=network-online.target remote-fs.target
+
+[Service]
+User=vcrx
+Group=vcrx
+EnvironmentFile=/etc/vcrx/vcrx.env
+ExecStart=/usr/local/bin/vcrx serve
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+UMask=0027
+
+# The whole system is read-only to the server. It writes its data folder, its
+# cache folder and a private /tmp, nothing else. Media stays readable.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=read-only
+StateDirectory=vcrx
+StateDirectoryMode=0750
+CacheDirectory=vcrx
+CacheDirectoryMode=0750
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+# AF_NETLINK: discovery and DLNA list the network interfaces.
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target
