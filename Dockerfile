@@ -14,9 +14,20 @@ ARG TARGETOS TARGETARCH
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /out/vcrx ./cmd/vcrx
 
+# intel-media-va-driver-non-free is Intel's VA-API driver for video conversion
+# on its graphics (VCRX_TRANSCODE_DEVICE). Only amd64 has it. It is MIT licensed but in
+# Debian's non-free section, because its shaders come as binaries without
+# source. Chips before Gen 12 need those shaders to encode H.264 at a set
+# bitrate; the driver in Debian main lacks them. Nothing else is from non-free.
 FROM debian:trixie-slim@sha256:f6b08b09a05725f9431502d3b5714f5c4576e82c1a84fa1debe0c24a7e0c3ec4
-RUN apt-get update \
- && apt-get install -y --no-install-recommends ffmpeg ca-certificates tzdata \
+ARG TARGETARCH
+RUN driver= \
+ && if [ "$TARGETARCH" = amd64 ]; then \
+      driver=intel-media-va-driver-non-free \
+      && sed -i 's/^Components: main$/Components: main non-free/' /etc/apt/sources.list.d/debian.sources; \
+    fi \
+ && apt-get update \
+ && apt-get install -y --no-install-recommends ffmpeg ca-certificates tzdata $driver \
  && apt-get upgrade -y \
  && rm -rf /var/lib/apt/lists/* \
  && groupadd --gid 1000 vcrx && useradd --uid 1000 --gid 1000 --no-create-home --shell /usr/sbin/nologin vcrx \

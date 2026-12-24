@@ -1,4 +1,4 @@
-package io.github.pete_builds.vcrx.tv.discovery
+package io.github.pete_builds.vcrx.discovery
 
 import io.github.pete_builds.vcrx.dlna.LanHosts
 import org.junit.After
