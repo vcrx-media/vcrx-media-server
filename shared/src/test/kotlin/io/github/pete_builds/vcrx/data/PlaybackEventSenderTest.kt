@@ -5,6 +5,8 @@ import io.github.pete_builds.vcrx.net.ApiJson
 import io.github.pete_builds.vcrx.net.PlaybackEvent
 import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -124,6 +126,83 @@ class PlaybackEventSenderTest {
         quiet.flushPending()
         assertEquals(emptyList<String>(), saved("friend"))
         assertEquals(30, saved("mine").size)
+    }
+
+    private fun savedAt() = store.all().values.map { Regex(""""position_ms":(\d+)""").find(it)!!.groupValues[1].toLong() }.sorted()
+
+    @Test
+    fun aFriendsNewerStopReplacesTheSavedOneAndThisServersStopsAllStay() {
+        val quiet = two { _, _, _ -> awaitCancellation() }
+        for (at in 1L..3L) {
+            clock++
+            quiet.send("friend", event("stop", at))
+        }
+        assertEquals(listOf(3L), savedAt())
+        for (at in 4L..5L) {
+            clock++
+            quiet.send("mine", event("stop", at))
+        }
+        assertEquals(listOf(3L, 4L, 5L), savedAt())
+    }
+
+    @Test
+    fun aRetryOfAnOlderStopNeverFollowsANewerOne() = runBlocking {
+        val got = mutableListOf<Long>()
+        val retry = CompletableDeferred<Unit>()
+        var fail = true
+        val sender = PlaybackEventSender(store, ApiJson, scope(), { 3L }, { 20 }, { clock }) { _, e, _ ->
+            if (fail) {
+                fail = false
+                retry.complete(Unit)
+                throw ApiException.Unreachable(IOException("down"))
+            }
+            got += e.positionMs
+        }
+        sender.send("friend", event("stop", 1))
+        retry.await()
+        clock++
+        sender.send("friend", event("stop", 2))
+        delay(200)
+        assertEquals(listOf(2L), got)
+        assertEquals(emptyList<Long>(), savedAt())
+    }
+
+    /** A stop as it is on disk, saved at [at] and saying that position. */
+    private fun saved(session: String, at: Long) =
+        store.put("$session:$at", """{"session_id":"$session","event":{"type":"stop","position_ms":$at},"peer_id":3}""")
+
+    @Test
+    fun ofTwoSavedStopsForAFriendsSessionOnlyTheNewerIsSent() {
+        clock = 300
+        // Out of order, as a store may give them.
+        saved("friend", 200)
+        saved("friend", 100)
+        val got = mutableListOf<Long>()
+        two { _, e, _ -> got += e.positionMs }.flushPending()
+        assertEquals(listOf(200L), got)
+        assertEquals(emptyList<Long>(), savedAt())
+        two { _, e, _ -> got += e.positionMs }.flushPending()
+        assertEquals(listOf(200L), got)
+    }
+
+    @Test
+    fun aStopSentWhileSavedOnesAreQueuedIsNotFollowedByAnOlderOne() {
+        clock = 300
+        saved("friendA", 100)
+        saved("friendB", 200)
+        val gate = CompletableDeferred<Unit>()
+        val got = mutableListOf<String>()
+        lateinit var sender: PlaybackEventSender
+        sender = two { id, e, _ ->
+            got += "$id ${e.positionMs}"
+            if (id == "friendA") {
+                sender.send("friendB", event("stop", 250))
+                gate.await()
+            }
+        }
+        sender.flushPending()
+        gate.complete(Unit)
+        assertEquals(listOf("friendA 100", "friendB 250"), got)
     }
 
     @Test
