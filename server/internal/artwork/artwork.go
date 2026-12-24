@@ -6,14 +6,13 @@ package artwork
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"image"
 	"image/jpeg"
 	_ "image/png" // decode local PNG artwork
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -25,6 +24,7 @@ import (
 
 	"github.com/pete-builds/vcrx-media-server/server/internal/fsafe"
 	"github.com/pete-builds/vcrx-media-server/server/internal/policy"
+	"github.com/pete-builds/vcrx-media-server/server/internal/rendercache"
 )
 
 var ErrNoArtwork = errors.New("no artwork")
@@ -55,7 +55,12 @@ type Service struct {
 	Overlays Overlayer
 	// sem bounds concurrent ffmpeg frame grabs and resizes.
 	sem chan struct{}
+	// copies finds rendered copies, including when the original cannot be read.
+	copies rendercache.Cache
 }
+
+// statFile is os.Stat; tests replace it to simulate a stalled share.
+var statFile = os.Stat
 
 // Overlayer draws badges onto a poster. sig is "" when the item gets none; it
 // goes into the cache key, so a changed rating or a new 4K version redraws.
@@ -79,17 +84,15 @@ type source struct {
 // Get returns the path of a cached JPEG for the item's artwork at a width bucket,
 // rendering it first if needed, with overlays on posters (false returns the
 // clean image). The caller has already checked that pol may see the item; pol
-// still decides which versions a frame or a badge may come from.
+// still decides which versions a frame or a badge may come from. While the
+// original cannot be read, the last copy made for the same source, width and
+// badges is returned.
 func (s *Service) Get(ctx context.Context, pol policy.Policy, itemID int64, kind string, width int, overlays bool) (string, error) {
 	src, err := s.lookup(ctx, pol, itemID, kind)
 	if err != nil {
 		return "", err
 	}
 	w := bucket(width)
-	fi, err := os.Stat(src.path)
-	if err != nil {
-		return "", ErrNoArtwork
-	}
 	var sig string
 	var paint func(*image.RGBA) error
 	if overlays && kind == "poster" && !src.extract && s.Overlays != nil {
@@ -97,16 +100,40 @@ func (s *Service) Get(ctx context.Context, pol policy.Policy, itemID int64, kind
 			return "", err
 		}
 	}
-	key := sha256.Sum256([]byte(fmt.Sprintf("%s|%d|%d|%d|%v|%s", src.path, fi.Size(), fi.ModTime().UnixNano(), w, src.extract, sig)))
-	out := filepath.Join(s.CacheDir, strconv.FormatInt(itemID, 10), kind+"-"+hex.EncodeToString(key[:8])+".jpg")
+	// The source path and the badges are in the prefix, so a profile is only
+	// ever handed a copy of what it may see, fresh or stale.
+	prefix := filepath.Join(s.CacheDir, strconv.FormatInt(itemID, 10),
+		kind+"-"+rendercache.Hash(fmt.Sprintf("%s|%d|%v|%s", src.path, w, src.extract, sig)))
+	found, err := s.copies.Find(ctx, prefix, src.root, src.path, func() (string, fs.FileInfo, error) {
+		fi, err := statFile(src.path)
+		return src.path, fi, err
+	})
+	if errors.Is(err, rendercache.ErrNone) {
+		return "", ErrNoArtwork
+	}
+	if err != nil {
+		return "", err
+	}
+	out := found.Copy
+	if found.Stale {
+		return out, nil
+	}
 	if _, err := os.Stat(out); err == nil {
 		return out, nil
+	}
+	// An original that can be statted can still fail to read, so a render that
+	// fails falls back to the last copy too.
+	orLast := func(err error) (string, error) {
+		if last := rendercache.Last(prefix); last != "" {
+			return last, nil
+		}
+		return "", err
 	}
 	// A recent failure (a corrupt image, a file ffmpeg cannot seek) is not retried
 	// on every request.
 	failMarker := out + ".fail"
 	if fi, err := os.Stat(failMarker); err == nil && time.Since(fi.ModTime()) < 24*time.Hour {
-		return "", ErrNoArtwork
+		return orLast(ErrNoArtwork)
 	}
 	select {
 	case s.sem <- struct{}{}:
@@ -131,6 +158,7 @@ func (s *Service) Get(ctx context.Context, pol policy.Policy, itemID int64, kind
 		// remembered. ffmpeg's own 30 s limit is a real failure and still counts.
 		if ctx.Err() == nil {
 			_ = os.WriteFile(failMarker, []byte(err.Error()), 0o600)
+			return orLast(err)
 		}
 		return "", err
 	}
