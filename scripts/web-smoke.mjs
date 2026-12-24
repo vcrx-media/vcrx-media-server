@@ -304,6 +304,28 @@ async function main() {
       if (!facts.includes(want)) fail("details panel", `no "${want}" in: ${facts.slice(0, 300).replace(/\n/g, " | ")}`);
     }
 
+    // The file's own facts stay off the page until Technical details is
+    // pressed, from the keyboard, and go again on a second press.
+    console.log("technical details button");
+    const state = () => evaluate(`
+      const { api } = await import("/js/api.js");
+      const name = (await api("/items/${ids.cast}")).versions[0].file_name;
+      const b = document.querySelector("#view button.file-facts-toggle");
+      if (b) b.focus();
+      return { shown: document.getElementById("view").innerText.includes(name), button: !!b,
+        expanded: b && b.getAttribute("aria-expanded"), focused: !!b && document.activeElement === b };`);
+    const closed = await state();
+    if (closed.shown) fail("technical details", "the file name is on the page before the button is pressed");
+    if (!closed.button || !closed.focused || closed.expanded !== "false") fail("technical details", `no closed, focusable button: ${JSON.stringify(closed)}`);
+    else {
+      await press("Enter", "Enter", 13, "\r");
+      const open = await state();
+      if (!open.shown || open.expanded !== "true") fail("technical details", `Enter did not show the file name: ${JSON.stringify(open)}`);
+      await press(" ", "Space", 32, " ");
+      const again = await state();
+      if (again.shown || again.expanded !== "false") fail("technical details", `Space did not hide the file name: ${JSON.stringify(again)}`);
+    }
+
     // The Google TV look: no poster in the hero, "Directed by" under the plot,
     // the director last in Cast & Crew, and the page washed in the backdrop's
     // colours once it loads (a solid navy fanart: blue must lead the base).

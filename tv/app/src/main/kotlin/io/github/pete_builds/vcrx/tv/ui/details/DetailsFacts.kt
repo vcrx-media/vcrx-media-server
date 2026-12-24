@@ -13,6 +13,9 @@ import java.util.Locale
 
 data class Fact(val label: String, val value: String)
 
+/** The Details section: [about] is on the page, [file] behind the Technical details button. */
+data class DetailFacts(val about: List<Fact> = emptyList(), val file: List<Fact> = emptyList())
+
 /** How a hero chip is drawn: plain text, text in a thin box, or a star score with its source. */
 enum class ChipStyle { Plain, Boxed, Score }
 
@@ -68,20 +71,22 @@ fun resumeBar(item: Item): ResumeBar? {
 }
 
 /**
- * The Details section, row for row as the web's: credits, release, ratings,
- * then each version's file, video, audio, subtitles and size. Empty for a
- * title with nothing to play (a show or season), as on the web.
+ * The Details section, row for row as the web's: credits, release and ratings,
+ * and apart from them each version's file, video, audio, subtitles and size.
+ * Empty for a title with nothing to play (a show or season), as on the web.
  */
-fun webFacts(item: Item): List<Fact> {
-    if (item.versions.isEmpty()) return emptyList()
+fun webFacts(item: Item): DetailFacts {
+    if (item.versions.isEmpty()) return DetailFacts()
     val episode = item.kind == "episode"
-    return buildList {
+    val about = buildList {
         if (item.directors.isNotEmpty()) add(Fact("Directed by", item.directors.joinToString(", ")))
         if (item.writers.isNotEmpty()) add(Fact("Written by", item.writers.joinToString(", ")))
         if (item.studios.isNotEmpty()) add(Fact(if (episode) "Network" else "Studio", item.studios.joinToString(", ")))
         if (item.countries.isNotEmpty()) add(Fact("Country", item.countries.joinToString(", ")))
         releaseDate(item.premiereDate)?.let { add(Fact(if (episode) "Aired" else "Released", it)) }
         ratingLines(item).takeIf { it.isNotEmpty() }?.let { add(Fact("Ratings", it)) }
+    }
+    val file = buildList {
         item.versions.forEachIndexed { i, v ->
             val prefix = if (item.versions.size > 1) "Version ${i + 1} " else ""
             add(Fact(prefix + "File", v.fileName))
@@ -91,6 +96,7 @@ fun webFacts(item: Item): List<Fact> {
             add(Fact(prefix + "Size", listOf(fileSize(v.size), bitrate(v.bitrate), v.container.orEmpty()).filter { it.isNotEmpty() }.joinToString(" · ")))
         }
     }
+    return DetailFacts(about, file)
 }
 
 /** One line per rating, with the votes behind it when known: "IMDb 9.0 · 1M votes". */

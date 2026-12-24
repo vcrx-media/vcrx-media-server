@@ -448,6 +448,7 @@ main select:hover { background-color: var(--surface-3); }
 .facts { display: grid; grid-template-columns: max-content 1fr; gap: 8px 24px; margin: 0; font-size: 14px; }
 .facts dt { color: var(--faint); }
 .facts dd { margin: 0; overflow-wrap: anywhere; }
+.file-facts-toggle { margin: var(--s-4) 0; }
 .section { margin-top: var(--s-7); }
 .section h2 { margin-bottom: var(--s-4); }
 
