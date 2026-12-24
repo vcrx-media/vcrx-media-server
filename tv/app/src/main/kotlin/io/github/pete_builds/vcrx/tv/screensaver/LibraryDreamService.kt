@@ -1,0 +1,193 @@
+package io.github.pete_builds.vcrx.tv.screensaver
+
+import android.animation.ObjectAnimator
+import android.animation.PropertyValuesHolder
+import android.graphics.Color
+import android.service.dreams.DreamService
+import android.view.Gravity
+import android.view.View
+import android.view.animation.LinearInterpolator
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.TextView
+import coil3.SingletonImageLoader
+import coil3.asDrawable
+import coil3.request.ImageRequest
+import coil3.request.SuccessResult
+import io.github.pete_builds.vcrx.net.ApiException
+import io.github.pete_builds.vcrx.tv.AppGraph
+import io.github.pete_builds.vcrx.tv.graph
+import io.github.pete_builds.vcrx.tv.homescreen.RoomRules
+import io.github.pete_builds.vcrx.tv.motion.Motion
+import kotlin.random.Random
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+/**
+ * The TV's screensaver from the library's own artwork: slow pictures on black
+ * with their titles. It takes no input, so any key ends it. With nothing it may
+ * show (signed out, a PIN profile, the server off) the screen stays black: no
+ * message and nothing turning.
+ */
+class LibraryDreamService : DreamService() {
+    private var scope: CoroutineScope? = null
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        isInteractive = false
+        isFullscreen = true
+        isScreenBright = true
+    }
+
+    override fun onDreamingStarted() {
+        super.onDreamingStarted()
+        val pictures = List(2) { ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; alpha = 0f } }
+        val title = TextView(this).apply {
+            setTextColor(Color.WHITE)
+            textSize = TITLE_SP
+            setShadowLayer(8f, 0f, 1f, Color.BLACK)
+            maxLines = 1
+            alpha = 0f
+        }
+        val root = FrameLayout(this).apply {
+            setBackgroundColor(Color.BLACK)
+            pictures.forEach { addView(it, FrameLayout.LayoutParams(MATCH, MATCH)) }
+            addView(title, FrameLayout.LayoutParams(WRAP, WRAP))
+        }
+        setContentView(root)
+        val main = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+        scope = main
+        main.launch { show(graph, pictures, title) }
+    }
+
+    override fun onDreamingStopped() {
+        scope?.cancel()
+        scope = null
+        super.onDreamingStopped()
+    }
+
+    private suspend fun show(graph: AppGraph, pictures: List<ImageView>, title: TextView) {
+        var n = 0
+        while (true) {
+            val session = session(graph)
+            val slides = if (session == null) emptyList() else load(graph)
+            val deck = Motion.Deck(slides, Random.Default)
+            var misses = 0
+            var shown = 0
+            // The list and the profile's rights are asked again after a while.
+            while (shown < SLIDES_PER_LOAD && misses < MISSES && session(graph) == session) {
+                val slide = deck.next() ?: break
+                if (present(graph, slide, n, pictures[n % 2], pictures[(n + 1) % 2], title)) {
+                    n++
+                    shown++
+                    misses = 0
+                    delay(SLIDE_MS)
+                } else {
+                    misses++
+                }
+            }
+            if (shown == 0 || misses >= MISSES || session(graph) != session) {
+                // Nothing to show, or no longer whose it was: black.
+                (pictures + title).forEach { it.animate().cancel(); it.alpha = 0f }
+                pictures.forEach { it.setImageDrawable(null) }
+                delay(RETRY_MS)
+            }
+        }
+    }
+
+    private fun session(graph: AppGraph): String? {
+        val token = graph.tokens.token() ?: return null
+        return graph.settings.serverUrl?.let { RoomRules.tag("$it\u0000$token") }
+    }
+
+    private suspend fun load(graph: AppGraph): List<Slide> = try {
+        val me = graph.api.me()
+        if (!ScreensaverRules.allowed(me, RoomRules.household(me) { graph.api.profiles().profiles })) {
+            emptyList()
+        } else {
+            val libraries = graph.api.libraries().filter { it.kind == "movie" || it.kind == "show" }.take(LIBRARIES)
+            ScreensaverRules.slides(libraries.flatMap { graph.api.libraryItems(it.id, "added", "desc", PER_LIBRARY, 0).items })
+        }
+    } catch (e: ApiException) {
+        emptyList()
+    }
+
+    private suspend fun present(graph: AppGraph, slide: Slide, n: Int, next: ImageView, last: ImageView, title: TextView): Boolean {
+        val screen = resources.displayMetrics
+        val url = graph.api.artworkUrl(slide.itemId, "backdrop", ScreensaverRules.pictureWidth(screen.widthPixels)) ?: return false
+        val request = ImageRequest.Builder(this).data(url).size(screen.widthPixels, screen.heightPixels).build()
+        val result = SingletonImageLoader.get(this).execute(request) as? SuccessResult ?: return false
+        next.setImageDrawable(result.image.asDrawable(resources))
+        val drift = Motion.drift(n)
+        next.animate().cancel()
+        next.scaleX = drift.fromScale
+        next.scaleY = drift.fromScale
+        next.translationX = drift.fromX * screen.widthPixels
+        next.translationY = drift.fromY * screen.heightPixels
+        next.animate().alpha(PICTURE_ALPHA).setDuration(FADE_MS).start()
+        // Beside the fade, the slow move, which lasts until the next picture has taken over.
+        move(next, drift, screen.widthPixels, screen.heightPixels)
+        last.animate().alpha(0f).setDuration(FADE_MS).start()
+        place(title, slide.title, Motion.corner(n), screen.widthPixels, screen.heightPixels)
+        return true
+    }
+
+    private fun move(view: View, drift: Motion.Drift, width: Int, height: Int) {
+        ObjectAnimator.ofPropertyValuesHolder(
+            view,
+            PropertyValuesHolder.ofFloat(View.SCALE_X, drift.fromScale, drift.toScale),
+            PropertyValuesHolder.ofFloat(View.SCALE_Y, drift.fromScale, drift.toScale),
+            PropertyValuesHolder.ofFloat(View.TRANSLATION_X, drift.fromX * width, drift.toX * width),
+            PropertyValuesHolder.ofFloat(View.TRANSLATION_Y, drift.fromY * height, drift.toY * height),
+        ).apply {
+            duration = SLIDE_MS + FADE_MS
+            interpolator = LinearInterpolator()
+            start()
+        }
+    }
+
+    private fun place(title: TextView, text: String, corner: Motion.Corner, width: Int, height: Int) {
+        val left = corner == Motion.Corner.TOP_LEFT || corner == Motion.Corner.BOTTOM_LEFT
+        val top = corner == Motion.Corner.TOP_LEFT || corner == Motion.Corner.TOP_RIGHT
+        title.animate().cancel()
+        title.alpha = 0f
+        title.text = text
+        title.translationX = 0f
+        title.translationY = 0f
+        title.layoutParams = FrameLayout.LayoutParams(WRAP, WRAP).apply {
+            gravity = (if (left) Gravity.START else Gravity.END) or (if (top) Gravity.TOP else Gravity.BOTTOM)
+            val across = (width * MARGIN).toInt()
+            val down = (height * MARGIN).toInt()
+            setMargins(across, down, across, down)
+        }
+        // It fades in, then keeps creeping towards the middle while it is up.
+        title.animate()
+            .alpha(TITLE_ALPHA)
+            .translationX(width * SLIP * if (left) 1 else -1)
+            .translationY(height * SLIP * if (top) 1 else -1)
+            .setInterpolator(LinearInterpolator())
+            .setDuration(SLIDE_MS)
+            .start()
+    }
+
+    private companion object {
+        const val MATCH = FrameLayout.LayoutParams.MATCH_PARENT
+        const val WRAP = FrameLayout.LayoutParams.WRAP_CONTENT
+        const val SLIDE_MS = 20_000L
+        const val FADE_MS = 2_000L
+        const val RETRY_MS = 5 * 60_000L
+        const val SLIDES_PER_LOAD = 90
+        const val MISSES = 3
+        const val LIBRARIES = 4
+        const val PER_LIBRARY = 200
+        const val PICTURE_ALPHA = 0.85f
+        const val TITLE_ALPHA = 0.7f
+        const val TITLE_SP = 22f
+        const val MARGIN = 0.06f
+        const val SLIP = 0.015f
+    }
+}

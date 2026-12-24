@@ -138,7 +138,7 @@ Also asked the same day: item 1 above, changed to a splash animation, and items 
 
 **Shape of the work:** TV only. Publish what VCRX's Continue Watching holds, and remove an entry when it is finished or removed there. Google TV's home screen is shared by everyone in the room, so settle first which profile's row it shows. A kid's profile must never bring up an adult's titles, and a PIN-protected profile must still ask for its PIN.
 
-### 13. A screensaver from the library
+### 13. ~~A screensaver from the library~~ (built)
 
 **Asked:** slow crossfades of the library's backdrops with the title in the corner, as a Google TV screensaver.
 

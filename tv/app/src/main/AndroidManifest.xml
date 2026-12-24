@@ -78,6 +78,19 @@
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
 
+        <!-- The screensaver a person may pick in the TV's settings: library artwork. -->
+        <service
+            android:name=".screensaver.LibraryDreamService"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher"
+            android:label="@string/screensaver_name"
+            android:permission="android.permission.BIND_DREAM_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.dreams.DreamService" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </service>
+
         <!-- The pictures behind the home screen's cards, which the home screen loads
              itself. Exported, but it lists nothing and serves only a random name. -->
         <provider
