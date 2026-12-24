@@ -83,8 +83,9 @@ server is still up; nothing in them touches it.
    exception: when it is on, it opens its own port on the home network, with the shared libraries the backup had.
 7. **Redo step 3's list**, revocations first, from the host or through a tunnel (`ssh -L 3750:127.0.0.1:3750 HOST`,
    then `http://localhost:3750`). Go on only when Settings > Devices shows every device on the list as revoked, Settings >
-   Friends no longer lists an unlinked server, returned tapes show as returned, and Settings > Users shows each
-   profile's libraries and limits as they were.
+   Friends no longer lists an unlinked server you watched and shows one that watched yours as Revoked, returned tapes
+   show as returned, Settings > Users shows each profile's libraries and limits as they were, and every changed
+   password and PIN is set again.
 8. **Open it.** Put `VCRX_BIND` back in `.env`, `docker compose up -d --no-build`, start the reverse proxy, then check
    the served version, `/readyz` and the smoke test, as above.
 
