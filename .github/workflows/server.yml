@@ -39,6 +39,8 @@ jobs:
         run: web/check-js.sh
       - name: Deploy script refuses mid-stream and labels the build
         run: ../deploy/deploy_test.sh
+      - name: A release moves 0.x and latest forward only
+        run: ../scripts/release-tags_test.sh
       - name: Shipped migrations only ever grow (the check, then the check against the base branch)
         working-directory: .
         env:

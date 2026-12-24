@@ -135,26 +135,37 @@ jobs:
             echo "::error::$ref cannot be pulled without a login, so deploy.sh on a server cannot pull it either. Make the package public: github.com/orgs/${GITHUB_REPOSITORY_OWNER}/packages/container/${GITHUB_REPOSITORY#*/}/settings, Change visibility. Then re-run this job."
             exit 1
           }
-          # The tag, as deploy.sh pulls it; then each platform by its own
-          # digest, which works with either of Docker's image stores.
-          docker pull "$ref" || private
-          index=$(docker buildx imagetools inspect --raw "$ref")
+          # Each platform by its own digest, which works with either of
+          # Docker's image stores; then the tag, as deploy.sh pulls it.
+          index=$(docker buildx imagetools inspect --raw "$ref") || private
           for arch in amd64 arm64; do
             digest=$(jq -r --arg arch "$arch" '.manifests[]? | select(.platform.os == "linux" and .platform.architecture == $arch) | .digest' <<< "$index")
             [ -n "$digest" ] || { echo "::error::$ref holds no linux/$arch image"; exit 1; }
             docker pull --platform "linux/$arch" "$IMAGE@$digest" || private
           done
+          docker pull "$ref" || private
 
   # 0.x and latest move only now: a release that fails a check above leaves
   # them on the last good one. This copies the tag's index as it is, so the
-  # digest, the SBOM and the provenance stay the same.
+  # digest, the SBOM and the provenance stay the same. Neither tag ever moves
+  # backwards: release-tags.sh compares with the tags the repository has now.
+  # One promote runs at a time, over all releases, and the others wait in line;
+  # without `queue: max` GitHub cancels a waiting one when another arrives.
   promote:
     name: Move the 0.x and latest tags
     needs: [publish, anonymous-pull]
     runs-on: ubuntu-latest
     permissions:
+      contents: read
       packages: write
+    concurrency:
+      group: release-promote
+      cancel-in-progress: false
+      queue: max
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4
         with:
           registry: ghcr.io
@@ -164,10 +175,21 @@ jobs:
         env:
           REF_NAME: ${{ github.ref_name }}
           IMAGE: ghcr.io/${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          version=${REF_NAME#v}
-          docker buildx imagetools create -t "$IMAGE:${version%.*}" -t "$IMAGE:latest" "$IMAGE:$version"
+          tags=$(gh api --paginate "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v" --jq '.[].ref')
+          move=$(scripts/release-tags.sh "$REF_NAME" <<< "$tags")
+          args=()
+          while read -r tag; do
+            if [ -n "$tag" ]; then args+=(-t "$IMAGE:$tag"); fi
+          done <<< "$move"
+          if [ ${#args[@]} = 0 ]; then
+            echo "no tag moves"
+            exit 0
+          fi
+          echo "moving: $(tr '\n' ' ' <<< "$move")"
+          docker buildx imagetools create "${args[@]}" "$IMAGE:${REF_NAME#v}"
 
   # Announced only once the image pulls without a login: a release page whose
   # image a server cannot pull is a broken release. After making a new package
