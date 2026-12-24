@@ -20,7 +20,6 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -823,21 +822,26 @@ func housekeeping(ctx context.Context, log *slog.Logger, pb *playback.Service, a
 	}
 }
 
-// newestNightly is the UTC timestamp in the name of dir's newest nightly
-// backup, or "" when there is none.
-func newestNightly(dir string) string {
-	matches, err := filepath.Glob(filepath.Join(dir, "vcrx-nightly-*.db"))
-	if err != nil || len(matches) == 0 {
-		return ""
+// newestNightly is when dir's newest nightly backup was taken, by the UTC
+// timestamp in its name, or the zero time when there is none. A file without a
+// valid timestamp is not a backup the server made and does not count.
+func newestNightly(dir string) time.Time {
+	var newest time.Time
+	// The pattern is fixed, so the only error Glob has cannot happen.
+	matches, _ := filepath.Glob(filepath.Join(dir, "vcrx-nightly-*.db"))
+	for _, m := range matches {
+		at, err := time.Parse("vcrx-nightly-20060102T150405Z.db", filepath.Base(m))
+		if err == nil && at.After(newest) {
+			newest = at
+		}
 	}
-	sort.Strings(matches)
-	return strings.TrimSuffix(strings.TrimPrefix(filepath.Base(matches[len(matches)-1]), "vcrx-nightly-"), ".db")
+	return newest
 }
 
 // nightlyDue reports whether dir lacks a nightly backup from now's UTC date
-// (the timestamps sort and compare by date).
+// (or a later one).
 func nightlyDue(dir string, now time.Time) bool {
-	return newestNightly(dir) < now.UTC().Format("20060102")
+	return newestNightly(dir).Format("20060102") < now.UTC().Format("20060102")
 }
 
 const (
@@ -847,6 +851,9 @@ const (
 	// A server just started has not had its turn yet: the first try is ten
 	// minutes in, then hourly.
 	nightlyGrace = time.Hour
+	// A backup dated further ahead than this was taken, or is being read,
+	// with a wrong clock. No new one is taken until that date has passed.
+	nightlyAhead = 24 * time.Hour
 )
 
 // nightlyBackup takes the daily database backup and remembers whether the last
@@ -862,12 +869,14 @@ func (b *nightlyBackup) state(now time.Time) string {
 	if f := b.failure.Load(); f != nil {
 		return "failed: " + *f
 	}
-	if now.Sub(b.started) < nightlyGrace {
-		return "ok"
-	}
-	at, err := time.Parse("20060102T150405Z", newestNightly(b.dir))
+	at := newestNightly(b.dir)
 	switch {
-	case err != nil:
+	case at.Sub(now) > nightlyAhead:
+		return "future: the newest nightly backup is dated " + at.Format("2006-01-02 15:04 UTC") +
+			", so no new one is taken; check the server's clock"
+	case now.Sub(b.started) < nightlyGrace:
+		return "ok"
+	case at.IsZero():
 		return "overdue: there is no nightly backup"
 	case now.Sub(at) > nightlyOverdue:
 		return "overdue: the newest nightly backup is from " + at.Format("2006-01-02 15:04 UTC")

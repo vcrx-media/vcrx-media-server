@@ -194,6 +194,43 @@ func TestNightlyBackupState(t *testing.T) {
 	want("next good backup", now.Add(2*time.Hour), "ok")
 	want("a day later, not yet late", now.Add(25*time.Hour), "ok")
 	want("a day missed", now.Add(27*time.Hour), "overdue: ")
+
+	// The clock was wrong when a backup was taken, or is wrong now.
+	b.started = now
+	ahead := filepath.Join(backups, "vcrx-nightly-"+now.Add(72*time.Hour).Format("20060102T150405Z")+".db")
+	if err := os.WriteFile(ahead, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	want("dated days ahead, even just started", now.Add(time.Minute), "future: the newest nightly backup is dated ")
+	want("within a day ahead", now.Add(49*time.Hour), "ok")
+}
+
+// A file that only looks like a nightly backup neither stands in for one nor
+// stops the next one being taken.
+func TestNightlyIgnoresStrayNames(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Date(2026, 11, 1, 5, 0, 0, 0, time.UTC)
+	b := &nightlyBackup{dir: dir, started: now.Add(-2 * time.Hour)}
+	write := func(name string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("vcrx-nightly-old.db")
+	if !nightlyDue(dir, now) {
+		t.Fatal("only a stray file: not due")
+	}
+	if got := b.state(now); got != "overdue: there is no nightly backup" {
+		t.Fatalf("only a stray file: %q", got)
+	}
+	write("vcrx-nightly-20261101T001000Z.db")
+	if nightlyDue(dir, now) {
+		t.Fatal("today's backup beside a stray file: due again")
+	}
+	if got := b.state(now); got != "ok" {
+		t.Fatalf("today's backup beside a stray file: %q", got)
+	}
 }
 
 type fakeScans struct{ live bool }
