@@ -36,7 +36,7 @@ object LiveRows {
         fun add(id: String, title: String, list: List<LiveChannel>) {
             if (list.isNotEmpty()) out += LiveRow(id, title, list)
         }
-        add(FAVOURITES, "Favourites", channels.filter { it.id in favourites })
+        add(FAVOURITES, "Favorites", channels.filter { it.id in favourites })
         add(RECENT, "Recently Watched", recent.distinct().mapNotNull { byId[it] })
         val groups = LinkedHashMap<String, MutableList<LiveChannel>>()
         val ungrouped = ArrayList<LiveChannel>()

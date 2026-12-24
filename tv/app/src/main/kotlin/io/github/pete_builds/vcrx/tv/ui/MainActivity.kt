@@ -40,6 +40,7 @@ import io.github.pete_builds.vcrx.tv.ui.connect.NearbyDevicesGate
 import io.github.pete_builds.vcrx.tv.ui.collection.CollectionScreen
 import io.github.pete_builds.vcrx.tv.ui.details.DetailsScreen
 import io.github.pete_builds.vcrx.tv.ui.details.playTitle
+import io.github.pete_builds.vcrx.tv.ui.friends.FriendScreen
 import io.github.pete_builds.vcrx.tv.ui.guide.GuideScreen
 import io.github.pete_builds.vcrx.tv.ui.audiobooks.AudiobookNav
 import io.github.pete_builds.vcrx.tv.ui.audiobooks.LocalAudiobookNav
@@ -151,6 +152,10 @@ class MainActivity : ComponentActivity() {
                 composable<CollectionRoute> { entry ->
                     val route = entry.toRoute<CollectionRoute>()
                     CollectionScreen(route.collectionId, route.name)
+                }
+                composable<FriendRoute> { entry ->
+                    val route = entry.toRoute<FriendRoute>()
+                    FriendScreen(route.peerId, route.itemId, route.peerName)
                 }
                 composable<GuideRoute> { entry -> GuideScreen(entry.toRoute<GuideRoute>().channelId) }
                 composable<ProfilesRoute> { ProfilePickerScreen() }

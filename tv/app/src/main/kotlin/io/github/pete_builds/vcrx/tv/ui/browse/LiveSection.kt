@@ -424,7 +424,7 @@ private fun ChannelCard(
                     }
                 }
                 if (favourite) {
-                    Icon(Icons.Filled.Star, contentDescription = "Favourite", tint = Accent,
+                    Icon(Icons.Filled.Star, contentDescription = "Favorite", tint = Accent,
                         modifier = Modifier.align(Alignment.TopEnd).padding(6.dp).size(18.dp))
                 }
             }
@@ -477,7 +477,7 @@ private fun LiveHero(c: LiveChannel, favourite: Boolean, now: Long) {
             Column(Modifier.width(520.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Label(LiveTv.label(c), style = MaterialTheme.typography.labelMedium, color = Accent, caps = true)
-                    if (favourite) Icon(Icons.Filled.Star, contentDescription = "Favourite", tint = Accent, modifier = Modifier.size(16.dp))
+                    if (favourite) Icon(Icons.Filled.Star, contentDescription = "Favorite", tint = Accent, modifier = Modifier.size(16.dp))
                 }
                 Text(p?.title ?: c.name, style = MaterialTheme.typography.headlineSmall, color = White, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (p != null) {
@@ -497,7 +497,7 @@ private fun LiveHero(c: LiveChannel, favourite: Boolean, now: Long) {
                 LiveTv.nextLine(c) { time.format(java.util.Date(it)) }.takeIf { it.isNotEmpty() }?.let {
                     Label(it, style = MaterialTheme.typography.labelMedium, color = Gray)
                 }
-                Label(if (favourite) "Hold OK to remove from Favourites" else "Hold OK to add to Favourites",
+                Label(if (favourite) "Hold OK to remove from Favorites" else "Hold OK to add to Favorites",
                     style = MaterialTheme.typography.labelSmall, color = Gray.copy(alpha = 0.7f))
             }
         }

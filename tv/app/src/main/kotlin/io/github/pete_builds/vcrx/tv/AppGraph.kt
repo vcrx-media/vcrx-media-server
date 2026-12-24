@@ -6,6 +6,7 @@ import android.content.res.Resources
 import android.os.Build
 import android.os.SystemClock
 import coil3.ImageLoader
+import coil3.SingletonImageLoader
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.crossfade
 import io.github.pete_builds.vcrx.data.PlaybackEventSender
@@ -32,6 +33,8 @@ import io.github.pete_builds.vcrx.tv.music.AudiobookPlayer
 import io.github.pete_builds.vcrx.tv.music.MusicPlayer
 import io.github.pete_builds.vcrx.net.AuthInterceptor
 import io.github.pete_builds.vcrx.net.ServerApi
+import io.github.pete_builds.vcrx.net.friendImageClient
+import io.github.pete_builds.vcrx.net.friendSessions
 import io.github.pete_builds.vcrx.net.ApiJson
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
@@ -118,6 +121,18 @@ class AppGraph(context: Context) {
             .build()
     }
 
+    /** Pictures from friends' servers, in a queue of their own ([friendImageClient]). */
+    val friendImages: ImageLoader by lazy {
+        val client = friendImageClient(httpClient)
+        ImageLoader.Builder(appContext)
+            .components { add(OkHttpNetworkFetcherFactory(callFactory = { client })) }
+            // The app's one memory cache: a second would take a second share of a small TV's memory.
+            .memoryCache { SingletonImageLoader.get(appContext).memoryCache }
+            .diskCache(null)
+            .crossfade(true)
+            .build()
+    }
+
     private val signedOutEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
 
     /** Emits when any request gets a 401; the UI returns to the Login screen. */
@@ -141,7 +156,7 @@ class AppGraph(context: Context) {
         if (rewound != null) rewindState.value = rewound else signedOutEvents.tryEmit(Unit)
     }
 
-    val playbackEvents = PlaybackEventSender(context, api, json, appScope).apply {
+    val playbackEvents = PlaybackEventSender(context, api, json, appScope, friends = friendSessions(api)).apply {
         // The server has the new place by now.
         onStopSent = { updateHomeScreen() }
     }

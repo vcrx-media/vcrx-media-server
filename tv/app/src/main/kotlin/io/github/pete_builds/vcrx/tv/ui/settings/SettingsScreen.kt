@@ -232,7 +232,7 @@ private fun SubtitleSettings() {
                 ChoiceRow("Size", style.size, SubtitleSize.entries, Describe::size, "How large the letters are.", { v -> setStyle { it.copy(size = v) } }, enabled = style.custom)
             }
             item(key = "color") {
-                ChoiceRow("Colour", style.color, SubtitleColor.entries, Describe::color, "The colour of the letters.", { v -> setStyle { it.copy(color = v) } }, enabled = style.custom)
+                ChoiceRow("Color", style.color, SubtitleColor.entries, Describe::color, "The color of the letters.", { v -> setStyle { it.copy(color = v) } }, enabled = style.custom)
             }
             item(key = "background") {
                 ChoiceRow(
@@ -465,7 +465,7 @@ private fun VideoSettings() {
             ToggleRow(
                 "Dolby Vision",
                 v.dolbyVision,
-                "Off for a TV that shows Dolby Vision with the wrong colours.",
+                "Off for a TV that shows Dolby Vision with the wrong colors.",
                 { on -> update { it.copy(video = it.video.copy(dolbyVision = on)) } },
             )
         }

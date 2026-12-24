@@ -96,7 +96,8 @@ data class WatchState(
 @Serializable
 data class Track(
     val id: Long,
-    val kind: String,
+    /** A friend's server's tracks name none. */
+    val kind: String = "",
     val index: Int? = null,
     val codec: String? = null,
     val language: String? = null,

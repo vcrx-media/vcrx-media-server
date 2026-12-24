@@ -47,7 +47,6 @@ import io.github.pete_builds.vcrx.net.SubtitleSource
 import io.github.pete_builds.vcrx.tv.settings.Languages
 import io.github.pete_builds.vcrx.tv.settings.Preferences
 import io.github.pete_builds.vcrx.tv.settings.SubtitleStyle
-import io.github.pete_builds.vcrx.tv.ui.components.episodeCode
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -115,6 +114,8 @@ class PlaybackController(
     private val extraId: Long? = null,
     /** Set when playing a file from another media server on the home network rather than a VCRX item. */
     private val dlna: DlnaVideo? = null,
+    /** Set when the item is on a friend's server; [itemId] is its id there. */
+    val friend: Friend? = null,
 ) {
     private val graph = activity.graph
 
@@ -282,7 +283,11 @@ class PlaybackController(
             try {
                 // Details give the show (for subtitle choices), Up Next and the saved position.
                 // A failure or a slow answer never blocks playback; the server still resumes.
-                val item = async { withTimeoutOrNull(DETAILS_TIMEOUT_MS) { runCatching { graph.api.item(itemId) }.getOrNull() } }
+                val item = async {
+                    withTimeoutOrNull(DETAILS_TIMEOUT_MS) {
+                        runCatching { graph.api.itemFrom(friend, itemId) }.getOrNull()
+                    }
+                }
                 val probed = async(Dispatchers.Default) { CapabilityProbe.probe(activity) }
                 details = item.await()
                 nextEpisode = details?.takeIf { it.kind == "episode" }?.nextEpisode
@@ -300,7 +305,7 @@ class PlaybackController(
                 }
                 open(capabilities, start)
             } catch (e: ApiException) {
-                phase = phaseFor(e)
+                phase = phaseFor(e, friend)
             }
         }
     }
@@ -315,13 +320,13 @@ class PlaybackController(
             try {
                 open(capabilities, if (resume) ask.positionMs else 0L)
             } catch (e: ApiException) {
-                phase = phaseFor(e)
+                phase = phaseFor(e, friend)
             }
         }
     }
 
     private suspend fun open(capabilities: Capabilities, startMs: Long?) {
-        val created = graph.api.startPlayback(PlaybackRequest(itemId, versionId, startMs, capabilities, extraId))
+        val created = graph.api.startPlayback(PlaybackRequest(itemId, versionId, startMs, capabilities, extraId), friend?.peerId)
         if (released) return
         markers = created.markers
         skipMode = created.skipMarkers
@@ -497,7 +502,7 @@ class PlaybackController(
                 positionMs = position()
                 if (phase == Phase.Starting) phase = Phase.Playing
             } catch (e: ApiException) {
-                if (!released && timeline.isCurrent(seek)) convertedFailed(phaseFor(e))
+                if (!released && timeline.isCurrent(seek)) convertedFailed(phaseFor(e, friend))
             }
         }
     }
@@ -659,7 +664,7 @@ class PlaybackController(
                 error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
                     error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT
                 ) -> Phase.Failed("Lost the connection to the media server.", false)
-            http != null -> streamFailure(http.responseCode, http.responseBody, graph.json)
+            http != null -> streamFailure(http.responseCode, http.responseBody, graph.json, friend)
             error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
                 error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ->
                 Phase.Failed("Lost the connection to the server.", false)
@@ -688,8 +693,7 @@ class PlaybackController(
     fun playNext() {
         val next = (phase as? Phase.UpNext)?.next ?: return
         countdown?.cancel()
-        val title = listOfNotNull(next.showTitle, episodeCode(next), next.title).joinToString("  ")
-        activity.startActivity(PlayerActivity.intent(activity, next.id, null, StartRequest.Default, title))
+        activity.startActivity(PlayerActivity.intent(activity, nextPlay(next, friend)))
         activity.finish()
     }
 
@@ -904,12 +908,12 @@ class PlaybackController(
 
     /** The viewer chose [candidate] (null: off). Applies it and remembers it for this title and its show. */
     private fun chooseSubtitle(candidate: SubtitleCandidate?) {
-        if (dlna == null) graph.preferences.rememberSubtitle(itemId, details?.showId, SubtitlePicker.sticky(candidate))
+        if (keepsSubtitleChoices(dlna != null, friend)) graph.preferences.rememberSubtitle(itemId, details?.showId, SubtitlePicker.sticky(candidate))
         val subs = converted
         if (subs != null) selectConverted(candidate?.let { subs.source(it) }) else selectDirect(candidate)
     }
 
-    private fun sticky(): StickyChoice? = if (dlna != null) null else graph.preferences.stickySubtitle(itemId, details?.showId)
+    private fun sticky(): StickyChoice? = if (!keepsSubtitleChoices(dlna != null, friend)) null else graph.preferences.stickySubtitle(itemId, details?.showId)
 
     private fun subtitleLabel(candidate: SubtitleCandidate): String {
         converted?.let { subs -> subs.source(candidate)?.let { return subs.label(it) } }
@@ -979,7 +983,7 @@ class PlaybackController(
                 if (convertedChoice != source) return@launch
                 convertedChoice = null
                 subtitlesOn = false
-                say("Subtitles could not be loaded: ${e.message.orEmpty()}")
+                say(friend?.let { "Subtitles could not be loaded from ${it.name}." } ?: "Subtitles could not be loaded: ${e.message.orEmpty()}")
             }
         }
     }
