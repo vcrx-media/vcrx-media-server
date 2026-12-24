@@ -3,7 +3,9 @@
 // notice: a page that throws, a page showing "null" or "undefined", a page
 // missing its main content, a details panel without its writers, release date
 // or votes, a video that does not play, search as you type that
-// lists nothing, a C key or CC button that does not toggle captions, a
+// lists nothing, a film's Related row that is missing, lists the film itself, sits
+// below Technical details, does not open its card or come back, or breaks the
+// page when its request fails, a C key or CC button that does not toggle captions, a
 // picture subtitle missing from the subtitle menu or choosable there, a
 // pre-roll that does not play before a movie or whose Skip does not start it, a
 // loading cursor left showing once a page has loaded or not shown, a
@@ -333,6 +335,48 @@ async function main() {
     if (look.round !== "50%") fail("details look", `cast photos are not circles (border-radius ${look.round})`);
     const rgb = (look.base.match(/\d+/g) || []).map(Number);
     if (!look.washed || rgb.length < 3 || !(rgb[2] > rgb[0] && rgb[2] > rgb[1])) fail("details look", `no blue wash from the navy fanart: washed=${look.washed} base="${look.base}"`);
+
+    // Related: the other films the dev server's NFOs tie to Harbor Lights,
+    // above Technical details; a card opens its page and Back returns. With the
+    // request failing, the page has everything else and no row.
+    console.log("related row");
+    const row = await evaluate(`${wait(`document.querySelector("#view .related .card")`)}
+      const r = document.querySelector("#view .related");
+      const b = document.querySelector("#view button.file-facts-toggle");
+      const cards = r ? [...r.querySelectorAll(".card")] : [];
+      return { title: r ? r.querySelector("h2").textContent : "", names: cards.map((c) => c.title), first: cards[0] ? cards[0].getAttribute("href") : "",
+        above: !!(r && b && (r.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING)) };`);
+    if (row.title !== "Related" || !row.names.includes("Copper Valley")) fail("related", `no Related row with Copper Valley: ${JSON.stringify(row)}`);
+    else {
+      if (row.names.includes("Harbor Lights")) fail("related", "the film is in its own Related row");
+      if (!row.above) fail("related", "the row is not above Technical details");
+      const opened = await evaluate(`
+        document.querySelector("#view .related .card").click();
+        ${wait(`location.hash === ${JSON.stringify(row.first)} && document.querySelector("#view .hero h1")?.textContent === ${JSON.stringify(row.names[0])}`)}
+        const there = document.querySelector("#view .hero h1")?.textContent;
+        history.back();
+        ${wait(`location.hash === "#/item/${ids.cast}" && document.querySelector("#view .hero h1")?.textContent === "Harbor Lights"`)}
+        return { there, back: document.querySelector("#view .hero h1")?.textContent };`);
+      if (opened.there !== row.names[0]) fail("related", `the card opened "${opened.there}", not "${row.names[0]}"`);
+      if (opened.back !== "Harbor Lights") fail("related", `Back shows "${opened.back}"`);
+    }
+    exceptions = [];
+    const broken = await evaluate(`
+      const real = window.fetch;
+      let asked = 0;
+      window.fetch = (u, o) => (String(u).endsWith("/related") ? (asked++, Promise.reject(new TypeError("down"))) : real(u, o));
+      try {
+        location.hash = "#/";
+        ${wait(`document.querySelector("#view .row")`)}
+        location.hash = "#/item/${ids.cast}";
+        ${wait(`asked && document.querySelector("#view button.file-facts-toggle")`)}
+        await new Promise((r) => setTimeout(r, 300));
+        return { asked, row: !!document.querySelector("#view .related"), button: !!document.querySelector("#view button.file-facts-toggle"),
+          error: !!document.querySelector("#view .error-box") };
+      } finally {
+        window.fetch = real;
+      }`);
+    if (!broken.asked || broken.row || !broken.button || broken.error || exceptions.length) fail("related", `with its request failing: ${JSON.stringify(broken)} ${exceptions[0] || ""}`);
   }
 
   // The file's own facts stay off a movie's page and an episode's until

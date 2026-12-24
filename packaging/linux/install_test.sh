@@ -33,14 +33,25 @@ cat > "$stub/systemctl" << 'S'
 #!/bin/sh
 echo "systemctl $*" >> "$LOG"
 case "$1" in
-  is-active) [ "${FAIL:-}" != start ] && [ -f "$STATE/running" ] || exit 3 ;;
+  is-active)
+    case "${FAIL:-}" in start | dead | loop) exit 3 ;; esac
+    [ -f "$STATE/running" ] || exit 3 ;;
+  is-failed) [ "${FAIL:-}" = dead ] || exit 1 ;;
+  # A crash loop has restarted once more each time it is asked.
+  show)
+    n=0
+    [ "${FAIL:-}" != loop ] || { n=$(($(cat "$STATE/restarts" 2> /dev/null || echo 0) + 1)); echo "$n" > "$STATE/restarts"; }
+    echo "$n" ;;
   stop)
     [ "${FAIL:-}" = stop ] && exit 1
     rm -f "$STATE/running"
     # The terminal goes away while the server is stopping.
     [ "${FAIL:-}" != hangup ] || kill -HUP "$PPID" ;;
   disable) [ "${FAIL:-}" = stop ] && exit 1; rm -f "$STATE/running" ;;
-  daemon-reload) [ "${FAIL:-}" != reload ] || exit 1 ;;
+  daemon-reload)
+    [ "${FAIL:-}" != reload ] || exit 1
+    # The terminal goes away with the new program in place.
+    [ "${FAIL:-}" != reloadhup ] || kill -HUP "$PPID" ;;
   restart) [ "${FAIL:-}" != restart ] || exit 1; : > "$STATE/running" ;;
   start) : > "$STATE/running" ;;
 esac
@@ -82,6 +93,8 @@ case "${FAIL:-}:$last" in
 esac
 PATH=/usr/bin:/bin exec mv "$@"
 S
+# Waiting takes no time here.
+printf '#!/bin/sh\nexit 0\n' > "$stub/sleep"
 cat > "$stub/runuser" << 'S'
 #!/bin/sh
 shift 3 # -u vcrx --
@@ -110,7 +123,12 @@ case "\$1" in
   healthcheck)
     port="\${VCRX_PORT:-\$(sed -n 's/^port: *//p' "\$VCRX_CONFIG_FILE")}"
     port="\${port:-3750}"
-    [ "\$port" = "\${OTHER_PORT:-}" ] || { [ -f "\$STATE/running" ] && [ "\$port" = "\${EXPECT_PORT:-3750}" ]; } ;;
+    [ "\$port" != "\${OTHER_PORT:-}" ] || exit 0
+    [ -f "\$STATE/running" ] && [ "\$port" = "\${EXPECT_PORT:-3750}" ] || exit 1
+    # SLOW: the number of questions that go by before it listens.
+    n=\$((\$(cat "\$STATE/asked" 2> /dev/null || echo 0) + 1))
+    echo "\$n" > "\$STATE/asked"
+    [ "\$n" -gt "\${SLOW:-0}" ] ;;
   migrate-check) echo "migrate-check as=\${AS:-root} \$*" >> "\$LOG"; [ "\${FAIL:-}" != dryrun ] ;;
 esac
 S
@@ -119,7 +137,7 @@ S
 
 root="$work/root"
 # A PATH with only the stubs and the base system, so a real ffmpeg is not found.
-run() { PATH="$stub:/usr/bin:/bin" VCRX_ROOT="$root" VCRX_WAIT=1 bash "$work/release/install.sh" "$@" > "$work/out" 2>&1; }
+run() { PATH="$stub:/usr/bin:/bin" VCRX_ROOT="$root" VCRX_WAIT="${WAIT:-60}" bash "$work/release/install.sh" "$@" > "$work/out" 2>&1; }
 ok() { run "$@" || { cat "$work/out" >&2; fail "install.sh $* failed"; }; }
 refused() { # expected-text args...
   local want=$1
@@ -221,6 +239,23 @@ FAIL=hangup refused "The old version is running again"
 [ -f "$STATE/running" ] || fail "the server was left stopped after a hangup"
 [ "$("$root/usr/local/bin/vcrx" version)" = v1.1.0 ] || fail "the binary changed after a hangup"
 
+# The same after the program was replaced: the new one is started.
+release v1.1.1
+: > "$LOG"
+: > "$STATE/running"
+FAIL=reloadhup refused "the new version is installed and was started"
+has "systemctl start vcrx.service"
+[ -f "$STATE/running" ] || fail "the server was left stopped after a late hangup"
+[ "$("$root/usr/local/bin/vcrx" version)" = v1.1.1 ] || fail "the new binary is not there"
+: > "$LOG"
+rm -f "$STATE/running"
+FAIL=reloadhup refused "installed but did not start"
+hasnt "systemctl start vcrx.service"
+release v1.1.0
+: > "$STATE/running"
+EXPECT_PORT=4000 ok
+release v1.2.0
+
 # A server that was not running is not started by a failed update.
 : > "$LOG"
 rm -f "$STATE/running"
@@ -261,6 +296,25 @@ EXPECT_PORT=4100 ok
 grep -q ':4100/ from your network' "$work/out" || fail "the message does not name the port in vcrx.yaml"
 /bin/cp "$work/env.port" "$root/etc/vcrx/vcrx.env"
 echo "server_name: Mine" > "$root/etc/vcrx/vcrx.yaml"
+release v1.2.0
+
+# A long migration is waited for.
+rm -f "$STATE/asked"
+: > "$STATE/running"
+release v1.1.0
+SLOW=40 EXPECT_PORT=4000 ok
+grep -q "still waiting for v1.1.0" "$work/out" || fail "nothing was said during a long wait"
+# Past the limit it says the server may still be at work.
+rm -f "$STATE/asked"
+SLOW=1000 EXPECT_PORT=4000 WAIT=5 refused "no answer after 5 seconds. The server may still be upgrading"
+# A crash loop and a failed service end the wait at once.
+for broken in loop dead; do
+  rm -f "$STATE/restarts"
+  : > "$LOG"
+  FAIL=$broken refused "did not answer"
+  if grep -q "no answer after" "$work/out"; then fail "$broken: waited to the limit"; fi
+  [ "$(grep -c 'systemctl is-failed' "$LOG")" -le 3 ] || fail "$broken: did not stop early"
+done
 release v1.2.0
 
 # A binary that does not run on this computer is never installed.
