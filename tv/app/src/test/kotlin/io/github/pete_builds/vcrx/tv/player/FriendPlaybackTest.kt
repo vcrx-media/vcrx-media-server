@@ -38,7 +38,8 @@ class FriendPlaybackTest {
         assertEquals("Robin's server could not play this.", (phaseFor(ApiException.BadResponse(words), robin) as Phase.Failed).message)
         val body = """{"error":"session_terminated","message":"$words"}""".toByteArray()
         assertEquals("Playback from Robin's server was stopped.", streamFailure(410, body, ApiJson, robin).message)
-        assertEquals("Robin's server will not play this here.", streamFailure(403, body, ApiJson, robin).message)
+        val refused = """{"error":"refused","message":"$words"}""".toByteArray()
+        assertEquals("Robin's server will not play this here.", streamFailure(403, refused, ApiJson, robin).message)
         assertEquals("Robin's server could not show this (HTTP 410).", friendError(ApiException.Http(410, "x", words), robin.name).message)
         assertFalse(friendError(ApiException.BadResponse(words), robin.name).message.orEmpty().contains(words))
     }
