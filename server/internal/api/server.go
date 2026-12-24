@@ -55,6 +55,9 @@ type Server struct {
 	Artwork    *artwork.Service
 	Subtitles  *subtitles.Service
 	Remux      *remux.Service
+	// Hardware is how the configured graphics device tested at startup; nil
+	// when none is configured.
+	Hardware *remux.HardwareStatus
 	// HLS writes converted streams as HLS for clients that report
 	// hls_stream (Safari). Nil turns it off.
 	HLS *remux.HLS

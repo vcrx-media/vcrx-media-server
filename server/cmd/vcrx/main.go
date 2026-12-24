@@ -278,6 +278,25 @@ func canTranscode(ctx context.Context, rmx *remux.Service, limit int, log *slog.
 	return true
 }
 
+// probeHardware tries the configured graphics device and logs once whether it
+// converts video. It returns nil when none is configured. The CPU does the work
+// whenever the device cannot, so nothing here stops the server.
+func probeHardware(ctx context.Context, rmx *remux.Service, device string, canTranscode bool, log *slog.Logger) *remux.HardwareStatus {
+	if device == "" {
+		return nil
+	}
+	st := remux.HardwareStatus{Device: device, Reason: "video transcoding is off"}
+	if canTranscode {
+		st = rmx.ProbeHardware(ctx, device)
+	}
+	if st.Active {
+		log.Info("video is converted on the graphics chip; HDR and split-screen IPTV stay on the processor", "device", device)
+	} else {
+		log.Warn("the graphics chip is not used; video is converted on the processor", "device", device, "reason", st.Reason)
+	}
+	return &st
+}
+
 // scanAdapter lets the API start scans without depending on the library package.
 type scanAdapter struct{ m *library.Manager }
 
@@ -336,6 +355,7 @@ func serve() error {
 	rmx.SetMaxTranscodes(cfg.MaxTranscodes)
 	rmx.SetMaxTranscodeHeight(cfg.MaxTranscodeHeight)
 	pb := &playback.Service{DB: a.db, Catalog: cat, CanRemux: true, CanTranscode: canTranscode(ctx, rmx, cfg.MaxTranscodes, log)}
+	hardware := probeHardware(ctx, rmx, cfg.TranscodeDevice, pb.CanTranscode, log)
 	// Safari plays converted streams only as HLS, written to disk per session
 	// under the same slot limits.
 	hls, err := remux.NewHLS(rmx, cfg.HLSDir(), log.With("component", "hls"))
@@ -438,7 +458,7 @@ func serve() error {
 		DB: a.db, Log: log.With("component", "http"), Version: version, ServerName: cfg.ServerName, ServerID: serverID,
 		Auth: authStore, Limiter: auth.NewLimiter(10, 15*time.Minute), Catalog: cat, Playback: pb,
 		Artwork: art, Admin: adm, Scans: scanAdapter{scans},
-		Activity: &activity.Service{DB: a.db}, Webhooks: hooks, Remux: rmx, HLS: hls, WebDir: os.Getenv("VCRX_WEB_DIR"),
+		Activity: &activity.Service{DB: a.db}, Webhooks: hooks, Remux: rmx, Hardware: hardware, HLS: hls, WebDir: os.Getenv("VCRX_WEB_DIR"),
 		Subtitles:        subtitles.New(cfg.SubtitleCacheDir(), cfg.FFmpegPath, log.With("component", "subtitles")),
 		SubSearch:        subs,
 		LibraryRoots:     func(ctx context.Context) (map[string]string, error) { return rootStates(ctx, adm) },
