@@ -6,6 +6,10 @@ import io.github.pete_builds.vcrx.net.Profile
 import io.github.pete_builds.vcrx.net.User
 import io.github.pete_builds.vcrx.net.WatchState
 import java.io.IOException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -86,12 +90,57 @@ class WatchNextSyncTest {
         assertEquals(emptyList<Published>(), screen.held)
     }
 
+    @Test
+    fun `rows that cannot be read are not written over`() = runTest {
+        sync.sync()
+        screen.unreadable = true
+        sync.sync()
+        assertEquals(1, screen.held.size)
+    }
+
+    @Test
+    fun `clearing unreadable rows still deletes and keeps what was remembered`() = runTest {
+        sync.sync()
+        screen.dismissed = mapOf("srv:7:9" to 5L)
+        screen.unreadable = true
+        sync.clear()
+        assertEquals(emptyList<Published>(), screen.held)
+        assertEquals(mapOf("srv:7:9" to 5L), screen.dismissed)
+    }
+
+    @Test
+    fun `a title that gains a wide picture is fetched again`() = runTest {
+        source.wide = false
+        sync.sync()
+        assertEquals("poster", screen.held.single().art)
+        source.wide = true
+        sync.sync()
+        assertEquals("backdrop", screen.held.single().art)
+        assertEquals("new", screen.held.single().picture)
+    }
+
+    @Test
+    fun `many asks at once are answered by one run after the one under way`() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        source.wait = gate
+        val all = List(6) { launch { sync.sync() } }
+        runCurrent()
+        gate.complete(Unit)
+        all.joinAll()
+        assertEquals(2, source.asked)
+    }
+
     private class FakeSource : WatchNextSource {
+        var wide = true
+        var wait: CompletableDeferred<Unit>? = null
+        var asked = 0
         var profile = Profile(7, "Sam")
         var down = false
         var duringPicture: () -> Unit = {}
 
         override suspend fun me(): User {
+            asked++
+            wait?.await()
             if (down) throw ApiException.Unreachable(IOException("off"))
             return User(id = 7, username = "sam", kind = "profile")
         }
@@ -99,7 +148,8 @@ class WatchNextSyncTest {
         override suspend fun profiles() = listOf(profile)
 
         override suspend fun continueWatching() = listOf(
-            Item(id = 1, kind = "movie", title = "Invented Film", hasBackdrop = true, watch = WatchState(positionMs = 10, lastPlayedAt = 900)),
+            Item(id = 1, kind = "movie", title = "Invented Film", hasPoster = true, hasBackdrop = wide,
+                watch = WatchState(positionMs = 10, lastPlayedAt = 900)),
         )
 
         override suspend fun picture(itemId: Long, kind: String): ByteArray {
@@ -112,16 +162,20 @@ class WatchNextSyncTest {
         val held = ArrayList<Published>()
         val pictured = ArrayList<String>()
         private var nextId = 1L
+        var unreadable = false
 
-        override fun rows() = held.toList()
+        override fun rows() = if (unreadable) null else held.toList()
 
         override fun insert(card: Card, picture: ByteArray?) {
             if (picture != null) pictured += card.key
-            held += Published(nextId++, card.key, true, card.print, card.engagedAt, picture?.let { "p" })
+            held += Published(nextId++, card.key, true, card.print, card.engagedAt, picture?.let { "p" },
+                WatchNextRules.heldArt(null, card, picture != null))
         }
 
         override fun update(row: Published, card: Card, picture: ByteArray?) {
-            held[held.indexOfFirst { it.rowId == row.rowId }] = row.copy(print = card.print, engagedAt = card.engagedAt)
+            if (picture != null) pictured += card.key
+            held[held.indexOfFirst { it.rowId == row.rowId }] = row.copy(print = card.print, engagedAt = card.engagedAt,
+                picture = picture?.let { "new" } ?: row.picture, art = WatchNextRules.heldArt(row, card, picture != null))
         }
 
         override fun delete(row: Published) {

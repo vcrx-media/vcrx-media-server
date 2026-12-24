@@ -4,6 +4,7 @@ import io.github.pete_builds.vcrx.net.ApiException
 import io.github.pete_builds.vcrx.net.Item
 import io.github.pete_builds.vcrx.net.Profile
 import io.github.pete_builds.vcrx.net.User
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -22,7 +23,8 @@ interface WatchNextSource {
 
 /** Our rows on the home screen, and what is remembered between runs. */
 interface WatchNextScreen {
-    fun rows(): List<Published>
+    /** Our rows, or null when they could not be read, which is not the same as none. */
+    fun rows(): List<Published>?
 
     /** [picture] is new bytes for the card, or null to publish it without a new picture. */
     fun insert(card: Card, picture: ByteArray?)
@@ -55,38 +57,49 @@ class WatchNextSync(
     private val running = Mutex()
     private val writing = Any()
     private var cleared = 0
+    private val asked = AtomicInteger()
 
     /** Takes everything off the home screen now; a sync under way publishes nothing after this. */
     fun clear() = synchronized(writing) {
         cleared++
-        screen.dismissed = WatchNextRules.keepDismissals(screen.rows(), screen.dismissed)
+        // Unreadable rows leave the memory as it was; they come down all the same.
+        screen.rows()?.let { screen.dismissed = WatchNextRules.keepDismissals(it, screen.dismissed) }
         screen.deleteAll()
         screen.publishedFor = null
     }
 
-    suspend fun sync() = running.withLock {
+    suspend fun sync() {
+        val turn = asked.incrementAndGet()
+        running.withLock {
+            // Asked again while waiting: the later one does the work, once.
+            if (turn == asked.get()) bringUpToDate()
+        }
+    }
+
+    private suspend fun bringUpToDate() {
         val mine = session()
         if (mine == null || screen.publishedFor.let { it != null && it != mine }) clear()
-        if (mine == null) return@withLock
+        if (mine == null) return
         val started = synchronized(writing) { cleared }
         try {
             val me = source.me()
             if (!RoomRules.allowed(me, RoomRules.household(me, source::profiles))) {
                 clear()
-                return@withLock
+                return
             }
             val row = source.continueWatching()
-            val published = screen.rows()
+            // Writing without knowing what is there would double every card.
+            val published = screen.rows() ?: return
             val cards = WatchNextRules.cards(row, server(), me.id, published, now())
             val plan = WatchNextRules.plan(cards, published, screen.dismissed)
             // Fetched before anything is written, so clear() never waits for the network.
-            val needy = plan.insert + plan.update.filter { it.first.picture == null }.map { it.second }
+            val needy = plan.insert + plan.update.filter { WatchNextRules.needsPicture(it.first, it.second) }.map { it.second }
             val pictures = needy.mapNotNull { card ->
                 val bytes = card.art?.let { source.picture(card.itemId, it) }
                 bytes?.let { card.key to it }
             }.toMap()
             synchronized(writing) {
-                if (cleared != started || session() != mine) return@withLock
+                if (cleared != started || session() != mine) return
                 // Marked first: rows half written by a process that dies are still known to be this session's.
                 screen.publishedFor = mine
                 screen.dismissed = plan.dismissed
