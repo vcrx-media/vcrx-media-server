@@ -10,6 +10,17 @@ Each item says what was asked, what exists today, and the shape of the work, so 
 2. ~~Podcasts dashboard on the TV, like the phone's and the web's~~ (built in #193)
 3. ~~A better IPTV screen (item 6)~~ (built in #195; the guide grid is item 11)
 
+## Order of work (Pete, 2026-12-24)
+
+What VCRX lacks most is maturity rather than features. In this order:
+
+1. **Fix the bugs from the 2026-12-24 scan** (item 16).
+2. **Hardware transcoding on Intel graphics** (item 17).
+3. **Playback tests with real files** (item 18): Dolby Vision, 4K HDR and surround sound on a real TV.
+4. **An ARM image and a Linux installer** (item 19).
+5. **Two or three installs by friends**, on their own machines, fixing whatever trips them up (item 20).
+6. **The next device** (Apple TV, iPhone, Roku or another), chosen by what those people use. If nobody asks, build none.
+
 ## Asked for (Pete, 2026-11-30)
 
 ### 1. A quick splash animation when the app opens
@@ -146,6 +157,38 @@ Also asked the same day: item 1 above, changed to a splash animation, and items 
 **Asked:** titles from linked servers in the TV app, as the web app has them.
 
 **Shape of the work:** TV, using the routes the web app already uses.
+
+### 16. Bugs from the 2026-12-24 scan
+
+Each fix comes with a test that fails before it. The rest of the scan's findings are tracked outside this repository until they are fixed.
+
+- **A finished film comes back.** Finish a film on one device while another sits paused on it, then close the paused one within 10 minutes: its stop event clears the finished mark (`updateWatch` in `server/internal/playback/session.go`). Reproduced.
+- **Saved posters need the NAS.** `artwork.Get` stats the original before it looks in the cache, so a poster or video frame stored on the NAS is not shown while the NAS is unreachable, although a rendered copy is on disk. Posters from TMDb are not affected. Reproduced.
+- **A failed nightly backup is only logged.** `/readyz` checks the database and the library folders, and says nothing about backups. Read in code.
+- **Artwork copies are never deleted**, even after the source changes or the title is gone. Reproduced for posters; channel logos have no cleanup in the code either.
+- **A scan can stat a NAS file inside its database transaction** (`applyArt` in `server/internal/library/store.go`). Read in code: reproduce it or drop it.
+
+### 17. Hardware transcoding on Intel graphics
+
+**Today:** every video conversion runs on the CPU with libx264. `docs/PLAN.md` milestone 6 lists VA-API as still to come, and `docs/REFERENCE.md` holds the research.
+
+**Shape of the work:** server and Docker. VA-API through Intel's iHD driver, with the graphics device passed into the container. Off unless the device is there and a test encode works at startup, and libx264 as the fallback when a hardware encode fails. Cover HDR to SDR and burned-in subtitles (item 14), which need it most. Measure how many streams the real host holds with and without it, and set the limit from that.
+
+### 18. Playback tests with real files
+
+**Today:** `docs/PLAYBACK-COMPATIBILITY.md` says Dolby Vision has no sample and needs a real profile 5 and profile 8 file.
+
+**Shape of the work:** a short list of real files played on a real TV: Dolby Vision 5 and 8, HDR10 at 4K, and surround sound (AC-3, E-AC-3, DTS, TrueHD) through the TV or receiver. Write down for each what VCRX decided, what the screen and speakers did, and the TV's model. The files stay out of the repository.
+
+### 19. An ARM image and a Linux installer
+
+**Today:** the released image is `linux/amd64` only, and Docker is the only documented way to run the server. The server builds for Linux, macOS and Windows on a developer's machine (checked 2026-12-24); only the Linux image is run.
+
+**Shape of the work:** first, publish the image for `linux/arm64` too, and start it on ARM in CI, not only build it. Then a Linux download: the binary with its checksum, a systemd service with its own user, ffmpeg from the system's packages, and a documented update that backs up the database first. Both are tested on every release. Unraid, Synology, Homebrew and Windows wait until someone asks.
+
+### 20. Friends install it themselves
+
+**Shape of the work:** two or three people install a release on their own machines from the README alone, with no help. Everything that stops them becomes an issue, and fixing those comes before new features. Ask which devices they watch on; the answer picks the next app.
 
 ## Asked for earlier (Pete, 2026-11-03)
 
