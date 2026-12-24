@@ -17,6 +17,8 @@ sudo ./install.sh
 
 Then open `http://<server-ip>:3750/` from a device on the same network, create the admin account, and add your libraries in Settings > Libraries. Set up at once: until the admin exists, anyone on your network can claim the server. If a firewall is on, allow TCP 3750.
 
+Converting video on an Intel graphics processor is not available in this install yet: the service cannot open the graphics device.
+
 ## What it sets up
 
 | | |
