@@ -46,7 +46,7 @@ import io.github.pete_builds.vcrx.dlna.DlnaDevice
 import io.github.pete_builds.vcrx.dlna.DlnaEntry
 import io.github.pete_builds.vcrx.dlna.DlnaKind
 import io.github.pete_builds.vcrx.dlna.DlnaSearchState
-import io.github.pete_builds.vcrx.tv.discovery.rememberLocalNetworkAccess
+import io.github.pete_builds.vcrx.discovery.rememberLocalNetworkAccess
 import io.github.pete_builds.vcrx.tv.graph
 import io.github.pete_builds.vcrx.tv.music.MusicPlayer
 import io.github.pete_builds.vcrx.tv.player.PlayerActivity
