@@ -21,6 +21,10 @@ For every server deploy and every TV APK. A box is ticked only when the step ran
 - [ ] The release is a tag on `main` (`git tag vX.Y.Z && git push origin vX.Y.Z`) and its `release` workflow
       passed: the image is on ghcr.io for linux/amd64 and linux/arm64, labelled with the version, with an SBOM and
       build provenance, and its `Image pulls without a login` job passed (a server pulls without a login; a new package starts private).
+- [ ] The release page holds the server downloads and their `SHA256SUMS.txt` (the workflow attaches them). Add the
+      apps' sums to that file, never replace it: `gh release download vX.Y.Z -p SHA256SUMS.txt`, then
+      `shasum -a 256 vcrx-*.apk >> SHA256SUMS.txt`, then
+      `gh release upload vX.Y.Z vcrx-*.apk SHA256SUMS.txt --clobber`.
 - [ ] The version running now is noted, so there is something to go back to.
 - [ ] A migration is coming: the pre-migration backup will be written to `data/config/backups`; there is free space
       for another copy of the database.

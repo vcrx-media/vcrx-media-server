@@ -138,16 +138,45 @@ jobs:
             jq -e '[.manifests[]?.platform | select(.os == "linux") | .architecture] | contains(["amd64", "arm64"])' > /dev/null ||
             { echo "::error::$ref does not hold both linux/amd64 and linux/arm64"; exit 1; }
 
+  # The archives the release attaches. Built here, without write access; the
+  # job that attaches them only copies files.
+  downloads:
+    name: Build the downloads
+    needs: publish
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: server/go.mod
+          cache: false # nothing from another run goes into a release
+      - env:
+          REF_NAME: ${{ github.ref_name }}
+        run: scripts/release-archives.sh "$REF_NAME" dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: downloads
+          path: dist/
+          if-no-files-found: error
+
   # Announced only once the image pulls without a login: a release page whose
   # image a server cannot pull is a broken release. After making a new package
   # public, re-run the failed jobs and this one follows.
   github-release:
     name: GitHub release
-    needs: [publish, anonymous-pull]
+    needs: [publish, anonymous-pull, downloads]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: downloads
+          path: dist
       - uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3
         with:
           generate_release_notes: true
+          files: dist/*
+          fail_on_unmatched_files: true
