@@ -194,7 +194,7 @@ Each fix comes with a test that fails before it. The rest of the scan's findings
 
 ## Asked for earlier (Pete, 2026-11-03)
 
-### 7. Invites per person, not per device
+### 7. ~~Invites per person, not per device~~ (built in #270)
 
 **Asked:** "save this for later". An invite link should cover the person it was sent to, not only the first browser that opens it.
 
