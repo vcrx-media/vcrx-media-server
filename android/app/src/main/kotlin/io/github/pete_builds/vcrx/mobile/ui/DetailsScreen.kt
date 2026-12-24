@@ -39,6 +39,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import io.github.pete_builds.vcrx.details.Fact
+import io.github.pete_builds.vcrx.details.fileFacts
 import io.github.pete_builds.vcrx.mobile.R
 import io.github.pete_builds.vcrx.mobile.graph
 import io.github.pete_builds.vcrx.net.Item

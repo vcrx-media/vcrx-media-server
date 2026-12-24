@@ -33,10 +33,8 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -98,9 +96,9 @@ internal fun ShowDetails(item: Item, vm: DetailsViewModel, rowScroll: BringIntoV
         CompositionLocalProvider(LocalBringIntoViewSpec provides rowScroll, content = content)
     }
     val scrolled by remember { derivedStateOf { list.firstVisibleItemIndex > 2 } }
-    var technical by remember(episode?.id) { mutableStateOf(false) }
+    val technical = remember(episode?.id) { TechnicalPanel() }
     val technicalButton = remember { FocusRequester() }
-    CloseTechnicalOnBack(technical, list, technicalButton) { technical = false }
+    CloseTechnicalOnBack(technical, technicalButton)
 
     Box(Modifier.fillMaxSize()) {
         Backdrop(item, dimmed = scrolled)
@@ -132,7 +130,7 @@ internal fun ShowDetails(item: Item, vm: DetailsViewModel, rowScroll: BringIntoV
             val facts = episode?.let { webFacts(it) } ?: DetailFacts()
             if (facts.about.isNotEmpty()) item(key = "facts") { FactsList(facts.about) }
             if (facts.file.isNotEmpty()) item(key = TECHNICAL) {
-                TechnicalDetails(facts.file, technical, technicalButton) { technical = !technical }
+                TechnicalDetails(facts.file, technical, technicalButton)
             }
         }
     }

@@ -3,15 +3,13 @@
 // clients read the same. Pure, so unit tests cover it without a TV.
 package io.github.pete_builds.vcrx.tv.ui.details
 
+import io.github.pete_builds.vcrx.details.Fact
+import io.github.pete_builds.vcrx.details.fileFacts
 import io.github.pete_builds.vcrx.net.Item
-import io.github.pete_builds.vcrx.net.Track
-import io.github.pete_builds.vcrx.net.Version
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeParseException
 import java.util.Locale
-
-data class Fact(val label: String, val value: String)
 
 /** The Details section: [about] is on the page, [file] behind the Technical details button. */
 data class DetailFacts(val about: List<Fact> = emptyList(), val file: List<Fact> = emptyList())
@@ -86,17 +84,7 @@ fun webFacts(item: Item): DetailFacts {
         releaseDate(item.premiereDate)?.let { add(Fact(if (episode) "Aired" else "Released", it)) }
         ratingLines(item).takeIf { it.isNotEmpty() }?.let { add(Fact("Ratings", it)) }
     }
-    val file = buildList {
-        item.versions.forEachIndexed { i, v ->
-            val prefix = if (item.versions.size > 1) "Version ${i + 1} " else ""
-            add(Fact(prefix + "File", v.fileName))
-            add(Fact(prefix + "Video", videoLine(v)))
-            if (v.audioTracks.isNotEmpty()) add(Fact(prefix + "Audio", v.audioTracks.joinToString("\n") { trackName(it) }))
-            if (v.subtitleTracks.isNotEmpty()) add(Fact(prefix + "Subtitles", v.subtitleTracks.joinToString("\n") { trackName(it) }))
-            add(Fact(prefix + "Size", listOf(fileSize(v.size), bitrate(v.bitrate), v.container.orEmpty()).filter { it.isNotEmpty() }.joinToString(" · ")))
-        }
-    }
-    return DetailFacts(about, file)
+    return DetailFacts(about, fileFacts(item))
 }
 
 /** One line per rating, with the votes behind it when known: "IMDb 9.0 · 1M votes". */
@@ -106,25 +94,6 @@ private fun ratingLines(item: Item): String = listOf("imdb" to "IMDb", "tmdb" to
         listOfNotNull("$name ${oneDecimal(score)}", votes).joinToString(" · ")
     }
 }.joinToString("\n")
-
-private fun videoLine(v: Version): String = listOfNotNull(
-    v.resolution,
-    if (v.width != null && v.height != null) "${v.width}×${v.height}" else null,
-    v.videoCodec,
-    v.videoProfile,
-    v.bitDepth?.let { "$it-bit" },
-    v.hdrType?.uppercase(),
-).filter { it.isNotEmpty() }.joinToString(" · ")
-
-/** A track as the web names it: title, language, codec, channels, forced, file. */
-fun trackName(t: Track): String = listOfNotNull(
-    t.title,
-    t.language?.uppercase(),
-    t.codec,
-    t.channels?.takeIf { it > 0 }?.let { "$it ch" },
-    if (t.isForced) "forced" else null,
-    if (t.isExternal) "file" else null,
-).filter { it.isNotEmpty() }.joinToString(" · ")
 
 /** "1 h 49 min", or "45 min" under an hour, as the web writes a runtime. */
 fun webRuntime(ms: Long): String {
@@ -139,26 +108,6 @@ fun webClock(ms: Long): String {
     val mm = (t % 3600) / 60
     val ss = t % 60
     return if (hh > 0) "%d:%02d:%02d".format(Locale.US, hh, mm, ss) else "%d:%02d".format(Locale.US, mm, ss)
-}
-
-/** Binary units as the web shows a file size: "7.0 GB", "350 MB". */
-fun fileSize(bytes: Long): String {
-    if (bytes <= 0) return ""
-    val units = listOf("B", "KB", "MB", "GB", "TB")
-    var n = bytes.toDouble()
-    var i = 0
-    while (n >= 1024 && i < units.size - 1) {
-        n /= 1024
-        i++
-    }
-    return (if (n >= 10 || i == 0) "%.0f" else "%.1f").format(Locale.US, n) + " " + units[i]
-}
-
-/** "12.3 Mbps", or "640 kbps" under a megabit. */
-fun bitrate(bps: Long?): String = when {
-    bps == null || bps <= 0 -> ""
-    bps >= 1_000_000 -> "%.1f Mbps".format(Locale.US, bps / 1_000_000.0)
-    else -> "${Math.round(bps / 1000.0)} kbps"
 }
 
 private fun oneDecimal(v: Double): String = "%.1f".format(Locale.US, v)
