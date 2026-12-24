@@ -36,3 +36,32 @@ func TestDownloadRedirectsPassTheAddressGuard(t *testing.T) {
 		t.Error("a refused address was reached")
 	}
 }
+
+// A 401 or 403 from /download after the login worked is about that download;
+// from the search or the login it is about the account; a 404 is neither.
+func TestWhatARefusalIsAbout(t *testing.T) {
+	ctx := context.Background()
+	for _, c := range []struct {
+		name              string
+		key, password     string
+		status            int
+		account, download bool
+	}{
+		{"wrong key", "stale", "secret", 0, true, false},
+		{"wrong password", "fixture-api-key", "stale", 0, true, false},
+		{"download 401", "fixture-api-key", "secret", 401, false, true},
+		{"download 403", "fixture-api-key", "secret", 403, false, true},
+		{"download 404", "fixture-api-key", "secret", 404, false, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			fake := ostest.New(t)
+			fake.DownloadStatus = c.status
+			client := fake.Client("viewer", c.password)
+			client.APIKey = c.key
+			_, err := client.Download(ctx, 8000002)
+			if err == nil || errors.Is(err, opensubtitles.ErrRefused) != c.account || errors.Is(err, opensubtitles.ErrDownloadRefused) != c.download {
+				t.Fatalf("err %v: account %v, download %v", err, errors.Is(err, opensubtitles.ErrRefused), errors.Is(err, opensubtitles.ErrDownloadRefused))
+			}
+		})
+	}
+}

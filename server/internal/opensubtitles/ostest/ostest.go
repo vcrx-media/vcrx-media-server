@@ -59,6 +59,8 @@ type Server struct {
 	LinkStatus int
 	// LinkRedirect, when set, is where every download link redirects.
 	LinkRedirect string
+	// DownloadStatus, when set, is what /download answers after the login.
+	DownloadStatus int
 	// NoIDResults makes id searches find nothing, so the title stage runs.
 	NoIDResults bool
 	// LoginCount and the request log are for assertions.
@@ -188,6 +190,13 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		}
 	case "POST /api/v1/download":
 		if !s.authorised(w, r) {
+			return
+		}
+		s.mu.Lock()
+		refuse := s.DownloadStatus
+		s.mu.Unlock()
+		if refuse != 0 {
+			writeJSON(w, refuse, map[string]any{"message": "refused"})
 			return
 		}
 		var body struct {

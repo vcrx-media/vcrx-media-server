@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"log/slog"
 	"strconv"
 	"time"
 
@@ -20,9 +21,13 @@ import (
 
 const autoWatermark = "subtitles.auto_fetch_after_version_id"
 
-// quotaWait is how long the automatic fetch pauses after a quota refusal that
-// does not say when the quota resets.
-const quotaWait = 24 * time.Hour
+// refusalWait is how long the automatic fetch pauses after a refused key or
+// account, or a quota refusal that does not say when the quota resets.
+const refusalWait = 24 * time.Hour
+
+// autoCleaned marks that the tries an older version counted for a refused key
+// have been forgotten.
+const autoCleaned = "subtitles.auto_fetch_errors_cleared"
 
 // MaxAutoAttempts is how many searches a version gets before giving up.
 const MaxAutoAttempts = 4
@@ -44,6 +49,26 @@ func (s *Service) InitAuto(ctx context.Context) error {
 	}
 	_, err := s.DB.ExecContext(ctx, `INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT (key) DO NOTHING`,
 		autoWatermark, strconv.FormatInt(maxID, 10), s.now().UnixMilli())
+	if err != nil {
+		return err
+	}
+	return s.forgetOldErrors(ctx)
+}
+
+// forgetOldErrors gives versions whose last try ended in an error another
+// chance, once: a refused key used to count as such a try. Other tries are
+// kept: a broken link spent a download, and a "gave_up" row does not say what
+// its last try met.
+func (s *Service) forgetOldErrors(ctx context.Context) error {
+	var done int
+	if err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM settings WHERE key = ?`, autoCleaned).Scan(&done); err != nil || done > 0 {
+		return err
+	}
+	if _, err := s.DB.ExecContext(ctx, `DELETE FROM subtitle_fetch_attempts WHERE last_result = 'error'`); err != nil {
+		return err
+	}
+	_, err := s.DB.ExecContext(ctx, `INSERT INTO settings (key, value, updated_at) VALUES (?, '1', ?) ON CONFLICT (key) DO NOTHING`,
+		autoCleaned, s.now().UnixMilli())
 	return err
 }
 
@@ -67,7 +92,8 @@ func (s *Service) RunAuto(ctx context.Context, interval time.Duration) {
 		case <-s.kick:
 		case <-t.C:
 		}
-		if n, err := s.AutoPass(ctx); err != nil {
+		// A pause is logged once, when it starts.
+		if n, err := s.AutoPass(ctx); err != nil && !s.now().Before(s.pauseUntil) {
 			s.Log.Info("automatic subtitle fetch paused", "fetched", n, "why", err.Error())
 		} else if n > 0 {
 			s.Log.Info("automatic subtitle fetch", "fetched", n)
@@ -82,7 +108,8 @@ type candidate struct {
 
 // AutoPass fetches the preferred languages for new versions that have no
 // full (not forced-only) subtitle in them. It stops at the first sign that
-// the provider cannot help right now (offline, rate limited, quota used up)
+// the provider cannot help right now (offline, rate limited, quota used up,
+// key or account refused)
 // and leaves those versions for the next pass without counting an attempt.
 func (s *Service) AutoPass(ctx context.Context) (int, error) {
 	if !s.CanDownload() {
@@ -91,8 +118,8 @@ func (s *Service) AutoPass(ctx context.Context) (int, error) {
 	if q := s.Provider.LastQuota(); q.Known && q.Remaining <= 0 && q.ResetAt.After(s.now()) {
 		return 0, &opensubtitles.QuotaError{Quota: q}
 	}
-	if s.now().Before(s.quotaPause) {
-		return 0, &opensubtitles.QuotaError{Quota: opensubtitles.Quota{Known: true, ResetAt: s.quotaPause}}
+	if s.now().Before(s.pauseUntil) {
+		return 0, s.pauseWhy
 	}
 	var after int64
 	var v string
@@ -116,7 +143,7 @@ func (s *Service) AutoPass(ctx context.Context) (int, error) {
 		}
 	}
 
-	fetched := 0
+	fetched, refused := 0, 0
 	for _, c := range todo {
 		if ctx.Err() != nil {
 			return fetched, ctx.Err()
@@ -137,9 +164,22 @@ func (s *Service) AutoPass(ctx context.Context) (int, error) {
 			}
 			continue
 		}
+		if errors.Is(err, opensubtitles.ErrDownloadRefused) {
+			// The search and the login worked, so this may be about the one
+			// file. A second one in the same pass is about the account.
+			if refused++; refused > 1 {
+				s.pause(err)
+				return fetched, err
+			}
+			s.Log.Warn("automatic subtitle download refused", "version", c.version, "language", c.lang, "err", err)
+			if rerr := s.recordAttempt(ctx, c, "refused"); rerr != nil {
+				return fetched, rerr
+			}
+			continue
+		}
 		if err != nil {
 			if stopsPass(err) {
-				s.pauseForQuota(err)
+				s.pause(err)
 				return fetched, err
 			}
 			s.Log.Warn("automatic subtitle fetch failed", "version", c.version, "language", c.lang, "err", err)
@@ -155,17 +195,27 @@ func (s *Service) AutoPass(ctx context.Context) (int, error) {
 	return fetched, nil
 }
 
-// pauseForQuota holds the automatic fetch after a quota refusal until the
-// reset the provider named, or for quotaWait when it named none.
-func (s *Service) pauseForQuota(err error) {
+// pause holds the automatic fetch after a refusal: of the quota until the
+// reset the provider named, otherwise for refusalWait. New credentials need a
+// restart, which ends the pause.
+func (s *Service) pause(err error) {
 	var qe *opensubtitles.QuotaError
-	if !errors.As(err, &qe) {
+	level, msg := slog.LevelWarn, "automatic subtitle fetch paused: OpenSubtitles refused "
+	switch {
+	case errors.As(err, &qe):
+		level, msg = slog.LevelInfo, "automatic subtitle fetch paused: the download quota is used up"
+	case errors.Is(err, opensubtitles.ErrRefused):
+		msg += "the key or account; check the API key, username and password"
+	case errors.Is(err, opensubtitles.ErrDownloadRefused):
+		msg += "two downloads; check the account"
+	default:
 		return
 	}
-	s.quotaPause = s.now().Add(quotaWait)
-	if qe.Quota.ResetAt.After(s.now()) {
-		s.quotaPause = qe.Quota.ResetAt
+	s.pauseUntil, s.pauseWhy = s.now().Add(refusalWait), err
+	if qe != nil && qe.Quota.ResetAt.After(s.now()) {
+		s.pauseUntil = qe.Quota.ResetAt
 	}
+	s.Log.Log(context.Background(), level, msg, "until", s.pauseUntil.UTC().Format(time.RFC3339), "why", err.Error())
 }
 
 // missing lists up to 25 versions above the watermark with no full subtitle
@@ -198,6 +248,7 @@ func stopsPass(err error) bool {
 	var rl *opensubtitles.RateLimitError
 	var qe *opensubtitles.QuotaError
 	return errors.As(err, &rl) || errors.As(err, &qe) || errors.Is(err, opensubtitles.ErrUnavailable) ||
+		errors.Is(err, opensubtitles.ErrRefused) ||
 		errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
 }
 
@@ -231,9 +282,6 @@ func (s *Service) recordAttempt(ctx context.Context, c candidate, result string)
 	}
 	attempts++
 	done := result == "downloaded" || attempts >= MaxAutoAttempts
-	if done && result != "downloaded" {
-		result = "gave_up"
-	}
 	_, err = s.DB.ExecContext(ctx, `INSERT INTO subtitle_fetch_attempts (version_id, language, attempts, done, last_result, next_attempt_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (version_id, language) DO UPDATE SET attempts = excluded.attempts, done = excluded.done,
