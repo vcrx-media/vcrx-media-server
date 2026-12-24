@@ -11,8 +11,8 @@ suspend fun ServerApi.audiobooks(libraryId: Long, sort: String = "title", limit:
     get("/api/v1/audiobooks/libraries/$libraryId/books?sort=$sort&limit=$limit&offset=$offset", AudiobookPage.serializer())
 
 /** Every book of the library: the server gives at most 500 at a time. */
-suspend fun ServerApi.allAudiobooks(libraryId: Long, sort: String = "title"): List<AudiobookBook> =
-    allPages({ it.id }) { offset -> audiobooks(libraryId, sort, offset = offset).let { it.books to it.total } }
+suspend fun ServerApi.allAudiobooks(libraryId: Long, sort: String = "title", keepRead: Boolean = false): List<AudiobookBook> =
+    allPages({ it.id }, keepRead) { offset -> audiobooks(libraryId, sort, offset = offset).let { it.books to it.total } }
 
 /**
  * A library's books by one author or in one series, as many as a dashboard row holds.
