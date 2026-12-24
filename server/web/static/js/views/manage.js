@@ -344,7 +344,8 @@ function userRow(u, libraries, labels, redraw) {
       h("div", {}, h("div", { class: "k" }, "Libraries"), h("div", { class: "checks" }, boxes)),
       h("div", {}, h("div", { class: "k" }, "Limits"), h("div", { class: "checks" }, res, rating),
         hint,
-        h("div", { class: "checks k-gap" }, conv, conv4k, subDl, liveTv)),
+        h("div", { class: "checks k-gap" }, conv, conv4k, subDl, liveTv),
+        h("p", { class: "faint hint" }, "Split screen in IPTV is a converted stream too.")),
       h("div", {}, labelsBlock)),
     h("div", { class: "actions" }, save));
 }

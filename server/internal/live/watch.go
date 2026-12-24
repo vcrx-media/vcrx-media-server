@@ -450,6 +450,14 @@ func (s *Streams) byRun(channel int64, run string) (jobKey, *watchJob) {
 	return jobKey{}, nil
 }
 
+// IsSmall reports whether a run is a split-screen conversion.
+func (s *Streams) IsSmall(channel int64, run string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	key, j := s.byRun(channel, run)
+	return j != nil && key.small
+}
+
 // Stop ends a channel's pulls, both sizes, for a channel turned off or a grant revoked.
 func (s *Streams) Stop(channel int64) {
 	s.mu.Lock()

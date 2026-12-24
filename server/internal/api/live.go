@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/pete-builds/vcrx-media-server/server/internal/live"
+	"github.com/pete-builds/vcrx-media-server/server/internal/policy"
 )
 
 // Live is IPTV (milestone 11): the channels from the admin's playlists.
@@ -544,6 +545,32 @@ func (s *Server) liveLeave(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// maySplitScreen: split-screen size is a conversion, so it asks the account's
+// permission to convert.
+func maySplitScreen(pol policy.Policy) bool { return pol.IsAdmin || pol.AllowTranscode }
+
+func refuseSplitScreen(w http.ResponseWriter) {
+	writeError(w, http.StatusForbidden, "playback_refused",
+		"Split screen needs converting on the server, and your account is not allowed to do that. Watch one channel, or ask the owner.")
+}
+
+// liveRun is liveTarget for a pull already running: a split-screen one also
+// asks the converting permission again, and a viewer who lost it leaves the
+// pull, so it stops at once when nobody else is watching.
+func (s *Server) liveRun(w http.ResponseWriter, r *http.Request) (live.WatchTarget, bool) {
+	t, ok := s.liveTarget(w, r)
+	if !ok {
+		return t, false
+	}
+	run := r.PathValue("run")
+	if s.Live.Streams.IsSmall(t.Channel, run) && !maySplitScreen(info(r).Policy) {
+		_ = s.Live.Streams.Leave(t.Channel, run, viewer(r)) // already gone is as good
+		refuseSplitScreen(w)
+		return live.WatchTarget{}, false
+	}
+	return t, true
+}
+
 // liveWatch starts the channel's pull, or joins the one running, and
 // answers with the playlist to play.
 func (s *Server) liveWatch(w http.ResponseWriter, r *http.Request) {
@@ -551,12 +578,19 @@ func (s *Server) liveWatch(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	// Asked before joining a pull someone else already runs, too. Where the
+	// server does not shrink, a small request gets the channel as it is.
+	small := r.URL.Query().Get("size") == "small"
+	if small && s.Live.Streams.Shrink && !maySplitScreen(info(r).Policy) {
+		refuseSplitScreen(w)
+		return
+	}
 	max := 0
 	if s.Live.Refresher != nil {
 		max = s.Live.Refresher.SourceMax(t.Source)
 	}
 	run, err := s.Live.Streams.Watch(r.Context(), live.WatchRequest{Channel: t.Channel, Source: t.Source, SourceMax: max, URL: t.URL,
-		Playlist: t.Playlist, Viewer: viewer(r), Small: r.URL.Query().Get("size") == "small"})
+		Playlist: t.Playlist, Viewer: viewer(r), Small: small})
 	switch {
 	case errors.Is(err, live.ErrBusy):
 		writeError(w, http.StatusConflict, "streams_busy", "Every live stream is in use. Try again when someone stops watching a channel.")
@@ -582,7 +616,7 @@ func (s *Server) liveWatch(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) liveWatchPlaylist(w http.ResponseWriter, r *http.Request) {
-	t, ok := s.liveTarget(w, r)
+	t, ok := s.liveRun(w, r)
 	if !ok {
 		return
 	}
@@ -608,14 +642,28 @@ func (s *Server) liveWatchPlaylist(w http.ResponseWriter, r *http.Request) {
 // browsers that have no HLS (every one but Safari). It asks the grant again
 // every few segments.
 func (s *Server) liveWatchStream(w http.ResponseWriter, r *http.Request) {
-	t, ok := s.liveTarget(w, r)
+	t, ok := s.liveRun(w, r)
 	if !ok {
 		return
 	}
-	pol := info(r).Policy
+	run := r.PathValue("run")
+	was, small := info(r).Policy, s.Live.Streams.IsSmall(t.Channel, run)
 	allowed := func() bool {
-		_, err := s.Live.Store.WatchTarget(r.Context(), t.Channel, pol.CanWatchLive())
-		return err == nil
+		// Read again: this one request can last for hours.
+		pol, err := policy.Load(r.Context(), s.DB, was.UserID, was.IsAdmin)
+		if err != nil {
+			return false
+		}
+		if !small || maySplitScreen(pol) {
+			_, err = s.Live.Store.WatchTarget(r.Context(), t.Channel, pol.CanWatchLive())
+			if !errors.Is(err, live.ErrNotFound) {
+				return err == nil
+			}
+		}
+		// Refused, not a failed read or a closed connection: off the pull
+		// now, not after a minute without requests.
+		_ = s.Live.Streams.Leave(t.Channel, run, viewer(r))
+		return false
 	}
 	// Headers go out with the first bytes, once the pull has some.
 	hw := &lazyHeaders{w: w}
@@ -624,7 +672,7 @@ func (s *Server) liveWatchStream(w http.ResponseWriter, r *http.Request) {
 			f.Flush()
 		}
 	}
-	err := s.Live.Streams.Follow(r.Context(), t.Channel, r.PathValue("run"), viewer(r), hw, flush, allowed)
+	err := s.Live.Streams.Follow(r.Context(), t.Channel, run, viewer(r), hw, flush, allowed)
 	if hw.started {
 		return // mid-stream, an end is just the end
 	}
@@ -655,7 +703,7 @@ func (l *lazyHeaders) Write(p []byte) (int, error) {
 }
 
 func (s *Server) liveWatchSegment(w http.ResponseWriter, r *http.Request) {
-	t, ok := s.liveTarget(w, r)
+	t, ok := s.liveRun(w, r)
 	if !ok {
 		return
 	}

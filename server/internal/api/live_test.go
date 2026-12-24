@@ -233,6 +233,142 @@ func TestLiveWatch(t *testing.T) {
 	}
 }
 
+// Split-screen size is a conversion, so it follows the account's permission
+// to convert, whoever else is watching. Full size never asks for it.
+func TestSplitScreenFollowsTheConvertingPermission(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	news := withLive(t, f)
+	withLiveStream(t, f, news)
+	streams := f.srv.Live.Streams
+	streams.Shrink = true
+	friend := f.userID("friend")
+	may := func(convert bool) {
+		t.Helper()
+		if r := f.do("PUT", fmt.Sprintf("/api/v1/admin/users/%d/policy", friend), f.adminTok, map[string]any{"allow_transcode": convert, "allow_live_tv": true}); r.code != 204 {
+			t.Fatalf("policy: %d %s", r.code, r.body)
+		}
+	}
+	watch := func(tok, query string) resp {
+		return f.do("POST", fmt.Sprintf("/api/v1/live/channels/%d/watch%s", news, query), tok, nil)
+	}
+	may(false)
+	wantError(t, "split screen without the permission", watch(f.friendTok, "?size=small"), 403, "playback_refused")
+	if n := streams.Running(); n != 0 {
+		t.Errorf("a refused split screen started %d pulls", n)
+	}
+	if got := liveNames(t, f.do("GET", "/api/v1/live/recent", f.friendTok, nil)); got != "" {
+		t.Errorf("recently watched after a refusal: %q", got)
+	}
+	// An admin has no such limit, and their pull opens it to nobody else.
+	if r := watch(f.adminTok, "?size=small"); r.code != 200 {
+		t.Fatalf("admin's split screen: %d %s", r.code, r.body)
+	}
+	wantError(t, "joining a running split screen", watch(f.friendTok, "?size=small"), 403, "playback_refused")
+	if r := watch(f.friendTok, ""); r.code != 200 {
+		t.Errorf("full size without the permission: %d %s", r.code, r.body)
+	}
+	may(true)
+	r := watch(f.friendTok, "?size=small")
+	if r.code != 200 {
+		t.Fatalf("split screen with the permission: %d %s", r.code, r.body)
+	}
+	var on struct{ Run, Playlist string }
+	r.json(t, &on)
+	base := strings.TrimSuffix(on.Playlist, "index.m3u8")
+	if r := f.do("GET", on.Playlist, f.friendTok, nil); r.code != 200 {
+		t.Fatalf("split screen's playlist: %d %s", r.code, r.body)
+	}
+	// Taken away while it plays, it ends at the next request, for them only.
+	may(false)
+	for _, file := range []string{"index.m3u8", "init.mp4", "stream.mp4"} {
+		wantError(t, file+" after losing the permission", f.do("GET", base+file, f.friendTok, nil), 403, "playback_refused")
+	}
+	if r := f.do("GET", on.Playlist, f.adminTok, nil); r.code != 200 {
+		t.Errorf("the admin's split screen went too: %d %s", r.code, r.body)
+	}
+	// The last viewer to lose it stops the conversion.
+	may(true)
+	if r := f.do("GET", on.Playlist, f.friendTok, nil); r.code != 200 {
+		t.Fatalf("back with the permission: %d %s", r.code, r.body)
+	}
+	if r := f.do("POST", base+"leave", f.adminTok, nil); r.code != 204 {
+		t.Fatalf("admin leaves: %d", r.code)
+	}
+	may(false)
+	wantError(t, "the last viewer after losing the permission", f.do("GET", on.Playlist, f.friendTok, nil), 403, "playback_refused")
+	if streams.IsSmall(news, on.Run) {
+		t.Error("the conversion runs on with nobody allowed to watch it")
+	}
+	// A server that does not shrink answers with the full stream: no conversion.
+	may(false)
+	streams.Shrink = false
+	if r := watch(f.friendTok, "?size=small"); r.code != 200 {
+		t.Errorf("a small request where nothing is converted: %d %s", r.code, r.body)
+	}
+}
+
+// The endless stream is one request, so it reads the policy again as it goes:
+// losing the converting permission ends a split-screen one, and losing IPTV
+// ends any.
+func TestAnOpenLiveStreamEndsWithItsPermission(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		query string
+		after map[string]any
+	}{
+		"split screen, converting taken away": {"?size=small", map[string]any{"allow_transcode": false, "allow_live_tv": true}},
+		"full size, IPTV taken away":          {"", map[string]any{"allow_transcode": true, "allow_live_tv": false}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			news := withLive(t, f)
+			withLiveStream(t, f, news)
+			f.srv.Live.Streams.Shrink = true
+			set := func(p map[string]any) {
+				t.Helper()
+				if r := f.do("PUT", fmt.Sprintf("/api/v1/admin/users/%d/policy", f.userID("friend")), f.adminTok, p); r.code != 204 {
+					t.Fatalf("policy: %d %s", r.code, r.body)
+				}
+			}
+			set(map[string]any{"allow_transcode": true, "allow_live_tv": true})
+			var on struct{ Playlist string }
+			f.do("POST", fmt.Sprintf("/api/v1/live/channels/%d/watch%s", news, tc.query), f.friendTok, nil).json(t, &on)
+			ended := make(chan resp, 1)
+			go func() {
+				ended <- f.do("GET", strings.TrimSuffix(on.Playlist, "index.m3u8")+"stream.mp4", f.friendTok, nil)
+			}()
+			// The admin's request waits for the first segments, so the stream is under way.
+			if r := f.do("GET", on.Playlist, f.adminTok, nil); r.code != 200 {
+				t.Fatalf("playlist: %d %s", r.code, r.body)
+			}
+			select {
+			case r := <-ended:
+				t.Fatalf("the stream ended by itself: %d, %d bytes", r.code, len(r.body))
+			default:
+			}
+			if r := f.do("POST", strings.TrimSuffix(on.Playlist, "index.m3u8")+"leave", f.adminTok, nil); r.code != 204 {
+				t.Fatalf("admin leaves: %d", r.code)
+			}
+			set(tc.after)
+			select {
+			case r := <-ended:
+				if r.code != 200 || len(r.body) == 0 {
+					t.Errorf("the stream had not begun: %d %s", r.code, r.body)
+				}
+				if n := f.srv.Live.Streams.Running(); n != 0 {
+					t.Errorf("%d pulls run on with nobody watching", n)
+				}
+			case <-time.After(20 * time.Second):
+				t.Error("the stream still runs 20 seconds after the permission went")
+				f.srv.Live.Streams.Close()
+				<-ended
+			}
+		})
+	}
+}
+
 func TestLiveChannelsFollowTheGrant(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
