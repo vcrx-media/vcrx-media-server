@@ -244,7 +244,10 @@ export async function playerView({ match, params }) {
 
   // Converted streams: start or restart at a position, on the chosen audio
   // track (null lets the server pick one the browser decodes).
-  let loadSeq = 0, srcSeq = 0, srcPlayed = false;
+  let loadSeq = 0;
+  // The stream on the element: the load it answers, the position that load
+  // asked for, and whether it has played.
+  let shown = null;
   let audioIndex = params.get("audio") ? Number(params.get("audio")) : null;
   async function loadAt(ms) {
     const seq = ++loadSeq;
@@ -258,16 +261,19 @@ export async function playerView({ match, params }) {
     try {
       at = await api(`${base}/playback/sessions/${session.session_id}/seek?position_ms=${target}${hls ? audio : ""}`);
     } catch (e) {
-      // The stream that was playing goes on, so its own position counts again.
-      if (seq === loadSeq && srcPlayed) wanted = null;
+      // The newest load failed, so the stream on the element is current again:
+      // its own position counts once it has played, its target until then.
+      if (seq === loadSeq && shown) {
+        shown.seq = seq;
+        wanted = shown.played ? null : shown.target;
+      }
       throw e;
     }
     // An HLS stream is started by the seek, so one that answers after the
     // session was stopped has to be stopped again.
     if (hls && ended) report("stop", { position_ms: unwatched() }, true);
     if (seq !== loadSeq) return;
-    srcSeq = seq;
-    srcPlayed = false;
+    shown = { seq, target, played: false };
     offsetMs = at.start_ms;
     video.src = hls ? at.url : at.url + audio;
     applyCues();
@@ -450,8 +456,10 @@ export async function playerView({ match, params }) {
   });
   let recoveries = 0;
   video.addEventListener("playing", () => {
-    srcPlayed = true;
-    if (srcSeq === loadSeq) wanted = null;
+    if (shown) {
+      shown.played = true;
+      if (shown.seq === loadSeq) wanted = null;
+    }
     recoveries = 0;
     showStatus("");
     if (!started) { started = true; report("start"); }

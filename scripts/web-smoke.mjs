@@ -1118,6 +1118,76 @@ async function main() {
     if (exceptions.length) fail("picture subtitles", `threw: ${exceptions[0]}`);
   }
 
+  // A seek or a subtitle change that fails leaves the stream on the player
+  // where it was, and the bar says so.
+  if (ids.direct) {
+    console.log(`subtitles: failed seeks and a failed change on a burned stream (#/play/${ids.direct})`);
+    exceptions = [];
+    const first = 10000, later = 40000;
+    const seek = (to) => evaluate(`
+      const bar = document.querySelector(".player .pc-bar");
+      bar.value = "${to}";
+      bar.dispatchEvent(new Event("change"));
+      return true;`);
+    const cases = [
+      { name: "a seek fails before the earlier one plays", hold: true, fail: 1 },
+      { name: "two seeks fail in a row", hold: true, fail: 2 },
+      { name: "a seek fails on a playing stream", hold: false, fail: 1 },
+      { name: "a subtitle change fails", hold: true, fail: 0 },
+    ];
+    for (const c of cases) {
+      await s("Page.navigate", { url: `${base}/#/` });
+      await sleep(500);
+      await s("Page.navigate", { url: `${base}/#/play/${ids.direct}?start=0` });
+      await evaluate(`${wait(`document.querySelector(".player video") && document.querySelector(".player video").currentTime > 1`)} return true;`);
+      await evaluate(`
+        const menu = document.querySelector('.player select[aria-label="Subtitles"]');
+        menu.value = [...menu.options].find((o) => o.value.startsWith("picture-")).value;
+        menu.dispatchEvent(new Event("change"));
+        return true;`);
+      await evaluate(`${wait(`location.hash.includes("burn=") && document.querySelector(".player video").currentTime > 1`)} return true;`);
+      let failing = false, holding = c.hold, failed = 0;
+      const held = [];
+      await net.intercept("*/api/v1/playback/sessions*", "Request", async (p) => {
+        const { url, method } = p.request;
+        const gone = () => net.fulfill(p, 503, { error: { code: "unavailable", message: "The server is away." } });
+        if (holding && url.includes("/stream.mp4")) { held.push(p.requestId); return; }
+        if (failing && url.includes("/seek?")) { failed++; return gone(); }
+        if (c.fail === 0 && method === "POST" && url.endsWith("/playback/sessions")) { failed++; return gone(); }
+        await s("Fetch.continueRequest", { requestId: p.requestId });
+      });
+      if (c.hold) {
+        await seek(first);
+        for (let i = 0; i < 40 && !held.length; i++) await sleep(150);
+      }
+      if (c.fail) {
+        failing = true;
+        for (let i = 1; i <= c.fail; i++) {
+          await seek(later + i * 1000);
+          for (let n = 0; n < 40 && failed < i; n++) await sleep(150);
+        }
+      } else {
+        await evaluate(`
+          const menu = document.querySelector('.player select[aria-label="Subtitles"]');
+          menu.value = "";
+          menu.dispatchEvent(new Event("change"));
+          return true;`);
+        for (let n = 0; n < 40 && !failed; n++) await sleep(150);
+      }
+      await sleep(300);
+      holding = false;
+      for (const requestId of held) await s("Fetch.continueRequest", { requestId }).catch(() => {});
+      await sleep(2500);
+      const at = await evaluate(`return Number(document.querySelector(".player .pc-bar").value);`);
+      await net.stopIntercepting();
+      const [from, to] = c.hold ? [first, later] : [0, later];
+      if (failed < Math.max(1, c.fail)) fail("picture subtitles", `${c.name}: nothing was made to fail`);
+      else if (!(at >= from && at < to)) fail("picture subtitles", `${c.name}: the bar says ${at}, want ${from} or a little on`);
+      else console.log(`  ${c.name}: the position is the stream's`);
+    }
+    if (exceptions.length) fail("picture subtitles", `threw: ${exceptions[0]}`);
+  }
+
   // Subtitles: "Search for subtitles…" (the dev server's offline stub, never
   // OpenSubtitles), download and switch in one click, then the timing control,
   // which must change the cues the server serves, and Delete on the item page.
