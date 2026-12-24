@@ -285,7 +285,7 @@ func TestPictureSubtitleAfterASeekInAStream(t *testing.T) {
 
 	dir := t.TempDir()
 	ts, m2ts, vob := filepath.Join(dir, "dvb.ts"), filepath.Join(dir, "pgs.m2ts"), filepath.Join(dir, "dvd.vob")
-	ffrun(t, ff, "-fix_sub_duration", "-i", mkv, "-map", "0", "-c", "copy", "-c:s", "dvbsub", "-copyts", "-f", "mpegts", ts)
+	ffrun(t, ff, "-fix_sub_duration", "-i", mkv, "-map", "0", "-c", "copy", "-c:s", "dvbsub", "-s:s", "1920x1080", "-copyts", "-f", "mpegts", ts)
 	ffrun(t, ff, "-i", mkv, "-map", "0", "-c", "copy", "-copyts", "-mpegts_m2ts_mode", "1", "-f", "mpegts", m2ts)
 	// A .vob states no size for its subtitle: the DVD picture is assumed.
 	ffrun(t, ff, "-i", dvd, "-map", "0", "-c:v", "mpeg2video", "-g", "48", "-c:a", "ac3", "-c:s", "copy", "-f", "vob", vob)
@@ -314,11 +314,26 @@ func TestPictureSubtitleAfterASeekInAStream(t *testing.T) {
 				if c.sidecar == "" && !strings.Contains(probe(t, fp, c.path, "stream=codec_name"), c.codec) {
 					t.Skipf("this ffmpeg cannot write %s", c.name)
 				}
+				if c.codec == "dvb_subtitle" && !drawsDVB(t, ff, c.path) {
+					t.Skip("this ffmpeg does not draw the DVB track it wrote, with or without a seek")
+				}
 				out := burned(t, s, burnOptions(c.path, Subtitle{Codec: c.codec, Index: 2, Sidecar: c.sidecar}, 320, 180, c.ms), hls)
 				shown(t, lit(t, ff, out, 160, c.y), c.want...)
 			})
 		}
 	}
+}
+
+// drawsDVB is the control for the DVB fixture, with nothing of the server's in
+// it: ffmpeg overlays the track from the start of the file, and the first cue
+// must light. ffmpeg 7.1 (the image's) draws nothing from a DVB track that
+// ffmpeg itself wrote.
+func drawsDVB(t *testing.T, ff, ts string) bool {
+	t.Helper()
+	out := filepath.Join(t.TempDir(), "plain.mp4")
+	ffrun(t, ff, "-canvas_size", "1920x1080", "-i", ts, "-filter_complex", "[0:2]scale=320:180[s];[0:v:0][s]overlay=eof_action=pass[v]",
+		"-map", "[v]", "-t", "8", "-c:v", "libx264", "-preset", "ultrafast", out)
+	return slices.Contains(lit(t, ff, out, 160, 158), true)
 }
 
 // Looking at a track is bounded and remembered, and a size no disc has is not
