@@ -97,4 +97,4 @@ android/app/src/main/kotlin/io/github/pete_builds/vcrx/mobile/
   ui/        Compose screens
 ```
 
-`shared/src/` at the repo root holds the Kotlin this app and the TV app both compile, so a fix there reaches both: `dlna/`, the DLNA client for Home network. `net/`, `caps/` and parts of `data/`, `discovery/`, `music/` and `player/` are still copies of the TV's files with the package renamed. `scripts/check-shared-kotlin.sh` fails CI on a new copy.
+`shared/src/` at the repo root holds the Kotlin this app and the TV app both compile, so a fix there reaches both: `dlna/`, the DLNA client for Home network, and `discovery/`, which finds servers on the local network. `net/`, `caps/` and parts of `data/`, `music/` and `player/` are still copies of the TV's files with the package renamed. `scripts/check-shared-kotlin.sh` fails CI on a new copy.

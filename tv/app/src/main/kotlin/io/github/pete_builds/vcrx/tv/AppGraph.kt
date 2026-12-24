@@ -1,7 +1,7 @@
 package io.github.pete_builds.vcrx.tv
 
 import android.content.Context
-import io.github.pete_builds.vcrx.tv.discovery.ServerDiscovery
+import io.github.pete_builds.vcrx.discovery.ServerDiscovery
 import android.content.res.Resources
 import android.os.Build
 import coil3.ImageLoader

@@ -219,5 +219,6 @@ tv/
   app/src/test/           JVM unit tests (mapping, merge rules, contract decoding, events)
   scripts/                emulator smoke test
 shared/src/               Kotlin this app and the phone app both compile (package io.github.pete_builds.vcrx.*)
+  discovery/              finds servers on the local network (mDNS)
   dlna/                   DLNA client for Home network: SSDP, descriptions, Browse and DIDL-Lite, address rules
 ```

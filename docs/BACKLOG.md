@@ -15,7 +15,7 @@ Each item says what was asked, what exists today, and the shape of the work, so 
 What VCRX lacks most is maturity rather than features. In this order:
 
 1. **Fix the bugs from the 2026-12-24 scan** (item 16).
-2. **Hardware transcoding on Intel graphics** (item 17).
+2. ~~Hardware transcoding on Intel graphics (item 17)~~ (built in #262; measuring the real host is left).
 3. **Playback tests with real files** (item 18): Dolby Vision, 4K HDR and surround sound on a real TV.
 4. **An ARM image and a Linux installer** (item 19).
 5. **Two or three installs by friends**, on their own machines, fixing whatever trips them up (item 20).
@@ -168,9 +168,11 @@ Each fix comes with a test that fails before it. The rest of the scan's findings
 - **Artwork copies are never deleted**, even after the source changes or the title is gone. Reproduced for posters; channel logos have no cleanup in the code either.
 - **A scan can stat a NAS file inside its database transaction** (`applyArt` in `server/internal/library/store.go`). Read in code: reproduce it or drop it.
 
-### 17. Hardware transcoding on Intel graphics
+### 17. ~~Hardware transcoding on Intel graphics~~ (built in #262)
 
-**Today:** every video conversion runs on the CPU with libx264. `docs/PLAN.md` milestone 6 lists VA-API as still to come, and `docs/REFERENCE.md` holds the research.
+**Left:** measure how many streams the real host holds with and without it, and set the limit from that. HDR sources and split-screen IPTV still convert on the CPU; item 14's burned-in subtitles will need a choice of their own.
+
+**Before:** every video conversion ran on the CPU with libx264. `docs/REFERENCE.md` holds the research.
 
 **Shape of the work:** server and Docker. VA-API through Intel's iHD driver, with the graphics device passed into the container. Off unless the device is there and a test encode works at startup, and libx264 as the fallback when a hardware encode fails. Cover HDR to SDR and burned-in subtitles (item 14), which need it most. Measure how many streams the real host holds with and without it, and set the limit from that.
 

@@ -1,4 +1,4 @@
-package io.github.pete_builds.vcrx.mobile.discovery
+package io.github.pete_builds.vcrx.discovery
 
 import android.content.Context
 import android.content.Intent

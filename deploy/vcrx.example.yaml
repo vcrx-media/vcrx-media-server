@@ -36,6 +36,11 @@ server_name: VCRX
 # in .env wins over this.
 #max_transcode_height: 1080
 
+# Transcode on Intel graphics instead of the CPU. In Docker, set it in .env
+# with deploy/compose.intel.yaml, which also passes the device in; see
+# docs/INSTALL.md. Off unless set; the CPU takes over when the device fails.
+#transcode_device: /dev/dri/renderD128
+
 # Which playback events go to the webhooks in VCRX_WEBHOOK_URLS (the URLs carry
 # tokens, so they live in .env, not here). Default: all of them.
 #webhook_events: [play, stop, refused, terminated, added]

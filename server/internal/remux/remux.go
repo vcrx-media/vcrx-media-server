@@ -4,8 +4,9 @@
 // costs a fraction of one core, so this needs no GPU.
 //
 // When the client cannot decode the video at all, the same stream carries the
-// video re-encoded to H.264 with libx264 instead. That costs one or more whole
-// cores per stream, so transcodes have their own, smaller limit.
+// video re-encoded to H.264 instead, with libx264 or on Intel graphics
+// (hwaccel.go). libx264 costs one or more whole cores per stream, so transcodes
+// have their own, smaller limit.
 //
 // A stream like this cannot be seeked by byte range, so a client seeks by
 // asking for a new stream at a position. Copied video can only start on a
@@ -89,6 +90,9 @@ type Service struct {
 	// maxHeight caps every transcode's output inside a 16:9 box this tall,
 	// on top of the client's own limits; 0 is no cap.
 	maxHeight int
+	// hw converts video on the graphics chip; nil is the CPU. ProbeHardware
+	// sets it.
+	hw *hardware
 }
 
 // New allows up to maxStreams concurrent converted streams that copy the
@@ -264,12 +268,18 @@ type Options struct {
 	Video *Video
 	// Wait is how long to wait for a free slot before giving up with ErrBusy.
 	Wait time.Duration
+	// cpuOnly keeps the conversion off the graphics chip, which failed it.
+	cpuOnly bool
 }
 
 // Video is how to re-encode the video for a client that cannot decode it.
 type Video struct {
 	// SrcWidth and SrcHeight are the source's size, 0 when unknown.
 	SrcWidth, SrcHeight int
+	// Codec is the source's FFprobe codec name and BitDepth its bits per
+	// sample, 0 when unknown: they decide whether the graphics chip decodes it.
+	Codec    string
+	BitDepth int
 	// MaxWidth and MaxHeight bound the output; 0 means no bound. The picture
 	// is scaled down to fit, keeping its shape, and never scaled up.
 	MaxWidth, MaxHeight int
@@ -323,25 +333,28 @@ func videoBitrate(height int, clientMax int64) int64 {
 	return b
 }
 
-// videoArgs are the filter and encoder arguments for a transcoded video.
+// scaleTo returns the scale filter's arguments for v, and the height the
+// output has or, when the source size is unknown, may have.
+func scaleTo(v Video) (string, int) {
+	if w, h := Fit(v.SrcWidth, v.SrcHeight, v.MaxWidth, v.MaxHeight); w > 0 {
+		return fmt.Sprintf("%d:%d", w, h), h
+	}
+	// Size unknown: let ffmpeg fit it, still never larger than the source.
+	mw, mh := "iw", "ih"
+	if v.MaxWidth > 0 {
+		mw = fmt.Sprintf("min(iw\\,%d)", v.MaxWidth)
+	}
+	if v.MaxHeight > 0 {
+		mh = fmt.Sprintf("min(ih\\,%d)", v.MaxHeight)
+	}
+	return mw + ":" + mh + ":force_original_aspect_ratio=decrease:force_divisible_by=2", v.MaxHeight
+}
+
+// videoArgs are the filter and encoder arguments for a video transcoded on the CPU.
 func (s *Service) videoArgs(v Video) []string {
 	v = s.capped(v)
-	var filters []string
-	w, h := Fit(v.SrcWidth, v.SrcHeight, v.MaxWidth, v.MaxHeight)
-	switch {
-	case w > 0:
-		filters = append(filters, fmt.Sprintf("scale=%d:%d", w, h))
-	default:
-		// Size unknown: let ffmpeg fit it, still never larger than the source.
-		mw, mh := "iw", "ih"
-		if v.MaxWidth > 0 {
-			mw = fmt.Sprintf("min(iw\\,%d)", v.MaxWidth)
-		}
-		if v.MaxHeight > 0 {
-			mh = fmt.Sprintf("min(ih\\,%d)", v.MaxHeight)
-		}
-		filters = append(filters, "scale="+mw+":"+mh+":force_original_aspect_ratio=decrease:force_divisible_by=2")
-	}
+	fit, outH := scaleTo(v)
+	filters := []string{"scale=" + fit}
 	toneMapped := false
 	if v.HDR != "" && v.ToneMap {
 		if s.ToneMap {
@@ -368,12 +381,13 @@ func (s *Service) videoArgs(v Video) []string {
 	if toneMapped {
 		a = append(a, "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709")
 	}
-	outH := h
-	if outH == 0 {
-		outH = v.MaxHeight
-	}
-	rate := videoBitrate(outH, v.MaxBitrate)
-	a = append(a, "-maxrate", strconv.FormatInt(rate, 10), "-bufsize", strconv.FormatInt(2*rate, 10))
+	return append(a, rateAndKeyframeArgs(v, videoBitrate(outH, v.MaxBitrate))...)
+}
+
+// rateAndKeyframeArgs cap the bitrate and the frame rate and place the
+// keyframes, the same for either encoder.
+func rateAndKeyframeArgs(v Video, rate int64) []string {
+	a := []string{"-maxrate", strconv.FormatInt(rate, 10), "-bufsize", strconv.FormatInt(2*rate, 10)}
 	fps := v.FPS
 	if v.MaxFPS > 0 && (fps == 0 || fps > v.MaxFPS+0.5) {
 		a = append(a, "-fpsmax", strconv.FormatFloat(v.MaxFPS, 'f', -1, 64))
@@ -398,6 +412,11 @@ func (s *Service) args(o Options) []string {
 // stream shares, whatever it is written as.
 func (s *Service) convertArgs(o Options) []string {
 	a := []string{"-nostdin", "-hide_banner", "-loglevel", "error"}
+	hw := s.hardwareFor(o)
+	if hw != nil {
+		a = append(a, hw.deviceArgs()...)
+		a = append(a, hw.decodeArgs(*o.Video)...)
+	}
 	switch {
 	case o.StartMs > 0 && o.Video != nil:
 		// Decoding from the keyframe before StartMs and dropping frames up to
@@ -416,7 +435,11 @@ func (s *Service) convertArgs(o Options) []string {
 	}
 	switch {
 	case o.Video != nil:
-		a = append(a, s.videoArgs(*o.Video)...)
+		if hw != nil {
+			a = append(a, s.hardwareVideoArgs(*o.Video, hw)...)
+		} else {
+			a = append(a, s.videoArgs(*o.Video)...)
+		}
 		if o.StartMs > 0 && o.AudioIndex >= 0 && !o.TranscodeAudio {
 			// Copied audio would otherwise start at the demuxer's seek point,
 			// seconds early, and drag the whole stream's time 0 back with it.
@@ -452,17 +475,40 @@ func (s *Service) Stream(ctx context.Context, w io.Writer, o Options) error {
 		return ErrBusy
 	}
 	defer func() { <-sem }()
+	if s.hardwareFor(o) == nil {
+		return s.run(ctx, w, o)
+	}
+	s.Log.Info(onChipMsg, "decode_on_chip", s.hw.decodeArgs(*o.Video) != nil)
+	held := &pictureWriter{w: w}
+	err := s.run(ctx, held, o)
+	if held.sent || ctx.Err() != nil {
+		return err
+	}
+	if err == nil {
+		return held.release()
+	}
+	s.Log.Warn(cpuRetry, "err", err)
+	o.cpuOnly = true
+	return s.run(ctx, w, o)
+}
+
+// Logged when a conversion starts on the graphics chip, and when the chip
+// fails one before its first picture.
+const (
+	onChipMsg = "converting video on the graphics chip"
+	cpuRetry  = "the graphics chip could not start this conversion; starting it again on the processor"
+)
+
+// run writes one ffmpeg's conversion to w.
+func (s *Service) run(ctx context.Context, w io.Writer, o Options) error {
 	cmd := exec.CommandContext(ctx, s.FFmpeg, s.args(o)...)
 	cmd.Stdout = w
 	var stderr strings.Builder
 	cmd.Stderr = &limited{w: &stderr, n: 2000}
 	started := time.Now()
 	err := cmd.Run()
-	if ctx.Err() != nil {
-		// The client left or the stream was stopped: not a failure.
-		return nil
-	}
-	if err != nil {
+	// The client leaving or the stream being stopped is not a failure.
+	if err != nil && ctx.Err() == nil {
 		return fmt.Errorf("ffmpeg after %s: %w: %s", time.Since(started).Round(time.Second), err, strings.TrimSpace(stderr.String()))
 	}
 	return nil
