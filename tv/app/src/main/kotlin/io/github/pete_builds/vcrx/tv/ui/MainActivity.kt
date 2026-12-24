@@ -22,6 +22,7 @@ import io.github.pete_builds.vcrx.tv.music.MusicPlayer
 import io.github.pete_builds.vcrx.tv.ui.browse.BrowseScreen
 import io.github.pete_builds.vcrx.tv.ui.connect.ConnectScreen
 import io.github.pete_builds.vcrx.tv.ui.connect.LoginScreen
+import io.github.pete_builds.vcrx.tv.ui.connect.NearbyDevicesGate
 import io.github.pete_builds.vcrx.tv.ui.collection.CollectionScreen
 import io.github.pete_builds.vcrx.tv.ui.details.DetailsScreen
 import io.github.pete_builds.vcrx.tv.ui.audiobooks.AudiobookNav
@@ -56,36 +57,45 @@ class MainActivity : ComponentActivity() {
         }
         setContent {
             BrandTheme {
-                val nav = rememberNavController()
-                val actions = remember(nav) { AppActions(nav, this) }
-                // Any 401 anywhere lands here and returns to Login with a clean back stack.
-                LaunchedEffect(nav) { graph.signedOut.collect { actions.toLogin() } }
-                // A lent tape that came back: "Be kind, rewind." rather than Login.
-                LaunchedEffect(nav) { graph.rewind.filterNotNull().collect { actions.toRewind() } }
-                val musicNav = remember(nav) { MusicNav(nav) }
-                val bookNav = remember(nav) { AudiobookNav(nav) }
-                CompositionLocalProvider(LocalAppActions provides actions, LocalMusicNav provides musicNav, LocalAudiobookNav provides bookNav) {
-                    NavHost(navController = nav, startDestination = start) {
-                        composable<ConnectRoute> { ConnectScreen() }
-                        composable<LoginRoute> { LoginScreen() }
-                        composable<BrowseRoute> { BrowseScreen() }
-                        composable<DetailsRoute> { entry -> DetailsScreen(entry.toRoute<DetailsRoute>().itemId) }
-                        composable<CollectionRoute> { entry ->
-                            val route = entry.toRoute<CollectionRoute>()
-                            CollectionScreen(route.collectionId, route.name)
-                        }
-                        composable<AboutRoute> { AboutScreen() }
-                        composable<ProfilesRoute> { ProfilePickerScreen() }
-                        composable<PairRoute> { PairScreen() }
-                        composable<SettingsRoute> { entry -> SettingsScreen(entry.toRoute<SettingsRoute>().page) }
-                        composable<RewindRoute> {
-                            val rewound by graph.rewind.collectAsState()
-                            RewindScreen(rewound)
-                        }
-                        musicScreens()
-                        audiobookScreens()
-                    }
+                NearbyDevicesGate { App(start) }
+            }
+        }
+    }
+
+    @Composable
+    private fun App(start: Any) {
+        val graph = graph
+        val nav = rememberNavController()
+        val actions = remember(nav) { AppActions(nav, this) }
+        // Any 401 anywhere lands here and returns to Login with a clean back stack.
+        LaunchedEffect(nav) { graph.signedOut.collect { actions.toLogin() } }
+        // A lent tape that came back: "Be kind, rewind." rather than Login.
+        LaunchedEffect(nav) { graph.rewind.filterNotNull().collect { actions.toRewind() } }
+        val musicNav = remember(nav) { MusicNav(nav) }
+        val bookNav = remember(nav) { AudiobookNav(nav) }
+        CompositionLocalProvider(LocalAppActions provides actions, LocalMusicNav provides musicNav, LocalAudiobookNav provides bookNav) {
+            NavHost(navController = nav, startDestination = start) {
+                composable<ConnectRoute> { ConnectScreen() }
+                composable<LoginRoute> { LoginScreen() }
+                composable<BrowseRoute> { BrowseScreen() }
+                composable<DetailsRoute> { entry ->
+                    val route = entry.toRoute<DetailsRoute>()
+                    DetailsScreen(route.itemId, route.fromContinue)
                 }
+                composable<CollectionRoute> { entry ->
+                    val route = entry.toRoute<CollectionRoute>()
+                    CollectionScreen(route.collectionId, route.name)
+                }
+                composable<AboutRoute> { AboutScreen() }
+                composable<ProfilesRoute> { ProfilePickerScreen() }
+                composable<PairRoute> { PairScreen() }
+                composable<SettingsRoute> { entry -> SettingsScreen(entry.toRoute<SettingsRoute>().page) }
+                composable<RewindRoute> {
+                    val rewound by graph.rewind.collectAsState()
+                    RewindScreen(rewound)
+                }
+                musicScreens()
+                audiobookScreens()
             }
         }
     }

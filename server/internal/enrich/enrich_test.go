@@ -612,3 +612,145 @@ func TestShowCastFallsBackToCredits(t *testing.T) {
 		t.Errorf("cast = %q", got)
 	}
 }
+
+// A release can name a long-running show by the year a season aired. TMDb's
+// season dates settle it, and how a show matched outlives later passes.
+func TestShowMatchedByAirYear(t *testing.T) {
+	v := setup(t)
+	v.f.responses["/search/tv?Tidewater"] = `{"results":[{"id":700,"name":"Tidewater","first_air_date":"1974-03-03"}]}`
+	v.f.responses["/tv/700"] = `{"id":700,"name":"Tidewater","overview":"Tides.","seasons":[
+		{"season_number":1,"episode_count":13,"air_date":"1974-03-03"},{"season_number":34,"episode_count":20,"air_date":"2006-10-01"}]}`
+	lib := v.library("show")
+	add := func(key string, year, season int) int64 {
+		show := v.item(lib, "show", nil, key, "Tidewater", year, nil, nil)
+		sid := v.item(lib, "season", show, strconv.Itoa(season), "Season", nil, season, nil)
+		v.item(lib, "episode", sid, "3", "Episode 3", nil, season, 3)
+		return show
+	}
+	aired, wrongYear, first := add("a", 2007, 34), add("b", 2015, 34), add("c", 2007, 1)
+	v.run()
+	state := func(id int64) string {
+		return v.str(`SELECT status || '|' || reason FROM tmdb_state WHERE item_id = ?`, id)
+	}
+	const how = "matched|picked by the year a season aired"
+	if got := state(aired); got != how {
+		t.Errorf("season 34 in 2007 = %q", got)
+	}
+	for _, id := range []int64{wrongYear, first} {
+		if got := state(id); !strings.HasPrefix(got, "unmatched|no result with this title in or next to this year") {
+			t.Errorf("show %d = %q, want unmatched", id, got)
+		}
+	}
+	v.now = v.now.Add(RefreshMatched + time.Hour)
+	v.run()
+	if got := state(aired); got != how {
+		t.Errorf("after a refresh = %q", got)
+	}
+}
+
+// A match from before reasons were kept is looked at again: a sure one says so,
+// a doubtful one is kept but marked, so shows are not merged on it.
+func TestOldShowMatchLearnsItsReason(t *testing.T) {
+	v := setup(t)
+	lib := v.library("show")
+	sure := v.item(lib, "show", nil, "glass orchard", "Glass Orchard", nil, nil, nil)
+	guess := v.item(lib, "show", nil, "copper sky", "Copper Sky", nil, nil, nil)
+	for id, tid := range map[int64]string{sure: "300", guess: "502"} {
+		v.exec(`UPDATE items SET tmdb_id = ? WHERE id = ?`, tid, id)
+		v.exec(`INSERT INTO tmdb_state (item_id, status, tmdb_id, match_key, written, checked_at)
+			SELECT id, 'matched', tmdb_id, title || '|0', json_object('tmdb_id', ?), 0 FROM items WHERE id = ?`, tid, id)
+	}
+	v.run()
+	for id, want := range map[int64]string{sure: "300|only result with this title and year",
+		guess: "502|kept from an earlier match, perhaps picked by popularity"} {
+		if got := v.str(`SELECT i.tmdb_id || '|' || s.reason FROM items i JOIN tmdb_state s ON s.item_id = i.id WHERE i.id = ?`, id); got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	}
+}
+
+// A TMDb failure must not turn a popularity guess into an admin's id, neither
+// now nor for rows an older version left with nothing written.
+func TestFailedRefreshKeepsHowAShowMatched(t *testing.T) {
+	v := setup(t)
+	v.f.responses["/search/tv?Tidewater"] = `{"results":[{"id":700,"name":"Tidewater","popularity":90,"vote_count":50,"first_air_date":"1974-03-03"},
+		{"id":701,"name":"Tidewater","popularity":1,"first_air_date":"1999-03-03"}]}`
+	const details = `{"id":700,"name":"Tidewater","overview":"Tides.","seasons":[]}`
+	v.f.responses["/tv/700"] = details
+	v.f.responses["/tv/701"] = `{"id":701,"name":"Tidewater","seasons":[]}`
+	id := v.item(v.library("show"), "show", nil, "a", "Tidewater", nil, nil, nil)
+	state := func() string {
+		return v.str(`SELECT s.status || '|' || IFNULL(s.tmdb_id, 0) || '|' || i.tmdb_id || '|' || s.reason FROM tmdb_state s JOIN items i ON i.id = s.item_id WHERE i.id = ?`, id)
+	}
+	v.run()
+	if got := state(); !strings.HasPrefix(got, "matched|700|700|") || !strings.Contains(got, "popularity") {
+		t.Fatalf("setup: %q", got)
+	}
+	v.f.responses["/tv/700"] = `not json`
+	v.now = v.now.Add(RefreshMatched + time.Hour)
+	v.run()
+	if got := state(); !strings.HasPrefix(got, "error|700|700|") {
+		t.Fatalf("after the failure = %q", got)
+	}
+	if got := v.str(`SELECT written FROM tmdb_state WHERE item_id = ?`, id); !strings.Contains(got, `"tmdb_id":"700"`) {
+		t.Fatalf("the failure forgot what enrichment wrote: %q", got)
+	}
+	v.f.responses["/tv/700"] = details
+	v.now = v.now.Add(RetryError + time.Hour)
+	v.run()
+	if got := state(); !strings.HasPrefix(got, "matched|700|700|") || !strings.Contains(got, "popularity") {
+		t.Errorf("after the retry = %q", got)
+	}
+	v.exec(`UPDATE tmdb_state SET status = 'error', tmdb_id = NULL, written = '{}', reason = 'timeout', checked_at = 0 WHERE item_id = ?`, id)
+	v.run()
+	if got := state(); !strings.HasPrefix(got, "matched|700|700|") || !strings.Contains(got, "popularity") {
+		t.Errorf("a row an older version left = %q", got)
+	}
+}
+
+// An id an admin or an NFO gave stays trusted when title search disagrees:
+// through a failed refresh, and when it replaces enrichment's own match.
+func TestGivenShowIDStaysTrusted(t *testing.T) {
+	v := setup(t)
+	const details = `{"id":900,"name":"Glass Orchard Revival","seasons":[]}`
+	v.f.responses["/tv/900"] = details
+	lib := v.library("show")
+	nfo := v.item(lib, "show", nil, "a", "Glass Orchard", nil, nil, nil)
+	state := func(id int64) string {
+		return v.str(`SELECT s.status || '|' || i.tmdb_id || '|' || s.reason FROM tmdb_state s JOIN items i ON i.id = s.item_id WHERE i.id = ?`, id)
+	}
+	const trusted = "matched|900|" + trustedID
+	v.run()
+	if got := state(nfo); !strings.HasPrefix(got, "matched|300|only result") {
+		t.Fatalf("setup: %q", got)
+	}
+	v.exec(`UPDATE items SET tmdb_id = 900 WHERE id = ?`, nfo) // a scan read a new tvshow.nfo
+	v.now = v.now.Add(RefreshMatched + time.Hour)
+	v.run()
+	if got := state(nfo); got != trusted {
+		t.Errorf("after an NFO corrected the match = %q", got)
+	}
+	fixed := v.item(lib, "show", nil, "b", "Glass Orchard", nil, nil, nil)
+	if _, err := v.e.Fix(context.Background(), fixed, 900); err != nil {
+		t.Fatal(err)
+	}
+	v.f.responses["/tv/900"] = `not json`
+	v.now = v.now.Add(RefreshMatched + time.Hour)
+	v.run()
+	if got := state(fixed); !strings.HasPrefix(got, "error|900|") {
+		t.Fatalf("after the failure = %q", got)
+	}
+	v.now = v.now.Add(RetryError + time.Hour)
+	v.run() // a second failure in a row
+	v.f.responses["/tv/900"] = details
+	v.now = v.now.Add(RetryError + time.Hour)
+	v.run()
+	for _, id := range []int64{nfo, fixed} {
+		if got := state(id); got != trusted {
+			t.Errorf("after the retry = %q", got)
+		}
+	}
+	if n := v.str(`SELECT COUNT(*) FROM tmdb_state WHERE written LIKE '%match_reason%'`); n != "0" {
+		t.Errorf("%s rows still carry the kept reason after matching", n)
+	}
+}

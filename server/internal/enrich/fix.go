@@ -62,7 +62,7 @@ func (e *Enricher) Fix(ctx context.Context, itemID, tmdbID int64) (Stats, error)
 	if n, _ := res.RowsAffected(); n == 0 {
 		return Stats{}, ErrNotMatchable
 	}
-	c := &candidate{}
+	c := &candidate{fixed: true}
 	err = e.DB.QueryRowContext(ctx, `SELECT i.id, i.library_id, i.kind, i.title, IFNULL(i.year, 0), IFNULL(i.tmdb_id, 0),
 		IFNULL(i.imdb_id, ''), IFNULL(s.status, ''), IFNULL(s.tmdb_id, 0), IFNULL(s.match_key, '') = i.title || '|' || IFNULL(i.year, 0)
 		FROM items i LEFT JOIN tmdb_state s ON s.item_id = i.id WHERE i.id = ?`, itemID).

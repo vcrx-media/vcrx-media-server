@@ -1198,7 +1198,7 @@ func metadataCmd(args []string) error {
 		}
 		rep, err := library.MergeByTMDb(ctx, a.db, 0)
 		if rep.Merged > 0 {
-			fmt.Printf("merged %d copies into movies with the same TMDb id\n", rep.Merged)
+			fmt.Printf("merged %d copies into titles with the same TMDb id\n", rep.Merged)
 		}
 		for _, why := range rep.Apart {
 			fmt.Println("left apart:", why)

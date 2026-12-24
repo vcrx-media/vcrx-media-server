@@ -37,6 +37,10 @@ func TestPick(t *testing.T) {
 		{ID: 2, Title: "Paper Harbor", ReleaseDate: "2019-10-11"},
 		{ID: 3, Title: "Paper Harbor Returns", ReleaseDate: "2001-01-01"},
 	}
+	articles := []Result{
+		{ID: 11, Title: "The Runaway", ReleaseDate: "2026-02-01"},
+		{ID: 12, Title: "RUNAWAY", ReleaseDate: "2026-09-01"},
+	}
 	cases := []struct {
 		name    string
 		results []Result
@@ -59,6 +63,9 @@ func TestPick(t *testing.T) {
 		{"same title and year twice is ambiguous", []Result{{ID: 1, Title: "Quillmark", ReleaseDate: "2005-01-01"}, {ID: 2, Title: "Quillmark", ReleaseDate: "2005-06-01"}}, "Quillmark", 2005, 0},
 		{"duplicate hit of one id is fine", []Result{{ID: 4, Title: "Quillmark", ReleaseDate: "2005-01-01"}, {ID: 4, Title: "Quillmark", ReleaseDate: "2005-01-01"}}, "Quillmark", 0, 4},
 		{"two one-off candidates is ambiguous", []Result{{ID: 1, Title: "Quillmark", ReleaseDate: "2004-01-01"}, {ID: 2, Title: "Quillmark", ReleaseDate: "2006-01-01"}}, "Quillmark", 2005, 0},
+		{"the article decides between two films of one year", articles, "Runaway", 2026, 12},
+		{"and the other way", articles, "The Runaway", 2026, 11},
+		{"an article alone never rules a film out", articles[:1], "Runaway", 2026, 11},
 		{"nothing found", nil, "Anything", 2000, 0},
 	}
 	for _, c := range cases {

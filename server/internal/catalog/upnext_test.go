@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -9,9 +10,10 @@ import (
 	"time"
 )
 
-// Up Next for films (Pete, 2026-12-10: the Movies tab "needs to show continue
-// watching, up next"): the next film of each series you have started.
-func TestUpNextMovies(t *testing.T) {
+// Continue Watching holds the next film of each series you have started, among
+// the titles in progress by date. It was a row of its own, Up Next, which
+// mostly held one film (Pete, 2026-12-22).
+func TestContinueWatchingNextFilms(t *testing.T) {
 	f := newHomeFx(t)
 	film := func(title string, coll int64, year int, o mo) int64 {
 		o.coll, o.year = coll, year
@@ -42,8 +44,8 @@ func TestUpNextMovies(t *testing.T) {
 	// Dawn: never touched.
 	film("Dawn One", 40, 2010, mo{})
 	film("Dawn Two", 40, 2012, mo{})
-	// Echo: the next film is in progress, so it is in Continue Watching and
-	// the series offers nothing here (not the film after it either).
+	// Echo: the next film is in progress, so it is there once and the series
+	// offers nothing more (not the film after it either).
 	f.watched(f.friendID, film("Echo One", 50, 2010, mo{}), 2*day)
 	inProgress(f.friendID, film("Echo Two", 50, 2012, mo{}), 2*day)
 	film("Echo Three", 50, 2014, mo{})
@@ -67,44 +69,35 @@ func TestUpNextMovies(t *testing.T) {
 	f.watched(f.friendID, hushOne, 6*day)
 
 	rows := f.home(f.friend)
-	up := rowByID(rows, "up_next_movies")
-	if got := titles(up); !slices.Equal(got, []string{"Bolt Two", "Fern Three", "Arc Two"}) {
-		t.Fatalf("friend's Up Next = %v", got)
+	if got := titles(rowByID(rows, "continue_watching")); !slices.Equal(got, []string{"Cove Two", "Bolt Two", "Echo Two", "Fern Three", "Arc Two"}) {
+		t.Fatalf("friend's Continue Watching = %v", got)
 	}
-	// Three titles are under Home's minimum, and it shows anyway, right
-	// after Continue Watching, with no See all.
-	if ids := rowIDs(rows); len(ids) < 2 || ids[0] != "continue_watching" || ids[1] != "up_next_movies" {
-		t.Errorf("row order = %v", ids)
-	}
-	if up.SeeAll || up.Title != "Up Next" {
-		t.Errorf("row = %q, see all %v", up.Title, up.SeeAll)
-	}
-	if _, err := f.c.HomeRowItems(context.Background(), f.friend, f.friendID, "up_next_movies"); !errors.Is(err, ErrNotFound) {
-		t.Errorf("See all Up Next: %v", err)
+	if ids := rowIDs(rows); slices.Contains(ids, "up_next_movies") {
+		t.Errorf("Up Next is still a row: %v", ids)
 	}
 
 	// The kid's one title is a row of its own, and never the R-rated film.
-	if got := titles(rowByID(f.home(f.kid), "up_next_movies")); !slices.Equal(got, []string{"Gale Three"}) {
-		t.Errorf("kid's Up Next = %v", got)
+	if got := titles(rowByID(f.home(f.kid), "continue_watching")); !slices.Equal(got, []string{"Gale Three"}) {
+		t.Errorf("kid's Continue Watching = %v", got)
 	}
 	// The control: with no ceiling, the films hidden above are the next ones.
 	f.watched(f.adminID, galeOne, 1*day)
 	f.watched(f.adminID, hushOne, 2*day)
-	if got := titles(rowByID(f.home(f.admin), "up_next_movies")); !slices.Equal(got, []string{"Gale Two", "Hush Two"}) {
-		t.Errorf("admin's Up Next = %v", got)
+	if got := titles(rowByID(f.home(f.admin), "continue_watching")); !slices.Equal(got, []string{"Gale Two", "Hush Two"}) {
+		t.Errorf("admin's Continue Watching = %v", got)
 	}
 
 	// Finishing the last film of a series ends it.
 	f.watched(f.friendID, f.ids["Bolt Two"], 0)
-	if got := titles(rowByID(f.home(f.friend), "up_next_movies")); !slices.Equal(got, []string{"Fern Three", "Arc Two"}) {
+	if got := titles(rowByID(f.home(f.friend), "continue_watching")); !slices.Equal(got, []string{"Cove Two", "Echo Two", "Fern Three", "Arc Two"}) {
 		t.Errorf("after finishing Bolt Two = %v", got)
 	}
 }
 
-// Up Next for films after review: a series ages out, Remove from Continue
+// The next films' rules: a series ages out, Remove from Continue
 // Watching dismisses it, any copy of a film counts, a film marked watched
 // ranks by when it was marked, and a library page gets its own rows.
-func TestUpNextMoviesRules(t *testing.T) {
+func TestNextFilmsRules(t *testing.T) {
 	f := newHomeFx(t)
 	ctx := context.Background()
 	film := func(title string, coll, tmdb int64, year int) int64 {
@@ -124,16 +117,20 @@ func TestUpNextMoviesRules(t *testing.T) {
 		at := f.now.Add(-ago).UnixMilli()
 		f.exec(`INSERT INTO watch_state (user_id, item_id, position_ms, last_played_at, updated_at) VALUES (?, ?, 600000, ?, ?)`, f.friendID, item, at, at)
 	}
-	upNext := func(row string) []string {
+	// Continue Watching less the films in progress below: the next films.
+	nextFilms := func(row string) []string {
 		t.Helper()
+		next := func(r *HomeRow) []string {
+			return slices.DeleteFunc(titles(r), func(s string) bool { return s == "Mire Two 4K" || s == "Nook Two 4K" || s == "Vale Two" })
+		}
 		if row == "" {
-			return titles(rowByID(f.home(friend), "up_next_movies"))
+			return next(rowByID(f.home(friend), "continue_watching"))
 		}
 		r, err := f.c.HomeRowItems(ctx, friend, f.friendID, row)
 		if err != nil {
 			t.Fatalf("%s: %v", row, err)
 		}
-		return titles(&r)
+		return next(&r)
 	}
 
 	// Kiln: finished 400 days ago, past the window.
@@ -197,15 +194,15 @@ func TestUpNextMoviesRules(t *testing.T) {
 	}
 	film("Rill Two", 80, 0, 2003)
 
-	if got := upNext(""); !slices.Equal(got, []string{"Rill Two", "Oak Three", "Pine Three", "Quay Two", "Sand Two", "Tusk Two", "Wren Three", "Lark Two"}) {
-		t.Fatalf("Up Next = %v", got)
+	if got := nextFilms(""); !slices.Equal(got, []string{"Rill Two", "Oak Three", "Pine Three", "Quay Two", "Sand Two", "Tusk Two", "Wren Three", "Lark Two"}) {
+		t.Fatalf("next films = %v", got)
 	}
 	// A library's own row offers its own copy.
-	if got := upNext("up_next_movies:" + fmt.Sprint(shelf)); !slices.Equal(got, []string{"Quay Two 4K"}) {
-		t.Errorf("the shelf's Up Next = %v", got)
+	if got := nextFilms("continue_watching:" + fmt.Sprint(shelf)); !slices.Equal(got, []string{"Quay Two 4K"}) {
+		t.Errorf("the shelf's next films = %v", got)
 	}
-	if got := upNext("up_next_movies:" + fmt.Sprint(f.movies)); !slices.Equal(got, []string{"Rill Two", "Oak Three", "Pine Three", "Quay Two", "Sand Two", "Tusk Two", "Wren Three", "Lark Two"}) {
-		t.Errorf("the movie library's Up Next = %v", got)
+	if got := nextFilms("continue_watching:" + fmt.Sprint(f.movies)); !slices.Equal(got, []string{"Rill Two", "Oak Three", "Pine Three", "Quay Two", "Sand Two", "Tusk Two", "Wren Three", "Lark Two"}) {
+		t.Errorf("the movie library's next films = %v", got)
 	}
 
 	// Remove from Continue Watching on Rill Two (never started) dismisses the
@@ -213,13 +210,30 @@ func TestUpNextMoviesRules(t *testing.T) {
 	if err := f.c.ClearProgress(ctx, friend, f.friendID, f.ids["Rill Two"], f.now.UnixMilli()); err != nil {
 		t.Fatal(err)
 	}
-	if got := upNext(""); slices.Contains(got, "Rill Two") {
+	if got := nextFilms(""); slices.Contains(got, "Rill Two") {
 		t.Errorf("a dismissed series is back: %v", got)
 	}
 	f.now = f.now.Add(time.Hour)
 	f.watched(f.friendID, film("Rill Zero", 80, 0, 1999), 0)
-	if got := upNext(""); len(got) == 0 || got[0] != "Rill Two" {
+	if got := nextFilms(""); len(got) == 0 || got[0] != "Rill Two" {
 		t.Errorf("finishing another film of the series brings it back: %v", got)
+	}
+}
+
+// Marking many series watched at once dates all their next films now: they take
+// at most half the row, so an older paused film stays on it.
+func TestNextFilmsLeaveRoomForPausedTitles(t *testing.T) {
+	f := newHomeFx(t)
+	at := f.now.Add(-30 * day).UnixMilli()
+	f.exec(`INSERT INTO watch_state (user_id, item_id, position_ms, last_played_at, updated_at) VALUES (?, ?, 600000, ?, ?)`,
+		f.friendID, f.movie("Paused Film", mo{}), at, at)
+	for k := range int64(continueRowSize + 5) {
+		f.watched(f.friendID, f.movie(fmt.Sprintf("Series %d One", k), mo{coll: 100 + k, year: 2001}), 0)
+		f.movie(fmt.Sprintf("Series %d Two", k), mo{coll: 100 + k, year: 2003})
+	}
+	got := titles(rowByID(f.home(f.friend), "continue_watching"))
+	if len(got) != maxNextFilms+1 || got[len(got)-1] != "Paused Film" {
+		t.Errorf("Continue Watching = %v", got)
 	}
 }
 
@@ -247,7 +261,7 @@ func TestPersonalRowsForALibrary(t *testing.T) {
 		t.Errorf("the movie library's Continue Watching = %v, %v", titles(&r), err)
 	}
 	// No library, a library they may not see, or none at all: not found.
-	for _, id := range []string{"continue_watching", "up_next_movies", "continue_watching:999", "up_next_movies:x"} {
+	for _, id := range []string{"continue_watching", "up_next_movies", "continue_watching:999", "continue_watching:x"} {
 		if _, err := f.c.HomeRowItems(ctx, f.friend, f.friendID, id); !errors.Is(err, ErrNotFound) {
 			t.Errorf("%s: %v", id, err)
 		}
@@ -259,23 +273,36 @@ func TestPersonalRowsForALibrary(t *testing.T) {
 	}
 }
 
-// A layout saved before Up Next Movies existed gets it right after Continue
-// Watching, wherever the viewer put that, not at the bottom.
+// A layout saved before a row existed (Recently Added Movies here) gets it
+// right after the row before it, Continue Watching, wherever the viewer put that, not at the bottom. Stored as an
+// older server stored it: SetHomeLayout now always stores every slot.
 func TestANewSlotJoinsASavedLayoutAfterItsNeighbour(t *testing.T) {
 	f := newHomeFx(t)
 	ctx := context.Background()
+	store := func(user int64, entries []LayoutEntry) {
+		t.Helper()
+		key := serverLayoutKey
+		if user > 0 {
+			key = userLayoutKey(user)
+		}
+		b, _ := json.Marshal(entries)
+		if _, err := f.c.DB.ExecContext(ctx, `INSERT INTO settings (key, value, updated_at) VALUES (?, ?, 0)
+			ON CONFLICT (key) DO UPDATE SET value = excluded.value`, key, string(b)); err != nil {
+			t.Fatal(err)
+		}
+	}
 	var saved []LayoutEntry
 	for _, s := range HomeSlots {
-		if s.Key != "up_next_movies" {
+		if s.Key != "recently_added_movies" {
 			saved = append(saved, LayoutEntry{s.Key, true})
 		}
 	}
-	// Continue Watching moved third, as Customize Home saves every row.
+	// Continue Watching moved third, as Customize Home saves every row, and a
+	// row since retired (Up Next Movies), which is dropped.
 	saved[0], saved[1], saved[2] = saved[1], saved[2], saved[0]
+	saved = append(saved, LayoutEntry{"up_next_movies", true})
 	for _, user := range []int64{f.friendID, 0} {
-		if err := f.c.SetHomeLayout(ctx, user, saved); err != nil {
-			t.Fatal(err)
-		}
+		store(user, saved)
 	}
 	for _, user := range []int64{f.friendID, f.kidID} {
 		l, err := f.c.HomeLayout(ctx, user)
@@ -286,23 +313,21 @@ func TestANewSlotJoinsASavedLayoutAfterItsNeighbour(t *testing.T) {
 		for _, r := range l.Rows {
 			keys = append(keys, r.Key)
 		}
-		want := []string{"recently_added_movies", "recently_added_tv", "continue_watching", "up_next_movies", "seasonal"}
+		want := []string{"recently_added_tv", "seasonal", "continue_watching", "recently_added_movies", "new_seasons"}
 		if !slices.Equal(keys[:5], want) || len(keys) != len(HomeSlots) || !l.Rows[3].Enabled {
 			t.Errorf("user %d's layout (%s) = %v", user, l.Source, keys)
 		}
 	}
-	// Two slots side by side, both new to a saved layout (Up Next Movies and
-	// Recently Added Movies here): the second follows the first, not the end.
+	// Two slots side by side, both new to a saved layout (Recently Added Movies
+	// and TV here): the second follows the first, not the end.
 	var two []LayoutEntry
 	for _, s := range HomeSlots {
-		if s.Key != "up_next_movies" && s.Key != "recently_added_movies" {
+		if s.Key != "recently_added_movies" && s.Key != "recently_added_tv" {
 			two = append(two, LayoutEntry{s.Key, true})
 		}
 	}
 	two[0], two[1] = two[1], two[0]
-	if err := f.c.SetHomeLayout(ctx, f.friendID, two); err != nil {
-		t.Fatal(err)
-	}
+	store(f.friendID, two)
 	l, err := f.c.HomeLayout(ctx, f.friendID)
 	if err != nil {
 		t.Fatal(err)
@@ -311,7 +336,7 @@ func TestANewSlotJoinsASavedLayoutAfterItsNeighbour(t *testing.T) {
 	for _, r := range l.Rows {
 		keys = append(keys, r.Key)
 	}
-	if want := []string{"recently_added_tv", "continue_watching", "up_next_movies", "recently_added_movies", "seasonal"}; !slices.Equal(keys[:5], want) || len(keys) != len(HomeSlots) {
+	if want := []string{"seasonal", "continue_watching", "recently_added_movies", "recently_added_tv", "new_seasons"}; !slices.Equal(keys[:5], want) || len(keys) != len(HomeSlots) {
 		t.Errorf("two new slots: %v", keys)
 	}
 }

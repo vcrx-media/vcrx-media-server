@@ -6,7 +6,7 @@ package io.github.pete_builds.vcrx.mobile.net
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
-/** A show the user subscribes to (on the web or the phone: the TV never subscribes). */
+/** A show the user subscribes to (on the web, the phone or the TV). */
 @Serializable
 data class Podcast(
     val id: Long,

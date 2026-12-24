@@ -46,6 +46,7 @@ import io.github.pete_builds.vcrx.tv.dlna.DlnaDevice
 import io.github.pete_builds.vcrx.tv.dlna.DlnaEntry
 import io.github.pete_builds.vcrx.tv.dlna.DlnaKind
 import io.github.pete_builds.vcrx.tv.dlna.DlnaSearchState
+import io.github.pete_builds.vcrx.tv.discovery.rememberLocalNetworkAccess
 import io.github.pete_builds.vcrx.tv.graph
 import io.github.pete_builds.vcrx.tv.music.MusicPlayer
 import io.github.pete_builds.vcrx.tv.player.PlayerActivity
@@ -56,6 +57,7 @@ import io.github.pete_builds.vcrx.tv.ui.components.BrandRow
 import io.github.pete_builds.vcrx.tv.ui.components.EmptyView
 import io.github.pete_builds.vcrx.tv.ui.components.Label
 import io.github.pete_builds.vcrx.tv.ui.components.LoadingView
+import io.github.pete_builds.vcrx.tv.ui.connect.NearbyDevicesNeeded
 import io.github.pete_builds.vcrx.tv.ui.graphViewModel
 import io.github.pete_builds.vcrx.tv.ui.music.LocalMusicNav
 import io.github.pete_builds.vcrx.tv.ui.music.clock
@@ -72,9 +74,32 @@ import kotlinx.coroutines.launch
 
 private const val NOTHING_FOUND = "This TV must be on the same network as the server, and the server's DLNA or UPnP media sharing must be on."
 
-/** Home network in the Browse rail: the media servers found, and Search again. Searches the first time it opens. */
+/**
+ * Home network in the Browse rail. On Android 17 it needs Nearby devices
+ * first (#191): without it the search finds nothing, so it says why, with an
+ * Allow button, rather than "No media servers found". It never asks on its
+ * own, since the section shows as the rail passes over it.
+ */
 @Composable
 fun DlnaSection(focus: BrowseFocus) {
+    // Allowed from here: the servers take focus, as when the rail hands over.
+    val access = rememberLocalNetworkAccess { if (it) focus.toContent = true }
+    if (access.allowed) {
+        DlnaServers(focus)
+        return
+    }
+    val allow = remember { FocusRequester() }
+    NearbyDevicesNeeded(access, allow, Modifier.padding(start = 24.dp, top = 36.dp))
+    LaunchedEffect(focus.toContent) {
+        if (!focus.toContent) return@LaunchedEffect
+        runCatching { allow.requestFocus() }
+        focus.toContent = false
+    }
+}
+
+/** The media servers found, and Search again. Searches the first time it opens. */
+@Composable
+private fun DlnaServers(focus: BrowseFocus) {
     val graph = LocalContext.current.graph
     val home = graph.dlna
     val state by home.search.collectAsState()

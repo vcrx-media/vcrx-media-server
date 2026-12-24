@@ -2178,13 +2178,26 @@ async function dlnaSettings(s, evaluate) {
     const again = document.querySelector(".dlna-use-default");
     if (!again) return { why: "Use the default port is gone after a reload with nothing saved", steps, staged, unsaved };
     again.click();
+    // Typing cancels the staged reset and gives the button back (#185), so
+    // it can stage the reset again.
+    const stagedOff = again.disabled;
+    type(document.querySelector(".dlna-form input[name=port]"), d + 3);
+    const givenBack = !again.disabled;
+    again.click();
     step("use the default, then save", await submit());
 
     // From no override, typing the number shown (the default) pins it.
     const input = await wait(".dlna-form input[name=port]");
     const shownDefault = Number(input.value);
     step("retyped the shown default", await save(shownDefault));
-    return { d, shownDefault, enabled: (await status()).enabled, steps, staged, unsaved, network: !!document.querySelector(".dlna-interfaces") };`);
+    const enabled = (await status()).enabled;
+    // Leave no override behind, and DLNA on or off as found: a reused dev
+    // server follows its own dlna.port (#185).
+    const end = await status();
+    const cleared = await fetch("/api/v1/admin/dlna", { method: "PUT", headers: { "Content-Type": "application/json", "X-VCRX-Client": "web" },
+      body: JSON.stringify({ enabled: start.enabled, port: 0, library_ids: end.libraries.filter((l) => l.shared).map((l) => l.id) }) });
+    const left = cleared.ok ? (await status()).configured_port : "cleanup refused: HTTP " + cleared.status;
+    return { d, shownDefault, enabled, steps, staged, unsaved, stagedOff, givenBack, left, network: !!document.querySelector(".dlna-interfaces") };`);
   for (const [what, same] of Object.entries(r.unsaved || {})) {
     if (!same) fail("dlna", `Use the default port without Save changed the server's ${what}`);
   }
@@ -2197,6 +2210,8 @@ async function dlnaSettings(s, evaluate) {
     if (!got || got[1] !== port) fail("dlna", `${what}: stored ${got ? got[1] : "nothing"}, want ${port}`);
   }
   if (r.shownDefault !== r.d) fail("dlna", `with no override the field shows ${r.shownDefault}, want the default ${r.d}`);
+  if (!r.stagedOff || !r.givenBack) fail("dlna", `Use the default port: disabled once staged ${r.stagedOff}, enabled again after typing ${r.givenBack}`);
+  if (r.left !== 0) fail("dlna", `the step left port ${r.left} pinned, want no override`);
   if (Number(r.staged.field) !== r.d || !/will follow the default/.test(r.staged.note)) {
     fail("dlna", `Use the default port staged field ${r.staged.field}, note "${r.staged.note}"`);
   }

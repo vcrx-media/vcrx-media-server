@@ -367,6 +367,9 @@ func (s *Store) addProvider(ctx context.Context, name, playlist, guide string, l
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO live_sources (id, name, url, guide_url, origin, max_streams) VALUES (?, ?, ?, ?, 'admin', ?)`,
 			id, name, playlist, null(guide), limit); err != nil {
+			if strings.Contains(err.Error(), "UNIQUE") {
+				return 0, ErrNameTaken // added under this name since the check (#189)
+			}
 			return 0, err
 		}
 	default:
@@ -403,6 +406,27 @@ func clearGuide(ctx context.Context, tx *sql.Tx, id int64) error {
 // connection limit applies to the next stream started. vcrx.yaml's sources
 // answer ErrFromConfig.
 func (r *Refresher) Edit(ctx context.Context, id int64, e ProviderEdit) error {
+	// Held from the read of the stored provider to the write (#189): two edits
+	// queued behind a slow read each start from what the other saved, so an
+	// older guide link is never written back and a guide change always
+	// clears the guide it replaced. Let go before the read that follows.
+	release, err := r.hold(ctx, id)
+	if err != nil {
+		return err
+	}
+	if err := r.edit(ctx, id, e); err != nil {
+		release()
+		return err
+	}
+	release()
+	if err := r.publish(ctx); err != nil {
+		return err
+	}
+	return r.ReadNow(ctx, id)
+}
+
+// edit is Edit's change, made while the source is held.
+func (r *Refresher) edit(ctx context.Context, id int64, e ProviderEdit) error {
 	var name, playlist, origin string
 	var guide, before sql.NullString
 	var limit int
@@ -457,24 +481,13 @@ func (r *Refresher) Edit(ctx context.Context, id int64, e ProviderEdit) error {
 	if !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
-	if err := r.saveEdit(ctx, id, name, playlist, guide, limit, guide != before); err != nil {
-		return err
-	}
-	if err := r.publish(ctx); err != nil {
-		return err
-	}
-	return r.ReadNow(ctx, id)
+	return r.saveEdit(ctx, id, name, playlist, guide, limit, guide != before)
 }
 
-// saveEdit writes an edit while holding the source, so a read of it already
-// running finishes first and cannot write the old guide's programmes back
-// after they are cleared. The hold is let go before the read that follows.
+// saveEdit writes an edit. The caller holds the source, so a read of it
+// already running has finished and cannot write the old guide's programmes
+// back after they are cleared.
 func (r *Refresher) saveEdit(ctx context.Context, id int64, name, playlist string, guide sql.NullString, limit int, newGuide bool) error {
-	release, err := r.hold(ctx, id)
-	if err != nil {
-		return err
-	}
-	defer release()
 	tx, err := r.Store.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -483,6 +496,10 @@ func (r *Refresher) saveEdit(ctx context.Context, id int64, name, playlist strin
 	res, err := tx.ExecContext(ctx, `UPDATE live_sources SET name = ?, url = ?, guide_url = ?, max_streams = ? WHERE id = ? AND origin = 'admin'`,
 		name, playlist, guide, limit, id)
 	if err != nil {
+		if strings.Contains(err.Error(), "UNIQUE") {
+			// Another provider took the name since the check (#189).
+			return ErrNameTaken
+		}
 		return err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {

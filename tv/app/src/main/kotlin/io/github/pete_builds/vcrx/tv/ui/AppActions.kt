@@ -18,8 +18,9 @@ object LoginRoute
 @Serializable
 object BrowseRoute
 
+/** [fromContinue]: opened from Continue Watching, so Details offers Remove even for a film not started yet (#198). */
 @Serializable
-data class DetailsRoute(val itemId: Long)
+data class DetailsRoute(val itemId: Long, val fromContinue: Boolean = false)
 
 @Serializable
 data class CollectionRoute(val collectionId: Long, val name: String)
@@ -53,7 +54,7 @@ class AppActions(private val nav: NavController, private val activity: Activity)
         launchSingleTop = true
     }
 
-    fun openDetails(itemId: Long) = nav.navigate(DetailsRoute(itemId))
+    fun openDetails(itemId: Long, fromContinue: Boolean = false) = nav.navigate(DetailsRoute(itemId, fromContinue))
 
     fun openCollection(collectionId: Long, name: String) = nav.navigate(CollectionRoute(collectionId, name))
 

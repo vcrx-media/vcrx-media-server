@@ -455,7 +455,7 @@ private fun ChartCard(show: PodcastChartShow, loadedAt: Int, subs: Subscribing, 
                 Text("Subscribed", color = Brand.Green, style = MaterialTheme.typography.labelLarge)
             }
         } else {
-            BrandButton(if (busy) "Adding" else "Subscribe", enabled = !busy, onClick = { subs.start(show.feedUrl, show.title) }, modifier = Modifier.padding(top = 6.dp))
+            BrandButton(if (busy) subs.state.busyLabel(show.feedUrl) else "Subscribe", enabled = !busy, onClick = { subs.start(show.feedUrl, show.title) }, modifier = Modifier.padding(top = 6.dp))
         }
         subs.state.errors[show.feedUrl]?.let { Text(it, color = Brand.Error, style = MaterialTheme.typography.bodySmall, maxLines = 4, overflow = TextOverflow.Ellipsis) }
     }
@@ -531,7 +531,7 @@ private fun SearchResultRow(r: PodcastSearchResult, loadedAt: Int, subs: Subscri
             if (id != null) {
                 QuietButton("Subscribed", onClick = { onShow(id) })
             } else {
-                QuietButton(if (busy) "Adding" else "Subscribe", enabled = !busy, onClick = { subs.start(r.feedUrl, r.title) })
+                QuietButton(if (busy) subs.state.busyLabel(r.feedUrl) else "Subscribe", enabled = !busy, onClick = { subs.start(r.feedUrl, r.title) })
             }
         }
         subs.state.errors[r.feedUrl]?.let { Text(it, color = Brand.Error, style = MaterialTheme.typography.bodySmall) }

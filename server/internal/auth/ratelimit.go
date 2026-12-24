@@ -18,6 +18,7 @@ type Limiter struct {
 	window  time.Duration
 	now     func() time.Time
 	nextID  uint64
+	limitOf func(key string) int // nil: limit, with LAN account keys widened
 }
 
 // entry is one failure, or one attempt Take counted that has not ended yet
@@ -30,6 +31,19 @@ type entry struct {
 
 func NewLimiter(limit int, window time.Duration) *Limiter {
 	return &Limiter{entries: map[string][]entry{}, limit: limit, window: window, now: time.Now}
+}
+
+// NewLimiterFunc is a Limiter whose limit limitOf gives per key, for callers
+// whose keys do not share one limit (profile PINs).
+func NewLimiterFunc(window time.Duration, limitOf func(key string) int) *Limiter {
+	return &Limiter{entries: map[string][]entry{}, window: window, now: time.Now, limitOf: limitOf}
+}
+
+// SetClock replaces the limiter's clock, for tests in other packages.
+func (l *Limiter) SetClock(now func() time.Time) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.now = now
 }
 
 // Allowed reports whether key may try again, and if not, how long until it may.
@@ -57,6 +71,9 @@ func (l *Limiter) waitLocked(key string) time.Duration {
 const LANAccountFactor = 5
 
 func (l *Limiter) limitFor(key string) int {
+	if l.limitOf != nil {
+		return l.limitOf(key)
+	}
 	if strings.HasPrefix(key, lanUserPrefix) {
 		return l.limit * LANAccountFactor
 	}

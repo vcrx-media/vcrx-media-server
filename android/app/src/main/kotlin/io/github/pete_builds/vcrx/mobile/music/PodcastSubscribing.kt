@@ -80,6 +80,9 @@ class PodcastSubscribing(
 
         /** Whether a subscribe or an unsubscribe of [feedUrl] runs now: its row shows it busy. */
         fun busy(feedUrl: String): Boolean = feedUrl in pending || feedUrl in leaving.values
+
+        /** The disabled button's word while [busy]: Unsubscribing while the feed is being left, else Adding (#181). */
+        fun busyLabel(feedUrl: String): String = if (feedUrl in leaving.values) "Unsubscribing" else "Adding"
     }
 
     private val mutable = MutableStateFlow(State())
@@ -89,8 +92,13 @@ class PodcastSubscribing(
 
     private val session = AtomicInteger()
 
-    /** Numbers every subscribe and unsubscribe in the order they start. */
+    /**
+     * Numbers every subscribe and unsubscribe in the order they start. Taken under
+     * [orderLock] together with the state change it goes with, so two callers at once
+     * cannot take their numbers in one order and change the state in the other (#181).
+     */
     private val starts = AtomicInteger()
+    private val orderLock = Any()
 
     /** Unsubscribes running now, so a rebuilt show page can wait on the one its old page started. */
     private val leavingCalls = mutableMapOf<Long, CompletableDeferred<Result<Unit>>>()
@@ -102,10 +110,12 @@ class PodcastSubscribing(
     fun start(feedUrl: String, title: String): Boolean {
         val at = session.get()
         var started = false
-        val order = starts.incrementAndGet()
-        mutable.update { s ->
-            started = PodcastCharts.canStartSubscribe(feedUrl, s.pending, s.leaving.values)
-            if (started) s.copy(pending = s.pending + feedUrl, errors = s.errors - feedUrl) else s
+        val order = synchronized(orderLock) {
+            mutable.update { s ->
+                started = PodcastCharts.canStartSubscribe(feedUrl, s.pending, s.leaving.values)
+                if (started) s.copy(pending = s.pending + feedUrl, errors = s.errors - feedUrl) else s
+            }
+            starts.incrementAndGet()
         }
         if (!started) return false
         scope.launch {
@@ -150,8 +160,10 @@ class PodcastSubscribing(
             leavingCalls[podcastId]?.let { return it }
             CompletableDeferred<Result<Unit>>().also { leavingCalls[podcastId] = it }
         }
-        val order = starts.incrementAndGet()
-        mutable.update { it.copy(leaving = it.leaving + (podcastId to feedUrl)) }
+        val order = synchronized(orderLock) {
+            mutable.update { it.copy(leaving = it.leaving + (podcastId to feedUrl)) }
+            starts.incrementAndGet()
+        }
         on.launch {
             var outcome: Result<Unit> = Result.failure(CancellationException("The unsubscribe did not finish."))
             try {
@@ -161,7 +173,9 @@ class PodcastSubscribing(
                     val next = s.revision + 1
                     s.copy(
                         justSubscribed = s.justSubscribed - feedUrl,
-                        justUnsubscribed = s.justUnsubscribed + (feedUrl to Unmark(next, order)),
+                        // A show from a server that sends no feed_url ("") is not marked: every such
+                        // show would share the mark (#181). Its rows reload and ask the server instead.
+                        justUnsubscribed = if (feedUrl.isEmpty()) s.justUnsubscribed else s.justUnsubscribed + (feedUrl to Unmark(next, order)),
                         errors = s.errors - feedUrl,
                         leaving = s.leaving - podcastId,
                         revision = next,

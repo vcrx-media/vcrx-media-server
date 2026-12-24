@@ -200,13 +200,14 @@ function continueCard(ep, clicks) {
       player.playEpisode({ ...ep, position_seconds: player.bookPos(), played: false });
       return;
     }
-    const before = player.current();
+    // The player's session, not its track: Stop leaves no track either way (#184).
+    const before = player.session();
     let place = { position_seconds: ep.position_seconds, played: ep.played };
     try {
       const p = await api(`/podcasts/episodes/${ep.id}/progress`);
       place = { position_seconds: p.position_seconds, played: p.played };
     } catch { /* the place the page has */ }
-    if (click !== clicks.n || player.current() !== before) return;
+    if (click !== clicks.n || player.session() !== before) return;
     player.playEpisode({ ...ep, ...place });
   };
   const card = h("button", { type: "button", class: "card music-card podcast-continue", "data-episode": String(ep.id), title: `Resume ${ep.title}`,
@@ -232,36 +233,73 @@ function continueRow() {
   let list = [];
   let cards = new Map();
   let gen = 0;
-  const set = (episodes) => {
+  // Saves the player reported, by episode: the place and a number in order,
+  // so a fetch that was asked before a save cannot draw the older place (#184).
+  let saveN = 0;
+  const saved = new Map();
+  // Episodes a fetch did not list although their save asked for it (a show
+  // the person does not follow, say): not asked for again on each save (#184).
+  const notListed = new Set();
+  const draw = () => {
+    slot.replaceChildren(...(list.length ? [dashRow("continue", "Continue listening", list.map((ep) => cards.get(ep.id)), { cls: "podcast-strip" })] : []));
+  };
+  const set = (episodes, askedAt = Infinity) => {
     gen++;
     list = episodes;
+    for (const ep of list) {
+      const sv = saved.get(ep.id);
+      if (sv && sv.n > askedAt) Object.assign(ep, { position_seconds: sv.position_s, played: false });
+    }
     cards = new Map(list.map((ep) => [ep.id, continueCard(ep, clicks)]));
-    slot.replaceChildren(...(list.length ? [dashRow("continue", "Continue listening", [...cards.values()], { cls: "podcast-strip" })] : []));
+    draw();
   };
-  const refetch = async () => {
+  const refetch = async (asked = []) => {
     const mine = ++gen;
+    const askedAt = saveN;
     try {
       const r = await api("/podcasts/continue");
-      if (mine === gen) set(r.episodes || []);
+      if (mine !== gen) return;
+      set(r.episodes || [], askedAt);
+      for (const id of asked) if (!list.some((e) => e.id === id)) notListed.add(id);
     } catch { /* the row catches up on the next fetch */ }
   };
   let seen = player.debug.saves.length;
   const stop = player.onChange(() => {
+    const asked = [];
     let again = false;
     while (seen < player.debug.saves.length) {
       const sv = player.debug.saves[seen++];
       if (sv.episode == null) continue;
+      saved.set(sv.episode, { position_s: sv.position_s, n: ++saveN });
       const ep = list.find((e) => e.id === sv.episode);
-      if (sv.finished || !ep) {
+      if (sv.finished) {
+        // Gone from the row at once, before the fetch that confirms it (#184).
+        notListed.delete(sv.episode);
+        if (ep) {
+          list = list.filter((e) => e !== ep);
+          cards.delete(ep.id);
+          draw();
+        }
         again = true;
+      } else if (!ep) {
+        if (!notListed.has(sv.episode)) {
+          asked.push(sv.episode);
+          again = true;
+        }
       } else {
         Object.assign(ep, { position_seconds: sv.position_s, played: false });
         cards.get(ep.id)?.update();
+        // The episode just listened to leads the row, as the next fetch would put it (#184).
+        if (list[0] !== ep) {
+          list = [ep, ...list.filter((e) => e !== ep)];
+          const card = cards.get(ep.id);
+          card?.parentElement?.prepend(card);
+        }
       }
     }
-    if (again) refetch();
+    if (again) refetch(asked);
   });
-  return { slot, set, stop };
+  return { slot, set: (episodes) => { notListed.clear(); set(episodes); }, refetch, stop };
 }
 
 // dashRow is a titled row of cards that scrolls sideways.
@@ -450,7 +488,7 @@ export async function podcastsView() {
   };
   const drawMine = (shows, newEpisodes, continuing) => {
     count.textContent = `${shows.length} ${shows.length === 1 ? "show" : "shows"}`;
-    cont.set(continuing);
+    if (continuing) cont.set(continuing);
     fresh = newEpisodes;
     drawNew();
     showsSlot.replaceChildren(shows.length ? dashRow("shows", "Your shows", shows.map(showCard), { cls: "podcast-strip" })
@@ -463,12 +501,16 @@ export async function podcastsView() {
 
   // After a subscribe, the rows the server answers for this person load
   // again; the latest reload wins.
+  // Continue listening goes through the row's own fetch, so a reload never
+  // draws a list older than one a save fetched meanwhile, and a failed fetch
+  // leaves the row as it was (#184).
   let gen = 0;
   const reload = async () => {
     const mineGen = ++gen;
+    cont.refetch();
     try {
-      const [s, f, c] = await load();
-      if (mineGen === gen && mine.isConnected) drawMine(s.podcasts || [], f.episodes || [], c.episodes || []);
+      const [s, f] = await Promise.all([api("/podcasts"), api(`/podcasts/new?limit=${NEW_LIMIT}`)]);
+      if (mineGen === gen && mine.isConnected) drawMine(s.podcasts || [], f.episodes || [], null);
     } catch { /* the page catches up on the next visit */ }
   };
   const onSubscribe = async (show) => {

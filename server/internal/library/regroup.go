@@ -10,6 +10,9 @@ package library
 // item. Merge and split only move keys and versions between items, so a rescan
 // reproduces what an admin did instead of undoing it, and a file that arrives
 // later under a merged key joins the merged movie.
+//
+// Shows with one TMDb id merge the same way (foldShow): the show's merged_keys
+// route its files. There is no pin or split for a show.
 
 import (
 	"context"
@@ -94,23 +97,29 @@ func libraryBusy(ctx context.Context, tx *sql.Tx, libraryID, nowMs int64) error 
 type movieRow struct {
 	id, library int64
 	kind, key   string
+	title       string
 	extra       map[string]any
 	locked      bool
 }
 
 func loadMovie(ctx context.Context, tx *sql.Tx, id int64) (movieRow, error) {
+	m, err := loadItem(ctx, tx, id)
+	if err == nil && m.kind != "movie" {
+		return m, ErrNotMovie
+	}
+	return m, err
+}
+
+func loadItem(ctx context.Context, tx *sql.Tx, id int64) (movieRow, error) {
 	m := movieRow{id: id}
 	var extra, locked string
-	err := tx.QueryRowContext(ctx, `SELECT library_id, kind, group_key, extra, locked_fields FROM items WHERE id = ?`, id).
-		Scan(&m.library, &m.kind, &m.key, &extra, &locked)
+	err := tx.QueryRowContext(ctx, `SELECT library_id, kind, group_key, title, extra, locked_fields FROM items WHERE id = ?`, id).
+		Scan(&m.library, &m.kind, &m.key, &m.title, &extra, &locked)
 	if errors.Is(err, sql.ErrNoRows) {
 		return m, fmt.Errorf("%w: %d", ErrItemNotFound, id)
 	}
 	if err != nil {
 		return m, err
-	}
-	if m.kind != "movie" {
-		return m, ErrNotMovie
 	}
 	if json.Unmarshal([]byte(extra), &m.extra) != nil || m.extra == nil {
 		m.extra = map[string]any{}
@@ -255,43 +264,143 @@ func fold(ctx context.Context, tx *sql.Tx, target movieRow, others []movieRow, n
 	for _, m := range others {
 		keys = append(keys, m.key)
 		keys = append(keys, mergedKeys(m.extra)...)
-		steps := []string{
-			`UPDATE media_versions SET item_id = :into, updated_at = :now WHERE item_id = :from`,
-			`INSERT INTO watch_state (user_id, item_id, position_ms, duration_ms, played, play_count, last_version_id, last_played_at, updated_at)
-				SELECT user_id, :into, position_ms, duration_ms, played, play_count, last_version_id, last_played_at, updated_at
-				FROM watch_state WHERE item_id = :from
-				ON CONFLICT (user_id, item_id) DO UPDATE SET
-					played = MAX(watch_state.played, excluded.played),
-					play_count = watch_state.play_count + excluded.play_count,
-					position_ms = CASE WHEN excluded.updated_at > watch_state.updated_at THEN excluded.position_ms ELSE watch_state.position_ms END,
-					duration_ms = CASE WHEN excluded.updated_at > watch_state.updated_at THEN excluded.duration_ms ELSE watch_state.duration_ms END,
-					last_version_id = CASE WHEN excluded.updated_at > watch_state.updated_at THEN excluded.last_version_id ELSE watch_state.last_version_id END,
-					last_played_at = NULLIF(MAX(IFNULL(watch_state.last_played_at, 0), IFNULL(excluded.last_played_at, 0)), 0),
-					updated_at = MAX(watch_state.updated_at, excluded.updated_at)`,
-			`UPDATE playback_sessions SET item_id = :into WHERE item_id = :from`,
-			`UPDATE item_labels SET source = 'manual' WHERE item_id = :into AND source = 'nfo'
-				AND label_id IN (SELECT label_id FROM item_labels WHERE item_id = :from AND source IN ('manual', 'nfo'))`,
-			`INSERT OR IGNORE INTO item_labels (item_id, label_id, source)
-				SELECT :into, label_id, CASE source WHEN 'collection' THEN 'collection' ELSE 'manual' END FROM item_labels WHERE item_id = :from`,
-			`INSERT OR IGNORE INTO item_ratings (item_id, source, value, votes) SELECT :into, source, value, votes FROM item_ratings WHERE item_id = :from`,
-			`INSERT OR IGNORE INTO item_tags (item_id, kind, value, position, role, person_id) SELECT :into, b.kind, b.value, b.position, b.role, b.person_id
-				FROM item_tags b WHERE b.item_id = :from AND NOT EXISTS (SELECT 1 FROM item_tags a WHERE a.item_id = :into AND a.kind = b.kind)`,
-			`INSERT OR IGNORE INTO artwork (item_id, kind, source, source_path, url, cache_path, width, height, updated_at)
-				SELECT :into, kind, source, source_path, url, cache_path, width, height, updated_at FROM artwork WHERE item_id = :from`,
-			`INSERT OR IGNORE INTO collection_items (collection_id, item_id, position) SELECT collection_id, :into, position FROM collection_items WHERE item_id = :from`,
-			`UPDATE items SET added_at = MIN(added_at, (SELECT added_at FROM items WHERE id = :from)) WHERE id = :into`,
-			`DELETE FROM items WHERE id = :from`,
-		}
-		for _, q := range steps {
-			if _, err := tx.ExecContext(ctx, q, sql.Named("into", target.id), sql.Named("from", m.id), sql.Named("now", nowMs)); err != nil {
-				return fmt.Errorf("merge %d into %d: %w", m.id, target.id, err)
-			}
+		if err := moveOnto(ctx, tx, target.id, m.id, nowMs); err != nil {
+			return err
 		}
 	}
 	if err := saveKeys(ctx, tx, target, keys, nowMs); err != nil {
 		return err
 	}
 	return settleMissing(ctx, tx, target.id, nowMs)
+}
+
+// moveOnto moves the files, user data and metadata of one item onto another of
+// the same kind, as fold describes, and deletes it. Child items are not moved.
+func moveOnto(ctx context.Context, tx *sql.Tx, into, from, nowMs int64) error {
+	steps := []string{
+		`UPDATE media_versions SET item_id = :into, updated_at = :now WHERE item_id = :from`,
+		`INSERT INTO watch_state (user_id, item_id, position_ms, duration_ms, played, play_count, last_version_id, last_played_at, updated_at)
+			SELECT user_id, :into, position_ms, duration_ms, played, play_count, last_version_id, last_played_at, updated_at
+			FROM watch_state WHERE item_id = :from
+			ON CONFLICT (user_id, item_id) DO UPDATE SET
+				played = MAX(watch_state.played, excluded.played),
+				play_count = watch_state.play_count + excluded.play_count,
+				position_ms = CASE WHEN excluded.updated_at > watch_state.updated_at THEN excluded.position_ms ELSE watch_state.position_ms END,
+				duration_ms = CASE WHEN excluded.updated_at > watch_state.updated_at THEN excluded.duration_ms ELSE watch_state.duration_ms END,
+				last_version_id = CASE WHEN excluded.updated_at > watch_state.updated_at THEN excluded.last_version_id ELSE watch_state.last_version_id END,
+				last_played_at = NULLIF(MAX(IFNULL(watch_state.last_played_at, 0), IFNULL(excluded.last_played_at, 0)), 0),
+				updated_at = MAX(watch_state.updated_at, excluded.updated_at)`,
+		`UPDATE playback_sessions SET item_id = :into WHERE item_id = :from`,
+		`UPDATE item_labels SET source = 'manual' WHERE item_id = :into AND source = 'nfo'
+			AND label_id IN (SELECT label_id FROM item_labels WHERE item_id = :from AND source IN ('manual', 'nfo'))`,
+		`INSERT OR IGNORE INTO item_labels (item_id, label_id, source)
+			SELECT :into, label_id, CASE source WHEN 'collection' THEN 'collection' ELSE 'manual' END FROM item_labels WHERE item_id = :from`,
+		`INSERT OR IGNORE INTO item_ratings (item_id, source, value, votes) SELECT :into, source, value, votes FROM item_ratings WHERE item_id = :from`,
+		`INSERT OR IGNORE INTO item_tags (item_id, kind, value, position, role, person_id) SELECT :into, b.kind, b.value, b.position, b.role, b.person_id
+			FROM item_tags b WHERE b.item_id = :from AND NOT EXISTS (SELECT 1 FROM item_tags a WHERE a.item_id = :into AND a.kind = b.kind)`,
+		`INSERT OR IGNORE INTO artwork (item_id, kind, source, source_path, url, cache_path, width, height, updated_at)
+			SELECT :into, kind, source, source_path, url, cache_path, width, height, updated_at FROM artwork WHERE item_id = :from`,
+		`INSERT OR IGNORE INTO collection_items (collection_id, item_id, position) SELECT collection_id, :into, position FROM collection_items WHERE item_id = :from`,
+		`UPDATE item_extras SET item_id = :into, updated_at = :now WHERE item_id = :from`,
+		`INSERT INTO item_markers (item_id, kind, start_ms, end_ms, confidence, source, cleared, updated_at)
+			SELECT :into, kind, start_ms, end_ms, confidence, source, cleared, updated_at FROM item_markers WHERE item_id = :from
+			ON CONFLICT (item_id, kind) DO UPDATE SET start_ms = excluded.start_ms, end_ms = excluded.end_ms, confidence = excluded.confidence,
+				source = excluded.source, cleared = excluded.cleared, updated_at = excluded.updated_at
+				WHERE excluded.source = 'manual' AND item_markers.source <> 'manual'`,
+		`INSERT OR IGNORE INTO up_next_dismissed (user_id, show_id, dismissed_at) SELECT user_id, :into, dismissed_at FROM up_next_dismissed WHERE show_id = :from`,
+		`UPDATE items SET added_at = MIN(added_at, (SELECT added_at FROM items WHERE id = :from)) WHERE id = :into`,
+		`DELETE FROM items WHERE id = :from`,
+	}
+	for _, q := range steps {
+		if _, err := tx.ExecContext(ctx, q, sql.Named("into", into), sql.Named("from", from), sql.Named("now", nowMs)); err != nil {
+			return fmt.Errorf("merge %d into %d: %w", from, into, err)
+		}
+	}
+	return nil
+}
+
+// childPairs lists the children of show or season from that into already has
+// under the same key, as (into's child, from's child).
+func childPairs(ctx context.Context, tx *sql.Tx, into, from int64) ([][2]int64, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT a.id, b.id FROM items b JOIN items a ON a.parent_id = ? AND a.kind = b.kind AND a.group_key = b.group_key
+		WHERE b.parent_id = ? ORDER BY b.id`, into, from)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out [][2]int64
+	for rows.Next() {
+		var p [2]int64
+		if err := rows.Scan(&p[0], &p[1]); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+// treeDiffers says how the access of two shows, or of a season or episode both
+// have, differs, or "" when none does.
+func treeDiffers(ctx context.Context, tx *sql.Tx, into, from int64) (string, error) {
+	a, err := accessOf(ctx, tx, into)
+	if err != nil {
+		return "", err
+	}
+	b, err := accessOf(ctx, tx, from)
+	if err != nil {
+		return "", err
+	}
+	if why := a.differs(b); why != "" {
+		return why, nil
+	}
+	pairs, err := childPairs(ctx, tx, into, from)
+	if err != nil {
+		return "", err
+	}
+	for _, p := range pairs {
+		if why, err := treeDiffers(ctx, tx, p[0], p[1]); why != "" || err != nil {
+			return why, err
+		}
+	}
+	return "", nil
+}
+
+// foldTree folds a show, season or episode into another: children only from has
+// move over whole, children both have are folded in turn.
+func foldTree(ctx context.Context, tx *sql.Tx, into, from, nowMs int64) error {
+	pairs, err := childPairs(ctx, tx, into, from)
+	if err != nil {
+		return err
+	}
+	for _, p := range pairs {
+		if err := foldTree(ctx, tx, p[0], p[1], nowMs); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE items SET parent_id = ?, updated_at = ? WHERE parent_id = ?`, into, nowMs, from); err != nil {
+		return err
+	}
+	if err := moveOnto(ctx, tx, into, from, nowMs); err != nil {
+		return err
+	}
+	// Present when a file or a child is; the scan's own rule.
+	_, err = tx.ExecContext(ctx, `UPDATE items SET missing_since = CASE
+		WHEN EXISTS (SELECT 1 FROM media_versions v WHERE v.item_id = items.id AND v.missing_since IS NULL)
+			OR EXISTS (SELECT 1 FROM items c WHERE c.parent_id = items.id AND c.missing_since IS NULL) THEN NULL
+		ELSE COALESCE(missing_since, ?) END WHERE id = ?`, nowMs, into)
+	return err
+}
+
+// foldShow folds the shows in others into target and takes over their keys.
+func foldShow(ctx context.Context, tx *sql.Tx, target movieRow, others []movieRow, nowMs int64) error {
+	keys := mergedKeys(target.extra)
+	for _, m := range others {
+		keys = append(append(keys, m.key), mergedKeys(m.extra)...)
+		if err := foldTree(ctx, tx, target.id, m.id, nowMs); err != nil {
+			return err
+		}
+	}
+	return saveKeys(ctx, tx, target, keys, nowMs)
 }
 
 // Split moves one version out of its movie into a movie of its own and
@@ -395,8 +504,8 @@ func Split(ctx context.Context, db *sql.DB, versionID int64) (int64, error) {
 
 // MergeByTMDb merges movies in one library that TMDb (or an NFO) gave the same
 // id: a 4K and a 1080p copy in separate folders become one movie with two
-// versions. Items an admin split off are never merged; shows, seasons and
-// episodes are never touched. libraryID 0 means every library; a library being
+// versions, and a show split by its release names becomes one show. Items an
+// admin split off are never merged. libraryID 0 means every library; a library being
 // scanned is skipped, since its scan runs this itself when it finishes. Copies
 // whose content ratings or labels differ stay apart, and the report says why.
 func MergeByTMDb(ctx context.Context, db *sql.DB, libraryID int64) (MergeReport, error) {
@@ -404,10 +513,14 @@ func MergeByTMDb(ctx context.Context, db *sql.DB, libraryID int64) (MergeReport,
 }
 
 // autoMergeable picks the items the automatic merge may touch: movies with a
-// TMDb id, never one an admin split off.
-const autoMergeable = `kind = 'movie' AND tmdb_id > 0 AND group_key NOT LIKE '` + pinPrefix + `%'`
+// TMDb id, never one an admin split off, and shows whose match has a recorded
+// reason other than popularity. Popularity is a guess between namesakes, and two
+// different shows put together would play one's episodes as copies of the other's.
+const autoMergeable = `tmdb_id > 0 AND (kind = 'movie' AND group_key NOT LIKE '` + pinPrefix + `%'
+	OR kind = 'show' AND EXISTS (SELECT 1 FROM tmdb_state s WHERE s.item_id = items.id AND s.status = 'matched'
+		AND s.reason <> '' AND s.reason NOT LIKE '%popularity%'))`
 
-// MergeReport is what an automatic merge did: how many movies it merged away,
+// MergeReport is what an automatic merge did: how many movies and shows it merged away,
 // and why it left any copies apart.
 type MergeReport struct {
 	Merged int
@@ -426,13 +539,13 @@ func (r MergeReport) Log(log *slog.Logger) {
 
 func mergeByTMDb(ctx context.Context, db *sql.DB, libraryID, nowMs int64, inScan bool) (MergeReport, error) {
 	var rep MergeReport
-	q := `SELECT library_id, tmdb_id FROM items WHERE ` + autoMergeable
+	q := `SELECT library_id, tmdb_id, kind FROM items WHERE ` + autoMergeable
 	args := []any{}
 	if libraryID != 0 {
 		q += ` AND library_id = ?`
 		args = append(args, libraryID)
 	}
-	groups, err := tmdbGroups(ctx, db, q+` GROUP BY library_id, tmdb_id HAVING COUNT(*) > 1 ORDER BY library_id, tmdb_id`, args...)
+	groups, err := tmdbGroups(ctx, db, q+` GROUP BY library_id, tmdb_id, kind HAVING COUNT(*) > 1 ORDER BY library_id, tmdb_id, kind`, args...)
 	if err != nil {
 		return rep, err
 	}
@@ -446,14 +559,14 @@ func mergeByTMDb(ctx context.Context, db *sql.DB, libraryID, nowMs int64, inScan
 				}
 			}
 			// Read again inside the transaction: the set may have changed.
-			ids, err := txIDs(ctx, tx, `SELECT id FROM items WHERE library_id = ? AND tmdb_id = ? AND `+autoMergeable+` ORDER BY id`,
-				g.library, g.tmdb)
+			ids, err := txIDs(ctx, tx, `SELECT id FROM items WHERE library_id = ? AND tmdb_id = ? AND kind = ? AND `+autoMergeable+` ORDER BY id`,
+				g.library, g.tmdb, g.kind)
 			if err != nil || len(ids) < 2 {
 				return err
 			}
 			var ms []movieRow
 			for _, id := range ids {
-				m, err := loadMovie(ctx, tx, id)
+				m, err := loadItem(ctx, tx, id)
 				if err != nil {
 					return err
 				}
@@ -469,10 +582,6 @@ func mergeByTMDb(ctx context.Context, db *sql.DB, libraryID, nowMs int64, inScan
 				}
 			}
 			target := ms[best]
-			want, err := accessOf(ctx, tx, target.id)
-			if err != nil {
-				return err
-			}
 			// A copy rated or labelled differently stays a movie of its own:
 			// merged, its files would be judged by the survivor's rating.
 			var others []movieRow
@@ -480,12 +589,20 @@ func mergeByTMDb(ctx context.Context, db *sql.DB, libraryID, nowMs int64, inScan
 				if i == best {
 					continue
 				}
-				got, err := accessOf(ctx, tx, m.id)
-				if err != nil {
-					return err
+				// Against every show joining too, not only the survivor: two of
+				// them may share an episode the survivor lacks.
+				with, why := target.id, ""
+				for _, o := range append([]movieRow{target}, others...) {
+					if why, err = treeDiffers(ctx, tx, o.id, m.id); err != nil {
+						return err
+					}
+					if why != "" {
+						with = o.id
+						break
+					}
 				}
-				if why := want.differs(got); why != "" {
-					apart = append(apart, fmt.Sprintf("%q (item %d) kept apart from item %d, TMDb %d: %s", got.title, m.id, target.id, g.tmdb, why))
+				if why != "" {
+					apart = append(apart, fmt.Sprintf("%q (item %d) kept apart from item %d, TMDb %d: %s", m.title, m.id, with, g.tmdb, why))
 					continue
 				}
 				others = append(others, m)
@@ -493,7 +610,11 @@ func mergeByTMDb(ctx context.Context, db *sql.DB, libraryID, nowMs int64, inScan
 			if len(others) == 0 {
 				return nil
 			}
-			if err := fold(ctx, tx, target, others, nowMs); err != nil {
+			merge := fold
+			if g.kind == "show" {
+				merge = foldShow
+			}
+			if err := merge(ctx, tx, target, others, nowMs); err != nil {
 				return err
 			}
 			merged = len(others)
@@ -511,7 +632,10 @@ func mergeByTMDb(ctx context.Context, db *sql.DB, libraryID, nowMs int64, inScan
 	return rep, nil
 }
 
-type tmdbGroup struct{ library, tmdb int64 }
+type tmdbGroup struct {
+	library, tmdb int64
+	kind          string
+}
 
 func tmdbGroups(ctx context.Context, db *sql.DB, q string, args ...any) ([]tmdbGroup, error) {
 	rows, err := db.QueryContext(ctx, q, args...)
@@ -522,7 +646,7 @@ func tmdbGroups(ctx context.Context, db *sql.DB, q string, args ...any) ([]tmdbG
 	var out []tmdbGroup
 	for rows.Next() {
 		var g tmdbGroup
-		if err := rows.Scan(&g.library, &g.tmdb); err != nil {
+		if err := rows.Scan(&g.library, &g.tmdb, &g.kind); err != nil {
 			return nil, err
 		}
 		out = append(out, g)

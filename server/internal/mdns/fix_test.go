@@ -44,15 +44,15 @@ func TestLegacyReplyNotAnAmplifier(t *testing.T) {
 	if _, err := parseQuery(query); err != nil {
 		t.Fatalf("the amplifier query does not parse: %v", err)
 	}
-	if rp, ok := r.decide(query, ap("192.0.2.50:40000"), now); ok {
+	if rp, ok := r.decide(query, ap("192.0.2.50:40000"), 0, now); ok {
 		t.Fatalf("a %d byte legacy query of 64 questions got a %d byte reply", len(query), len(rp.b))
 	}
 	two := buildQuery(8, q(serviceName, typePTR), q(r.ad.host, typeA))
-	if rp, ok := r.decide(two, ap("192.0.2.50:40000"), now); ok {
+	if rp, ok := r.decide(two, ap("192.0.2.50:40000"), 0, now); ok {
 		t.Fatalf("a legacy query of two questions answered: %d bytes", len(rp.b))
 	}
 	// The same 64 questions by multicast: answered, nothing echoed.
-	rp, ok := r.decide(query, ap("192.0.2.52:5353"), now)
+	rp, ok := r.decide(query, ap("192.0.2.52:5353"), 0, now)
 	if !ok {
 		t.Fatal("multicast: the answerable question got no reply")
 	}
@@ -62,7 +62,7 @@ func TestLegacyReplyNotAnAmplifier(t *testing.T) {
 	// One question, legacy: answered, with exactly that question repeated.
 	for _, one := range []question{q(r.ad.host, typeA), q(serviceName, typePTR), q(r.ad.instance, typeANY)} {
 		b := buildQuery(7, one)
-		rp, ok := r.decide(b, ap("192.0.2.51:40000"), now)
+		rp, ok := r.decide(b, ap("192.0.2.51:40000"), 0, now)
 		if !ok {
 			t.Fatalf("legacy %v: no reply", one.name)
 		}

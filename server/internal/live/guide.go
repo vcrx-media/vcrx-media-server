@@ -128,6 +128,28 @@ func (s *Store) guideFailed(ctx context.Context, sourceID int64, msg string) err
 	return err
 }
 
+// guideStamp is a source's guide link and when its guide was last read, as
+// one string: what guideFailedIf checks has not moved on.
+func (s *Store) guideStamp(ctx context.Context, sourceID int64) (string, error) {
+	ctx, cancel := recordContext(ctx)
+	defer cancel()
+	var stamp string
+	err := s.DB.QueryRowContext(ctx, `SELECT COALESCE(guide_url, '') || '|' || COALESCE(guide_refreshed_at, '') FROM live_sources WHERE id = ?`,
+		sourceID).Scan(&stamp)
+	return stamp, err
+}
+
+// guideFailedIf is guideFailed, written only while the guide's link and
+// last read are still stamp: an edit or a read that landed since keeps its
+// own status.
+func (s *Store) guideFailedIf(ctx context.Context, sourceID int64, stamp, msg string) error {
+	ctx, cancel := recordContext(ctx)
+	defer cancel()
+	_, err := s.DB.ExecContext(ctx, `UPDATE live_sources SET guide_error = ? WHERE id = ? AND guide_url IS NOT NULL
+		AND COALESCE(guide_url, '') || '|' || COALESCE(guide_refreshed_at, '') = ?`, clip(msg), sourceID, stamp)
+	return err
+}
+
 // errNoProgrammes is a guide read with no programme for any of the source's
 // channels in the kept window (a stale guide, an empty one, or another
 // lineup's). The source keeps whatever guide it had.
@@ -137,8 +159,23 @@ var errNoProgrammes = errors.New("the guide has no programme for these channels 
 var errTooManyPrograms = errors.New("too many programmes")
 
 // RefreshGuide reads one source's guide, if it has one, into the programs
-// table. A failure is recorded on the source and leaves the guide as it was.
+// table, on schedule. A failure is recorded on the source and leaves the
+// guide as it was.
 func (r *Refresher) RefreshGuide(ctx context.Context, sourceID int64) error {
+	return r.refreshGuide(ctx, sourceID, false)
+}
+
+// Guide shrink guard (#202): a scheduled read that keeps under a tenth of the
+// source's last programme count, when that was at least guideShrinkFloor, is
+// refused. One matching programme would otherwise replace a full guide. A
+// read the admin asks for (Refresh, or saving a provider) is taken as it is.
+const guideShrinkFloor = 200
+
+// refreshGuide is RefreshGuide; byAdmin takes a read the shrink guard would refuse.
+func (r *Refresher) refreshGuide(ctx context.Context, sourceID int64, byAdmin bool) error {
+	// What the guide was when this attempt began, so a timeout written
+	// without the hold never lands on a newer edit or read (#189).
+	before, _ := r.Store.guideStamp(ctx, sourceID)
 	release, err := r.hold(ctx, sourceID)
 	if err == nil && ctx.Err() != nil {
 		release()
@@ -148,7 +185,7 @@ func (r *Refresher) RefreshGuide(ctx context.Context, sourceID int64) error {
 		if errors.Is(err, context.DeadlineExceeded) {
 			// A save that ran out of time on the playlist: say so, rather
 			// than leave the guide looking read.
-			_ = r.Store.guideFailed(ctx, sourceID, "the guide was not read: time ran out first; it is read again on schedule")
+			_ = r.Store.guideFailedIf(ctx, sourceID, before, "the guide was not read: time ran out first; it is read again on schedule")
 		}
 		return err
 	}
@@ -215,11 +252,28 @@ func (r *Refresher) RefreshGuide(ctx context.Context, sourceID int64) error {
 		// Nothing for any of our channels: an empty answer, or a guide for
 		// another lineup. Taking it would blank the guide and call it fresh.
 		err = errNoProgrammes
-	} else {
+	} else if err = r.guideShrinkCheck(ctx, sourceID, len(rows), byAdmin); err == nil {
 		return r.Store.syncGuide(ctx, sourceID, rows, truncated)
 	}
 	_ = r.Store.guideFailed(ctx, sourceID, err.Error())
 	return err
+}
+
+// guideShrinkCheck refuses a scheduled read of n programmes that keeps under
+// a tenth of the source's last count of at least guideShrinkFloor.
+func (r *Refresher) guideShrinkCheck(ctx context.Context, sourceID int64, n int, byAdmin bool) error {
+	if byAdmin {
+		return nil
+	}
+	var before int
+	if err := r.Store.DB.QueryRowContext(ctx, `SELECT program_count FROM live_sources WHERE id = ?`, sourceID).Scan(&before); err != nil {
+		return err
+	}
+	if before >= guideShrinkFloor && n*10 < before {
+		return fmt.Errorf("the guide lists only %d of the %d programmes it had, so this read was not used (a lapsed account often looks like this); "+
+			"the source keeps its guide. To take the shorter guide, press Refresh in Settings", n, before)
+	}
+	return nil
 }
 
 // open reads a playlist or guide location: a file the admin named, or a URL

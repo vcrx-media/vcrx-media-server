@@ -2,8 +2,10 @@ package household
 
 import (
 	"strconv"
-	"sync"
+	"strings"
 	"time"
+
+	"github.com/pete-builds/vcrx-media-server/server/internal/auth"
 )
 
 // PIN attempt limits per window. A PIN is four to eight digits, so the
@@ -37,86 +39,58 @@ func AwayProfileBucket(id int64) Bucket {
 	return Bucket{"pinaway:" + strconv.FormatInt(id, 10), PINAwayLimit}
 }
 
-// Limiter counts PIN attempts in a sliding window. Take checks and records an
-// attempt in one locked step, before the PIN is hashed: checking first and
-// recording after the hash let concurrent wrong PINs all pass the check while
-// each was still being hashed.
-type Limiter struct {
-	mu     sync.Mutex
-	hits   map[string][]time.Time
-	window time.Duration
-	now    func() time.Time
-}
+// Limiter counts PIN attempts in a sliding window. It is the sign-in
+// limiter (auth.Limiter) with a limit per bucket, so PINs get the same
+// attempt rules as passwords: Take records an attempt in one locked step with
+// the check, before the PIN is hashed, so concurrent wrong PINs cannot all
+// pass the check while each is hashed; the attempt then ends as a failure or
+// is refunded by its own id; and Reset never forgets a guess still running.
+type Limiter struct{ l *auth.Limiter }
 
 func NewLimiter(window time.Duration) *Limiter {
-	return &Limiter{hits: map[string][]time.Time{}, window: window, now: time.Now}
+	return &Limiter{auth.NewLimiterFunc(window, bucketLimit)}
+}
+
+// key is the bucket's limiter key. It carries the bucket's limit, so the
+// limiter needs no table of limits that would outlive the bucket's entries.
+func (b Bucket) key() string { return strconv.Itoa(b.Limit) + "|" + b.Key }
+
+func bucketLimit(key string) int {
+	n, _, _ := strings.Cut(key, "|")
+	limit, err := strconv.Atoi(n)
+	if err != nil {
+		return 1 // not a bucket key: never reached, but refuse rather than allow
+	}
+	return limit
+}
+
+func keys(buckets []Bucket) []string {
+	out := make([]string, len(buckets))
+	for i, b := range buckets {
+		out[i] = b.key()
+	}
+	return out
 }
 
 // Take charges one attempt to every bucket, or to none when any is full, in
 // which case it returns false and how long until the fullest one frees a slot.
-func (l *Limiter) Take(buckets ...Bucket) (bool, time.Duration) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	now := l.now()
-	var wait time.Duration
-	for _, b := range buckets {
-		if recent := l.prune(b.Key, now); len(recent) >= b.Limit {
-			wait = max(wait, recent[len(recent)-b.Limit].Add(l.window).Sub(now))
-		}
-	}
-	if wait > 0 {
-		return false, wait
-	}
-	for _, b := range buckets {
-		l.hits[b.Key] = append(l.hits[b.Key], now)
-	}
-	return true, 0
+// End a taken attempt with Failed (a wrong PIN) or Refund (anything else).
+func (l *Limiter) Take(buckets ...Bucket) (*auth.Attempt, bool, time.Duration) {
+	return l.l.Take(keys(buckets)...)
 }
 
 // Allowed reports whether Take would succeed, recording nothing. It must
 // never gate an attempt on its own: that is the race Take exists to close.
 func (l *Limiter) Allowed(buckets ...Bucket) bool {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	for _, b := range buckets {
-		if len(l.prune(b.Key, l.now())) >= b.Limit {
+	for _, k := range keys(buckets) {
+		if ok, _ := l.l.Allowed(k); !ok {
 			return false
 		}
 	}
 	return true
 }
 
-// Refund gives back the attempt a successful PIN was charged, so the right
-// PIN never uses up a slot. Earlier failures stay counted.
-func (l *Limiter) Refund(buckets ...Bucket) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	for _, b := range buckets {
-		if ts := l.hits[b.Key]; len(ts) > 0 {
-			l.hits[b.Key] = ts[:len(ts)-1]
-		}
-	}
-}
-
-// Reset forgets a bucket, as when an admin sets a new PIN.
-func (l *Limiter) Reset(b Bucket) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	delete(l.hits, b.Key)
-}
-
-func (l *Limiter) prune(key string, now time.Time) []time.Time {
-	cutoff := now.Add(-l.window)
-	ts := l.hits[key]
-	i := 0
-	for i < len(ts) && !ts[i].After(cutoff) {
-		i++
-	}
-	ts = ts[i:]
-	if len(ts) == 0 {
-		delete(l.hits, key)
-		return nil
-	}
-	l.hits[key] = ts
-	return ts
-}
+// Reset clears a bucket's failures, as when an admin sets a new PIN or the
+// right PIN arrives from away. Attempts still running stay counted, and count
+// as failures if they fail.
+func (l *Limiter) Reset(b Bucket) { l.l.Reset(b.key()) }

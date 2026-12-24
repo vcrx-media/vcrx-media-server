@@ -393,6 +393,12 @@ paths:
                         description: >-
                           archive.org's Live Music Archive is turned on (live_music_archive.enabled in vcrx.yaml) and the
                           caller is an account or a household profile. Show the Live Music Archive page.
+                      content_limited:
+                        type: boolean
+                        description: >-
+                          A content rating cap or a label allow list limits what the caller sees, so a title with no
+                          rating or labels is hidden from it. Other servers' files on the home network carry neither:
+                          the apps hide Home network.
         "401":
           description: >-
             Not signed in. A lent tape's device whose loan is over gets error loan_ended, with "Be kind, rewind."
@@ -433,8 +439,8 @@ paths:
       operationId: getHomeRow
       summary: >-
         A Home row's See all view: the row with up to 100 titles, under the caller's access. row_id is a HomeRow id
-        from /api/v1/home, such as top_rated_movies, genre:Comedy or seasonal:halloween. Continue Watching and Up Next
-        have none, but continue_watching:<library id> and up_next_movies:<library id> give either row for one library,
+        from /api/v1/home, such as top_rated_movies, genre:Comedy or seasonal:halloween. Continue Watching
+        has none, but continue_watching:<library id> gives it for one library,
         narrowed before the row's limit, for a library's own page; a library the caller may not see is not found.
       parameters:
         - { name: row_id, in: path, required: true, schema: { type: string } }
@@ -4108,7 +4114,7 @@ components:
         profile_picker: { type: boolean, description: "True when this client should show the profile picker (GET /api/v1/profiles, POST /api/v1/auth/switch) instead of signing in automatically; POST /api/v1/auth/auto then answers 409 choose_profile." }
         setup_needed: { type: boolean, description: "True when the server has no account yet and this client is on its local network: show first-run setup (POST /api/v1/setup) instead of sign-in." }
         trailers_youtube: { type: boolean, description: "True when the admin turned on YouTube trailers (trailers_youtube, with a TMDb key): details may carry a trailer with source youtube." }
-        server_id: { type: string, pattern: "^[0-9a-f]{32}$", description: "The server's stable identity: random, made once, and the same as the id in its mDNS TXT record (_vcrx._tcp), so an app can tell two servers with one name apart." }
+        server_id: { type: string, pattern: "^[0-9a-f]{32}$", description: "The server's stable identity: random, made once, and the same as the id in its mDNS TXT record (_vcrx._tcp), so an app can tell two servers with one name apart. Sent to home-network callers only." }
     AutoLoginRequest:
       type: object
       required: [device]
@@ -4478,9 +4484,9 @@ components:
         id:
           type: string
           description: >-
-            Stable for the row, and the key for its See all view: continue_watching, up_next_movies (the next film of each
-            film series the caller has finished a film of in the last year; like continue_watching it has no See all, and
-            both have a one-library form for GET /api/v1/rows/{row_id}), recently_added_movies:<library id>,
+            Stable for the row, and the key for its See all view: continue_watching (titles in
+            progress, the next episode of each show and the next film of each film series the caller has finished one of
+            lately; it has no See all, but a one-library form for GET /api/v1/rows/{row_id}), recently_added_movies:<library id>,
             recently_added_tv:<library id>, seasonal:<season id> (seasonal:<season id>:family for the kids' row),
             new_seasons, because_you_watched:<item id>, trending, recently_released, top_rated_movies, top_rated_shows,
             unwatched_gems, genre:<genre>, collection:<collection id>, most_watched, most_watched_by_you, rediscover,
@@ -4949,6 +4955,7 @@ components:
               subnet: { type: string, description: Only devices in this subnet are answered. }
         interfaces_error: { type: string }
         error: { type: string }
+        clash: { type: string, description: "Set when another host on the network advertised this server's own name within the last day: most likely a copy restored from the same backup, which shares the server id." }
     DLNASettings:
       type: object
       required: [enabled, port, library_ids]

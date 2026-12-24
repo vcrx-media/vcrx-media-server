@@ -25,7 +25,7 @@ export async function homeView() {
     const section = h("section", { class: "row", "data-row": row.id, "aria-label": row.title },
       h("div", { class: "row-head" }, h("h2", {}, row.title), seeAll(row)));
     const strip = h("div", { class: "strip" + (landscape ? " wide" : "") },
-      row.items.map((i) => (continuing ? continueCard(i, section) : card(i, { landscape }))));
+      row.items.map((i) => (continuing ? removableCard(i, section) : card(i, { landscape }))));
     section.append(scroller(strip, row.title));
     return section;
   })), customize);
@@ -182,9 +182,11 @@ export function scroller(strip, label) {
   return h("div", { class: "scroller" }, prev, strip, next);
 }
 
-// continueCard is a Continue Watching card with a Remove button beside the
-// link, not inside it, so pressing it never opens the title.
-function continueCard(item, section) {
+// removableCard is a Continue Watching card with a Remove button beside the
+// link, not inside it, so pressing it never opens the title. It clears the
+// caller's progress, which also dismisses the show's or the film series' next
+// card (the server's ClearProgress).
+function removableCard(item, section) {
   const label = item.kind === "episode" && item.show_title ? `${item.show_title}: ${item.title}` : item.title;
   const remove = h("button", { class: "cw-remove", type: "button", title: "Remove from Continue Watching",
     "aria-label": `Remove ${label} from Continue Watching` }, icon("close"), h("span", {}, "Remove"));

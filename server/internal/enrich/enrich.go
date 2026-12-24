@@ -150,6 +150,8 @@ type candidate struct {
 	imdb             string
 	status           string
 	stateTMDb        int64
+	stateReason      string // how the current match was made; "" when unknown
+	fixed            bool   // the admin chose this id just now (Fix)
 	keySame          bool
 	written          map[string]string
 	how              string
@@ -164,6 +166,10 @@ type candidate struct {
 }
 
 type artRow struct{ source, url, file string }
+
+// keptReason is the key in tmdb_state.written that carries a match's reason
+// through a failed refresh. It names no column.
+const keptReason = "match_reason"
 
 func matchKey(title string, year int) string { return title + "|" + strconv.Itoa(year) }
 
@@ -219,7 +225,16 @@ func (e *Enricher) RunOnce(ctx context.Context) (Stats, bool, error) {
 		if err != nil {
 			st.Errors++
 			e.log().Warn("tmdb enrichment failed", "item", c.id, "err", err)
-			if serr := e.saveState(ctx, nil, c.id, "error", 0, matchKey(c.title, c.year), nil, err.Error()); serr != nil {
+			// Keep the match and what was written: without them the retry would
+			// take enrichment's own id for an admin's.
+			var tid int64
+			if c.keySame {
+				tid = c.stateTMDb
+			}
+			if c.stateReason != "" && c.written != nil {
+				c.written[keptReason] = c.stateReason
+			}
+			if serr := e.saveState(ctx, nil, c.id, "error", tid, matchKey(c.title, c.year), c.written, err.Error()); serr != nil {
 				return st, false, serr
 			}
 		}
@@ -281,16 +296,22 @@ func (e *Enricher) load(ctx context.Context, c *candidate) error {
 	var season, episode sql.NullInt64
 	err := e.DB.QueryRowContext(ctx, `SELECT i.kind, i.title, IFNULL(i.year, 0), i.metadata_source, i.locked_fields, IFNULL(s.written, '{}'),
 		IFNULL(i.overview, ''), IFNULL(i.tagline, ''), IFNULL(i.content_rating, ''), IFNULL(i.premiere_date, ''), IFNULL(i.imdb_id, ''),
-		IFNULL(CAST(i.tmdb_collection_id AS TEXT), ''), i.runtime_ms, i.tmdb_id, i.season_number, i.episode_number
+		IFNULL(CAST(i.tmdb_collection_id AS TEXT), ''), i.runtime_ms, i.tmdb_id, i.season_number, i.episode_number, IFNULL(s.reason, '')
 		FROM items i LEFT JOIN tmdb_state s ON s.item_id = i.id WHERE i.id = ?`, c.id).
 		Scan(&c.kind, &c.title, &c.year, &c.source, &locked, &written, &overview, &tagline, &rating, &premiere, &imdb, &coll,
-			&runtime, &tmdbID, &season, &episode)
+			&runtime, &tmdbID, &season, &episode, &c.stateReason)
 	if err != nil {
 		return err
 	}
 	c.locked = ParseLocked(locked)
 	c.written = map[string]string{}
 	_ = json.Unmarshal([]byte(written), &c.written)
+	// A failed refresh keeps the match's reason here, as the state row's own
+	// reason then holds the error.
+	if c.status != "matched" {
+		c.stateReason = c.written[keptReason]
+	}
+	delete(c.written, keptReason)
 	c.cur = map[string]string{"title": c.title, "overview": overview, "tagline": tagline, "content_rating": rating,
 		"premiere_date": premiere, "imdb_id": imdb, "tmdb_collection_id": coll, "runtime_ms": "", "tmdb_id": ""}
 	if runtime.Valid {

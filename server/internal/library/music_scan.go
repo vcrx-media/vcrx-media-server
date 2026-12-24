@@ -200,13 +200,22 @@ func musicSkipDir(name string) bool {
 // title, show details, cover and checksums all come from that folder's
 // listing, so writing them from a failed read would blank the stored ones;
 // skipped, the album and its tracks stay exactly as they were, which is what
-// the run's warning says.
+// the run's warning says. An album whose folder is gone (not unreadable) with
+// none of its tracks left keeps its stored details too, but its tracks are
+// written as missing, so they expire after MissingRetention (#208).
 func readableAlbums(albums []*albumPlan, w *walker) []*albumPlan {
 	kept := albums[:0]
 	for _, al := range albums {
-		if w.underFailed(al.folder) {
+		switch {
+		case under(al.folder, w.failed):
 			w.log.Info("album left as it was: its folder could not be read", "folder", al.folder)
 			continue
+		case under(al.folder, w.gone):
+			if !al.allMissing() {
+				w.log.Info("album left as it was: its folder is gone but a track is not", "folder", al.folder)
+				continue
+			}
+			al.tracksOnly = true
 		}
 		kept = append(kept, al)
 	}
@@ -482,6 +491,15 @@ func (s *Scanner) writeMusic(ctx context.Context, lib Library, albums []*albumPl
 	}
 
 	for _, al := range albums {
+		if al.tracksOnly {
+			for _, tp := range al.tracks {
+				if _, err := tx.ExecContext(ctx, `UPDATE music_tracks SET missing_since = ?, updated_at = ? WHERE path = ? AND missing_since IS NOT ?`,
+					tp.file.missingSince, nowMs, tp.file.abs, tp.file.missingSince); err != nil {
+					return fmt.Errorf("track %s: %w", tp.file.rel, err)
+				}
+			}
+			continue
+		}
 		added := int64(0)
 		for _, tp := range al.tracks {
 			if added == 0 || tp.file.mtime < added {

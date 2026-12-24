@@ -5,17 +5,20 @@ package io.github.pete_builds.vcrx.mobile.dlna
  * phone: an account or an adult household profile, once the server has said
  * who this is. Fails closed: while that is unknown (offline, not yet asked,
  * the profile list unreadable) Home network is not offered. Kid profiles
- * never get it, since another server's files carry no ratings for VCRX to
- * check; an adult profile with a rating cap does (a known gap, in
- * SECURITY-AND-PRIVACY.md). An invited device is a guest of VCRX only.
+ * never get it, nor any profile or account whose content is limited by a
+ * rating cap or a label allow list (GET /me content_limited), since another
+ * server's files carry no ratings or labels for VCRX to check. An invited
+ * device is a guest of VCRX only.
  */
 object HomeNetworkAccess {
     /**
      * [known]: the server answered who this is in this session. [invited]: an
      * invited device. [kid]: whether this session's profile is a kid's, null
-     * while unknown ([kidOf]).
+     * while unknown ([kidOf]). [limited]: GET /me says a rating cap or an
+     * allow list limits what this session sees.
      */
-    fun allowed(known: Boolean, invited: Boolean, kid: Boolean?): Boolean = known && !invited && kid == false
+    fun allowed(known: Boolean, invited: Boolean, kid: Boolean?, limited: Boolean): Boolean =
+        known && !invited && kid == false && !limited
 
     /**
      * Whether this session is a kid profile, from GET /api/v1/profiles:

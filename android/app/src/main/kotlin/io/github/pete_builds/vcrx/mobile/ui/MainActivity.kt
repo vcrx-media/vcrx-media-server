@@ -71,7 +71,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         openRequest.value = intent?.getStringExtra(EXTRA_OPEN)
-        setContent { VcrxTheme { App(openRequest.value) { openRequest.value = null } } }
+        setContent { VcrxTheme { NearbyDevicesAtStart { App(openRequest.value) { openRequest.value = null } } } }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -137,7 +137,9 @@ private fun App(openRequest: String?, consumed: () -> Unit) {
     val online by graph.online.collectAsState()
     val libraries by graph.libraries.collectAsState()
     val kid by graph.profileKid.collectAsState()
-    val homeNetwork = HomeNetworkAccess.allowed(online && me != null, graph.tokens.isInvitedDevice || me?.kind == "token", kid)
+    val homeNetwork = HomeNetworkAccess.allowed(
+        online && me != null, graph.tokens.isInvitedDevice || me?.kind == "token", kid, me?.contentLimited == true,
+    )
     val entry by nav.currentBackStackEntryAsState()
     val route = entry?.destination?.route
     val signedIn = route != null && route !in Routes.AUTH
@@ -352,7 +354,10 @@ private fun App(openRequest: String?, consumed: () -> Unit) {
                     LmaShowScreen(it.arguments?.getString("id").orEmpty(), remote, onPlaying = openPlaying, onArtist = { id, year -> nav.navigate("lma/artist/${Uri.encode(id)}?year=$year") })
                 }
                 composable(Routes.HOME_NETWORK) {
-                    DlnaServersScreen(onServer = { d -> nav.navigate(dlnaFolderRoute(d.udn, ROOT_OBJECT, d.friendlyName)) })
+                    // Other servers on the home network need Nearby devices on Android 17 (#191).
+                    NearbyDevicesGate(needed = true) {
+                        DlnaServersScreen(onServer = { d -> nav.navigate(dlnaFolderRoute(d.udn, ROOT_OBJECT, d.friendlyName)) })
+                    }
                 }
                 composable(
                     "dlna/{udn}/{oid}?title={title}",

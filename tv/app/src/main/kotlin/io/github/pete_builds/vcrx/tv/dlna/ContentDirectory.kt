@@ -36,8 +36,11 @@ sealed interface DlnaEntry {
     }
 }
 
-/** One page of a Browse: its rows, how many the server sent, and how many there are in all (0 when it does not say). */
-data class BrowsePage(val entries: List<DlnaEntry>, val returned: Int, val total: Int)
+/**
+ * One page of a Browse: its rows, how many the server sent, and how many there are in all (0 when it does not say).
+ * [asked] is the RequestedCount actually sent when [DlnaClient.browse] asked for fewer than the caller did (#187); 0 otherwise.
+ */
+data class BrowsePage(val entries: List<DlnaEntry>, val returned: Int, val total: Int, val asked: Int = 0)
 
 /** ContentDirectory Browse: the SOAP request, the response, and the DIDL-Lite inside it. */
 object ContentDirectory {
