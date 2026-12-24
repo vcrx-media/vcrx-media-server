@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -129,6 +130,7 @@ type Event struct {
 // Thresholds for watch state.
 const (
 	PlayedFraction  = 0.90
+	samePositionMs  = 1000 // a position that moved less than this was not played
 	MinResumeMs     = 10_000
 	StaleAfter      = 10 * time.Minute
 	DefaultInterval = 10 * time.Second
@@ -506,15 +508,15 @@ func (s *Service) RecordEvent(ctx context.Context, userID int64, sessionID strin
 	defer func() { _ = tx.Rollback() }()
 	var state string
 	var itemID, versionID sql.NullInt64
-	var lastEvent, playedMs int64
+	var lastEvent, playedMs, lastPos, startedAt int64
 	var duration sql.NullInt64
 	var terminated sql.NullString
 	var n notify.Notice
 	var uname, title, vsum, device, client, ip sql.NullString
 	err = tx.QueryRowContext(ctx, `SELECT state, item_id, version_id, last_event_at, played_ms, duration_ms, terminated_message,
-			username, item_title, version_summary, device_name, client, ip, decision
+			username, item_title, version_summary, device_name, client, ip, decision, last_position_ms, started_at
 		FROM playback_sessions WHERE id = ? AND user_id = ?`, sessionID, userID).Scan(&state, &itemID, &versionID, &lastEvent, &playedMs,
-		&duration, &terminated, &uname, &title, &vsum, &device, &client, &ip, &n.Decision)
+		&duration, &terminated, &uname, &title, &vsum, &device, &client, &ip, &n.Decision, &lastPos, &startedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrSessionNotFound
 	}
@@ -559,7 +561,14 @@ func (s *Service) RecordEvent(ctx context.Context, userID int64, sessionID strin
 		return err
 	}
 	if itemID.Valid && ev.Type != "error" && ev.Type != "buffering" {
-		if err := updateWatch(ctx, tx, userID, itemID.Int64, versionID, ev.PositionMs, duration, now); err != nil {
+		// A session that has not moved since its last report has watched
+		// nothing new, so it may not reopen a title finished while it was open
+		// (on another device, or marked by hand).
+		keepFinishedSince := int64(math.MaxInt64)
+		if max(ev.PositionMs-lastPos, lastPos-ev.PositionMs) < samePositionMs {
+			keepFinishedSince = startedAt
+		}
+		if err := updateWatch(ctx, tx, userID, itemID.Int64, versionID, ev.PositionMs, duration, now, keepFinishedSince); err != nil {
 			return err
 		}
 	}
@@ -578,7 +587,7 @@ func (s *Service) RecordEvent(ctx context.Context, userID int64, sessionID strin
 	return nil
 }
 
-func updateWatch(ctx context.Context, tx *sql.Tx, userID, itemID int64, versionID sql.NullInt64, pos int64, duration sql.NullInt64, now int64) error {
+func updateWatch(ctx context.Context, tx *sql.Tx, userID, itemID int64, versionID sql.NullInt64, pos int64, duration sql.NullInt64, now, keepFinishedSince int64) error {
 	finished := duration.Valid && duration.Int64 > 0 && float64(pos) >= PlayedFraction*float64(duration.Int64)
 	if finished {
 		_, err := tx.ExecContext(ctx, `INSERT INTO watch_state (user_id, item_id, position_ms, duration_ms, played, play_count, last_version_id, last_played_at, updated_at)
@@ -593,13 +602,15 @@ func updateWatch(ctx context.Context, tx *sql.Tx, userID, itemID int64, versionI
 		pos = 0
 	}
 	// Watching an item again from the start clears its played flag only once the
-	// new position is worth resuming.
+	// new position is worth resuming. A title finished after keepFinishedSince
+	// is left as it is.
 	_, err := tx.ExecContext(ctx, `INSERT INTO watch_state (user_id, item_id, position_ms, duration_ms, played, play_count, last_version_id, last_played_at, updated_at)
 		VALUES (?, ?, ?, ?, 0, 0, ?, ?, ?)
 		ON CONFLICT (user_id, item_id) DO UPDATE SET position_ms = excluded.position_ms, duration_ms = COALESCE(excluded.duration_ms, duration_ms),
 			played = CASE WHEN excluded.position_ms > 0 THEN 0 ELSE played END,
-			last_version_id = excluded.last_version_id, last_played_at = excluded.last_played_at, updated_at = excluded.updated_at`,
-		userID, itemID, pos, duration, versionID, now, now)
+			last_version_id = excluded.last_version_id, last_played_at = excluded.last_played_at, updated_at = excluded.updated_at
+		WHERE NOT (played = 1 AND updated_at > ?)`,
+		userID, itemID, pos, duration, versionID, now, now, keepFinishedSince)
 	return err
 }
 
