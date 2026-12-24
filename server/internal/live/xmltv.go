@@ -121,7 +121,12 @@ func ParseXMLTV(r io.Reader, onChannel func(GuideChannel), onProgramme func(Prog
 		}
 		if _, end := tok.(xml.EndElement); end {
 			// </tv>: every element under it is consumed whole. What follows
-			// (blank space, a second guide joined on) is not read.
+			// (blank space, a second guide joined on) is not parsed, but is
+			// still read to its end, within the total: a gzip checksum comes
+			// after the data, and a damaged download must fail here.
+			if _, err := io.Copy(io.Discard, in.r); err != nil {
+				return fmt.Errorf("read the guide: %w", err)
+			}
 			return nil
 		}
 		se, ok := tok.(xml.StartElement)

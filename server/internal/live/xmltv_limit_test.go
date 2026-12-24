@@ -1,6 +1,7 @@
 package live
 
 import (
+	"bytes"
 	"errors"
 	"io"
 	"runtime"
@@ -102,7 +103,7 @@ func TestParseXMLTVLargeNonGuide(t *testing.T) {
 	}
 }
 
-// Nothing after </tv> is read, however long or whatever it is.
+// Nothing after </tv> is parsed, however long or whatever it is.
 func TestParseXMLTVStopsAtTheClosingTag(t *testing.T) {
 	guide := "<tv>" + progOpen + "x" + progClose + "</tv>"
 	for name, tail := range map[string]string{
@@ -113,6 +114,23 @@ func TestParseXMLTVStopsAtTheClosingTag(t *testing.T) {
 		err := ParseXMLTV(strings.NewReader(guide+tail), nil, func(Programme) error { n++; return nil })
 		if err != nil || n != 1 {
 			t.Errorf("%s: %d programmes, err %v", name, n, err)
+		}
+	}
+}
+
+// damaged returns a gzipped guide with a wrong checksum, and one cut short of
+// its trailer. Both hold the whole document.
+func damaged(t *testing.T, guide string) map[string][]byte {
+	whole := gz(t, guide)
+	wrong := bytes.Clone(whole)
+	wrong[len(wrong)-8] ^= 0xff
+	return map[string][]byte{"checksum": wrong, "cut off": whole[:len(whole)-8]}
+}
+
+func TestParseXMLTVRefusesADamagedGzip(t *testing.T) {
+	for name, body := range damaged(t, "<tv>"+progOpen+"x"+progClose+"</tv>") {
+		if err := ParseXMLTV(bytes.NewReader(body), nil, func(Programme) error { return nil }); err == nil {
+			t.Errorf("%s: read as a good guide", name)
 		}
 	}
 }
@@ -140,6 +158,11 @@ func TestGuideBounds(t *testing.T) {
 	n, err := read("<tv>" + strings.Repeat(progOpen+strings.Repeat("x", 64<<10)+progClose, 32) + "</tv>")
 	if err == nil || n >= 16 {
 		t.Errorf("a guide over the total: %d programmes, err %v", n, err)
+	}
+	// What follows </tv> counts toward the total too.
+	tail := &filler{n: 8 << 20}
+	if err := ParseXMLTV(io.MultiReader(strings.NewReader("<tv></tv>"), tail), nil, nil); err != nil || tail.n < 6<<20 {
+		t.Errorf("after </tv>: %d bytes of 8 MiB left unread, err %v", tail.n, err)
 	}
 }
 
