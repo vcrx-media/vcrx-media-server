@@ -158,7 +158,21 @@ fun ProfilePickerScreen() {
     val actions = LocalAppActions.current
     val context = LocalContext.current
     val vm = graphViewModel { ProfilePickerViewModel(it) }
-    val nav = remember(actions) { ProfilePickerViewModel.Nav(context, { actions.toBrowse() }, { actions.leaveProfiles() }) }
+    val cards = context.graph.cardInbox
+    val nav = remember(actions) {
+        ProfilePickerViewModel.Nav(
+            context,
+            done = {
+                // A card from the home screen waited for this.
+                cards.picked()
+                actions.toBrowse()
+            },
+            exit = {
+                cards.pickerLeft()
+                actions.leaveProfiles()
+            },
+        )
+    }
 
     BackHandler { vm.back(nav) }
 
