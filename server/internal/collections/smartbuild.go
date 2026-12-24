@@ -394,20 +394,30 @@ func (b *SmartBuilder) existing(ctx context.Context) ([]existingRow, error) {
 	return out, rows.Err()
 }
 
+// libraries maps the names a definition may give in its library key: the name
+// shown, and the one vcrx.yaml declares a renamed library by.
 func (b *SmartBuilder) libraries(ctx context.Context) (map[string]libInfo, error) {
-	rows, err := b.DB.QueryContext(ctx, `SELECT id, name, kind FROM libraries`)
+	rows, err := b.DB.QueryContext(ctx, `SELECT id, name, kind, COALESCE(config_name, '') FROM libraries`)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
-	out := map[string]libInfo{}
+	out, declared := map[string]libInfo{}, map[string]libInfo{}
 	for rows.Next() {
 		var l libInfo
-		var name string
-		if err := rows.Scan(&l.id, &name, &l.kind); err != nil {
+		var name, configName string
+		if err := rows.Scan(&l.id, &name, &l.kind, &configName); err != nil {
 			return nil, err
 		}
 		out[strings.ToLower(name)] = l
+		if configName != "" {
+			declared[strings.ToLower(configName)] = l
+		}
+	}
+	for name, l := range declared {
+		if _, shown := out[name]; !shown {
+			out[name] = l
+		}
 	}
 	return out, rows.Err()
 }

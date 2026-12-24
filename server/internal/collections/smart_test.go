@@ -622,3 +622,30 @@ func TestSmartTruncatedFileKeepsLabels(t *testing.T) {
 		t.Fatalf("collections: []: %v %+v", got, rep)
 	}
 }
+
+// A definition keeps naming a library by the name vcrx.yaml declares it by
+// after Settings renames it, and may use the new name too. A shown name wins
+// over another library's declared one.
+func TestSmartRenamedLibrary(t *testing.T) {
+	s := newSmartDB(t)
+	dir := t.TempDir()
+	writeFile(t, dir, "horror.yaml", horrorFile)
+	b := newSmart(s, dir)
+	s.build(b)
+
+	s.exec(`UPDATE libraries SET config_name = 'Movies', name = 'Films' WHERE id = 1`)
+	for _, name := range []string{"Movies", "Films"} {
+		writeFile(t, dir, "horror.yaml", strings.Replace(horrorFile, "library: Movies", "library: "+name, 1))
+		rep := s.build(b)
+		if len(rep.Collections) != 1 || rep.Collections[0].Error != "" || rep.Collections[0].Items != 1 {
+			t.Fatalf("library: %s after a rename: %+v", name, rep.Collections)
+		}
+	}
+
+	s.exec(`UPDATE libraries SET config_name = 'Movies' WHERE id = 2`)
+	s.exec(`UPDATE libraries SET config_name = NULL, name = 'Movies' WHERE id = 1`)
+	libs, err := b.libraries(context.Background())
+	if err != nil || libs["movies"].id != 1 {
+		t.Fatalf("libraries = %+v, %v; the shown name must win", libs, err)
+	}
+}
