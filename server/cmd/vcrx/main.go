@@ -604,7 +604,9 @@ func serve() error {
 		}
 	}()
 	if users, err := authStore.CountUsers(ctx); err == nil && users == 0 {
-		log.Warn("no users yet: open the web app from this server's local network to create the admin, or run `vcrx user add -username <name> -admin` where the server runs")
+		log.Warn("no users yet: open the web app from this server's local network to create the admin. From a command line: " +
+			"with Docker, `docker compose exec vcrx vcrx user add -username <name> -admin`; " +
+			"with the Linux download, `sudo -u vcrx sh -c 'set -a; . /etc/vcrx/vcrx.env; /usr/local/bin/vcrx user add -username <name> -admin'`")
 	}
 
 	if cfg.ScanOnStartup {
@@ -994,15 +996,25 @@ func userCmd(args []string) error {
 		return errors.New("user: want add, grant, passwd or list")
 	}
 	sub, args := args[0], args[1:]
-	fs := flag.NewFlagSet("user "+sub, flag.ContinueOnError)
-	username := fs.String("username", "", "username")
-	isAdmin := fs.Bool("admin", false, "make the user an admin")
-	displayName := fs.String("display-name", "", "display name")
-	libs := fs.String("libraries", "", "comma separated library names")
-	if err := fs.Parse(args); err != nil {
+	flags := flag.NewFlagSet("user "+sub, flag.ContinueOnError)
+	username := flags.String("username", "", "username")
+	isAdmin := flags.Bool("admin", false, "make the user an admin")
+	displayName := flags.String("display-name", "", "display name")
+	libs := flags.String("libraries", "", "comma separated library names")
+	if err := flags.Parse(args); err != nil {
 		return err
 	}
 	ctx := context.Background()
+	// Accounts belong to a server that has run. Without this, a command that
+	// missed the server's settings makes a second database and reports success.
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+	if _, err := os.Stat(cfg.DBPath()); errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("user: no database at %s. Start the server first, and run this with the server's settings "+
+			"(VCRX_CONFIG_DIR; with the Linux download they are in /etc/vcrx/vcrx.env)", cfg.DBPath())
+	}
 	a, err := open(ctx)
 	if err != nil {
 		return err

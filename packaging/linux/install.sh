@@ -101,6 +101,8 @@ stage=$(mktemp -d "${TMPDIR:-/tmp}/vcrx.XXXXXX")
 finish() {
   status=$?
   trap - EXIT
+  # A second Ctrl-C, or the terminal going away, must not stop the restart.
+  trap '' HUP INT TERM
   rm -rf "$stage" "$bin.new" "$unit.new"
   if [ -n "$partial" ]; then runuser -u vcrx -- rm -rf "$partial" || true; fi
   if [ "$stopped" = 1 ]; then
@@ -145,11 +147,25 @@ if [ -f "$data/vcrx.db" ]; then
   runuser -u vcrx -- "$stage/vcrx" migrate-check -from "$data/vcrx.db" -db "$stage/dry/vcrx.db" ||
     die "$new cannot use this database; nothing was changed and the old version is still running"
 fi
+# The settings file says where to ask. The check runs as vcrx, like the server.
+healthy() { # healthy <binary>
+  runuser -u vcrx -- env VCRX_CONFIG_DIR="$data" VCRX_CONFIG_FILE="$etc/vcrx.yaml" \
+    VCRX_PORT="$(setting VCRX_PORT)" VCRX_BIND="$(setting VCRX_BIND)" \
+    "$1" healthcheck > /dev/null 2>&1
+}
+port=$(setting VCRX_PORT)
+[ -n "$port" ] || port=$(sed -n 's/^port:[[:space:]]*\([0-9][0-9]*\).*/\1/p' "$etc/vcrx.yaml" | tail -n 1)
+port=${port:-3750}
+
 if [ -f "$unit" ]; then
-  running=0
-  if systemctl is-active --quiet vcrx.service; then running=1; fi
+  # Marked before the stop: an interrupted stop still ends in a restart.
+  if systemctl is-active --quiet vcrx.service; then stopped=1; fi
   systemctl stop vcrx.service || die "could not stop vcrx.service; nothing was changed"
-  stopped=$running
+fi
+# Ours is stopped, so an answer now is another server's, and would pass for
+# ours below.
+if healthy "$stage/vcrx"; then
+  die "another server already answers on port $port. Stop it, or set another VCRX_PORT in $etc/vcrx.env, and run this again."
 fi
 if [ -f "$data/vcrx.db" ]; then
   # Stopped, so the files are a consistent set.
@@ -176,15 +192,9 @@ systemctl daemon-reload || not_started
 systemctl enable --quiet vcrx.service || not_started
 systemctl restart vcrx.service || not_started
 
-# The settings file says where to ask. The check runs as vcrx, like the server.
-healthy() {
-  runuser -u vcrx -- env VCRX_CONFIG_DIR="$data" VCRX_CONFIG_FILE="$etc/vcrx.yaml" \
-    VCRX_PORT="$(setting VCRX_PORT)" VCRX_BIND="$(setting VCRX_BIND)" \
-    "$bin" healthcheck > /dev/null 2>&1
-}
 for _ in $(seq 1 "${VCRX_WAIT:-30}"); do
-  if systemctl is-active --quiet vcrx.service && healthy; then
-    say "$new is running. Open http://<this computer's address>:3750/ from your network."
+  if systemctl is-active --quiet vcrx.service && healthy "$bin"; then
+    say "$new is running. Open http://<this computer's address>:$port/ from your network."
     exit 0
   fi
   sleep 1
