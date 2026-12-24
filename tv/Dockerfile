@@ -92,8 +92,14 @@ RUN ./gradlew --no-daemon --version
 COPY settings.gradle.kts build.gradle.kts gradle.properties ./
 COPY app/build.gradle.kts app/proguard-rules.pro app/
 COPY ffmpeg/build.gradle.kts ffmpeg/
-# Resolving every configuration downloads the plugins and libraries into this layer.
-RUN ./gradlew --no-daemon --quiet :app:dependencies :ffmpeg:dependencies > /dev/null
+# Downloads the plugins and libraries into this layer: every configuration's jars,
+# then one check of an empty app for what only the tasks themselves ask for (aapt2,
+# lint). The check stage runs --offline, so a jar missing here fails it.
+RUN set -eu; \
+    mkdir -p app/src/main ffmpeg/ext; echo '<manifest />' > app/src/main/AndroidManifest.xml; touch ffmpeg/ext/proguard-rules.txt; \
+    ./gradlew --no-daemon --quiet fetchDependencies; \
+    nice -n 19 ./gradlew --no-daemon --quiet :app:lintDebug :app:testDebugUnitTest :app:assembleDebug > /dev/null; \
+    rm -rf app/src app/build ffmpeg/ext ffmpeg/build build .gradle
 
 FROM deps AS source
 COPY --from=ffmpeg /out/ext ffmpeg/ext
@@ -105,7 +111,7 @@ COPY --from=shared src/ /shared/src/
 COPY . .
 
 FROM source AS check
-RUN nice -n 19 ./gradlew --no-daemon :app:lintDebug :app:testDebugUnitTest :app:assembleDebug
+RUN nice -n 19 ./gradlew --no-daemon --offline :app:lintDebug :app:testDebugUnitTest :app:assembleDebug
 
 FROM source AS release
 ARG VERSION_CODE=1
