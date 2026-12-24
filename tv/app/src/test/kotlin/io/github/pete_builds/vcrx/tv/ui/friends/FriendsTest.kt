@@ -30,7 +30,7 @@ class FriendsTest {
     fun aFriendsIdsNeverCollide() {
         val ids = listOf(Friends.focusId(1, 1), Friends.focusId(2, 1), Friends.focusId(1, 2))
         assertEquals(3, ids.toSet().size)
-        // Never a local title's id, which is positive, nor the Guide button's -1.
+        // Never a local title's id, which is positive, nor -1, which means no title.
         assertTrue(ids.all { it < -1 })
     }
 

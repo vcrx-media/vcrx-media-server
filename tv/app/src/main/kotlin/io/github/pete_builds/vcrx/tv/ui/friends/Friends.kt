@@ -26,7 +26,7 @@ object Friends {
     /**
      * A title's place in focus. A friend's ids are its own, so they would collide
      * with this server's; these are negative, one per friend and title, and
-     * clear of -1, which is the IPTV Guide button's.
+     * never -1, which means no title.
      */
     fun focusId(peerId: Long, itemId: Long): Long = -((peerId shl 40) or itemId)
 
