@@ -131,20 +131,34 @@ func heartbeatArgs(o Options) []string {
 
 // subtitleFrame is the frame the subtitle's canvas covers: the video, padded
 // with black to the canvas's shape when the video was cropped out of it, so
-// that a cue in what were the black bars is still seen. A small canvas of a
-// different width (a DVD's, on an upscaled file) has pixels that are not
-// square and is stretched over the video instead.
+// that a cue in what were the black bars is still seen.
+//
+// A canvas of 1280 or wider has square pixels, so it is compared with the
+// video's shape as displayed. A smaller one (a DVD's) has the video's own
+// pixels, so pixel counts compare; at another width than the video (an
+// upscaled file) it is stretched over the video instead.
 func subtitleFrame(v Video) (w, h int) {
 	w, h = v.SrcWidth, v.SrcHeight
 	cw, ch := v.Subtitle.CanvasWidth, v.Subtitle.CanvasHeight
 	if w <= 0 || h <= 0 || cw <= 0 || ch <= 0 || (cw < 1280 && cw != w) {
 		return w, h
 	}
-	even := func(x int) int { return (x + 1) / 2 * 2 }
-	if w*ch > h*cw {
-		return w, max(h, even(w*ch/cw))
+	aspect := v.PixelAspect
+	if cw < 1280 || aspect <= 0 {
+		aspect = 1
 	}
-	return max(w, even(h*cw/ch)), h
+	shown := float64(w) * aspect
+	canvas := float64(cw) / float64(ch)
+	// Stated pixel shapes are rounded (40:33 for 16:9 is 2% out).
+	if aspect != 1 && math.Abs(shown/float64(h)/canvas-1) < 0.03 {
+		return w, h
+	}
+	// The 1e-6 keeps a whole result that floating point lands just under.
+	even := func(x float64) int { return (int(x+1e-6) + 1) / 2 * 2 }
+	if shown > float64(h)*canvas {
+		return w, max(h, even(shown/canvas))
+	}
+	return max(w, even(float64(h)*canvas/aspect)), h
 }
 
 // Looking at a subtitle track runs ffmpeg before a conversion has its slot, so
@@ -159,8 +173,9 @@ const (
 	factsEntries = 1000
 )
 
-// subtitleFacts is what a look at a subtitle track found: a sidecar's first
-// cue, and the canvas size, 0 when unknown. A look that found no size may only
+// subtitleFacts is what a look at one stream found: a subtitle sidecar's first
+// cue, and as w and h the canvas size or the video's sample aspect ratio, 0
+// when unknown. A look that found no size may only
 // have run out of time (a disk waking up), so it is kept until until and no
 // longer; zero is for good.
 type subtitleFacts struct {
@@ -170,47 +185,85 @@ type subtitleFacts struct {
 }
 
 // InspectSubtitle fills in what drawing o's picture subtitle needs to know: a
-// sidecar's first cue, and the canvas size. What a track's file says is kept,
-// so each seek does not read it again. ErrBusy means too many tracks are being
-// looked at.
+// sidecar's first cue, the canvas size, and the shape of the video's pixels.
+// What a file says is kept, so each seek does not read it again. ErrBusy means
+// too many files are being looked at.
 func (s *Service) InspectSubtitle(ctx context.Context, o Options) error {
 	t := o.Video.Subtitle
 	file, sel := o.Path, strconv.Itoa(t.Index)
 	if t.Sidecar != "" {
 		file, sel = t.Sidecar, "s:0"
 	}
-	key := file + "\x00" + sel
-	if fi, err := os.Stat(file); err == nil {
-		key += fmt.Sprintf("\x00%d\x00%d", fi.Size(), fi.ModTime().UnixNano())
+	facts, err := s.look(ctx, file, sel, func() (subtitleFacts, error) { return s.lookAt(ctx, t, file, sel) })
+	if err != nil {
+		return err
 	}
-	facts, ok := s.knownFacts(key)
-	if !ok {
-		if !acquire(ctx, s.isem, inspectWait) {
-			return ErrBusy
-		}
-		defer func() { <-s.isem }()
-		// Another request for this track may have looked while this one waited.
-		if facts, ok = s.knownFacts(key); !ok {
-			var err error
-			if facts, err = s.lookAt(ctx, t, file, sel); err != nil {
-				return err
-			}
-			if facts.w <= 0 || facts.h <= 0 {
-				facts.until = time.Now().Add(unsureFor)
-			}
-			s.factsMu.Lock()
-			if s.facts == nil || len(s.facts) >= factsEntries {
-				s.facts = map[string]subtitleFacts{}
-			}
-			s.facts[key] = facts
-			s.factsMu.Unlock()
-		}
+	pixel, err := s.look(ctx, o.Path, "v:0", func() (subtitleFacts, error) {
+		var f subtitleFacts
+		f.w, f.h = s.pixelShape(ctx, o.Path)
+		return f, ctx.Err()
+	})
+	if err != nil {
+		return err
+	}
+	if pixel.w > 0 && pixel.h > 0 {
+		o.Video.PixelAspect = float64(pixel.w) / float64(pixel.h)
 	}
 	t.StartSec, t.CanvasWidth, t.CanvasHeight = facts.start, facts.w, facts.h
 	if t.CanvasWidth <= 0 || t.CanvasHeight <= 0 || t.CanvasWidth > maxCanvasWidth || t.CanvasHeight > maxCanvasHeight {
 		t.CanvasWidth, t.CanvasHeight = defaultCanvas(t.Codec, o.Video.SrcHeight)
 	}
 	return nil
+}
+
+// look returns what is known of one stream of a file, asking find when nothing
+// is kept, at most inspections at a time.
+func (s *Service) look(ctx context.Context, file, sel string, find func() (subtitleFacts, error)) (subtitleFacts, error) {
+	key := file + "\x00" + sel
+	if fi, err := os.Stat(file); err == nil {
+		key += fmt.Sprintf("\x00%d\x00%d", fi.Size(), fi.ModTime().UnixNano())
+	}
+	if f, ok := s.knownFacts(key); ok {
+		return f, nil
+	}
+	if !acquire(ctx, s.isem, inspectWait) {
+		return subtitleFacts{}, ErrBusy
+	}
+	defer func() { <-s.isem }()
+	// Another request for this stream may have looked while this one waited.
+	if f, ok := s.knownFacts(key); ok {
+		return f, nil
+	}
+	f, err := find()
+	if err != nil {
+		return f, err
+	}
+	if f.w <= 0 || f.h <= 0 {
+		f.until = time.Now().Add(unsureFor)
+	}
+	s.factsMu.Lock()
+	defer s.factsMu.Unlock()
+	if s.facts == nil || len(s.facts) >= factsEntries {
+		s.facts = map[string]subtitleFacts{}
+	}
+	s.facts[key] = f
+	return f, nil
+}
+
+// pixelShape is the video's sample aspect ratio, 0, 0 when it states none.
+func (s *Service) pixelShape(ctx context.Context, file string) (int, int) {
+	ctx, cancel := context.WithTimeout(ctx, canvasTries)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, s.FFprobe, "-v", "error", "-select_streams", "v:0",
+		"-show_entries", "stream=sample_aspect_ratio", "-of", "csv=p=0", file).Output()
+	if err != nil {
+		return 0, 0
+	}
+	var num, den int
+	if _, err := fmt.Sscanf(string(out), "%d:%d", &num, &den); err != nil {
+		return 0, 0
+	}
+	return num, den
 }
 
 // defaultCanvas is taken for a track that does not state a likely size: a

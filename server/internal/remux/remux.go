@@ -312,6 +312,9 @@ type Video struct {
 	// Subtitle, when set, is a picture subtitle drawn into the video
 	// (subtitle.go).
 	Subtitle *Subtitle
+	// PixelAspect is a source pixel's width over its height, 0 when unknown
+	// (taken as square). InspectSubtitle fills it; only drawing needs it.
+	PixelAspect float64
 }
 
 // Fit returns the output size for a source of srcW x srcH within maxW x maxH

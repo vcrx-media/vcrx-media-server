@@ -408,7 +408,7 @@ func TestInspectSubtitleLooksAgain(t *testing.T) {
 	}
 	for key, f := range s.facts {
 		if !strings.HasPrefix(key, film+"\x00") {
-			if !f.until.IsZero() {
+			if strings.HasPrefix(key, sup+"\x00") && !f.until.IsZero() {
 				t.Errorf("a size that was found is not kept for good: %v", f.until)
 			}
 			continue
@@ -524,6 +524,105 @@ func TestSubtitleFrame(t *testing.T) {
 		w, h := subtitleFrame(Video{SrcWidth: c.w, SrcHeight: c.h, Subtitle: &Subtitle{CanvasWidth: c.cw, CanvasHeight: c.ch}})
 		if w != c.wantW || h != c.wantH {
 			t.Errorf("video %dx%d canvas %dx%d: frame %dx%d, want %dx%d", c.w, c.h, c.cw, c.ch, w, h, c.wantW, c.wantH)
+		}
+	}
+}
+
+// litBox is the rectangle of white pixels in the frame at sec of a w by h video.
+func litBox(t *testing.T, ff, file string, w, h int, sec float64) box {
+	t.Helper()
+	out, err := exec.Command(ff, "-nostdin", "-loglevel", "error", "-ss", fmt.Sprint(sec), "-i", file, "-map", "0:v:0",
+		"-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "gray", "pipe:1").Output()
+	if err != nil || len(out) != w*h {
+		t.Fatalf("decode %s: %d bytes, %v", file, len(out), err)
+	}
+	x0, y0, x1, y1 := w, h, -1, -1
+	for i, v := range out {
+		if v > 128 {
+			x0, x1 = min(x0, i%w), max(x1, i%w)
+			y0, y1 = min(y0, i/w), max(y1, i/w)
+		}
+	}
+	return box{x0, y0, x1 - x0 + 1, y1 - y0 + 1}
+}
+
+// Pixels that are not square: the video is padded only when its displayed shape
+// differs from the canvas's, and the output keeps a right display shape.
+func TestPictureSubtitleNonSquarePixels(t *testing.T) {
+	ff, fp := tools(t)
+	s := New(ff, fp, 2, nil)
+	needX264(t, s)
+	cue := [2]float64{1, 3}
+	for _, c := range []struct {
+		name       string
+		w, h       int
+		sar        string
+		cw, ch     int
+		maxH       int
+		outW, outH int
+		shape      float64
+	}{
+		{"HDTV 1440 wide", 1440, 1080, "4/3", 1920, 1080, 0, 1440, 1080, 16.0 / 9},
+		{"HDTV scaled down", 1440, 1080, "4/3", 1920, 1080, 720, 960, 720, 16.0 / 9},
+		{"NTSC DVD", 720, 480, "32/27", 720, 480, 0, 720, 480, 16.0 / 9},
+		{"PAL DVD", 720, 576, "64/45", 720, 576, 0, 720, 576, 16.0 / 9},
+		{"cropped anamorphic", 1440, 800, "4/3", 1920, 1080, 0, 1440, 1080, 16.0 / 9},
+		{"cropped anamorphic DVD", 720, 360, "32/27", 720, 480, 0, 720, 480, 16.0 / 9},
+		{"4:3 DVD, HD subtitle", 720, 480, "8/9", 1920, 1080, 0, 960, 480, 16.0 / 9},
+		{"no stated pixel shape", 1440, 1080, "0", 1920, 1080, 0, 1920, 1080, 16.0 / 9},
+		{"cropped film", 1920, 800, "1", 1920, 1080, 0, 1920, 1080, 16.0 / 9},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			sup, video := filepath.Join(dir, "in.sup"), filepath.Join(dir, "video.mkv")
+			on := box{c.cw / 4, c.ch * 3 / 4, c.cw / 2, c.ch / 8}
+			writeSup(t, sup, c.cw, c.ch, on, cue)
+			ffrun(t, ff, "-i", blackVideo(t, ff, fmt.Sprintf("%dx%d", c.w, c.h), 4, sup), "-map", "0", "-vf", "setsar="+c.sar,
+				"-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "copy", "-c:s", "copy", "-copyts", video)
+			o := burnOptions(video, Subtitle{Codec: pgsCodec, Index: 2}, c.w, c.h, 0)
+			o.Video.MaxHeight = c.maxH
+			out := burned(t, s, o, false)
+			size := probe(t, fp, out, "stream=width,height")
+			if !strings.HasPrefix(size, fmt.Sprintf("%d,%d", c.outW, c.outH)) {
+				t.Fatalf("output is %q; want %dx%d", size, c.outW, c.outH)
+			}
+			shape := float64(c.outW) / float64(c.outH)
+			var num, den int
+			if _, err := fmt.Sscanf(probe(t, fp, out, "stream=sample_aspect_ratio"), "%d:%d", &num, &den); err == nil && num > 0 && den > 0 {
+				shape *= float64(num) / float64(den)
+			}
+			if math.Abs(shape-c.shape) > 0.01 {
+				t.Errorf("displayed shape %.3f, want %.3f", shape, c.shape)
+			}
+			got := litBox(t, ff, out, c.outW, c.outH, 2)
+			want := box{on.x * c.outW / c.cw, on.y * c.outH / c.ch, on.w * c.outW / c.cw, on.h * c.outH / c.ch}
+			for _, d := range []int{got.x - want.x, got.y - want.y, got.w - want.w, got.h - want.h} {
+				if d < -3 || d > 3 {
+					t.Fatalf("subtitle at %+v, want %+v", got, want)
+				}
+			}
+		})
+	}
+}
+
+func TestSubtitleFrameNonSquarePixels(t *testing.T) {
+	for _, c := range []struct {
+		w, h         int
+		aspect       float64
+		cw, ch       int
+		wantW, wantH int
+	}{
+		{1440, 1080, 4.0 / 3, 1920, 1080, 1440, 1080},
+		{1440, 800, 4.0 / 3, 1920, 1080, 1440, 1080}, // cropped letterbox
+		{1440, 1080, 0, 1920, 1080, 1920, 1080},      // unknown: square
+		{720, 480, 40.0 / 33, 1920, 1080, 720, 480},  // a rounded 16:9
+		{720, 480, 8.0 / 9, 1920, 1080, 960, 480},    // 4:3 in a 16:9 canvas
+		{720, 360, 32.0 / 27, 720, 480, 720, 480},    // DVD pixels compare as counted
+		{720, 480, 32.0 / 27, 720, 480, 720, 480},
+	} {
+		w, h := subtitleFrame(Video{SrcWidth: c.w, SrcHeight: c.h, PixelAspect: c.aspect, Subtitle: &Subtitle{CanvasWidth: c.cw, CanvasHeight: c.ch}})
+		if w != c.wantW || h != c.wantH {
+			t.Errorf("video %dx%d pixels %.3f canvas %dx%d: frame %dx%d, want %dx%d", c.w, c.h, c.aspect, c.cw, c.ch, w, h, c.wantW, c.wantH)
 		}
 	}
 }
