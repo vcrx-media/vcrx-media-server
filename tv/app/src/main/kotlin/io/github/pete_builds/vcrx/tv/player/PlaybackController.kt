@@ -64,8 +64,11 @@ sealed interface Phase {
     data class Refused(val message: String) : Phase
     /** [busy]: the server is converting as many streams as it allows (503 busy); Retry may work shortly. */
     data class Failed(val message: String, val unreachable: Boolean, val busy: Boolean = false) : Phase
-    /** An episode ended; the next one starts when [secondsLeft] reaches zero, or waits for Play when it is null. */
-    data class UpNext(val next: Item, val secondsLeft: Int?) : Phase
+    /**
+     * An episode ended; the next one starts when [secondsLeft] of [ofSeconds] reaches
+     * zero, or waits for Play when both are null.
+     */
+    data class UpNext(val next: Item, val secondsLeft: Int?, val ofSeconds: Int?) : Phase
     /** Settings say ask: resume from [positionMs] or start over. */
     data class AskResume(val positionMs: Long) : Phase
 }
@@ -669,12 +672,12 @@ class PlaybackController(
         val seconds = PlaybackPolicy.countdownSeconds(prefs.playback)
         if (seconds == null) {
             // Auto-play off: the next episode waits for Play now.
-            phase = Phase.UpNext(next, null)
+            phase = Phase.UpNext(next, null, null)
             return
         }
         countdown = activity.lifecycleScope.launch {
             for (left in seconds downTo 1) {
-                phase = Phase.UpNext(next, left)
+                phase = Phase.UpNext(next, left, seconds)
                 delay(1_000)
             }
             playNext()
