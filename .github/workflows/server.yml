@@ -3,9 +3,9 @@ name: server
 on:
   push:
     branches: [main]
-    paths: ["server/**", "Dockerfile", ".dockerignore", "deploy/**", "scripts/**", "packaging/**", ".github/workflows/server.yml"]
+    paths: ["server/**", "Dockerfile", ".dockerignore", "deploy/**", "scripts/**", "packaging/**", "README.md", ".github/workflows/server.yml"]
   pull_request:
-    paths: ["server/**", "Dockerfile", ".dockerignore", "deploy/**", "scripts/**", "packaging/**", ".github/workflows/server.yml"]
+    paths: ["server/**", "Dockerfile", ".dockerignore", "deploy/**", "scripts/**", "packaging/**", "README.md", ".github/workflows/server.yml"]
 
 permissions:
   contents: read
@@ -115,6 +115,8 @@ jobs:
           docker run --rm --entrypoint ffprobe vcrx-media-server:ci -version | head -1
           docker compose -f deploy/compose.yaml config -q
           docker compose -f packaging/synology/compose.yaml config -q
+          # The README's quick start is packaging/docker/compose.yaml, word for word.
+          diff <(awk '/^```yaml$/{on=1;next} /^```$/{on=0} on' README.md) packaging/docker/compose.yaml
           # The container keeps its memory and process limits, and VCRX_CPUS reaches it.
           docker compose -f deploy/compose.yaml config --format json |
             jq -e '.services.vcrx | (.mem_limit | tonumber) >= 1073741824 and .pids_limit > 0' > /dev/null
@@ -149,6 +151,10 @@ jobs:
         env:
           VCRX_MOVIES_DIR: /tmp
           VCRX_TV_DIR: /tmp
+      - name: The one-file install, from paste to first library, in headless Chrome
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+          VCRX_SETUP_IMAGE=vcrx-media-server:ci scripts/setup-smoke.sh
       - name: Caddy image runs under its own compose security settings
         # deploy/caddy runs as an unprivileged user with every capability
         # dropped and no-new-privileges; a binary that needs more (the stock

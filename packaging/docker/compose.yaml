@@ -1,0 +1,30 @@
+name: vcrx
+services:
+  vcrx:
+    image: ghcr.io/vcrx-media/vcrx-media-server:latest
+    container_name: vcrx
+    network_mode: host # port 3750; the apps find the server by themselves
+    environment:
+      TZ: Etc/UTC # your time zone, such as America/New_York
+      VCRX_TMDB_API_KEY: "" # optional: a free themoviedb.org key, for posters and plots
+    volumes:
+      - config:/config
+      - cache:/cache
+      - type: bind
+        source: /path/to/media # CHANGE: the folder that holds your Movies and TV folders
+        target: /media
+        read_only: true
+        bind: { create_host_path: false }
+    init: true
+    restart: unless-stopped
+    read_only: true
+    tmpfs: ["/tmp:size=64m"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 6g
+    pids_limit: 512
+    logging: { driver: json-file, options: { max-size: "10m", max-file: "3" } }
+    stop_grace_period: 15s
+volumes:
+  config:
+  cache:

@@ -3,9 +3,45 @@
 Everything about the server after the README's quick start: users and access, the CLI, configuration and backups, updating, and the optional outside services.
 
 ## Run the server
-Needs Docker with Compose on a Linux host that can read your media.
+Needs Docker with Compose on a Linux host that can read your media. There are two ways:
+
+- **One file** (most people): the [README's quick start](../README.md#quick-start). The same file is [packaging/docker/compose.yaml](../packaging/docker/compose.yaml). It runs the released image, and you add libraries in the web app.
+- **From a clone**: builds the server from source, or runs a release with the checks in `deploy/deploy.sh`. See [below](#from-a-clone).
 
 Without Docker, on a Linux computer with systemd: [INSTALL-LINUX.md](INSTALL-LINUX.md). On a Synology NAS: [SYNOLOGY.md](SYNOLOGY.md). On a Mac: [INSTALL-MAC.md](INSTALL-MAC.md).
+
+### The one-file install
+
+Run every `docker compose` command from the folder that holds your `compose.yaml`. This guide was written for the clone, so two things differ:
+
+- **"Set `VCRX_...` in `.env`"** means: add it under `environment:` in `compose.yaml`, then `docker compose up -d`. [deploy/.env.example](../deploy/.env.example) lists them. The media folder variables, `VCRX_DATA_DIR`, `VCRX_UID` and `VCRX_GID` are for the clone only. So are the container limits: change `mem_limit` and `pids_limit` in `compose.yaml`, and add `cpus: 4` to limit the processor. For Intel graphics, see [below](#video-conversion-on-intel-graphics-optional).
+- **"In `vcrx.yaml`"** means a file you write yourself, with only the settings you want; [deploy/vcrx.example.yaml](../deploy/vcrx.example.yaml) lists them. Leave `libraries` out. Copy it in:
+
+```bash
+docker compose stop
+docker compose run --rm --no-deps -T --entrypoint sh vcrx -c 'cat > /config/vcrx.yaml' < vcrx.yaml
+docker compose start
+```
+
+If the server does not come back, `docker compose logs vcrx` names the mistake (an unknown setting stops it on purpose). Correct your file and run the same three commands again.
+
+**Media in more than one place:** add a volume for each folder, such as `- /mnt/disk2/Music:/media/Music:ro`, with an empty `Music` folder already in the media folder it lands in. Or mount each under `/media` and remove the single media folder.
+
+**The server cannot open the media:** it reads as user 1000. If your files are closed to other users, find the group that owns them with `stat -c %g /path/to/media` and add it to the service, for example `group_add: ["100"]`. Leave the user as it is, because the `config` and `cache` volumes belong to it.
+
+**Update** with `docker compose pull && docker compose up -d`. Anything playing stops. To stay on one version, or to go back to it, put its number in place of `latest`; going back past a database change also needs the backup from before the upgrade.
+
+**Backups** are in the `config` volume. Copy them to this folder with `docker compose cp vcrx:/config/backups ./backups` (the first one is made ten minutes after the first start, then one a day). To restore one, put its name in place of `BACKUP.db`:
+
+```bash
+docker compose stop
+docker compose run --rm --no-deps -T --entrypoint sh vcrx -c 'cd /config && cp backups/BACKUP.db restored.db && old=before-restore-$(date +%s) && mkdir $old && mv vcrx.db* $old/ && mv restored.db vcrx.db'
+docker compose start
+```
+
+A wrong name changes nothing, and the database you replaced is kept beside it in `/config`.
+
+### From a clone
 
 ```bash
 git clone https://github.com/vcrx-media/vcrx-media-server.git
@@ -17,13 +53,15 @@ docker compose up -d --build
 docker compose logs -f vcrx                # watch the first scan
 ```
 
-Then open `http://<server-ip>:3750/` from a device on the same network and create the admin account on the **Set up** screen. It appears only while the server has no account, and only to the local network (loopback, private and link-local addresses; a client behind `trusted_proxies` counts by its forwarded address), and only from the web app itself (another site's page cannot do it through your browser). `remote_admin` does not widen it. **Finish setup before you expose the server:** a tunnel that ends on the host without forwarding the client's address (`ssh -R`, frp and the like) makes outside visitors look local. Until the admin exists, anyone on the local network can claim the server, and "local" includes Tailscale devices (IPv6) and containers on the same host, as it does for admin routes. From afar, or without a browser, use the CLI instead: `docker compose exec vcrx vcrx user add -username you -admin`.
+### First run
+
+Open `http://<server-ip>:3750/` from a device on the same network and create the admin account on the **Set up** screen. It appears only while the server has no account, and only to the local network (loopback, private and link-local addresses; a client behind `trusted_proxies` counts by its forwarded address), and only from the web app itself (another site's page cannot do it through your browser). `remote_admin` does not widen it. **Finish setup before you expose the server:** a tunnel that ends on the host without forwarding the client's address (`ssh -R`, frp and the like) makes outside visitors look local. Until the admin exists, anyone on the local network can claim the server, and "local" includes Tailscale devices (IPv6) and containers on the same host, as it does for admin routes. From afar, or without a browser, use the CLI instead: `docker compose exec vcrx vcrx user add -username you -admin`.
 
 Setup lands on **Settings > Libraries**. Under **Add a library**, pick the type (Movies, TV, Music or Audiobooks), open the folder it holds under the media folders the server was given (`media_roots`, `/media` in the container by default), check the name and press **Add library**: its first scan starts at once, and the table shows it until it finishes. Libraries in `vcrx.yaml` still work and are re-applied at every start; one added in the web app lives in the database, so leave it out of `vcrx.yaml`, or the file's settings for it win at the next start.
 
 **Renaming a library:** do it in the web app, **Settings > Libraries > Rename**, not in `vcrx.yaml`. The library keeps its titles, grants, DLNA sharing and watch history, and every app shows the new name the next time it loads its list. A library declared in `vcrx.yaml` stays matched to its entry under the old name, so leave the file as it is; changing the name there to the new one as well is also fine. Once the file has the new name, putting the old name back there makes a second library. Changing the name only in `vcrx.yaml` adds a second library. A name is refused when another library is shown by it or has been listed under it in `vcrx.yaml`, whatever the letter case. The CLI's `-library`, `-libraries` and `-name` take the new name, and so does `library` in the watch export. In smart collection files, a library declared in `vcrx.yaml` answers to either name; for one added in the web app, change its `library:` to the new name, or that collection is dropped until you do. A release from before renaming cannot open a database from after it, so going back means restoring the backup taken before the upgrade, which has the old names: undo any name you changed in `vcrx.yaml` first.
 
-The container runs as `VCRX_UID:VCRX_GID` (1000 by default), which must be able to read the media and write `data/`. Media is mounted read-only. The server listens on port 3750 on the host's network.
+From a clone, the container runs as `VCRX_UID:VCRX_GID` (1000 by default), which must be able to read the media and write `data/`. Media is mounted read-only. The server listens on port 3750 on the host's network.
 
 Check it:
 
@@ -32,7 +70,7 @@ curl -s http://<server-ip>:3750/readyz     # {"status":"ok", "checks": {...}}
 docker compose exec vcrx vcrx library list # item counts and the last scan
 ```
 
-**On a released image** (the README's quick start), update with `deploy/deploy.sh --release vX.Y.Z`, naming the [release](https://github.com/vcrx-media/vcrx-media-server/releases) to run. It pulls that image and records it in `deploy/.env`. Do not leave out `--release`: without it the script builds the newest `main` from source and removes `VCRX_IMAGE` from `.env`, and if `main` has a newer migration, the released image can no longer open the database.
+**On a released image from a clone** (`VCRX_IMAGE` in `.env`), update with `deploy/deploy.sh --release vX.Y.Z`, naming the [release](https://github.com/vcrx-media/vcrx-media-server/releases) to run. It pulls that image and records it in `deploy/.env`. Do not leave out `--release`: without it the script builds the newest `main` from source and removes `VCRX_IMAGE` from `.env`, and if `main` has a newer migration, the released image can no longer open the database.
 
 **On a source build,** update with `deploy/deploy.sh`.
 
@@ -80,7 +118,7 @@ Environment variables (`deploy/.env.example`) and `/config/vcrx.yaml` (`deploy/v
 
 **Watching the backups.** From the local network, `/readyz` has a `backup` check: `ok`, or `failed: ...` when the last nightly snapshot could not be taken, or `overdue: ...` when the newest is more than 26 hours old (not counted in the first hour after a start), or `future: ...` when the newest is dated more than a day ahead, which stops new ones: check the server's clock. It does not change `status` or the response code, so a monitor has to read `checks.backup`. Only files named as the server names them (`vcrx-nightly-20261031T201000Z.db`) count, and only those are ever deleted: a copy you keep there under another name is left alone.
 
-**Restoring a backup.** Each backup is a complete database. From `deploy/`, with `/config` being `${VCRX_DATA_DIR:-./data}/config` on the host:
+**Restoring a backup.** Each backup is a complete database. (For the one-file install, use the command [above](#the-one-file-install).) From `deploy/`, with `/config` being `${VCRX_DATA_DIR:-./data}/config` on the host:
 
 1. `docker compose stop vcrx`.
 2. Move `vcrx.db`, `vcrx.db-wal` and `vcrx.db-shm` out of `/config`. Never leave an old `-wal` or `-shm` beside a restored database: SQLite would replay it into the restored file.
@@ -98,7 +136,14 @@ COMPOSE_FILE=compose.yaml:compose.intel.yaml
 VCRX_RENDER_GID=993
 ```
 
-Then run `docker compose up -d` from `deploy/`. For another device, also set `VCRX_TRANSCODE_DEVICE`. Remove the lines and run it again to turn it off.
+With the one-file install, add this to the service in `compose.yaml` instead, with that group's number, and `VCRX_TRANSCODE_DEVICE: /dev/dri/renderD128` under `environment:`:
+
+```yaml
+    devices: ["/dev/dri/renderD128:/dev/dri/renderD128"]
+    group_add: ["993"]
+```
+
+Then run `docker compose up -d` (from `deploy/` in a clone). In a clone, for another device, also set `VCRX_TRANSCODE_DEVICE`. Remove the lines and run it again to turn it off.
 
 Docker refuses to start the container while these lines are set and the host has no such device (no Intel graphics, or a driver that did not load). Remove the two lines from `.env` and run `docker compose up -d` to get the server back.
 
