@@ -51,22 +51,46 @@ Still to come: online lists such as the IMDb Top 250, playlists, VA-API hardware
 
 ## Quick start
 
-You need Docker with Compose on a Linux host that can read your media.
+You need Docker with Compose on a Linux host that can read your media. Save this as `compose.yaml` in a new folder and change one line, the path to your media:
 
-```bash
-git clone https://github.com/vcrx-media/vcrx-media-server.git
-cd vcrx-media-server/deploy
-cp .env.example .env                       # set VCRX_MOVIES_DIR and VCRX_TV_DIR
-mkdir -p data/config data/cache
-cp vcrx.example.yaml data/config/vcrx.yaml # declares the Movies and TV libraries
-echo VCRX_IMAGE=ghcr.io/vcrx-media/vcrx-media-server:latest >> .env
-docker compose pull && docker compose up -d --no-build
-docker compose logs -f vcrx                # watch the first scan
+```yaml
+name: vcrx
+services:
+  vcrx:
+    image: ghcr.io/vcrx-media/vcrx-media-server:latest
+    container_name: vcrx
+    network_mode: host # port 3750; the apps find the server by themselves
+    environment:
+      TZ: Etc/UTC # your time zone, such as America/New_York
+      VCRX_TMDB_API_KEY: "" # optional: a free themoviedb.org key, for posters and plots
+    volumes:
+      - config:/config
+      - cache:/cache
+      - type: bind
+        source: /path/to/media # CHANGE: the folder that holds your Movies and TV folders
+        target: /media
+        read_only: true
+        bind: { create_host_path: false }
+    init: true
+    restart: unless-stopped
+    read_only: true
+    tmpfs: ["/tmp:size=64m"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 6g
+    pids_limit: 512
+volumes:
+  config:
+  cache:
 ```
 
-That runs the released image: `linux/amd64`, and `linux/arm64` too from the release after v0.4.1. To build it from source instead, leave out the `VCRX_IMAGE` line and run `docker compose up -d --build`. Update with `deploy/deploy.sh --release vX.Y.Z`; [docs/INSTALL.md](docs/INSTALL.md) says why the version matters.
+```bash
+docker compose up -d
+```
 
-Then open `http://<server-ip>:3750/` in a browser on the same network. A new server opens on **Set up**: choose the admin's username and password, and you land in Settings, Libraries, signed in. Setup is offered only while the server has no account and only on its local network; once it has run, everyone gets the normal sign-in. Finish it before exposing the server to the internet. (No browser handy? `docker compose exec vcrx vcrx user add -username you -admin` does the same.) Your media is mounted read-only, so VCRX never changes it, and any other media server on the same host keeps running untouched.
+That is the whole install: no clone, no build and no settings file. The released image is `linux/amd64`, and `linux/arm64` too from the release after v0.4.1. Update with `docker compose pull && docker compose up -d`; the database is backed up before every upgrade. Your settings and watch history live in the `config` volume, which `docker compose down -v` deletes.
+
+Then open `http://<server-ip>:3750/` in a browser on the same network. A new server opens on **Set up**: choose the admin's username and password, and you land in Settings, Libraries, signed in. Add a library for each folder there: pick its type, open the folder, and the first scan starts. Setup is offered only while the server has no account and only on its local network; once it has run, everyone gets the normal sign-in. Finish it before exposing the server to the internet. (No browser handy? `docker compose exec vcrx vcrx user add -username you -admin` does the same.) Your media is mounted read-only, so VCRX never changes it, and any other media server on the same host keeps running untouched.
 
 **On the TV:** download `vcrx-tv-<version>.apk` from the [latest release](https://github.com/vcrx-media/vcrx-media-server/releases/latest) and sideload it with ADB, as [tv/README.md](tv/README.md) describes (or build it yourself with one command), then pick your server under **Servers on this network** (or enter `http://<server-ip>:3750`) and sign in.
 
@@ -74,7 +98,9 @@ Then open `http://<server-ip>:3750/` in a browser on the same network. A new ser
 
 The apps find the server because it advertises itself on the home network (mDNS, `_vcrx._tcp`: its name, id, version and port, nothing more). It is on by default; turn it off in Settings > Discovery or with `mdns.enabled: false`. Details in [docs/INSTALL.md](docs/INSTALL.md#finding-the-server-on-the-network).
 
-Adding users, backups, updates and the optional services (TMDb, OpenSubtitles, Radarr and Sonarr): [docs/INSTALL.md](docs/INSTALL.md).
+Not on a Linux host with Docker? [Linux without Docker](docs/INSTALL-LINUX.md), [Synology](docs/SYNOLOGY.md) or [Mac](docs/INSTALL-MAC.md).
+
+Adding users, backups, updates, building from source and the optional services (TMDb, OpenSubtitles, Radarr and Sonarr): [docs/INSTALL.md](docs/INSTALL.md).
 
 ## Documentation
 
