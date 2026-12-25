@@ -11,6 +11,8 @@ VCRX is a self-hosted media server with its own Google TV app, built from scratc
 - **The add-ons are built in.** Activity history and stats, poster overlays, smart collections written as YAML files you own, Skip Intro, a weekly newsletter, and Radarr and Sonarr webhooks. No second program to run.
 - **Share without accounts.** Invite a device with a link or a QR code, link a friend's VCRX server to yours, or lend one title for a few days. Everything streams; nothing is copied.
 
+<p align="center"><img src="docs/screenshots/demo.gif" width="800" alt="Demo: browse a movie library, play a film, then invite a friend with a link. The friend joins with no account and sees only the 1080p copy, not the 4K one."></p>
+
 <table>
   <tr>
     <td><img src="docs/screenshots/home.webp" alt="Home: a featured movie over its backdrop, with Continue Watching below"></td>
@@ -22,7 +24,7 @@ VCRX is a self-hosted media server with its own Google TV app, built from scratc
   </tr>
 </table>
 
-<sub>The web app with a demo library of <a href="https://studio.blender.org/films/">Blender Studio open movies</a> (CC BY) and US public-domain films. Artwork and plots from TMDb.</sub>
+<sub>The web app with a demo library of <a href="https://studio.blender.org/films/">Blender Studio open movies</a> (CC BY) and US public-domain films. Artwork and plots from TMDb. The demo's posters are from Wikimedia Commons and its footage is the <a href="https://durian.blender.org/">Sintel</a> trailer; <a href="docs/screenshots/README.md">sources and credits</a>.</sub>
 
 ## What it does
 

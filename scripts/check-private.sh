@@ -70,7 +70,7 @@ fi
 shots=()
 for f in "${files[@]}"; do
   # Classified by the path inside the repository; a named file arrives absolute.
-  case "${f#"$root"/}" in docs/screenshots/*.webp | docs/screenshots/*.png | docs/screenshots/*.jpg | docs/screenshots/*.jpeg) shots+=("$f") ;; esac
+  case "${f#"$root"/}" in docs/screenshots/*.webp | docs/screenshots/*.png | docs/screenshots/*.gif | docs/screenshots/*.jpg | docs/screenshots/*.jpeg) shots+=("$f") ;; esac
 done
 if [ "${#shots[@]}" -gt 0 ]; then
   if hits=$(LC_ALL=C grep -laE "$pattern|$other" -- "${shots[@]}"); then
@@ -98,8 +98,27 @@ for path in sys.argv[1:]:
             if tag in (b"tEXt", b"iTXt", b"zTXt", b"eXIf"):
                 found.append(tag.decode())
             i += 12 + n
+    elif b[:6] in (b"GIF87a", b"GIF89a"):
+        # Blocks after the header and its colour table: a comment, or an
+        # application block other than the loop count, is metadata.
+        i = 13 + (3 << ((b[10] & 7) + 1) if b[10] & 0x80 else 0)
+        while i < len(b) and b[i] != 0x3B:
+            if b[i] == 0x21:
+                if b[i + 1] == 0xFE:
+                    found.append("GIF comment")
+                elif b[i + 1] == 0xFF and b[i + 3:i + 14] != b"NETSCAPE2.0":
+                    found.append("GIF application data")
+                i += 2
+            elif b[i] == 0x2C:
+                i += 11 + (3 << ((b[i + 9] & 7) + 1) if b[i + 9] & 0x80 else 0)
+            else:
+                found.append("unreadable GIF")
+                break
+            while i < len(b) and b[i]:
+                i += 1 + b[i]
+            i += 1
     else:
-        found.append("not WebP or PNG (JPEG carries EXIF; export WebP or PNG)")
+        found.append("not WebP, PNG or GIF (JPEG carries EXIF; export one of those)")
     if found:
         print(f"check-private: {path}: metadata {', '.join(found)}; strip it before committing", file=sys.stderr)
         bad = 1

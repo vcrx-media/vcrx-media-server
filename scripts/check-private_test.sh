@@ -62,4 +62,14 @@ rm "$repo/new.txt"
 # A screenshot named on the command line still gets the screenshot check.
 printf 'RIFF\0\0\0\0WEBPdata 10.0.0.1' > "$repo/docs/screenshots/shot.webp"
 want 1 "screenshot" "$check" "$repo/docs/screenshots/shot.webp"
+rm "$repo/docs/screenshots/shot.webp"
+# A GIF with only a loop count is clean; one with a comment is not.
+gif='GIF89a\1\0\1\0\0\0\0!\377\013NETSCAPE2.0\3\1\0\0\0'
+frame=',\0\0\0\0\1\0\1\0\0\2\2D\1\0;'
+# shellcheck disable=SC2059 # the escapes are the bytes
+printf "$gif$frame" > "$repo/docs/screenshots/demo.gif"
+want 0 "files clean" "$check" "$repo/docs/screenshots/demo.gif"
+# shellcheck disable=SC2059
+printf "$gif"'!\376\5hello\0'"$frame" > "$repo/docs/screenshots/demo.gif"
+want 1 "GIF comment" "$check" "$repo/docs/screenshots/demo.gif"
 echo "check-private_test: ok"
