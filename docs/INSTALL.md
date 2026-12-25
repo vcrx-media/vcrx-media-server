@@ -14,13 +14,16 @@ Without Docker, on a Linux computer with systemd: [INSTALL-LINUX.md](INSTALL-LIN
 
 Run every `docker compose` command from the folder that holds your `compose.yaml`. This guide was written for the clone, so two things differ:
 
-- **"Set `VCRX_...` in `.env`"** means: add it under `environment:` in `compose.yaml`, then `docker compose up -d`. [deploy/.env.example](../deploy/.env.example) lists them. The media folder variables, `VCRX_DATA_DIR`, `VCRX_UID` and `VCRX_GID` are for the clone only.
-- **"In `vcrx.yaml`"** means a file you write yourself, with only the settings you want; [deploy/vcrx.example.yaml](../deploy/vcrx.example.yaml) lists them. Leave `libraries` out. Copy it in and restart:
+- **"Set `VCRX_...` in `.env`"** means: add it under `environment:` in `compose.yaml`, then `docker compose up -d`. [deploy/.env.example](../deploy/.env.example) lists them. The media folder variables, `VCRX_DATA_DIR`, `VCRX_UID` and `VCRX_GID` are for the clone only. So are the container limits: change `mem_limit` and `pids_limit` in `compose.yaml`, and add `cpus: 4` to limit the processor. For Intel graphics, see [below](#video-conversion-on-intel-graphics-optional).
+- **"In `vcrx.yaml`"** means a file you write yourself, with only the settings you want; [deploy/vcrx.example.yaml](../deploy/vcrx.example.yaml) lists them. Leave `libraries` out. Copy it in:
 
 ```bash
-docker compose exec -T vcrx sh -c 'cat > /config/vcrx.yaml' < vcrx.yaml
-docker compose restart
+docker compose stop
+docker compose run --rm --no-deps -T --entrypoint sh vcrx -c 'cat > /config/vcrx.yaml' < vcrx.yaml
+docker compose start
 ```
+
+If the server does not come back, `docker compose logs vcrx` names the mistake (an unknown setting stops it on purpose). Correct your file and run the same three commands again.
 
 **Media in more than one place:** add a volume for each folder, such as `- /mnt/disk2/Music:/media/Music:ro`, with an empty `Music` folder already in the media folder it lands in. Or mount each under `/media` and remove the single media folder.
 
@@ -133,7 +136,14 @@ COMPOSE_FILE=compose.yaml:compose.intel.yaml
 VCRX_RENDER_GID=993
 ```
 
-Then run `docker compose up -d` from `deploy/`. For another device, also set `VCRX_TRANSCODE_DEVICE`. Remove the lines and run it again to turn it off.
+With the one-file install, add this to the service in `compose.yaml` instead, with that group's number, and `VCRX_TRANSCODE_DEVICE: /dev/dri/renderD128` under `environment:`:
+
+```yaml
+    devices: ["/dev/dri/renderD128:/dev/dri/renderD128"]
+    group_add: ["993"]
+```
+
+Then run `docker compose up -d` (from `deploy/` in a clone). In a clone, for another device, also set `VCRX_TRANSCODE_DEVICE`. Remove the lines and run it again to turn it off.
 
 Docker refuses to start the container while these lines are set and the host has no such device (no Intel graphics, or a driver that did not load). Remove the two lines from `.env` and run `docker compose up -d` to get the server back.
 

@@ -79,6 +79,8 @@ services:
     security_opt: ["no-new-privileges:true"]
     mem_limit: 6g
     pids_limit: 512
+    logging: { driver: json-file, options: { max-size: "10m", max-file: "3" } }
+    stop_grace_period: 15s
 volumes:
   config:
   cache:
