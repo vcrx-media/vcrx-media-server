@@ -18,6 +18,19 @@ scripts/check-private.sh docs/screenshots/*.webp
 scripts/screenshots/demo.sh down            # on the host: removes the container and its files
 ```
 
+## The demo GIF
+
+`demo.gif` is made in one command, with no TMDb key and no Docker (Go, ffmpeg, Node 20 and Chrome):
+
+```bash
+scripts/screenshots/gif.sh
+scripts/check-private.sh docs/screenshots/demo.gif
+```
+
+It records the real web app against a throwaway library, and fails if the invited friend can see anything but the 1080p copy. The captions and the pointer are drawn on top. The invite link in it belongs to a server that no longer exists.
+
+Posters are from Wikimedia Commons; the file names are in `gif.sh`. The older films' posters are marked public domain there. These are Blender Foundation or Blender Studio work under Creative Commons Attribution, resized: Big Buck Bunny, Sintel and Tears of Steel ([CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)), Cosmos Laundromat, Elephants Dream and Spring ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)). The footage is nine seconds of the Sintel trailer, © Blender Foundation, [durian.blender.org](https://durian.blender.org/), CC BY 3.0.
+
 ## Before committing a screenshot
 
 `scripts/check-private.sh` (in CI) refuses an image here that carries metadata (EXIF, XMP, PNG text) or an address in its bytes. It cannot read the picture, so look at every image yourself and check that it shows:
