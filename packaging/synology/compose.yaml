@@ -5,7 +5,7 @@ name: vcrx
 services:
   vcrx:
     # The version to run, from the releases page. To update, change it.
-    image: ghcr.io/vcrx-media/vcrx-media-server:0.4.1 # CHANGE
+    image: ghcr.io/vcrx-media/vcrx-media-server:0.5.0 # CHANGE
     container_name: vcrx
     # The DSM user that reads the media: put its uid from `id vcrx` for SET_UID
     # (100 is the gid of users). The project does not start until you do.
