@@ -6,6 +6,7 @@ import androidx.navigation.NavGraphBuilder
 import androidx.navigation.compose.composable
 import androidx.navigation.toRoute
 import io.github.pete_builds.vcrx.tv.ui.dlna.DlnaFolderScreen
+import io.github.pete_builds.vcrx.tv.ui.dlna.HomeNetworkGate
 import io.github.pete_builds.vcrx.tv.ui.lma.LmaArtistScreen
 import io.github.pete_builds.vcrx.tv.ui.lma.LmaShowScreen
 import io.github.pete_builds.vcrx.tv.ui.podcasts.PodcastShowScreen
@@ -62,5 +63,5 @@ fun NavGraphBuilder.musicScreens() {
     composable<PodcastShowRoute> { entry -> PodcastShowScreen(entry.toRoute<PodcastShowRoute>().podcastId) }
     composable<LmaArtistRoute> { entry -> entry.toRoute<LmaArtistRoute>().let { LmaArtistScreen(it.artistId, it.year) } }
     composable<LmaShowRoute> { entry -> LmaShowScreen(entry.toRoute<LmaShowRoute>().showId) }
-    composable<DlnaFolderRoute> { entry -> entry.toRoute<DlnaFolderRoute>().let { DlnaFolderScreen(it.udn, it.objectId, it.title) } }
+    composable<DlnaFolderRoute> { entry -> entry.toRoute<DlnaFolderRoute>().let { HomeNetworkGate { DlnaFolderScreen(it.udn, it.objectId, it.title) } } }
 }

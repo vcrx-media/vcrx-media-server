@@ -84,6 +84,7 @@ import io.github.pete_builds.vcrx.player.BurnSwitch
 import io.github.pete_builds.vcrx.mobile.offline.DownloadKeys
 import io.github.pete_builds.vcrx.mobile.offline.OfflineProgress
 import io.github.pete_builds.vcrx.mobile.offline.OfflineProgressQueue
+import io.github.pete_builds.vcrx.mobile.ui.HOME_NETWORK_UNCONFIRMED
 import io.github.pete_builds.vcrx.mobile.ui.Brand
 import io.github.pete_builds.vcrx.mobile.ui.BrandButton
 import io.github.pete_builds.vcrx.mobile.ui.QuietButton
@@ -126,6 +127,9 @@ class VideoPlayerActivity : ComponentActivity() {
 
     private var title by mutableStateOf("")
     private var error by mutableStateOf<String?>(null)
+
+    /** Try again in the error dialog, when asking once more can help. */
+    private var retry by mutableStateOf<(() -> Unit)?>(null)
     private var loading by mutableStateOf(true)
     private var playing by mutableStateOf(false)
     private var positionMs by mutableStateOf(0L)
@@ -390,10 +394,26 @@ class VideoPlayerActivity : ComponentActivity() {
      * no VCRX session, so nothing is reported and no place is saved, and it
      * seeks by byte ranges where that server allows them.
      */
-    private fun startDlna(url: String, mimeType: String?) {
-        // Checked again here: the session may have changed (a kid's profile, offline) since the list showed.
-        if (!app.homeNetworkAllowed()) {
-            error = "Home network is not available to this profile right now."
+    private suspend fun startDlna(url: String, mimeType: String?) {
+        // Asked again here: a cap or another profile since the list showed, or a screen
+        // restored after the app was closed, when nothing is known yet.
+        val allowed = app.confirmHomeNetwork()
+        if (allowed != true) {
+            if (allowed == null) {
+                retry = {
+                    lifecycleScope.launch {
+                        loading = true
+                        try {
+                            startDlna(url, mimeType)
+                        } finally {
+                            loading = false
+                        }
+                    }
+                }
+                error = HOME_NETWORK_UNCONFIRMED
+            } else {
+                error = "Home network is not available to this profile right now."
+            }
             return
         }
         val marked = DlnaUri.wrap(url, mimeType) ?: run {
@@ -637,7 +657,16 @@ class VideoPlayerActivity : ComponentActivity() {
                     onDismissRequest = { finish() },
                     title = { Text("Cannot play") },
                     text = { Text(message) },
-                    confirmButton = { BrandButton("Close", onClick = { finish() }) },
+                    confirmButton = {
+                        retry?.let { again ->
+                            BrandButton("Try again", onClick = {
+                                retry = null
+                                error = null
+                                again()
+                            })
+                        } ?: BrandButton("Close", onClick = { finish() })
+                    },
+                    dismissButton = { if (retry != null) QuietButton("Close", onClick = { finish() }) },
                 )
             }
             if (pickingSubtitles) SubtitlePicker()

@@ -374,7 +374,9 @@ private fun App(openRequest: String?, consumed: () -> Unit) {
                 composable(Routes.HOME_NETWORK) {
                     // Other servers on the home network need Nearby devices on Android 17 (#191).
                     NearbyDevicesGate(needed = true) {
-                        DlnaServersScreen(onServer = { d -> nav.navigate(dlnaFolderRoute(d.udn, ROOT_OBJECT, d.friendlyName)) })
+                        HomeNetworkGate {
+                            DlnaServersScreen(onServer = { d -> nav.navigate(dlnaFolderRoute(d.udn, ROOT_OBJECT, d.friendlyName)) })
+                        }
                     }
                 }
                 composable(
@@ -385,14 +387,16 @@ private fun App(openRequest: String?, consumed: () -> Unit) {
                         navArgument("title") { type = NavType.StringType; defaultValue = "" },
                     ),
                 ) {
-                    DlnaFolderScreen(
-                        udn = it.arguments?.getString("udn").orEmpty(),
-                        objectId = it.arguments?.getString("oid").orEmpty(),
-                        title = it.arguments?.getString("title").orEmpty(),
-                        remote = remote,
-                        onFolder = { d, f -> nav.navigate(dlnaFolderRoute(d.udn, f.id, f.title)) },
-                        onPlaying = openPlaying,
-                    )
+                    HomeNetworkGate {
+                        DlnaFolderScreen(
+                            udn = it.arguments?.getString("udn").orEmpty(),
+                            objectId = it.arguments?.getString("oid").orEmpty(),
+                            title = it.arguments?.getString("title").orEmpty(),
+                            remote = remote,
+                            onFolder = { d, f -> nav.navigate(dlnaFolderRoute(d.udn, f.id, f.title)) },
+                            onPlaying = openPlaying,
+                        )
+                    }
                 }
                 composable(Routes.DOWNLOADS) { DownloadsScreen(remote) }
                 composable(Routes.SETTINGS) { SettingsScreen(onSwitchProfile = { nav.navigate(Routes.PROFILES) }, onSignedOut = { nav.reset(Routes.LOGIN) }) }

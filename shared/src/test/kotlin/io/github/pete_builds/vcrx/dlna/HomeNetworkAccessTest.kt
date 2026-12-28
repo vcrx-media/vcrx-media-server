@@ -30,6 +30,13 @@ class HomeNetworkAccessTest {
     }
 
     @Test
+    fun onlyAYesOnThisVisitOpensTheScreen() {
+        assertEquals(HomeNetworkAccess.Visit.Allowed, HomeNetworkAccess.visit(true))
+        assertEquals(HomeNetworkAccess.Visit.Refused, HomeNetworkAccess.visit(false))
+        assertEquals(HomeNetworkAccess.Visit.Unconfirmed, HomeNetworkAccess.visit(null))
+    }
+
+    @Test
     fun kidComesFromTheProfileList() {
         val kids = mapOf(1L to false, 2L to true)
         assertEquals(true, HomeNetworkAccess.kidOf(kids, currentId = 2, userId = 1))

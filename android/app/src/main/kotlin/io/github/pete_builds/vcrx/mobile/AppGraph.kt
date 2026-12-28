@@ -100,6 +100,8 @@ class AppGraph(private val context: Context) {
     val api: ServerApi = ServerApi(httpClient, { settings.serverUrl }, ApiJson, tokens::token) {
         tokens.clear()
         gate.bump()
+        // A refresh cut short by this cannot publish, so what it knew must not stay.
+        kidState.value = null
         podcastSubscribing.reset()
         signedOutEvents.tryEmit(Unit)
     }
@@ -165,19 +167,21 @@ class AppGraph(private val context: Context) {
     suspend fun refresh(): Boolean {
         if (settings.serverUrl == null || tokens.token() == null) return false
         // Who this is and whether a kid are published together, and only while this is
-        // still the session the refresh began in (a switch meanwhile makes it stale).
-        val session = gate.current()
+        // still the session the refresh began in (a switch meanwhile makes it stale) and
+        // no later refresh has answered.
+        val ticket = gate.begin()
         return try {
             val user = api.me()
             val kid = runCatching { api.profiles() }.getOrNull()
                 ?.let { r -> HomeNetworkAccess.kidOf(r.profiles.associate { it.id to it.kid }, r.currentId, user.id) }
-            val current = gate.publish(session) {
+            gate.publish(ticket) {
                 meState.value = user
                 prefs.saveMe(user)
                 onlineState.value = true
                 kidState.value = kid
             }
-            if (!current) return false
+            // A later check that answered first knows who this is, but does none of the rest.
+            if (!gate.isCurrentSession(ticket)) return false
             runCatching { api.libraries() }.getOrNull()?.let {
                 libraryState.value = it
                 prefs.saveLibraries(it)
@@ -186,11 +190,37 @@ class AppGraph(private val context: Context) {
             offlineAudio.sync(api)
             true
         } catch (e: ApiException.Unreachable) {
-            onlineState.value = false
+            gate.publishFailure(ticket) { onlineState.value = false }
             false
-        } catch (e: ApiException) {
-            onlineState.value = e !is ApiException.Unreachable
+        } catch (_: ApiException) {
+            gate.publishFailure(ticket) { onlineState.value = true }
             false
+        }
+    }
+
+    /**
+     * Asks the server again whether this session may have Home network, for
+     * each visit to its screens and each video from them: a rating cap added
+     * since the last refresh counts at once (#187). Publishes the answer like
+     * [refresh], so the tab and the player follow it. Null when the server
+     * did not say; the caller then offers a retry and shows nothing. A cap in
+     * GET /me is a no by itself; only a yes needs the profile list too.
+     */
+    suspend fun confirmHomeNetwork(): Boolean? {
+        val ticket = gate.begin()
+        return try {
+            val user = api.me()
+            val r = if (user.contentLimited) null else api.profiles()
+            gate.publish(ticket) {
+                meState.value = user
+                prefs.saveMe(user)
+                onlineState.value = true
+                if (r != null) kidState.value = HomeNetworkAccess.kidOf(r.profiles.associate { it.id to it.kid }, r.currentId, user.id)
+            }
+            // Not published in this session means a later refresh was: its answer is the newer one.
+            if (gate.isCurrentSession(ticket)) homeNetworkAllowed() else null
+        } catch (_: ApiException) {
+            null
         }
     }
 

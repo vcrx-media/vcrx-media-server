@@ -20,6 +20,16 @@ object HomeNetworkAccess {
     fun allowed(known: Boolean, invited: Boolean, kid: Boolean?, limited: Boolean): Boolean =
         known && !invited && kid == false && !limited
 
+    /** What a Home network screen shows on this visit: its content only when [Allowed]. */
+    enum class Visit { Checking, Allowed, Refused, Unconfirmed }
+
+    /** From the server's answer on this visit; [answer] is null when there was none, which is never a yes. */
+    fun visit(answer: Boolean?): Visit = when (answer) {
+        true -> Visit.Allowed
+        false -> Visit.Refused
+        null -> Visit.Unconfirmed
+    }
+
     /**
      * Whether this session is a kid profile, from GET /api/v1/profiles:
      * [kids] maps each household profile's id to its kid flag, [currentId] is

@@ -16,25 +16,32 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
@@ -46,6 +53,7 @@ import io.github.pete_builds.vcrx.dlna.DlnaDevice
 import io.github.pete_builds.vcrx.dlna.DlnaEntry
 import io.github.pete_builds.vcrx.dlna.DlnaKind
 import io.github.pete_builds.vcrx.dlna.DlnaSearchState
+import io.github.pete_builds.vcrx.dlna.HomeNetworkAccess
 import io.github.pete_builds.vcrx.discovery.rememberLocalNetworkAccess
 import io.github.pete_builds.vcrx.tv.graph
 import io.github.pete_builds.vcrx.tv.music.MusicPlayer
@@ -57,6 +65,7 @@ import io.github.pete_builds.vcrx.tv.ui.components.BrandRow
 import io.github.pete_builds.vcrx.tv.ui.components.EmptyView
 import io.github.pete_builds.vcrx.tv.ui.components.Label
 import io.github.pete_builds.vcrx.tv.ui.components.LoadingView
+import io.github.pete_builds.vcrx.tv.ui.components.MessageView
 import io.github.pete_builds.vcrx.tv.ui.connect.NearbyDevicesNeeded
 import io.github.pete_builds.vcrx.tv.ui.graphViewModel
 import io.github.pete_builds.vcrx.tv.ui.music.LocalMusicNav
@@ -65,6 +74,7 @@ import io.github.pete_builds.vcrx.tv.ui.theme.Accent
 import io.github.pete_builds.vcrx.tv.ui.theme.Gray
 import io.github.pete_builds.vcrx.tv.ui.theme.Surfaces
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
 
 // Home network: other DLNA media servers on the same network (a NAS, for
@@ -73,6 +83,56 @@ import kotlinx.coroutines.launch
 // TV is signed in to: its libraries are already in the rail.
 
 private const val NOTHING_FOUND = "This TV must be on the same network as the server, and the server's DLNA or UPnP media sharing must be on."
+
+/**
+ * Around every Home network screen: [content] shows once the server has
+ * confirmed, on this visit, that this profile may have it. Leaving the front
+ * ends the visit: the content is gone until the next yes, its place kept.
+ * A no also stops songs from there and takes Home network out of the rail
+ * ([AppGraph.homeNetworkRefused]). No answer shows a retry, never the
+ * content (#187). [focus] is Browse's, whose rail hands focus over; a page of
+ * its own has none, and the retry takes focus at once.
+ */
+@Composable
+fun HomeNetworkGate(focus: BrowseFocus? = null, content: @Composable () -> Unit) {
+    val graph = LocalContext.current.graph
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var access by remember { mutableStateOf(HomeNetworkAccess.Visit.Checking) }
+    var tries by remember { mutableIntStateOf(0) }
+    val places = rememberSaveableStateHolder()
+    LaunchedEffect(tries) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            try {
+                access = HomeNetworkAccess.visit(graph.confirmHomeNetwork())
+                awaitCancellation()
+            } finally {
+                access = HomeNetworkAccess.Visit.Checking
+            }
+        }
+    }
+    when (access) {
+        HomeNetworkAccess.Visit.Checking -> LoadingView()
+        HomeNetworkAccess.Visit.Allowed -> places.SaveableStateProvider("content") { content() }
+        HomeNetworkAccess.Visit.Refused -> EmptyView("Home network is not available", "This profile may not use it.")
+        HomeNetworkAccess.Visit.Unconfirmed -> {
+            val retry = remember { FocusRequester() }
+            Column(Modifier.padding(start = 24.dp, top = 36.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Home network did not open", style = MaterialTheme.typography.headlineSmall)
+                Text("VCRX could not check whether this profile may use it.", color = Gray)
+                BrandButton("Try again", onClick = {
+                    access = HomeNetworkAccess.Visit.Checking
+                    focus?.toContent = true
+                    tries++
+                }, primary = true, modifier = Modifier.focusRequester(retry))
+            }
+            LaunchedEffect(focus?.toContent) {
+                if (focus?.toContent == false) return@LaunchedEffect
+                runCatching { retry.requestFocus() }
+                focus?.toContent = false
+            }
+        }
+    }
+}
 
 /**
  * Home network in the Browse rail. On Android 17 it needs Nearby devices
@@ -85,7 +145,7 @@ fun DlnaSection(focus: BrowseFocus) {
     // Allowed from here: the servers take focus, as when the rail hands over.
     val access = rememberLocalNetworkAccess { if (it) focus.toContent = true }
     if (access.allowed) {
-        DlnaServers(focus)
+        HomeNetworkGate(focus) { DlnaServers(focus) }
         return
     }
     val allow = remember { FocusRequester() }
@@ -177,6 +237,9 @@ class DlnaFolderViewModel(graph: AppGraph, udn: String, private val objectId: St
 
     /** The row last opened, which takes focus again on the way back. */
     var lastId by mutableStateOf<String?>(null)
+
+    /** The row in focus, which becomes [lastId] when the list goes (the app left the front). */
+    var focusedId: String? = null
     private var job: Job? = null
 
     init {
@@ -216,7 +279,6 @@ fun DlnaFolderScreen(udn: String, objectId: String, title: String) {
     val nav = LocalMusicNav.current
     val device = vm.device
     val target = remember { FocusRequester() }
-    val retry = remember { FocusRequester() }
     Column(Modifier.fillMaxSize().padding(start = 48.dp, top = 40.dp, end = 32.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Label("Home network", color = Accent)
         Text(title, style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -230,17 +292,13 @@ fun DlnaFolderScreen(udn: String, objectId: String, title: String) {
         LaunchedEffect(nearEnd, vm.entries.size) { if (nearEnd) vm.loadMore() }
         when {
             vm.entries.isEmpty() && vm.loading -> LoadingView()
-            vm.entries.isEmpty() && vm.error != null -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                EmptyView("This folder did not open", vm.error)
-                BrandButton("Try again", onClick = vm::loadMore, primary = true, modifier = Modifier.focusRequester(retry))
-                LaunchedEffect(Unit) { runCatching { retry.requestFocus() } }
-            }
+            vm.entries.isEmpty() && vm.error != null -> MessageView("This folder did not open", vm.error, primary = "Try again" to vm::loadMore)
             vm.entries.isEmpty() && vm.complete -> EmptyView("This folder is empty")
             else -> {
                 val focusId = vm.lastId?.takeIf { id -> vm.entries.any { it.id == id } } ?: vm.entries.first().id
                 LazyColumn(state = list, contentPadding = PaddingValues(top = 8.dp, bottom = 48.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     items(vm.entries, key = { it.key }) { e ->
-                        val modifier = Modifier.width(760.dp).then(if (e.id == focusId) Modifier.focusRequester(target) else Modifier)
+                        val modifier = Modifier.width(760.dp).onFocusChanged { if (it.hasFocus) vm.focusedId = e.id }.then(if (e.id == focusId) Modifier.focusRequester(target) else Modifier)
                         when (e) {
                             is DlnaEntry.Folder -> EntryRow(graph, e.title, e.childCount?.let { "$it items" }, AppIcons.Movie, null, modifier) {
                                 vm.lastId = e.id
@@ -272,7 +330,8 @@ fun DlnaFolderScreen(udn: String, objectId: String, title: String) {
                         }
                     }
                 }
-                // The first row on arrival, the one opened on the way back.
+                DisposableEffect(Unit) { onDispose { vm.focusedId?.let { vm.lastId = it } } }
+                // The first row on arrival, the one left on the way back.
                 LaunchedEffect(focusId) { runCatching { target.requestFocus() } }
             }
         }
