@@ -2,10 +2,8 @@ package io.github.pete_builds.vcrx.splash
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import kotlin.math.abs
 
 class SplashPlanTest {
     private val main = "android.intent.action.MAIN"
@@ -37,47 +35,60 @@ class SplashPlanTest {
     }
 
     @Test
-    fun lastsTwoAndAHalfSecondsAndLessWhenStill() {
-        assertEquals(2500L, SplashPlan.durationMs(still = false))
+    fun lastsThreeSecondsAndLessWhenStill() {
+        assertEquals(3000L, SplashPlan.durationMs(still = false))
         assertTrue(SplashPlan.durationMs(still = true) in 300L..700L)
     }
 
+    /** Each letter is spelled out in code before it turns solid. */
     @Test
-    fun theNameSettlesBeforeTheCoverFades() {
-        assertTrue((0 until SplashPlan.BANDS).any { SplashPlan.shift(it, 0) != 0f })
-        for (band in 0 until SplashPlan.BANDS) assertEquals(0f, SplashPlan.shift(band, 1100), 0f)
-        assertEquals(1f, SplashPlan.nameAlpha(1100), 0f)
-        assertNull(SplashPlan.line(1100))
-        assertEquals(1f, SplashPlan.coverAlpha(1100), 0f)
+    fun theCodeFillsTheNameBeforeItTurnsSolid() {
+        eachCell { col, row ->
+            assertEquals(0f, SplashPlan.codeAlpha(col, row, 0), 0f)
+            assertTrue("$col,$row", SplashPlan.codeAlpha(col, row, 1950) > 0.3f)
+        }
+        val written = cells.count { (col, row) -> SplashPlan.codeAlpha(col, row, SplashPlan.CODE_MS) > 0.3f }
+        assertTrue("$written of ${cells.size}", written > cells.size * 0.9)
+        assertEquals(0f, SplashPlan.solid(SplashPlan.CODE_MS), 0f)
+        assertEquals(1f, SplashPlan.solid(SplashPlan.NAME_OUT_MS), 0f)
         assertEquals(0f, SplashPlan.coverAlpha(SplashPlan.MOVING_MS), 0f)
     }
+
+    @Test
+    fun theCodeIsAlwaysDrawable() {
+        for (ms in 0L..SplashPlan.MOVING_MS step 50) {
+            eachCell { col, row ->
+                assertTrue(SplashPlan.codeAlpha(col, row, ms) in 0f..1f)
+                assertTrue(SplashPlan.headAlpha(col, row, ms) in 0f..1f)
+                assertTrue(SplashPlan.character(col, row, ms) >= 0)
+            }
+        }
+    }
+
+    private val cells = (0 until SplashPlan.COLS).flatMap { col -> (0 until SplashPlan.ROWS).map { col to it } }
+
+    private fun eachCell(check: (Int, Int) -> Unit) = cells.forEach { (col, row) -> check(col, row) }
 
     /** The end is black, not the name over Home: the name is gone before the cover starts to go. */
     @Test
     fun theNameFadesToBlackBeforeHomeShows() {
         assertEquals(1f, SplashPlan.nameAlpha(SplashPlan.NAME_OUT_MS), 0f)
-        assertEquals(0f, SplashPlan.nameAlpha(2200), 0f)
-        assertEquals(1f, SplashPlan.coverAlpha(2200), 0f)
+        assertEquals(0f, SplashPlan.nameAlpha(2800), 0f)
+        assertEquals(1f, SplashPlan.coverAlpha(2800), 0f)
         for (ms in 0L..SplashPlan.MOVING_MS) {
             assertTrue("at $ms", SplashPlan.coverAlpha(ms) == 1f || SplashPlan.nameAlpha(ms) == 0f)
         }
     }
 
-    /** No flashing: every value moves one way only (the name once up, once away), so nothing can blink or shake. */
+    /** No flashing: the name and the cover move one way only (the name once up, once away), so nothing can blink or shake. */
     @Test
     fun nothingGoesBackAndForth() {
         for (ms in 16L..SplashPlan.MOVING_MS step 16) {
             val was = ms - 16
-            for (band in 0 until SplashPlan.BANDS) {
-                val now = SplashPlan.shift(band, ms)
-                val before = SplashPlan.shift(band, was)
-                assertTrue("band $band at $ms", abs(now) <= abs(before) && now * before >= 0f)
-            }
+            assertTrue(SplashPlan.solid(ms) >= SplashPlan.solid(was))
             val up = SplashPlan.nameAlpha(ms) - SplashPlan.nameAlpha(was)
             assertTrue("name at $ms", if (ms <= SplashPlan.NAME_OUT_MS) up >= 0f else up <= 0f)
             assertTrue(SplashPlan.coverAlpha(ms) <= SplashPlan.coverAlpha(was))
-            val line = SplashPlan.line(ms)
-            if (line != null) assertTrue(line >= SplashPlan.line(was)!!)
         }
     }
 }
