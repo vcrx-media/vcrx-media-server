@@ -6,7 +6,8 @@ package io.github.pete_builds.vcrx.splash
  * so none of this ever delays anything.
  */
 object SplashPlan {
-    const val MOVING_MS = 1000L
+    /** As long as the Plex app's opening animation on Android TV, so the two feel alike. */
+    const val MOVING_MS = 1370L
 
     /** With the device's animations off: a still frame, and shorter. */
     const val STILL_MS = 500L
@@ -36,20 +37,20 @@ object SplashPlan {
      * nothing flickers.
      */
     fun shift(band: Int, ms: Long): Float {
-        val start = 100 + 350 * band / BANDS
-        val left = 1f - ease((ms - start) / 300f)
+        val start = 140 + 480 * band / BANDS
+        val left = 1f - ease((ms - start) / 410f)
         // Alternating sides and uneven sizes, the look of a tape off its tracking.
         return SHIFTS[band % SHIFTS.size] * left
     }
 
     /** The name fades up at the start. */
-    fun nameAlpha(ms: Long): Float = (ms / 250f).coerceIn(0f, 1f)
+    fun nameAlpha(ms: Long): Float = (ms / 340f).coerceIn(0f, 1f)
 
     /** The whole splash fades away over its last moments, onto Home. */
     fun coverAlpha(ms: Long): Float = ((MOVING_MS - ms) / FADE_MS.toFloat()).coerceIn(0f, 1f)
 
-    private const val LINE_MS = 600L
-    private const val FADE_MS = 150L
+    private const val LINE_MS = 820L
+    private const val FADE_MS = 200L
     private val SHIFTS = floatArrayOf(0.09f, -0.06f, 0.04f, -0.11f, 0.07f, -0.03f)
 
     private fun ease(x: Float): Float {
