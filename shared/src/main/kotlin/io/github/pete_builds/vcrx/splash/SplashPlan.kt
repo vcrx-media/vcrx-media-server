@@ -6,8 +6,8 @@ package io.github.pete_builds.vcrx.splash
  * so none of this ever delays anything.
  */
 object SplashPlan {
-    /** As long as the Plex app's opening animation on Android TV, so the two feel alike. */
-    const val MOVING_MS = 1370L
+    /** The name settles by 1 s, holds, fades to black by 2.2 s, and then Home comes up. */
+    const val MOVING_MS = 2500L
 
     /** With the device's animations off: a still frame, and shorter. */
     const val STILL_MS = 500L
@@ -43,11 +43,15 @@ object SplashPlan {
         return SHIFTS[band % SHIFTS.size] * left
     }
 
-    /** The name fades up at the start. */
-    fun nameAlpha(ms: Long): Float = (ms / 340f).coerceIn(0f, 1f)
+    /** The name fades up at the start, and away to black at the end. */
+    fun nameAlpha(ms: Long): Float =
+        if (ms < NAME_OUT_MS) (ms / 340f).coerceIn(0f, 1f) else 1f - ease((ms - NAME_OUT_MS) / 500f)
 
-    /** The whole splash fades away over its last moments, onto Home. */
+    /** The black cover fades away over its last moments, once the name has gone, onto Home. */
     fun coverAlpha(ms: Long): Float = ((MOVING_MS - ms) / FADE_MS.toFloat()).coerceIn(0f, 1f)
+
+    /** When the name starts to fade to black. */
+    const val NAME_OUT_MS = 1700L
 
     private const val LINE_MS = 820L
     private const val FADE_MS = 200L

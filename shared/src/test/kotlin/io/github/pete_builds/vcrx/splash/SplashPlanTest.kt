@@ -37,8 +37,8 @@ class SplashPlanTest {
     }
 
     @Test
-    fun lastsAsLongAsPlexsAndLessWhenStill() {
-        assertEquals(1370L, SplashPlan.durationMs(still = false))
+    fun lastsTwoAndAHalfSecondsAndLessWhenStill() {
+        assertEquals(2500L, SplashPlan.durationMs(still = false))
         assertTrue(SplashPlan.durationMs(still = true) in 300L..700L)
     }
 
@@ -52,7 +52,18 @@ class SplashPlanTest {
         assertEquals(0f, SplashPlan.coverAlpha(SplashPlan.MOVING_MS), 0f)
     }
 
-    /** No flashing: every value moves one way only, so nothing can blink or shake. */
+    /** The end is black, not the name over Home: the name is gone before the cover starts to go. */
+    @Test
+    fun theNameFadesToBlackBeforeHomeShows() {
+        assertEquals(1f, SplashPlan.nameAlpha(SplashPlan.NAME_OUT_MS), 0f)
+        assertEquals(0f, SplashPlan.nameAlpha(2200), 0f)
+        assertEquals(1f, SplashPlan.coverAlpha(2200), 0f)
+        for (ms in 0L..SplashPlan.MOVING_MS) {
+            assertTrue("at $ms", SplashPlan.coverAlpha(ms) == 1f || SplashPlan.nameAlpha(ms) == 0f)
+        }
+    }
+
+    /** No flashing: every value moves one way only (the name once up, once away), so nothing can blink or shake. */
     @Test
     fun nothingGoesBackAndForth() {
         for (ms in 16L..SplashPlan.MOVING_MS step 16) {
@@ -62,7 +73,8 @@ class SplashPlanTest {
                 val before = SplashPlan.shift(band, was)
                 assertTrue("band $band at $ms", abs(now) <= abs(before) && now * before >= 0f)
             }
-            assertTrue(SplashPlan.nameAlpha(ms) >= SplashPlan.nameAlpha(was))
+            val up = SplashPlan.nameAlpha(ms) - SplashPlan.nameAlpha(was)
+            assertTrue("name at $ms", if (ms <= SplashPlan.NAME_OUT_MS) up >= 0f else up <= 0f)
             assertTrue(SplashPlan.coverAlpha(ms) <= SplashPlan.coverAlpha(was))
             val line = SplashPlan.line(ms)
             if (line != null) assertTrue(line >= SplashPlan.line(was)!!)
