@@ -538,5 +538,10 @@ class MusicPlayer private constructor(private val context: Context, private val 
         fun stopIfRunning() {
             instance?.let { p -> p.scope.launch { p.stop() } }
         }
+
+        /** The same for songs from the home network only: this profile may no longer have them (#187). */
+        fun stopHomeNetwork() {
+            instance?.let { p -> p.scope.launch { if (p.homeNetwork) p.stop() } }
+        }
     }
 }

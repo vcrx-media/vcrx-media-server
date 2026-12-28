@@ -147,16 +147,7 @@ class BrowseViewModel(private val graph: AppGraph) : ViewModel() {
             podcasts = me?.podcasts ?: false
             liveMusic = me?.liveMusicArchive ?: false
             // Unknown (no answer, or the profile list unreadable) is no: see HomeNetworkAccess.
-            val kid = if (me == null) {
-                null
-            } else {
-                try {
-                    graph.api.profiles().let { r -> HomeNetworkAccess.kidOf(r.profiles.associate { it.id to it.kid }, r.currentId, me.id) }
-                } catch (_: ApiException) {
-                    null
-                }
-            }
-            homeNetwork = HomeNetworkAccess.allowed(me != null, me?.kind == "token", kid, me?.contentLimited == true)
+            homeNetwork = me != null && graph.confirmHomeNetwork(me) == true
         }
     }
 

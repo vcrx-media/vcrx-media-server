@@ -20,6 +20,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -34,7 +35,10 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
@@ -46,6 +50,7 @@ import io.github.pete_builds.vcrx.dlna.DlnaDevice
 import io.github.pete_builds.vcrx.dlna.DlnaEntry
 import io.github.pete_builds.vcrx.dlna.DlnaKind
 import io.github.pete_builds.vcrx.dlna.DlnaSearchState
+import io.github.pete_builds.vcrx.dlna.HomeNetworkAccess
 import io.github.pete_builds.vcrx.discovery.rememberLocalNetworkAccess
 import io.github.pete_builds.vcrx.tv.graph
 import io.github.pete_builds.vcrx.tv.music.MusicPlayer
@@ -57,6 +62,7 @@ import io.github.pete_builds.vcrx.tv.ui.components.BrandRow
 import io.github.pete_builds.vcrx.tv.ui.components.EmptyView
 import io.github.pete_builds.vcrx.tv.ui.components.Label
 import io.github.pete_builds.vcrx.tv.ui.components.LoadingView
+import io.github.pete_builds.vcrx.tv.ui.components.MessageView
 import io.github.pete_builds.vcrx.tv.ui.connect.NearbyDevicesNeeded
 import io.github.pete_builds.vcrx.tv.ui.graphViewModel
 import io.github.pete_builds.vcrx.tv.ui.music.LocalMusicNav
@@ -75,6 +81,50 @@ import kotlinx.coroutines.launch
 private const val NOTHING_FOUND = "This TV must be on the same network as the server, and the server's DLNA or UPnP media sharing must be on."
 
 /**
+ * Around every Home network screen: [content] shows once the server has
+ * confirmed, on this visit, that this profile may have it. Asked again each
+ * time the screen comes back to the front, with the content kept meanwhile;
+ * a no also stops songs from there. No answer shows a retry, never the
+ * content (#187). [focus] is Browse's, whose rail hands focus over; a page of
+ * its own has none, and the retry takes focus at once.
+ */
+@Composable
+fun HomeNetworkGate(focus: BrowseFocus? = null, content: @Composable () -> Unit) {
+    val graph = LocalContext.current.graph
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var access by remember { mutableStateOf(HomeNetworkAccess.Visit.Checking) }
+    var tries by remember { mutableIntStateOf(0) }
+    LaunchedEffect(tries) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            access = HomeNetworkAccess.visit(graph.confirmHomeNetwork())
+            if (access == HomeNetworkAccess.Visit.Refused) MusicPlayer.stopHomeNetwork()
+        }
+    }
+    when (access) {
+        HomeNetworkAccess.Visit.Checking -> LoadingView()
+        HomeNetworkAccess.Visit.Allowed -> content()
+        HomeNetworkAccess.Visit.Refused -> EmptyView("Home network is not available", "This profile may not use it.")
+        HomeNetworkAccess.Visit.Unconfirmed -> {
+            val retry = remember { FocusRequester() }
+            Column(Modifier.padding(start = 24.dp, top = 36.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Home network did not open", style = MaterialTheme.typography.headlineSmall)
+                Text("VCRX could not check whether this profile may use it.", color = Gray)
+                BrandButton("Try again", onClick = {
+                    access = HomeNetworkAccess.Visit.Checking
+                    focus?.toContent = true
+                    tries++
+                }, primary = true, modifier = Modifier.focusRequester(retry))
+            }
+            LaunchedEffect(focus?.toContent) {
+                if (focus?.toContent == false) return@LaunchedEffect
+                runCatching { retry.requestFocus() }
+                focus?.toContent = false
+            }
+        }
+    }
+}
+
+/**
  * Home network in the Browse rail. On Android 17 it needs Nearby devices
  * first (#191): without it the search finds nothing, so it says why, with an
  * Allow button, rather than "No media servers found". It never asks on its
@@ -85,7 +135,7 @@ fun DlnaSection(focus: BrowseFocus) {
     // Allowed from here: the servers take focus, as when the rail hands over.
     val access = rememberLocalNetworkAccess { if (it) focus.toContent = true }
     if (access.allowed) {
-        DlnaServers(focus)
+        HomeNetworkGate(focus) { DlnaServers(focus) }
         return
     }
     val allow = remember { FocusRequester() }
@@ -216,7 +266,6 @@ fun DlnaFolderScreen(udn: String, objectId: String, title: String) {
     val nav = LocalMusicNav.current
     val device = vm.device
     val target = remember { FocusRequester() }
-    val retry = remember { FocusRequester() }
     Column(Modifier.fillMaxSize().padding(start = 48.dp, top = 40.dp, end = 32.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Label("Home network", color = Accent)
         Text(title, style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -230,11 +279,7 @@ fun DlnaFolderScreen(udn: String, objectId: String, title: String) {
         LaunchedEffect(nearEnd, vm.entries.size) { if (nearEnd) vm.loadMore() }
         when {
             vm.entries.isEmpty() && vm.loading -> LoadingView()
-            vm.entries.isEmpty() && vm.error != null -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                EmptyView("This folder did not open", vm.error)
-                BrandButton("Try again", onClick = vm::loadMore, primary = true, modifier = Modifier.focusRequester(retry))
-                LaunchedEffect(Unit) { runCatching { retry.requestFocus() } }
-            }
+            vm.entries.isEmpty() && vm.error != null -> MessageView("This folder did not open", vm.error, primary = "Try again" to vm::loadMore)
             vm.entries.isEmpty() && vm.complete -> EmptyView("This folder is empty")
             else -> {
                 val focusId = vm.lastId?.takeIf { id -> vm.entries.any { it.id == id } } ?: vm.entries.first().id

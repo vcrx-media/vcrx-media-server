@@ -16,6 +16,9 @@ import io.github.pete_builds.vcrx.data.SettingsStore
 import io.github.pete_builds.vcrx.data.TokenStore
 import io.github.pete_builds.vcrx.dlna.DlnaClient
 import io.github.pete_builds.vcrx.dlna.DlnaHome
+import io.github.pete_builds.vcrx.dlna.HomeNetworkAccess
+import io.github.pete_builds.vcrx.net.ApiException
+import io.github.pete_builds.vcrx.net.User
 import io.github.pete_builds.vcrx.net.Item
 import io.github.pete_builds.vcrx.tv.homescreen.CardInbox
 import io.github.pete_builds.vcrx.tv.homescreen.HomeScreenJob
@@ -108,6 +111,19 @@ class AppGraph(context: Context) {
 
     /** The media servers found on the home network, VCRX itself left out. */
     val dlna = DlnaHome({ settings.serverUrl }, DlnaClient(dlnaHttp))
+
+    /**
+     * Whether this session may have Home network, asked of the server now, so
+     * a rating cap added since Browse opened counts at once (#187). [me] is
+     * GET /me when the caller has just asked. Null when the server did not say.
+     */
+    suspend fun confirmHomeNetwork(me: User? = null): Boolean? = try {
+        val user = me ?: api.me()
+        val kid = api.profiles().let { r -> HomeNetworkAccess.kidOf(r.profiles.associate { it.id to it.kid }, r.currentId, user.id) }
+        HomeNetworkAccess.allowed(known = true, invited = user.kind == "token", kid = kid, limited = user.contentLimited)
+    } catch (_: ApiException) {
+        null
+    }
 
     private val appContext: Context = context.applicationContext
 

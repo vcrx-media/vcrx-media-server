@@ -84,6 +84,7 @@ import io.github.pete_builds.vcrx.player.BurnSwitch
 import io.github.pete_builds.vcrx.mobile.offline.DownloadKeys
 import io.github.pete_builds.vcrx.mobile.offline.OfflineProgress
 import io.github.pete_builds.vcrx.mobile.offline.OfflineProgressQueue
+import io.github.pete_builds.vcrx.mobile.ui.HOME_NETWORK_UNCONFIRMED
 import io.github.pete_builds.vcrx.mobile.ui.Brand
 import io.github.pete_builds.vcrx.mobile.ui.BrandButton
 import io.github.pete_builds.vcrx.mobile.ui.QuietButton
@@ -390,10 +391,12 @@ class VideoPlayerActivity : ComponentActivity() {
      * no VCRX session, so nothing is reported and no place is saved, and it
      * seeks by byte ranges where that server allows them.
      */
-    private fun startDlna(url: String, mimeType: String?) {
-        // Checked again here: the session may have changed (a kid's profile, offline) since the list showed.
-        if (!app.homeNetworkAllowed()) {
-            error = "Home network is not available to this profile right now."
+    private suspend fun startDlna(url: String, mimeType: String?) {
+        // Asked again here: a cap or another profile since the list showed, or a screen
+        // restored after the app was closed, when nothing is known yet.
+        val allowed = app.confirmHomeNetwork()
+        if (allowed != true) {
+            error = if (allowed == null) HOME_NETWORK_UNCONFIRMED else "Home network is not available to this profile right now."
             return
         }
         val marked = DlnaUri.wrap(url, mimeType) ?: run {

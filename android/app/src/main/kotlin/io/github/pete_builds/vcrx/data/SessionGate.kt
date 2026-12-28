@@ -10,13 +10,25 @@ import kotlinx.coroutines.flow.asStateFlow
  * publishes what it learnt (who this is, whether a kid) only if it is still
  * the same session, so an answer about the previous person can never land
  * after a switch (a slow refresh for an adult must not mark a kid an adult).
+ * Within one session the refresh that began last wins: an older answer that
+ * arrives after a newer one (no cap, then a cap) is dropped (#187).
  * Players watch [generation] to stop what the previous session was playing.
  */
 class SessionGate {
     private val gen = MutableStateFlow(0L)
     val generation: StateFlow<Long> = gen.asStateFlow()
 
-    fun current(): Long = gen.value
+    /** One refresh: the session it began in, and its place in line. */
+    data class Ticket(val session: Long, val number: Long)
+
+    private var issued = 0L
+    private var published = 0L
+
+    /** Taken before asking the server. */
+    @Synchronized
+    fun begin(): Ticket = Ticket(gen.value, ++issued)
+
+    fun isCurrentSession(ticket: Ticket): Boolean = gen.value == ticket.session
 
     /** A new session: every refresh started before this is stale. */
     @Synchronized
@@ -24,10 +36,11 @@ class SessionGate {
         gen.value = gen.value + 1
     }
 
-    /** Runs [write] and returns true when [token] is still the current session; otherwise does nothing. */
+    /** Runs [write] and returns true when [ticket] is of the current session and no later one has published; otherwise does nothing. */
     @Synchronized
-    fun publish(token: Long, write: () -> Unit): Boolean {
-        if (gen.value != token) return false
+    fun publish(ticket: Ticket, write: () -> Unit): Boolean {
+        if (gen.value != ticket.session || ticket.number < published) return false
+        published = ticket.number
         write()
         return true
     }

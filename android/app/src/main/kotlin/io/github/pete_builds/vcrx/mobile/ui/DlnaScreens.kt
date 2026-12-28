@@ -26,6 +26,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -38,7 +39,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil3.compose.AsyncImage
@@ -49,6 +53,7 @@ import io.github.pete_builds.vcrx.dlna.DlnaEntry
 import io.github.pete_builds.vcrx.dlna.DlnaHome
 import io.github.pete_builds.vcrx.dlna.DlnaKind
 import io.github.pete_builds.vcrx.dlna.DlnaSearchState
+import io.github.pete_builds.vcrx.dlna.HomeNetworkAccess
 import io.github.pete_builds.vcrx.mobile.graph
 import io.github.pete_builds.vcrx.mobile.player.VideoPlayerActivity
 import kotlinx.coroutines.Job
@@ -57,6 +62,40 @@ import kotlinx.coroutines.launch
 // Home network: other DLNA media servers on the same network (a NAS, for
 // example), browsed folder by folder and played straight from them, as on the
 // TV. VCRX itself is left out when it is the server this phone is signed in to.
+
+/** Shown when the server did not say whether this profile may have Home network. */
+const val HOME_NETWORK_UNCONFIRMED = "VCRX could not check whether this profile may use Home network."
+
+/**
+ * Around every Home network screen: [content] shows once the server has
+ * confirmed, on this visit, that this profile may have it. Asked again each
+ * time the screen comes back to the front, with the content kept meanwhile.
+ * No answer shows a retry, never the content (#187).
+ */
+@Composable
+fun HomeNetworkGate(content: @Composable () -> Unit) {
+    val graph = LocalContext.current.graph
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var access by remember { mutableStateOf(HomeNetworkAccess.Visit.Checking) }
+    var tries by remember { mutableIntStateOf(0) }
+    LaunchedEffect(tries) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { access = HomeNetworkAccess.visit(graph.confirmHomeNetwork()) }
+    }
+    when (access) {
+        HomeNetworkAccess.Visit.Checking -> Centered { CircularProgressIndicator(color = Brand.Green) }
+        HomeNetworkAccess.Visit.Allowed -> content()
+        HomeNetworkAccess.Visit.Refused -> Message("Home network is not available to this profile.")
+        HomeNetworkAccess.Visit.Unconfirmed -> Centered {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(HOME_NETWORK_UNCONFIRMED, color = Brand.Muted)
+                BrandButton("Try again", onClick = {
+                    access = HomeNetworkAccess.Visit.Checking
+                    tries++
+                })
+            }
+        }
+    }
+}
 
 /** The media servers found on the network, with Search again. Searches on first open. */
 @Composable
