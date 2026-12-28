@@ -30,6 +30,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -57,6 +58,7 @@ import io.github.pete_builds.vcrx.dlna.HomeNetworkAccess
 import io.github.pete_builds.vcrx.mobile.graph
 import io.github.pete_builds.vcrx.mobile.player.VideoPlayerActivity
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
 
 // Home network: other DLNA media servers on the same network (a NAS, for
@@ -68,8 +70,8 @@ const val HOME_NETWORK_UNCONFIRMED = "VCRX could not check whether this profile 
 
 /**
  * Around every Home network screen: [content] shows once the server has
- * confirmed, on this visit, that this profile may have it. Asked again each
- * time the screen comes back to the front, with the content kept meanwhile.
+ * confirmed, on this visit, that this profile may have it. Leaving the front
+ * ends the visit: the content is gone until the next yes, its place kept.
  * No answer shows a retry, never the content (#187).
  */
 @Composable
@@ -78,12 +80,20 @@ fun HomeNetworkGate(content: @Composable () -> Unit) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var access by remember { mutableStateOf(HomeNetworkAccess.Visit.Checking) }
     var tries by remember { mutableIntStateOf(0) }
+    val places = rememberSaveableStateHolder()
     LaunchedEffect(tries) {
-        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { access = HomeNetworkAccess.visit(graph.confirmHomeNetwork()) }
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            try {
+                access = HomeNetworkAccess.visit(graph.confirmHomeNetwork())
+                awaitCancellation()
+            } finally {
+                access = HomeNetworkAccess.Visit.Checking
+            }
+        }
     }
     when (access) {
         HomeNetworkAccess.Visit.Checking -> Centered { CircularProgressIndicator(color = Brand.Green) }
-        HomeNetworkAccess.Visit.Allowed -> content()
+        HomeNetworkAccess.Visit.Allowed -> places.SaveableStateProvider("content") { content() }
         HomeNetworkAccess.Visit.Refused -> Message("Home network is not available to this profile.")
         HomeNetworkAccess.Visit.Unconfirmed -> Centered {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {

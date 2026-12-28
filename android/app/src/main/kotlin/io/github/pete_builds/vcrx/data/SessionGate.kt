@@ -44,4 +44,14 @@ class SessionGate {
         write()
         return true
     }
+
+    /**
+     * For a refresh that failed: runs [write] under the same rule as
+     * [publish], but learnt nothing about who this is, so an answer still on
+     * its way from an earlier refresh may land after it.
+     */
+    @Synchronized
+    fun publishFailure(ticket: Ticket, write: () -> Unit) {
+        if (gen.value == ticket.session && ticket.number >= published) write()
+    }
 }

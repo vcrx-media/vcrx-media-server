@@ -166,6 +166,8 @@ class PlaybackService : MediaLibraryService() {
         scope.launch { app.sessionGeneration.drop(1).collect { stopHomeNetwork() } }
         // So does the server saying a rating cap or an allow list now limits this session (#187).
         scope.launch { app.me.map { it?.contentLimited == true }.distinctUntilChanged().filter { it }.collect { stopHomeNetwork() } }
+        // And that this profile is a kid's now.
+        scope.launch { app.profileKid.filter { it == true }.collect { stopHomeNetwork() } }
         val open = PendingIntent.getActivity(this, NotificationOpen.Playback.requestCode, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         session = MediaLibrarySession.Builder(this, player, Callback()).setSessionActivity(open).build()
         startTicker()

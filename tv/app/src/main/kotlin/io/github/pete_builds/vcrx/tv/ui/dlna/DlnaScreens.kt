@@ -24,6 +24,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -71,6 +72,7 @@ import io.github.pete_builds.vcrx.tv.ui.theme.Accent
 import io.github.pete_builds.vcrx.tv.ui.theme.Gray
 import io.github.pete_builds.vcrx.tv.ui.theme.Surfaces
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
 
 // Home network: other DLNA media servers on the same network (a NAS, for
@@ -82,9 +84,10 @@ private const val NOTHING_FOUND = "This TV must be on the same network as the se
 
 /**
  * Around every Home network screen: [content] shows once the server has
- * confirmed, on this visit, that this profile may have it. Asked again each
- * time the screen comes back to the front, with the content kept meanwhile;
- * a no also stops songs from there. No answer shows a retry, never the
+ * confirmed, on this visit, that this profile may have it. Leaving the front
+ * ends the visit: the content is gone until the next yes, its place kept.
+ * A no also stops songs from there and takes Home network out of the rail
+ * ([AppGraph.homeNetworkRefused]). No answer shows a retry, never the
  * content (#187). [focus] is Browse's, whose rail hands focus over; a page of
  * its own has none, and the retry takes focus at once.
  */
@@ -94,15 +97,20 @@ fun HomeNetworkGate(focus: BrowseFocus? = null, content: @Composable () -> Unit)
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var access by remember { mutableStateOf(HomeNetworkAccess.Visit.Checking) }
     var tries by remember { mutableIntStateOf(0) }
+    val places = rememberSaveableStateHolder()
     LaunchedEffect(tries) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            access = HomeNetworkAccess.visit(graph.confirmHomeNetwork())
-            if (access == HomeNetworkAccess.Visit.Refused) MusicPlayer.stopHomeNetwork()
+            try {
+                access = HomeNetworkAccess.visit(graph.confirmHomeNetwork())
+                awaitCancellation()
+            } finally {
+                access = HomeNetworkAccess.Visit.Checking
+            }
         }
     }
     when (access) {
         HomeNetworkAccess.Visit.Checking -> LoadingView()
-        HomeNetworkAccess.Visit.Allowed -> content()
+        HomeNetworkAccess.Visit.Allowed -> places.SaveableStateProvider("content") { content() }
         HomeNetworkAccess.Visit.Refused -> EmptyView("Home network is not available", "This profile may not use it.")
         HomeNetworkAccess.Visit.Unconfirmed -> {
             val retry = remember { FocusRequester() }

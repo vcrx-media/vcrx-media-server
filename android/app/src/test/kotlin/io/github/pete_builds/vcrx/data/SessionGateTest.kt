@@ -67,6 +67,24 @@ class SessionGateTest {
     }
 
     @Test
+    fun aFailureNeverUndoesANewerAnswerNorBlocksAnOlderOne() {
+        val gate = SessionGate()
+        var online: Boolean? = null
+        val slow = gate.begin()
+        val quick = gate.begin()
+        assertTrue(gate.publish(quick) { online = true })
+        gate.publishFailure(slow) { online = false }
+        assertEquals(true, online)
+        val first = gate.begin()
+        gate.publishFailure(gate.begin()) { online = false }
+        assertEquals(false, online)
+        assertTrue(gate.publish(first) { online = true })
+        val old = gate.begin()
+        gate.bump()
+        gate.publishFailure(old) { throw AssertionError("another session") }
+    }
+
+    @Test
     fun aLostRefreshDoesNotHoldBackTheOneBefore() {
         val gate = SessionGate()
         val first = gate.begin()

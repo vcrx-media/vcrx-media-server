@@ -127,6 +127,9 @@ class VideoPlayerActivity : ComponentActivity() {
 
     private var title by mutableStateOf("")
     private var error by mutableStateOf<String?>(null)
+
+    /** Try again in the error dialog, when asking once more can help. */
+    private var retry by mutableStateOf<(() -> Unit)?>(null)
     private var loading by mutableStateOf(true)
     private var playing by mutableStateOf(false)
     private var positionMs by mutableStateOf(0L)
@@ -396,7 +399,12 @@ class VideoPlayerActivity : ComponentActivity() {
         // restored after the app was closed, when nothing is known yet.
         val allowed = app.confirmHomeNetwork()
         if (allowed != true) {
-            error = if (allowed == null) HOME_NETWORK_UNCONFIRMED else "Home network is not available to this profile right now."
+            if (allowed == null) {
+                retry = { lifecycleScope.launch { startDlna(url, mimeType) } }
+                error = HOME_NETWORK_UNCONFIRMED
+            } else {
+                error = "Home network is not available to this profile right now."
+            }
             return
         }
         val marked = DlnaUri.wrap(url, mimeType) ?: run {
@@ -640,7 +648,16 @@ class VideoPlayerActivity : ComponentActivity() {
                     onDismissRequest = { finish() },
                     title = { Text("Cannot play") },
                     text = { Text(message) },
-                    confirmButton = { BrandButton("Close", onClick = { finish() }) },
+                    confirmButton = {
+                        retry?.let { again ->
+                            BrandButton("Try again", onClick = {
+                                retry = null
+                                error = null
+                                again()
+                            })
+                        } ?: BrandButton("Close", onClick = { finish() })
+                    },
+                    dismissButton = { if (retry != null) QuietButton("Close", onClick = { finish() }) },
                 )
             }
             if (pickingSubtitles) SubtitlePicker()

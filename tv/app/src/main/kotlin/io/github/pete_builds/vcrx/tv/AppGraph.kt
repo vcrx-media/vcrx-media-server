@@ -112,15 +112,28 @@ class AppGraph(context: Context) {
     /** The media servers found on the home network, VCRX itself left out. */
     val dlna = DlnaHome({ settings.serverUrl }, DlnaClient(dlnaHttp))
 
+    private val homeNetworkRefusals = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+
+    /** Emits when the server says this session may not have Home network, so the rail drops it. */
+    val homeNetworkRefused: SharedFlow<Unit> = homeNetworkRefusals.asSharedFlow()
+
     /**
      * Whether this session may have Home network, asked of the server now, so
      * a rating cap added since Browse opened counts at once (#187). [me] is
-     * GET /me when the caller has just asked. Null when the server did not say.
+     * GET /me when the caller has just asked. A cap in it is a no by itself;
+     * only a yes needs the profile list too. Null when the server did not say.
      */
     suspend fun confirmHomeNetwork(me: User? = null): Boolean? = try {
         val user = me ?: api.me()
-        val kid = api.profiles().let { r -> HomeNetworkAccess.kidOf(r.profiles.associate { it.id to it.kid }, r.currentId, user.id) }
-        HomeNetworkAccess.allowed(known = true, invited = user.kind == "token", kid = kid, limited = user.contentLimited)
+        val allowed = !user.contentLimited && api.profiles().let { r ->
+            val kid = HomeNetworkAccess.kidOf(r.profiles.associate { it.id to it.kid }, r.currentId, user.id)
+            HomeNetworkAccess.allowed(known = true, invited = user.kind == "token", kid = kid, limited = false)
+        }
+        if (!allowed) {
+            MusicPlayer.stopHomeNetwork()
+            homeNetworkRefusals.tryEmit(Unit)
+        }
+        allowed
     } catch (_: ApiException) {
         null
     }

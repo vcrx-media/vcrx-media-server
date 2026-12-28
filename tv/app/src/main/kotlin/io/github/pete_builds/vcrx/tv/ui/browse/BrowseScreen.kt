@@ -136,6 +136,7 @@ class BrowseViewModel(private val graph: AppGraph) : ViewModel() {
 
     init {
         loadLibraries()
+        viewModelScope.launch { graph.homeNetworkRefused.collect { homeNetwork = false } }
         viewModelScope.launch {
             val me = try {
                 graph.api.me()
@@ -262,6 +263,11 @@ fun BrowseScreen() {
                 section == LIVE -> LiveSection(vm.focus)
                 section == PODCASTS -> PodcastsSection(vm.focus)
                 section == LIVE_MUSIC -> LmaSection(vm.focus)
+                // Refused since the rail was drawn: its entry is gone, so Home takes over, and the focus.
+                section == HOME_NETWORK && !vm.homeNetwork -> LaunchedEffect(section) {
+                    vm.focus.toContent = true
+                    vm.section = HOME
+                }
                 section == HOME_NETWORK -> DlnaSection(vm.focus)
                 // More with fewer than two places left (a setting changed): its one
                 // place is back in the rail, so the page has nothing to offer.
