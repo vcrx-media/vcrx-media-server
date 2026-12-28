@@ -24,11 +24,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.toRect
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.clipRect
-import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.input.pointer.pointerInput
@@ -56,14 +58,17 @@ class ColdStartSplash private constructor(showing: Boolean) {
         keys.takes(event.keyCode, event.action == KeyEvent.ACTION_DOWN, event.repeatCount, showing, ::end)
 
     /**
-     * The black cover with the name settling into place. [wordmark] is the brand
-     * artwork and [line] the brand green. A tap, a key or Back ends it.
+     * The black cover, with code falling inside the letters of the name until they
+     * turn solid. [wordmark] is the brand artwork and [green] the brand green. A tap, a key or Back ends it.
      */
     @Composable
-    fun Cover(wordmark: Painter, name: String, line: Color) {
+    fun Cover(wordmark: Painter, name: String, green: Color) {
         if (!showing) return
         val resolver = LocalContext.current.contentResolver
         val still = remember { Settings.Global.getFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }
+        val glyphs = remember { if (still) null else CodeGlyphs() }
+        val bright = remember(green) { ColorFilter.tint(green.brighter()) }
+        val pale = remember { ColorFilter.tint(Color(0xFF8CF299)) }
         // Frame time, not an animation: the device's animator scale must not stretch it.
         var ms by remember { mutableLongStateOf(0L) }
         // Back registers two frames in, after the screen underneath has registered its own, so this one wins.
@@ -105,24 +110,28 @@ class ColdStartSplash private constructor(showing: Boolean) {
             contentAlignment = Alignment.Center,
         ) {
             val art = wordmark.intrinsicSize
-            Canvas(Modifier.widthIn(max = 480.dp).fillMaxWidth(0.6f).aspectRatio(art.width / art.height)) {
+            Canvas(
+                Modifier.widthIn(max = 480.dp).fillMaxWidth(0.6f).aspectRatio(art.width / art.height)
+                    // Its own layer, so the letters cut the code and not the cover behind it.
+                    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen },
+            ) {
                 if (still) {
                     with(wordmark) { draw(size) }
                     return@Canvas
                 }
-                val band = size.height / SplashPlan.BANDS
-                repeat(SplashPlan.BANDS) { i ->
-                    translate(left = SplashPlan.shift(i, ms) * size.width) {
-                        clipRect(top = i * band, bottom = (i + 1) * band) {
-                            with(wordmark) { draw(size, alpha = SplashPlan.nameAlpha(ms)) }
-                        }
+                val shown = SplashPlan.nameAlpha(ms)
+                val solid = SplashPlan.solid(ms)
+                if (glyphs != null && solid < 1f) {
+                    drawCode(glyphs, ms, shown * (1f - solid), bright, pale)
+                    // Only what falls inside the letters stays.
+                    drawIntoCanvas { canvas ->
+                        canvas.saveLayer(size.toRect(), Paint().apply { blendMode = BlendMode.DstIn })
+                        with(wordmark) { draw(size) }
+                        canvas.restore()
                     }
                 }
-                SplashPlan.line(ms)?.let { at ->
-                    // Starts and ends a little outside the name, and runs a little wider than it.
-                    val y = size.height * (at * 1.6f - 0.3f)
-                    drawRect(line, topLeft = Offset(-size.width * 0.15f, y), size = Size(size.width * 1.3f, 2.dp.toPx()))
-                }
+                // A trace of the solid name from the start keeps the letters' edges clean.
+                with(wordmark) { draw(size, alpha = shown * maxOf(solid, 0.1f)) }
             }
         }
     }
