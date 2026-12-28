@@ -37,18 +37,18 @@ class SplashPlanTest {
     }
 
     @Test
-    fun lastsAboutASecondAndLessWhenStill() {
-        assertEquals(1000L, SplashPlan.durationMs(still = false))
+    fun lastsAsLongAsPlexsAndLessWhenStill() {
+        assertEquals(1370L, SplashPlan.durationMs(still = false))
         assertTrue(SplashPlan.durationMs(still = true) in 300L..700L)
     }
 
     @Test
     fun theNameSettlesBeforeTheCoverFades() {
         assertTrue((0 until SplashPlan.BANDS).any { SplashPlan.shift(it, 0) != 0f })
-        for (band in 0 until SplashPlan.BANDS) assertEquals(0f, SplashPlan.shift(band, 800), 0f)
-        assertEquals(1f, SplashPlan.nameAlpha(800), 0f)
-        assertNull(SplashPlan.line(800))
-        assertEquals(1f, SplashPlan.coverAlpha(800), 0f)
+        for (band in 0 until SplashPlan.BANDS) assertEquals(0f, SplashPlan.shift(band, 1100), 0f)
+        assertEquals(1f, SplashPlan.nameAlpha(1100), 0f)
+        assertNull(SplashPlan.line(1100))
+        assertEquals(1f, SplashPlan.coverAlpha(1100), 0f)
         assertEquals(0f, SplashPlan.coverAlpha(SplashPlan.MOVING_MS), 0f)
     }
 

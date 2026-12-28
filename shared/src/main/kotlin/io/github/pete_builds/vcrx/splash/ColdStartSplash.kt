@@ -64,7 +64,7 @@ class ColdStartSplash private constructor(showing: Boolean) {
         if (!showing) return
         val resolver = LocalContext.current.contentResolver
         val still = remember { Settings.Global.getFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }
-        // Frame time, not an animation: the device's animator scale must not stretch the second.
+        // Frame time, not an animation: the device's animator scale must not stretch it.
         var ms by remember { mutableLongStateOf(0L) }
         // Back registers two frames in, after the screen underneath has registered its own, so this one wins.
         var takeBack by remember { mutableStateOf(false) }
