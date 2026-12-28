@@ -49,7 +49,7 @@ Every feature in detail: [docs/FEATURES.md](docs/FEATURES.md).
 
 Milestones 1 to 8 of [the plan](docs/PLAN.md) are done, plus the first parts of 9 and 10. The [latest release](https://github.com/vcrx-media/vcrx-media-server/releases/latest) has the server image and the signed TV and phone apps.
 
-Still to come: online lists such as the IMDb Top 250, playlists, VA-API hardware acceleration, burned-in picture subtitles, setlists and tape trading, and TV platforms beyond Google TV.
+Still to come: online lists such as the IMDb Top 250, playlists, setlists and tape trading, and TV platforms beyond Google TV.
 
 ## Quick start
 
@@ -92,7 +92,7 @@ volumes:
 docker compose up -d
 ```
 
-That is the whole install: no clone, no build and no settings file. The released image is `linux/amd64`, and `linux/arm64` too from the release after v0.4.1. Update with `docker compose pull && docker compose up -d`; the database is backed up before every upgrade. Your settings and watch history live in the `config` volume, which `docker compose down -v` deletes.
+That is the whole install: no clone, no build and no settings file. The released image is `linux/amd64`, and `linux/arm64` too from v0.5.0. Update with `docker compose pull && docker compose up -d`; the database is backed up before every upgrade. Your settings and watch history live in the `config` volume, which `docker compose down -v` deletes.
 
 Then open `http://<server-ip>:3750/` in a browser on the same network. A new server opens on **Set up**: choose the admin's username and password, and you land in Settings, Libraries, signed in. Add a library for each folder there: pick its type, open the folder, and the first scan starts. Setup is offered only while the server has no account and only on its local network; once it has run, everyone gets the normal sign-in. Finish it before exposing the server to the internet. (No browser handy? `docker compose exec vcrx vcrx user add -username you -admin` does the same.) Your media is mounted read-only, so VCRX never changes it, and any other media server on the same host keeps running untouched.
 

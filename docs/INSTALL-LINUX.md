@@ -1,6 +1,6 @@
 # VCRX on Linux without Docker
 
-For a Linux computer with systemd, on an Intel or AMD (`amd64`) or 64-bit ARM (`arm64`) processor. The Docker way is in [INSTALL.md](INSTALL.md). The download exists from the release after v0.4.1.
+For a Linux computer with systemd, on an Intel or AMD (`amd64`) or 64-bit ARM (`arm64`) processor. The Docker way is in [INSTALL.md](INSTALL.md). The download exists from v0.5.0.
 
 **Tested** in containers with systemd on Debian and Fedora, on `arm64`. **Not tried:** `amd64` natively, real hardware, a reboot, a firewall, and going back to an older version.
 
