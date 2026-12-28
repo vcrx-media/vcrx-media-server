@@ -23,6 +23,7 @@ class SessionGate {
 
     private var issued = 0L
     private var published = 0L
+    private var failed = 0L
 
     /** Taken before asking the server. */
     @Synchronized
@@ -48,10 +49,12 @@ class SessionGate {
     /**
      * For a refresh that failed: runs [write] under the same rule as
      * [publish], but learnt nothing about who this is, so an answer still on
-     * its way from an earlier refresh may land after it.
+     * its way from an earlier refresh may land after it. An earlier failure may not.
      */
     @Synchronized
     fun publishFailure(ticket: Ticket, write: () -> Unit) {
-        if (gen.value == ticket.session && ticket.number >= published) write()
+        if (gen.value != ticket.session || ticket.number < maxOf(published, failed)) return
+        failed = ticket.number
+        write()
     }
 }

@@ -79,6 +79,10 @@ class SessionGateTest {
         gate.publishFailure(gate.begin()) { online = false }
         assertEquals(false, online)
         assertTrue(gate.publish(first) { online = true })
+        val older = gate.begin()
+        gate.publishFailure(gate.begin()) { online = true }
+        gate.publishFailure(older) { online = false }
+        assertEquals(true, online)
         val old = gate.begin()
         gate.bump()
         gate.publishFailure(old) { throw AssertionError("another session") }

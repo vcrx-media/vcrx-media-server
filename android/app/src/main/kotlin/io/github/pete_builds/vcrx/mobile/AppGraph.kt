@@ -210,12 +210,7 @@ class AppGraph(private val context: Context) {
         val ticket = gate.begin()
         return try {
             val user = api.me()
-            val r = try {
-                api.profiles()
-            } catch (e: ApiException) {
-                if (!user.contentLimited) throw e
-                null
-            }
+            val r = if (user.contentLimited) null else api.profiles()
             gate.publish(ticket) {
                 meState.value = user
                 prefs.saveMe(user)

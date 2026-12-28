@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
@@ -31,6 +32,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -235,6 +237,9 @@ class DlnaFolderViewModel(graph: AppGraph, udn: String, private val objectId: St
 
     /** The row last opened, which takes focus again on the way back. */
     var lastId by mutableStateOf<String?>(null)
+
+    /** The row in focus, which becomes [lastId] when the list goes (the app left the front). */
+    var focusedId: String? = null
     private var job: Job? = null
 
     init {
@@ -293,7 +298,7 @@ fun DlnaFolderScreen(udn: String, objectId: String, title: String) {
                 val focusId = vm.lastId?.takeIf { id -> vm.entries.any { it.id == id } } ?: vm.entries.first().id
                 LazyColumn(state = list, contentPadding = PaddingValues(top = 8.dp, bottom = 48.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     items(vm.entries, key = { it.key }) { e ->
-                        val modifier = Modifier.width(760.dp).then(if (e.id == focusId) Modifier.focusRequester(target) else Modifier)
+                        val modifier = Modifier.width(760.dp).onFocusChanged { if (it.hasFocus) vm.focusedId = e.id }.then(if (e.id == focusId) Modifier.focusRequester(target) else Modifier)
                         when (e) {
                             is DlnaEntry.Folder -> EntryRow(graph, e.title, e.childCount?.let { "$it items" }, AppIcons.Movie, null, modifier) {
                                 vm.lastId = e.id
@@ -325,7 +330,8 @@ fun DlnaFolderScreen(udn: String, objectId: String, title: String) {
                         }
                     }
                 }
-                // The first row on arrival, the one opened on the way back.
+                DisposableEffect(Unit) { onDispose { vm.focusedId?.let { vm.lastId = it } } }
+                // The first row on arrival, the one left on the way back.
                 LaunchedEffect(focusId) { runCatching { target.requestFocus() } }
             }
         }

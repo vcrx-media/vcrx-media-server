@@ -400,7 +400,16 @@ class VideoPlayerActivity : ComponentActivity() {
         val allowed = app.confirmHomeNetwork()
         if (allowed != true) {
             if (allowed == null) {
-                retry = { lifecycleScope.launch { startDlna(url, mimeType) } }
+                retry = {
+                    lifecycleScope.launch {
+                        loading = true
+                        try {
+                            startDlna(url, mimeType)
+                        } finally {
+                            loading = false
+                        }
+                    }
+                }
                 error = HOME_NETWORK_UNCONFIRMED
             } else {
                 error = "Home network is not available to this profile right now."
