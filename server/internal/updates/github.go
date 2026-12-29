@@ -195,7 +195,7 @@ func (c *client) apk(ctx context.Context, tag, name, dst, want string) error {
 		return &problem{name + " is too large to be a VCRX app.", nil}
 	}
 	const noRoom = "The server could not save the download. Check the free space in its cache folder."
-	f, err := os.CreateTemp(filepath.Dir(dst), "*.part")
+	f, err := os.CreateTemp(filepath.Dir(dst), partName)
 	if err != nil {
 		return &problem{noRoom, err}
 	}

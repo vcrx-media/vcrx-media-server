@@ -753,8 +753,10 @@ func (c Config) BackupDir() string { return filepath.Join(c.ConfigDir, "backups"
 // UpdatesDir is where an admin puts app files to offer without the internet.
 func (c Config) UpdatesDir() string { return filepath.Join(c.ConfigDir, "updates") }
 
-// UpdatesCacheDir holds the app files downloaded from a release.
-func (c Config) UpdatesCacheDir() string { return filepath.Join(c.CacheDir, "updates") }
+// UpdatesCacheDir holds the app files downloaded from a release. Its name is
+// not UpdatesDir's, so the two differ when the config and cache directories
+// are the same.
+func (c Config) UpdatesCacheDir() string { return filepath.Join(c.CacheDir, "app-updates") }
 
 // AvatarDir holds household profile pictures. It is data, not cache: an
 // upload cannot be rebuilt.

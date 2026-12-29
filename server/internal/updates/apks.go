@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -19,6 +20,9 @@ var Platforms = []string{"tv", "phone"}
 const sumsName = "SHA256SUMS.txt"
 
 func apkName(platform, tag string) string { return "vcrx-" + platform + "-" + tag + ".apk" }
+
+// errNotPlain is a file that is a link, a pipe, a device or too large.
+var errNotPlain = errors.New("not a plain file")
 
 var apkRE = regexp.MustCompile(`^vcrx-(tv|phone)-v(.+)\.apk$`)
 
@@ -31,50 +35,85 @@ type App struct {
 	// Source is "folder" (the admin's updates folder) or "release" (downloaded).
 	Source string `json:"source"`
 
-	v     version
-	path  string
-	mtime time.Time
+	v    version
+	path string
+	fi   fs.FileInfo // the file that was hashed
 }
 
-// hasher remembers files' SHA-256 for as long as their size and time stand,
-// so a folder is not read again for every app that asks.
+// hasher remembers files' SHA-256 for as long as they are the same file with
+// the same size and time, so a folder is not read again for every app that asks.
 type hasher struct {
 	mu   sync.Mutex
 	seen map[string]hashed
 }
 
 type hashed struct {
-	size  int64
-	mtime time.Time
-	sum   string
+	fi  fs.FileInfo
+	sum string
 }
 
-func (h *hasher) sum(path string, fi fs.FileInfo) (string, error) {
+func unchanged(a, b fs.FileInfo) bool {
+	return os.SameFile(a, b) && a.Size() == b.Size() && a.ModTime().Equal(b.ModTime())
+}
+
+// openPlain opens a regular file. A link is refused, so the admin's folder
+// cannot make the server read another place, and so is a pipe or a device,
+// which could block for ever; both also when they take the file's place just
+// before it is opened.
+func openPlain(path string) (*os.File, fs.FileInfo, error) {
+	before, err := os.Lstat(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !before.Mode().IsRegular() {
+		return nil, nil, errNotPlain
+	}
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0) //nolint:gosec // a name from listing the admin's folder or the server's own cache
+	if err != nil {
+		return nil, nil, err
+	}
+	fi, err := f.Stat()
+	if err == nil && !os.SameFile(before, fi) {
+		err = errNotPlain
+	}
+	if err != nil {
+		_ = f.Close()
+		return nil, nil, err
+	}
+	return f, fi, nil
+}
+
+// sum is the SHA-256 of the file at path, and which file that was.
+func (h *hasher) sum(path string) (string, fs.FileInfo, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if e, ok := h.seen[path]; ok && e.size == fi.Size() && e.mtime.Equal(fi.ModTime()) {
-		return e.sum, nil
-	}
-	f, err := os.Open(path) //nolint:gosec // a name from listing the admin's folder or the server's own cache
+	f, fi, err := openPlain(path)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	defer func() { _ = f.Close() }()
+	if e, ok := h.seen[path]; ok && unchanged(e.fi, fi) {
+		return e.sum, fi, nil
+	}
+	if fi.Size() > maxAPK {
+		return "", nil, errNotPlain
+	}
 	d := sha256.New()
 	if _, err := io.Copy(d, io.LimitReader(f, maxAPK)); err != nil {
-		return "", err
+		return "", nil, err
 	}
 	if h.seen == nil {
 		h.seen = map[string]hashed{}
 	}
-	e := hashed{size: fi.Size(), mtime: fi.ModTime(), sum: hex.EncodeToString(d.Sum(nil))}
+	e := hashed{fi: fi, sum: hex.EncodeToString(d.Sum(nil))}
 	h.seen[path] = e
-	return e.sum, nil
+	return e.sum, fi, nil
 }
 
-// scan lists the apps in dir that match its SHA256SUMS.txt (or SHA256SUMS),
-// and says what is wrong with the ones that do not. A missing dir is empty.
-func (h *hasher) scan(dir, source string) (apps []App, problems []string) {
+// scan lists the apps in the admin's folder that match its SHA256SUMS.txt (or
+// SHA256SUMS), and says what is wrong with the ones that do not. A missing
+// folder is empty.
+func (h *hasher) scan(dir string) (apps []App, problems []string) {
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
@@ -82,15 +121,14 @@ func (h *hasher) scan(dir, source string) (apps []App, problems []string) {
 	if err != nil {
 		return nil, []string{"The server cannot read this folder."}
 	}
-	sums := readSums(dir)
+	sums, problems := readSums(dir)
 	for _, e := range entries {
 		m := apkRE.FindStringSubmatch(e.Name())
 		if m == nil {
 			continue
 		}
 		v, ok := parseVersion(m[2])
-		fi, err := e.Info()
-		if !ok || err != nil || !fi.Mode().IsRegular() || fi.Size() > maxAPK {
+		if !ok || !e.Type().IsRegular() {
 			problems = append(problems, e.Name()+" is not a VCRX app file.")
 			continue
 		}
@@ -100,42 +138,46 @@ func (h *hasher) scan(dir, source string) (apps []App, problems []string) {
 			continue
 		}
 		path := filepath.Join(dir, e.Name())
-		got, err := h.sum(path, fi)
-		if err != nil {
+		got, fi, err := h.sum(path)
+		switch {
+		case errors.Is(err, errNotPlain):
+			problems = append(problems, e.Name()+" is not a VCRX app file.")
+		case err != nil:
 			problems = append(problems, "The server cannot read "+e.Name()+".")
-			continue
-		}
-		if got != want {
+		case got != want:
 			problems = append(problems, e.Name()+" does not match its checksum.")
-			continue
+		default:
+			apps = append(apps, App{Platform: m[1], Version: m[2], Size: fi.Size(), SHA256: got, Source: "folder", v: v, path: path, fi: fi})
 		}
-		apps = append(apps, App{Platform: m[1], Version: m[2], Size: fi.Size(), SHA256: got, Source: source, v: v, path: path, mtime: fi.ModTime()})
 	}
 	return apps, problems
 }
 
-func readSums(dir string) map[string]string {
+func readSums(dir string) (sums map[string]string, problems []string) {
 	for _, name := range []string{sumsName, "SHA256SUMS"} {
-		f, err := os.Open(filepath.Join(dir, name)) //nolint:gosec // a fixed name in the admin's folder or the server's own cache
+		f, _, err := openPlain(filepath.Join(dir, name))
+		if errors.Is(err, errNotPlain) {
+			problems = append(problems, name+" is not a plain file, so it is not read.")
+		}
 		if err != nil {
 			continue
 		}
 		b, err := io.ReadAll(io.LimitReader(f, maxSumsBytes))
 		_ = f.Close()
 		if err == nil {
-			return parseSums(b)
+			return parseSums(b), problems
 		}
 	}
-	return nil
+	return nil, problems
 }
 
-// open opens the app's file, if it is still the one that was checked.
+// open opens the app's file, if it is still the one that was hashed.
 func (a App) open() (*os.File, error) {
-	f, err := os.Open(a.path)
+	f, fi, err := openPlain(a.path)
 	if err != nil {
 		return nil, err
 	}
-	if fi, err := f.Stat(); err != nil || fi.Size() != a.Size || !fi.ModTime().Equal(a.mtime) {
+	if !unchanged(a.fi, fi) {
 		_ = f.Close()
 		return nil, fs.ErrNotExist
 	}
@@ -146,4 +188,4 @@ func (a App) open() (*os.File, error) {
 func (a App) FileName() string { return apkName(a.Platform, "v"+a.Version) }
 
 // ModTime is the file's time.
-func (a App) ModTime() time.Time { return a.mtime }
+func (a App) ModTime() time.Time { return a.fi.ModTime() }

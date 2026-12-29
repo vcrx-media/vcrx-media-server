@@ -25,6 +25,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sync"
 	"time"
@@ -95,8 +96,14 @@ type state struct {
 	// apps attached yet.
 	Latest      *Release `json:"latest"`
 	AppsPending bool     `json:"apps_pending"`
-	// Apps is the release each platform's downloaded app is from.
-	Apps map[string]Release `json:"apps"`
+	// Apps is each platform's downloaded app.
+	Apps map[string]download `json:"apps"`
+}
+
+// download is an app in the cache: the release it is from and its SHA-256.
+type download struct {
+	Release
+	SHA256 string `json:"sha256"`
 }
 
 // Service is safe for concurrent use.
@@ -267,12 +274,19 @@ func (s *Service) checkIfDue(ctx context.Context) {
 	s.state = next
 	if err := s.store(ctx, stateKey, next); err != nil {
 		s.opt.Log.Warn("could not keep the update check's result", "err", err)
+		return // a restart goes back to the last result, which needs its files
 	}
 	s.prune(next)
 }
 
-// check asks GitHub and downloads what is new. What it could not refresh in
-// st stays as it was, so a failure never takes back a good offer.
+// check asks GitHub and downloads what is new. When the list of releases
+// cannot be read, nothing changes. Otherwise, for each platform:
+//
+//   - the newest of the last lookBack releases that has the app is offered;
+//   - an app that is offered already stays until a newer one is here, for as
+//     long as its release is published, also when that release's files are
+//     missing for a while or a download fails;
+//   - an app whose release is gone from the list is not offered any more.
 func (s *Service) check(ctx context.Context, prerelease bool, st *state) error {
 	rels, err := s.client.releases(ctx, prerelease)
 	if err != nil {
@@ -280,29 +294,31 @@ func (s *Service) check(ctx context.Context, prerelease bool, st *state) error {
 	}
 	st.LastChecked = st.LastAttempt
 	st.Latest, st.AppsPending = nil, false
-	apps := map[string]Release{}
-	// An app from the other channel is not kept.
-	for p, r := range st.Apps {
-		if prerelease || !r.Prerelease {
-			apps[p] = r
-		}
-	}
-	st.Apps = apps
+	old := st.Apps
+	st.Apps = map[string]download{}
 	if len(rels) == 0 {
 		return nil
 	}
 	st.Latest = &rels[0]
 	var errs []error
 	for _, p := range Platforms {
+		if d, ok := old[p]; ok && s.cached(p, d) != nil {
+			if i := slices.IndexFunc(rels, func(r Release) bool { return r.Version == d.Version }); i >= 0 {
+				st.Apps[p] = download{rels[i], d.SHA256}
+			}
+		}
 		for i, r := range rels[:min(len(rels), lookBack)] {
-			ok, err := s.fetch(ctx, p, r)
+			sum, err := s.fetch(ctx, p, r)
 			if err != nil {
 				errs = append(errs, err)
 				break
 			}
-			if ok {
-				st.Apps[p] = r
+			if sum != "" {
+				st.Apps[p] = download{r, sum}
 				break
+			}
+			if st.Apps[p].Version == r.Version {
+				break // the releases after this one are older than what is offered
 			}
 			st.AppsPending = st.AppsPending || i == 0
 		}
@@ -310,66 +326,70 @@ func (s *Service) check(ctx context.Context, prerelease bool, st *state) error {
 	return errors.Join(errs...)
 }
 
-// fetch makes sure the cache holds r's app for platform. False without an
-// error is a release that has no such app, or not yet its checksum.
-func (s *Service) fetch(ctx context.Context, platform string, r Release) (bool, error) {
+// fetch makes sure the cache holds r's app for platform, and returns its
+// SHA-256. Empty without an error is a release that has no such app, or not
+// yet its checksum.
+func (s *Service) fetch(ctx context.Context, platform string, r Release) (string, error) {
 	name := apkName(platform, r.tag())
 	if !r.assets[name] || !r.assets[sumsName] {
-		return false, nil
+		return "", nil
 	}
 	b, err := s.client.read(ctx, s.client.assetURL(r.tag(), sumsName), "", maxSumsBytes)
 	if err != nil {
-		return false, err
+		return "", err
 	}
-	want := parseSums(b)[name]
-	if want == "" {
-		return false, nil
+	d := download{r, parseSums(b)[name]}
+	if d.SHA256 == "" || s.cached(platform, d) != nil {
+		return d.SHA256, nil
 	}
-	dir := s.releaseDir(r)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return false, &problem{"The server cannot write to its cache folder.", err}
+	if err := os.MkdirAll(s.opt.CacheDir, 0o700); err != nil {
+		return "", &problem{"The server cannot write to its cache folder.", err}
 	}
-	if have := s.cached(platform, r); have == nil || have.SHA256 != want {
-		if err := s.client.apk(ctx, r.tag(), name, filepath.Join(dir, name), want); err != nil {
-			return false, err
-		}
-	}
-	if err := os.WriteFile(filepath.Join(dir, sumsName), b, 0o600); err != nil {
-		return false, &problem{"The server cannot write to its cache folder.", err}
-	}
-	return true, nil
+	return d.SHA256, s.client.apk(ctx, r.tag(), name, s.cachePath(platform, d), d.SHA256)
 }
 
-func (s *Service) releaseDir(r Release) string { return filepath.Join(s.opt.CacheDir, r.tag()) }
-
-// cached is r's app for platform in the cache, checked, or nil.
-func (s *Service) cached(platform string, r Release) *App {
-	apps, _ := s.hash.scan(s.releaseDir(r), "release")
-	return newest(apps, platform)
+// cachePath has the SHA-256 in the file's name, so one rename publishes an
+// app with its checksum, and a release whose file was replaced does not touch
+// the one that is offered.
+func (s *Service) cachePath(platform string, d download) string {
+	return filepath.Join(s.opt.CacheDir, "vcrx-"+platform+"-"+d.tag()+"-"+d.SHA256+".apk")
 }
 
-// prune removes downloads no platform is offered any more, and what an
-// interrupted download left.
+// partName is a download that has not finished, for os.CreateTemp.
+const partName = "vcrx-download-*.part"
+
+// ownRE matches the names this service gives files in its cache, and no name
+// a release gives.
+var ownRE = regexp.MustCompile(`^(vcrx-(tv|phone)-v.+-[0-9a-f]{64}\.apk|vcrx-download-[0-9]+\.part)$`)
+
+// cached is d's app for platform in the cache, checked, or nil.
+func (s *Service) cached(platform string, d download) *App {
+	path := s.cachePath(platform, d)
+	v, ok := parseVersion(d.Version)
+	sum, fi, err := s.hash.sum(path)
+	if !ok || err != nil || sum != d.SHA256 {
+		return nil
+	}
+	return &App{Platform: platform, Version: d.Version, Size: fi.Size(), SHA256: sum, Source: "release", v: v, path: path, fi: fi}
+}
+
+// prune removes the downloads that are not offered any more, and what an
+// interrupted one left. It touches only files this service named.
 func (s *Service) prune(st state) {
 	keep := map[string]bool{}
-	for _, r := range st.Apps {
-		keep[r.tag()] = true
+	for p, d := range st.Apps {
+		keep[filepath.Base(s.cachePath(p, d))] = true
 	}
 	entries, err := os.ReadDir(s.opt.CacheDir)
 	if err != nil {
 		return // nothing was ever downloaded
 	}
 	for _, e := range entries {
-		dir := filepath.Join(s.opt.CacheDir, e.Name())
-		if !keep[e.Name()] {
-			if err := os.RemoveAll(dir); err != nil {
-				s.opt.Log.Warn("could not remove an old app download", "err", err)
-			}
+		if keep[e.Name()] || !e.Type().IsRegular() || !ownRE.MatchString(e.Name()) {
 			continue
 		}
-		parts, _ := filepath.Glob(filepath.Join(dir, "*.part"))
-		for _, p := range parts {
-			_ = os.Remove(p)
+		if err := os.Remove(filepath.Join(s.opt.CacheDir, e.Name())); err != nil {
+			s.opt.Log.Warn("could not remove an old app download", "err", err)
 		}
 	}
 }
@@ -388,7 +408,7 @@ func newest(apps []App, platform string) *App {
 // offers is the newest checked app for each platform, from the admin's
 // folder and, while checks are on, from the last check's downloads.
 func (s *Service) offers(set Settings, st state) (map[string]App, []string) {
-	apps, problems := s.hash.scan(s.opt.Folder, "folder")
+	apps, problems := s.hash.scan(s.opt.Folder)
 	out := map[string]App{}
 	for _, p := range Platforms {
 		all := slices.Clone(apps)
@@ -429,7 +449,7 @@ func (s *Service) Offer(platform string) Offer {
 		o.App = &a
 		// The notes are the release's; a file from the folder has them only
 		// when a check found the same version.
-		for _, r := range []*Release{st.Latest, ptr(st.Apps[platform])} {
+		for _, r := range []*Release{st.Latest, ptr(st.Apps[platform].Release)} {
 			if r != nil && r.Version == a.Version {
 				o.Notes = r.Notes
 			}
