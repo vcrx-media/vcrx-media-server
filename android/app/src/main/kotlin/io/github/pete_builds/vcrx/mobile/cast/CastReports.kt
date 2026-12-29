@@ -41,7 +41,8 @@ class CastReports(private val reporter: PlaybackReporter, private val startMs: L
                 reporter.stop(at, fileMs)
             }
             // Ready again after playing: stopped on the device, with the player left open.
-            CastState.Phase.Ready -> if (last.phase != CastState.Phase.Connecting) reporter.stop(place(last.positionAt(nowMs)), fileMs)
+            // Ready twice with nothing in between is only news of something else, such as the volume.
+            CastState.Phase.Ready -> if (last.phase != CastState.Phase.Connecting && last.phase != CastState.Phase.Ready) reporter.stop(place(last.positionAt(nowMs)), fileMs)
             CastState.Phase.Lost -> Unit
             // A new connection knows no place yet: the old one stays.
             CastState.Phase.Connecting -> return
