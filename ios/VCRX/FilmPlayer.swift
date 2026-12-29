@@ -75,6 +75,8 @@ final class FilmPlayer {
     private static let stallLimit = Duration.seconds(8)
     /// The server may take 30 seconds to make the first pieces of a converted stream.
     private static let openLimit = Duration.seconds(45)
+    /// What AVPlayer's log calls an HTTP 404.
+    private static let notFound = -12938
     private static let giveUpAfter = Duration.seconds(120)
 
     init(film: Film, api: ServerAPI, events: EventSender, capabilities: Capabilities = .ofThisDevice()) {
@@ -350,6 +352,12 @@ final class FilmPlayer {
             })
         }
         watching.append(Task { [weak self] in
+            for await note in NotificationCenter.default.notifications(named: AVPlayerItem.newErrorLogEntryNotification) {
+                guard let self, let item = note.object as? AVPlayerItem, item === player.currentItem else { continue }
+                if settled, isConverted, item.errorLog()?.events.last?.errorStatusCode == Self.notFound { streamIsGone() }
+            }
+        })
+        watching.append(Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(1))
                 self?.check()
@@ -394,6 +402,13 @@ final class FilmPlayer {
         }
         let limit = waitingForPicture ? Self.openLimit : Self.stallLimit
         if ContinuousClock.now - movedAt > limit { broke(nil) }
+    }
+
+    /// The server no longer has the stream, as after a restart. AVPlayer skips
+    /// what is missing and can run its clock on over a still picture.
+    private func streamIsGone() {
+        player.replaceCurrentItem(with: nil)
+        broke(nil)
     }
 
     private func reachedEnd() {

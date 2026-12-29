@@ -153,7 +153,9 @@ final class PlaybackTests: XCTestCase {
         for title in [direct, converted] {
             try await open(title)
             try plays(from: 0)
-            pause(3)
+            // By now the server has listed all of the converted film. AVPlayer does not ask
+            // for the list again, and has to notice that the pieces are gone.
+            try reaches(20, wait: 120)
             // Answers once the server is up again.
             try await server.ask("restart")
             let after = place
