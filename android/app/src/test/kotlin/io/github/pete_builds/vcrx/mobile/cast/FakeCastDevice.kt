@@ -36,6 +36,9 @@ class FakeCastDevice(private val server: ServerSocket = ServerSocket(0, 5, InetA
 
     @Volatile private var volume = "0.5"
 
+    /** Where the last load or move put it. */
+    @Volatile private var place = "0"
+
     private val pongs = Semaphore(0)
 
     @Volatile private var phone = "*"
@@ -76,8 +79,11 @@ class FakeCastDevice(private val server: ServerSocket = ServerSocket(0, 5, InetA
                 volume = (body["volume"] as JsonObject).text("level")!!
                 status(id)
             }
-            "PAUSE" -> playing("PAUSED", id)
-            else -> playing("PLAYING", id, at = body["currentTime"]?.toString() ?: "0")
+            "PAUSE" -> playing("PAUSED", id, at = place)
+            else -> {
+                body["currentTime"]?.let { place = it.toString() }
+                playing("PLAYING", id, at = place)
+            }
         }
     }
 

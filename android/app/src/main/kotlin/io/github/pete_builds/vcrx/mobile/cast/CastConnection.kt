@@ -142,7 +142,7 @@ class CastConnection private constructor(
         send(DEVICE, CONNECTION) { put("type", "CONNECT") }
         val status = ask(DEVICE, RECEIVER) { put("type", "GET_STATUS") }
         if (left != null) {
-            val running = players(status).firstOrNull { it.session == left.session } ?: throw CastException(STOPPED)
+            val running = players(status).firstOrNull { it.session == left.session } ?: throw CastException(STOPPED, gone = true)
             media = left.media
             follow(running)
             if (left.media == null) return ready()
@@ -153,7 +153,7 @@ class CastConnection private constructor(
                 if (current.value.phase != CastState.Phase.Stopped) throw e
             }
             // The player is still open, but what it played is over: there is nothing to take up.
-            if (current.value.phase in listOf(CastState.Phase.Connecting, CastState.Phase.Stopped)) throw CastException(STOPPED)
+            if (current.value.phase in listOf(CastState.Phase.Connecting, CastState.Phase.Stopped)) throw CastException(STOPPED, gone = true)
             return
         }
         opened = CompletableDeferred()
@@ -177,8 +177,7 @@ class CastConnection private constructor(
         send(ready.transport, CONNECTION) { put("type", "CONNECT") }
     }
 
-    /** To take this player up again after losing the connection ([rejoin]). */
-    val left: CastLeft? get() = player?.let { CastLeft(it.session, media) }
+    override val left: CastLeft? get() = player?.let { CastLeft(it.session, media) }
 
     override suspend fun load(media: CastMedia) {
         val request = ids.incrementAndGet()
@@ -187,7 +186,7 @@ class CastConnection private constructor(
             loading = request
             before = this.media ?: before
             this.media = null
-            current.update { CastState(CastState.Phase.Buffering, media.positionMs, clock(), media.durationMs, it.volume) }
+            current.update { CastState(CastState.Phase.Buffering, media.positionMs, clock(), media.durationMs, volume = it.volume) }
         }
         try {
             command("LOAD", needsMedia = false, request) {
@@ -400,6 +399,7 @@ class CastConnection private constructor(
                 // At an end the place is where it last was: a device then says 0.
                 positionMs = status.number("currentTime")?.takeIf { !idle }?.let(::milliseconds) ?: it.positionAt(clock()),
                 atMs = clock(),
+                saidDurationMs = (status["media"] as? JsonObject)?.number("duration")?.let(::milliseconds) ?: it.saidDurationMs,
                 message = if (phase == CastState.Phase.Failed) CANNOT_PLAY else null,
             )
         }

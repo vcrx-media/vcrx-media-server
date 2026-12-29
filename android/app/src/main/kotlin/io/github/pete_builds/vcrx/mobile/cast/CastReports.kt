@@ -92,8 +92,11 @@ class CastReports(private val reporter: PlaybackReporter, private val startMs: L
         }
     }
 
-    /** Reports on the device of [state] until it is gone, with a beat every [everyMs]. */
-    suspend fun follow(state: StateFlow<CastState>, everyMs: Long, clock: () -> Long) = coroutineScope {
+    /**
+     * Reports on the device of [state] until it is gone, with a beat every [everyMs]. [then] is
+     * told each state after that, and whether the stream may be gone by now ([streamMayBeGone]).
+     */
+    suspend fun follow(state: StateFlow<CastState>, everyMs: Long, then: (CastState, gone: Boolean) -> Unit = { _, _ -> }, clock: () -> Long) = coroutineScope {
         // One after the other: a beat in the middle of a change would report the state before it.
         val turns = Mutex()
         val beats = launch {
@@ -102,7 +105,10 @@ class CastReports(private val reporter: PlaybackReporter, private val startMs: L
                 turns.withLock { beat(clock()) }
             }
         }
-        state.onEach { turns.withLock { on(it, clock()) } }.first { it.phase.over }
+        state.onEach {
+            val gone = turns.withLock { streamMayBeGone(clock()).also { _ -> on(it, clock()) } }
+            then(it, gone)
+        }.first { it.phase.over }
         beats.cancel()
     }
 
