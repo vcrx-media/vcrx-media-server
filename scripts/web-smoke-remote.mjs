@@ -2,8 +2,10 @@
 // two pretend TVs (fake-tv.mjs): a TV that is not paired must not be listed;
 // the code pairs one; a title sent from its page plays there; every control
 // reaches the TV as the right command; a TV that will not play keeps nothing
-// from playing on; playback moves TV to TV, to this browser and back; and a
-// TV that goes off, comes back and is removed shows as such.
+// from playing on; playback moves TV to TV, to this browser and back, from full
+// screen too, and from the saved place while the film is still loading; a move
+// that fails here leaves the TV alone afterwards; and a TV that goes off, comes
+// back and is removed shows as such.
 
 import { FakeTV } from "./fake-tv.mjs";
 
@@ -66,6 +68,14 @@ export async function phoneRemote({ s, evaluate, base, movie, fail, exceptions, 
     const off = await page(`(() => { const mid = (q) => { const r = $(q).getBoundingClientRect(); return r.left + r.width / 2; }; return mid(".remote-transport") - mid(".remote-transport .pc-main"); })()`);
     if (Math.abs(off) > 1) bad(`pause is ${off} px off the middle`);
     await shot("4-playing");
+    // Let go where it was taken, a slider sends no change. It must move on.
+    const taken = await evaluate(`const b = document.querySelector('${label("Position")}'); b.dispatchEvent(new Event("input")); b.dispatchEvent(new Event("pointerup")); return Number(b.value);`);
+    await see("the position bar stands still after a touch that moved nothing", `Number($('${label("Position")}').value) > ${taken}`);
+    // Word from the TV replaces neither a button with the focus nor one being pressed.
+    await evaluate(`window.held = [document.querySelector(".remote-list .btn-danger"), document.querySelector('${label("Mute")} svg')]; held[0].focus();`);
+    await den.report();
+    await sleep(700);
+    if (!await page(`held[1] && held.every((e) => e.isConnected) && document.activeElement === held[0]`)) bad("a report from the TV took the focus or a button away");
 
     await tap(label("Pause"));
     await see("Pause did not turn into Play", `shown(${JSON.stringify(label("Play"))})`);
@@ -116,8 +126,12 @@ export async function phoneRemote({ s, evaluate, base, movie, fail, exceptions, 
     await moveTo("This device");
     await see("nothing plays in this browser", `$(".player video") && $(".player video").currentTime > 0.3`);
     await until("the TV was not stopped", () => !attic.playback);
+    // Only the player itself shows in full screen, so asking which TV ends it.
+    await s("Runtime.evaluate", { expression: `document.querySelector(".player").requestFullscreen()`, awaitPromise: true, userGesture: true });
+    if (!await page(`!!document.fullscreenElement`)) bad("the player did not go full screen, so this proves nothing");
     await tap('.player button[title="Play on TV"]');
     await see("two TVs, and no question which", `shown(".chooser .choice")`);
+    if (await page(`!!document.fullscreenElement`)) bad("the list of TVs is behind a player in full screen");
     await tap(".chooser .choice");
     await see("the browser still plays after the TV took over", `!$(".player")`);
     await until("the TV did not take over", () => den.playback || attic.playback);
@@ -135,6 +149,59 @@ export async function phoneRemote({ s, evaluate, base, movie, fail, exceptions, 
     await see("the episode is not named", `$(".remote-now h2").textContent === ${JSON.stringify(eps[0].title)} && /Quiet Street S01E01/.test($(".remote-now p").textContent)`);
     await tap(label("Next episode"));
     await see("Next episode did not show the next one", `$(".remote-now h2").textContent === ${JSON.stringify(eps[1].title)}`);
+    await den.stop();
+    await den.report();
+
+    // Sent before the film has loaded, it goes on from the saved place, not from 0.
+    await attic.stop();
+    await attic.report();
+    await den.play(movie, 40000);
+    await den.stop();
+    await den.report();
+    const place = await evaluate(`return ((await fetch("/api/v1/items/${movie}").then((r) => r.json())).watch || {}).position_ms`);
+    if (!(place >= 40000)) bad(`the saved place is ${place}, so this proves nothing`);
+    await s("Fetch.enable", { patterns: [{ urlPattern: "*", resourceType: "Media" }] }); // held until disabled
+    await open(`/play/${movie}`);
+    await see("no player", `!!$(".player video")`);
+    if (await page(`$(".player video").readyState`)) bad("the film loaded although it was held back, so this proves nothing");
+    await tap('.player button[title="Play on TV"]');
+    await see("two TVs, and no question which", `shown(".chooser .choice")`);
+    await evaluate(`[...document.querySelectorAll(".chooser .choice")].find((b) => b.textContent.startsWith("Den TV")).click()`);
+    await until("the film sent while loading did not start on the TV", () => den.playback);
+    const sent = den.got.filter((c) => c.type === "open").pop().position_ms;
+    if (sent !== place) bad(`a film sent while it loads starts at ${sent}, and its place is ${place}`);
+    await s("Fetch.disable");
+
+    // A move to this browser that cannot play here is over: playing the title
+    // later is no move, and leaves the TV alone.
+    await open("/remote");
+    await pick("Den TV");
+    await evaluate(`window.realFetch = window.fetch;
+      window.fetch = (u, o) => (/playback\\/sessions$/.test(u) && o && o.method === "POST"
+        ? Promise.resolve(new Response('{"error":"unplayable","message":"Not in this test."}', { status: 422, headers: { "Content-Type": "application/json" } })) : realFetch(u, o));`);
+    await moveTo("This device");
+    await see("a title that cannot play here does not say so", `/cannot play in the browser/.test($(".player")?.innerText || "")`);
+    await evaluate(`window.fetch = realFetch;`);
+    await open(`/play/${movie}?start=1000&before=done`);
+    await see("nothing plays in this browser", `$(".player video") && $(".player video").currentTime > 1.3`);
+    await sleep(500);
+    if (!den.playback || den.got.pop().type === "stop") bad("playing a title here stopped the TV, although nothing was moved");
+    // The same while a film that played loads again, as after a dropped connection.
+    await evaluate(`document.querySelector(".player video").currentTime = 20;`);
+    await see("the film did not go to 20 s", `$(".player video").currentTime > 20.5`);
+    await s("Fetch.enable", { patterns: [{ urlPattern: "*", resourceType: "Media" }] });
+    const was = await evaluate(`const v = document.querySelector(".player video"); const at = v.currentTime * 1000; v.src = v.currentSrc + (v.currentSrc.includes("?") ? "&" : "?") + "again=1"; // not from memory
+       await new Promise((r) => setTimeout(r, 400)); return v.readyState ? -1 : at;`);
+    if (was < 20000) bad("the film loaded again although it was held back, so this proves nothing");
+    await tap('.player button[title="Play on TV"]');
+    await see("two TVs, and no question which", `shown(".chooser .choice")`);
+    await evaluate(`[...document.querySelectorAll(".chooser .choice")].find((b) => b.textContent.startsWith("Attic TV")).click()`);
+    await until("the film sent while loading again did not start on the TV", () => attic.playback);
+    const again = attic.got.filter((c) => c.type === "open").pop().position_ms;
+    if (Math.abs(again - was) > 1000) bad(`a film sent while it loads again starts at ${again}, and it was at ${was}`);
+    await s("Fetch.disable");
+    await attic.stop();
+    await attic.report();
     await den.stop();
     await den.report();
 

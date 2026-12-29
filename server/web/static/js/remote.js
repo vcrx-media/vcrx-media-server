@@ -149,7 +149,9 @@ export function startedHere(itemId) {
   });
 }
 
-export function notStartedHere() { taking = null; }
+// notStartedHere forgets the move: a later play of the title is no move, and
+// must not stop the TV.
+export function notStartedHere(itemId) { if (taking && taking.item === itemId) taking = null; }
 
 // choose shows a short list to pick from and resolves with the value picked,
 // or null. options are [value, label, note, icon].
@@ -191,6 +193,9 @@ export function choose(title, options) {
 // playOnTV sends a title to a TV, asking which when there are several, and
 // resolves true once it plays there.
 export async function playOnTV(item, positionMs) {
+  // Nothing outside the player shows in full screen: not the list of TVs, nor
+  // what is said about it.
+  if (document.fullscreenElement) await document.exitFullscreen().catch(() => {});
   try {
     const all = await pairedTVs();
     if (!all.length) {
