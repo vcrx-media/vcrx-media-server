@@ -5,6 +5,7 @@ import io.github.pete_builds.vcrx.net.ServerEvent
 import java.io.IOException
 import kotlin.random.Random
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -15,6 +16,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -91,11 +93,44 @@ class RemoteLinkTest {
 
     @Test
     fun aFullServerIsLeftAloneForLonger() = runTest {
-        val link = link { flow { throw ApiException.Http(503, "too_many_streams", "") } }
+        val link = link {
+            flow {
+                delay(1_000)
+                throw ApiException.Http(503, "too_many_streams", "")
+            }
+        }
         val job = launch { link.run { } }
-        advanceTimeBy(29_000)
+        advanceTimeBy(500)
+        link.retryNow() // the network came back, and then the server said it is full
+        advanceTimeBy(10_000)
+        link.retryNow()
+        advanceTimeBy(20_000)
         assertEquals(1, opened.size)
+        advanceTimeBy(1_000)
+        assertEquals(2, opened.size)
         job.cancel()
+    }
+
+    /** Turned off and on again at once: the old one's end is not the new one's. */
+    @Test
+    fun aNewStartWaitsUntilTheOldOneHasEnded() = runTest {
+        val link = link {
+            flow {
+                emit(ServerEvent("ping", ""))
+                try {
+                    awaitCancellation()
+                } finally {
+                    withContext(NonCancellable) { delay(1_000) }
+                }
+            }
+        }
+        val old = launch { link.run { } }
+        runCurrent()
+        old.cancel()
+        val new = launch { link.run { } }
+        advanceTimeBy(2_000)
+        assertEquals(listOf(true, false, true), live)
+        new.cancel()
     }
 
     @Test

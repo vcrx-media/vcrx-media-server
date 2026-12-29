@@ -11,6 +11,7 @@ import io.github.pete_builds.vcrx.net.remoteDevices
 import io.github.pete_builds.vcrx.net.remoteTransfer
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -19,7 +20,11 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 
 /** A command and when it was pressed, on this device's own clock. See [RemoteController.pressed]. */
-class RemotePress internal constructor(internal val command: RemoteCommand, internal val at: Long)
+class RemotePress internal constructor(internal val command: RemoteCommand, internal val at: Long) {
+    /** The server may have it already, and then refuses a second copy. */
+    @Volatile
+    internal var sent = false
+}
 
 /**
  * The phone's side of the remote: the paired TVs as they are now, and commands to
@@ -35,6 +40,9 @@ class RemoteController(private val api: ServerApi, private val clock: () -> Long
         if (!up) time.lost()
     })
 
+    /** How many lists the stream has given. */
+    private val lists = AtomicInteger()
+
     /** One lock per TV: a press goes once the one before it is answered, which keeps their order. */
     private val lanes = ConcurrentHashMap<Long, Mutex>()
 
@@ -45,7 +53,13 @@ class RemoteController(private val api: ServerApi, private val clock: () -> Long
 
     suspend fun run() = link.run { event ->
         when (event.name) {
-            "devices" -> take(ApiJson.decodeFromString(RemoteDevices.serializer(), event.data))
+            "devices" -> {
+                val list = ApiJson.decodeFromString(RemoteDevices.serializer(), event.data)
+                synchronized(lists) {
+                    lists.incrementAndGet()
+                    take(list)
+                }
+            }
             "ping" -> time.heard(ApiJson.decodeFromString(Ping.serializer(), event.data).now)
         }
     }
@@ -54,10 +68,17 @@ class RemoteController(private val api: ServerApi, private val clock: () -> Long
 
     /** Asks once, for a screen that sends a title without showing the remote. */
     suspend fun refresh(): List<RemoteDevice> {
+        val before = lists.get()
         val list = api.remoteDevices()
-        // With no stream open this is the newest word there is, a clock set back included.
-        if (!connected.value) time.lost()
-        take(list)
+        synchronized(lists) {
+            if (lists.get() != before) {
+                time.heard(list.now) // the stream has given a newer list meanwhile
+            } else {
+                // With no stream open this is the newest word there is, a clock set back included.
+                if (!connected.value) time.lost()
+                take(list)
+            }
+        }
         return current.value
     }
 
@@ -84,15 +105,20 @@ class RemoteController(private val api: ServerApi, private val clock: () -> Long
 
     suspend fun send(deviceId: Long, press: RemotePress) {
         lanes.getOrPut(deviceId) { Mutex() }.withLock {
+            if (tooOld(press)) return
             learnTime()
-            if (clock() - press.at >= PRESS_MS) return
-            val command = press.command.copy(id = newId(), expiresAt = time.at(press.at) + PRESS_MS)
-            once(command.expiresAt, mustAnswer = false) { api.remoteCommand(deviceId, command) }
+            if (tooOld(press)) return // the answer took its time
+            val command = press.command.copy(expiresAt = time.at(press.at) + PRESS_MS)
+            val again = press.sent
+            press.sent = true
+            once(command.expiresAt, mustAnswer = false, again) { api.remoteCommand(deviceId, command) }
         }
     }
 
-    /** [command] as pressed now: its five seconds begin here, not when it is sent. */
-    fun pressed(command: RemoteCommand) = RemotePress(command, clock())
+    private fun tooOld(press: RemotePress) = clock() - press.at >= PRESS_MS
+
+    /** [command] as pressed now: its five seconds begin here, not when it is sent. Sent twice, it is carried out once. */
+    fun pressed(command: RemoteCommand) = RemotePress(command.copy(id = newId()), clock())
 
     /**
      * Starts a title on a TV and returns once it plays there. With no position the
@@ -123,8 +149,8 @@ class RemoteController(private val api: ServerApi, private val clock: () -> Long
      * a title being opened that is not enough: whether it plays is then unknown,
      * and nothing may stop on a guess.
      */
-    private suspend fun <T> once(expiresAt: Long, mustAnswer: Boolean, call: suspend () -> T): T? {
-        var again = false
+    private suspend fun <T> once(expiresAt: Long, mustAnswer: Boolean, sentBefore: Boolean = false, call: suspend () -> T): T? {
+        var again = sentBefore
         while (true) {
             try {
                 return call()

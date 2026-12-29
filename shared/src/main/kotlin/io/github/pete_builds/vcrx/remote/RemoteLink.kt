@@ -6,8 +6,11 @@ import kotlin.random.Random
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.SerializationException
 
@@ -60,6 +63,7 @@ internal class RemoteLink(
     private val random: Random = Random.Default,
 ) {
     private val hurry = Channel<Unit>(Channel.CONFLATED)
+    private val turn = Mutex()
 
     @Volatile
     private var stream: Job? = null
@@ -74,11 +78,17 @@ internal class RemoteLink(
         stream?.cancel()
     }
 
-    /** Returns only when trying again is no use. However it ends, it is no longer live. */
-    suspend fun run(onEvent: suspend (ServerEvent) -> Unit) = try {
-        hold(onEvent)
-    } finally {
-        onLive(false)
+    /**
+     * Returns only when trying again is no use. However it ends, it is no longer live.
+     * One started while another is still ending begins after that: the end of the old
+     * one would otherwise be taken for the new one's.
+     */
+    suspend fun run(onEvent: suspend (ServerEvent) -> Unit) = turn.withLock {
+        try {
+            hold(onEvent)
+        } finally {
+            onLive(false)
+        }
     }
 
     private suspend fun hold(onEvent: suspend (ServerEvent) -> Unit) {
@@ -107,11 +117,20 @@ internal class RemoteLink(
             }
             onLive(false)
             // Asked for while it was still open, which is over. After an attempt that failed it is for now.
-            if (worked) while (hurry.tryReceive().isSuccess) Unit
-            val pause = if (full) MAX_WAIT_MS else wait
-            withTimeoutOrNull(pause + random.nextLong(pause / 2)) { hurry.receive() }
+            if (worked) forgetHurry()
+            if (full) {
+                // A server without room is left alone, however good the network is.
+                delay(MAX_WAIT_MS + random.nextLong(MAX_WAIT_MS / 2))
+                forgetHurry()
+            } else {
+                withTimeoutOrNull(wait + random.nextLong(wait / 2)) { hurry.receive() }
+            }
             wait = (wait * 2).coerceAtMost(MAX_WAIT_MS)
         }
+    }
+
+    private fun forgetHurry() {
+        while (hurry.tryReceive().isSuccess) Unit
     }
 
     private companion object {
