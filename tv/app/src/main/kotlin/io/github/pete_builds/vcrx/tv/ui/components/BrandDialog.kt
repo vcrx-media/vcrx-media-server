@@ -33,6 +33,7 @@ fun BrandDialog(title: String, onDismiss: () -> Unit, content: @Composable Colum
         SideEffect { window?.setDimAmount(0f) }
         Column(
             Modifier
+                .heardByDarkScreen()
                 .width(560.dp)
                 .heightIn(max = 520.dp)
                 .background(Surfaces.Raised, Shapes.Panel)

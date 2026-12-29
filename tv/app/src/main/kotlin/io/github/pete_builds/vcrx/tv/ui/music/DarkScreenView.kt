@@ -1,32 +1,33 @@
 package io.github.pete_builds.vcrx.tv.ui.music
 
 import android.os.SystemClock
-import androidx.activity.compose.BackHandler
+import android.view.KeyEvent
+import androidx.activity.ComponentDialog
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCompositionContext
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
 import androidx.compose.foundation.layout.widthIn
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
@@ -38,26 +39,43 @@ import io.github.pete_builds.vcrx.tv.music.MusicPlayer
 import io.github.pete_builds.vcrx.tv.ui.theme.Gray
 import kotlinx.coroutines.delay
 
-/** The black screen [DarkScreen] asks for: what is playing, small and slowly moving. */
+/**
+ * The black screen [DarkScreen] asks for: what is playing, small and slowly moving.
+ * [onKey] is the activity's own way with a key.
+ */
 @Composable
-fun DarkScreenView(screen: DarkScreen) {
+fun DarkScreenView(screen: DarkScreen, onKey: (KeyEvent) -> Boolean) {
     val context = LocalContext.current
     val music = remember { MusicPlayer.get(context.graph, context) }
     val books = remember { AudiobookPlayer.get(context.graph, context) }
     val dark by screen.dark.collectAsState()
-    val view = LocalView.current
-    LaunchedEffect(screen, view) {
+    LaunchedEffect(screen) {
         while (true) {
-            // A dialog takes the window's focus; the keyboard is a window of its own too.
-            val covered = !view.hasWindowFocus() ||
-                ViewCompat.getRootWindowInsets(view)?.isVisible(WindowInsetsCompat.Type.ime()) == true
-            screen.tick(music.state.value.playing || books.state.value.playing, covered, SystemClock.elapsedRealtime())
+            screen.tick(music.state.value.playing || books.state.value.playing, SystemClock.elapsedRealtime())
             delay(1_000)
         }
     }
     if (!dark) return
-    // Added only now, so it is asked before any page's own Back.
-    BackHandler { screen.wake(SystemClock.elapsedRealtime()) }
+    val parent = rememberCompositionContext()
+    DisposableEffect(Unit) {
+        // A window, as a dialog left open has one and would lie over a black page. The newest
+        // is on top and has the keys; the keyboard goes. Below it all stays as it was. It is
+        // see-through to the system, or the page's hold on the screen would end under it.
+        val window = ComponentDialog(context, android.R.style.Theme_Translucent_NoTitleBar_Fullscreen)
+        window.setOnKeyListener { _, _, event -> onKey(event) }
+        // Back, where the system does not send it as a key.
+        window.setOnCancelListener { screen.wake(SystemClock.elapsedRealtime()) }
+        window.setContentView(ComposeView(context).apply {
+            setParentCompositionContext(parent)
+            setContent { DarkPicture(music, books) }
+        })
+        window.show()
+        onDispose { window.dismiss() }
+    }
+}
+
+@Composable
+private fun DarkPicture(music: MusicPlayer, books: AudiobookPlayer) {
     val song by music.state.collectAsState()
     val book by books.state.collectAsState()
     val line = if (book.playing) {

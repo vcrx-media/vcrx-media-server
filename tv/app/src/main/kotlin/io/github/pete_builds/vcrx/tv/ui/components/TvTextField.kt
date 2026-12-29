@@ -81,6 +81,7 @@ fun TvTextField(
             modifier = Modifier
                 .padding(top = 6.dp)
                 .fillMaxWidth()
+                .heardByDarkScreen()
                 .onFocusChanged { focused = it.isFocused }
                 .onPreviewKeyEvent { event ->
                     if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
