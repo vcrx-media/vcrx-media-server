@@ -4,6 +4,8 @@ Say as much or as little as you like about tonight, and VCRX offers a few titles
 
 The server chooses, so every app gets the same answer. The routes are under `/api/v1/picks` in the [API contract](../server/api/openapi.yaml); the code is `server/internal/catalog/picks*.go`.
 
+On the web, open it from the card on Home. **Find something** answers with whatever is chosen, and nothing needs to be. Each pick has Play, Details and **Not this**, which keeps the title out of your picks until you press Undo or take it back from Dismissed titles. **Show me others** never repeats a title until you start again.
+
 ## What you can choose
 
 Everything is optional. With nothing chosen, you get three titles.

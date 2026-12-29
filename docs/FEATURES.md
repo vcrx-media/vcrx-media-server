@@ -128,7 +128,7 @@ All three take `position`: `top_left`, `top_right`, `bottom_left` or `bottom_rig
 
 **Related:** a movie page and a show page have a Related row of titles from your own library, of the same kind: the rest of the film series first, in release order, then titles sharing a director, lead actors or genres, nearest in year and best rated first. At most 20, only titles the profile may open, and no row when nothing is related. The web app, the TV app and the phone app all have it; on the TV a season or episode page has the show's row, since it has the show's layout.
 
-**What should we watch?** (the API for now; the screens follow): a few titles for tonight from your own library, by mood, audience, time and more, each with why it was picked. It runs on the server from its own data, under the profile's access. Household profiles can agree to be included in each other's picks. How it chooses and what stays private: [RECOMMENDATIONS.md](RECOMMENDATIONS.md).
+**What should we watch?** (on the web for now; the apps follow), from the card on Home: a few titles for tonight from your own library, by mood, audience, time and more, each with why it was picked. It runs on the server from its own data, under the profile's access. Household profiles can agree to be included in each other's picks. How it chooses and what stays private: [RECOMMENDATIONS.md](RECOMMENDATIONS.md).
 
 **Technical details:** a movie or episode page shows its credits, studio, country, release date and ratings; each file's name, video, audio, subtitles and size are behind a Technical details button, closed until you press it. The web app, the TV app and the phone app all have it; on the TV, Back closes it while the remote is on it, and otherwise leaves the page.
 
