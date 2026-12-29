@@ -4,8 +4,10 @@ import io.github.pete_builds.vcrx.net.Marker
 import io.github.pete_builds.vcrx.net.PlaybackSession
 import io.github.pete_builds.vcrx.net.PlaybackSettings
 import io.github.pete_builds.vcrx.net.StreamInfo
+import io.github.pete_builds.vcrx.net.SubtitleSource
 import io.github.pete_builds.vcrx.net.Version
 import io.github.pete_builds.vcrx.player.SkipMarkers
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -29,6 +31,22 @@ class PhonePlaybackPolicyTest {
         // Saved in the last half minute: start over rather than land on the credits' last frame.
         assertEquals(0L, PhonePlaybackPolicy.startMs(fromStart = false, savedMs = 590_000, durationMs = 600_000))
         assertEquals(0L, PhonePlaybackPolicy.startMs(fromStart = false, savedMs = null, durationMs = 600_000))
+    }
+
+    @Test
+    fun aSubtitlePickedWhileTheTitleOpensStays() = runTest {
+        val spanish = SubtitleSource(trackId = 1, url = "/1.vtt", mimeType = "text/vtt")
+        val forced = SubtitleSource(trackId = 2, url = "/2.vtt", mimeType = "text/vtt", isForced = true)
+        val tracks = listOf(spanish, forced)
+        var shown: SubtitleSource? = null
+        val choose = { track: SubtitleSource -> shown = track }
+
+        PhonePlaybackPolicy.openWithSubtitle(tracks, choose) {}
+        assertEquals("nothing picked", forced, shown)
+        PhonePlaybackPolicy.openWithSubtitle(tracks, choose) { shown = spanish }
+        assertEquals("another track picked", spanish, shown)
+        PhonePlaybackPolicy.openWithSubtitle(tracks, choose) { shown = null }
+        assertNull("Off picked", shown)
     }
 
     @Test
