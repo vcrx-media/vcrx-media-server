@@ -62,12 +62,17 @@ fun TvTextField(
     var focused by remember { mutableStateOf(false) }
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
+    // Voice, or a phone as the keyboard, enters text without a key.
+    val used = darkScreenHears()
     val fieldShape = RoundedCornerShape(6.dp)
     Column(modifier) {
         Label(label, style = MaterialTheme.typography.labelMedium, color = Gray)
         BasicTextField(
             value = value,
-            onValueChange = onValueChange,
+            onValueChange = {
+                used()
+                onValueChange(it)
+            },
             singleLine = true,
             textStyle = MaterialTheme.typography.titleMedium.copy(color = White),
             cursorBrush = SolidColor(Accent),
@@ -77,10 +82,14 @@ fun TvTextField(
                 imeAction = imeAction,
                 autoCorrectEnabled = false,
             ),
-            keyboardActions = KeyboardActions(onAny = { onImeAction() }),
+            keyboardActions = KeyboardActions(onAny = {
+                used()
+                onImeAction()
+            }),
             modifier = Modifier
                 .padding(top = 6.dp)
                 .fillMaxWidth()
+                .heardByDarkScreen()
                 .onFocusChanged { focused = it.isFocused }
                 .onPreviewKeyEvent { event ->
                     if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
