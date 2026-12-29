@@ -7,6 +7,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * Reports what a Cast device does as playback of the phone's own session, so the
@@ -26,8 +28,18 @@ class CastReports(private val reporter: PlaybackReporter, private val startMs: L
     /** When the server last heard that the film is paused. */
     private var pauseSaidMs = 0L
 
+    /** Since when the device is paused, as far as is known. */
+    private var pausedAtMs: Long? = null
+
     fun on(state: CastState, nowMs: Long) {
         val position = place(state.positionAt(nowMs))
+        // Where it ended, not where the phone heard of it. Where no place was kept, the last known one.
+        fun end() = place(state.positionMs.takeIf { it > 0 } ?: last.positionAt(nowMs))
+        when (state.phase) {
+            CastState.Phase.Paused -> pausedAtMs = pausedAtMs ?: nowMs
+            CastState.Phase.Lost, CastState.Phase.Connecting -> Unit
+            else -> pausedAtMs = null
+        }
         when (state.phase) {
             CastState.Phase.Playing -> reporter.onPlaying(position, fileMs)
             CastState.Phase.Paused -> {
@@ -38,24 +50,31 @@ class CastReports(private val reporter: PlaybackReporter, private val startMs: L
             CastState.Phase.Buffering -> reporter.onBuffering(position, fileMs)
             CastState.Phase.Finished -> {
                 // A stream that was cut off ends too: only near the film's end is it watched.
-                val at = place(last.positionAt(nowMs))
+                val at = end()
                 reporter.stop(if (fileMs != null && at >= fileMs - NEAR_END_MS) fileMs else at, fileMs)
             }
-            CastState.Phase.Stopped -> reporter.stop(place(last.positionAt(nowMs)), fileMs)
+            CastState.Phase.Stopped -> reporter.stop(end(), fileMs)
             CastState.Phase.Failed -> {
-                val at = place(last.positionAt(nowMs))
+                val at = end()
                 reporter.onError(state.message ?: "The Cast device could not play it", at, fileMs)
                 reporter.stop(at, fileMs)
             }
             // Ready again after playing: stopped on the device, with the player left open.
             // Ready twice with nothing in between is only news of something else, such as the volume.
-            CastState.Phase.Ready -> if (last.phase != CastState.Phase.Connecting && last.phase != CastState.Phase.Ready) reporter.stop(place(last.positionAt(nowMs)), fileMs)
+            CastState.Phase.Ready -> if (last.phase != CastState.Phase.Connecting && last.phase != CastState.Phase.Ready) reporter.stop(end(), fileMs)
             CastState.Phase.Lost -> Unit
             // A new connection knows no place yet: the old one stays.
             CastState.Phase.Connecting -> return
         }
         last = state
     }
+
+    /**
+     * The server lets go of a converted stream that nobody has read for two minutes, and a paused
+     * device reads nothing. When this is true the device must be given the title again, from the
+     * same place, instead of being told to play on.
+     */
+    fun streamMayBeGone(nowMs: Long): Boolean = pausedAtMs?.let { nowMs - it > STREAM_KEPT_MS } ?: false
 
     fun onSeek(fromMs: Long, toMs: Long) = reporter.onSeek(place(fromMs), place(toMs), fileMs)
 
@@ -75,13 +94,15 @@ class CastReports(private val reporter: PlaybackReporter, private val startMs: L
 
     /** Reports on the device of [state] until it is gone, with a beat every [everyMs]. */
     suspend fun follow(state: StateFlow<CastState>, everyMs: Long, clock: () -> Long) = coroutineScope {
+        // One after the other: a beat in the middle of a change would report the state before it.
+        val turns = Mutex()
         val beats = launch {
             while (true) {
                 delay(everyMs)
-                beat(clock())
+                turns.withLock { beat(clock()) }
             }
         }
-        state.onEach { on(it, clock()) }.first { it.phase.over }
+        state.onEach { turns.withLock { on(it, clock()) } }.first { it.phase.over }
         beats.cancel()
     }
 
@@ -90,5 +111,8 @@ class CastReports(private val reporter: PlaybackReporter, private val startMs: L
     private companion object {
         const val NEAR_END_MS = 15_000L
         const val PAUSE_AGAIN_MS = 120_000L
+
+        /** With room before the server's two minutes, as in the web player. */
+        const val STREAM_KEPT_MS = 90_000L
     }
 }

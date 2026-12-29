@@ -7,15 +7,20 @@ import io.github.pete_builds.vcrx.net.ApiJson
 import io.github.pete_builds.vcrx.net.ServerApi
 import io.github.pete_builds.vcrx.player.PlaybackReporter
 import java.io.File
+import java.io.FilterOutputStream
+import java.io.IOException
+import java.io.OutputStream
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.security.KeyStore
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.SSLContext
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
@@ -53,8 +58,8 @@ class CastConnectionTest {
         device.close()
     }
 
-    private suspend fun connect(session: String? = null, times: CastConnection.Times = quick) =
-        CastConnection.over({ now }, session, times) { device.connect() }.also { open += it }
+    private suspend fun connect(left: CastLeft? = null, times: CastConnection.Times = quick) =
+        CastConnection.over({ now }, left, times) { device.connect() }.also { open += it }
 
     private fun media(at: Long = 0) = CastMedia("http://192.168.1.20:3750/api/v1/cast/tk/file", "video/mp4", false, 0, at, 60_000, "Glass Harbour", null, "http://192.168.1.20:3750/p", emptyList())
 
@@ -73,7 +78,7 @@ class CastConnectionTest {
     @Test
     fun itOpensThePlayerAndPlays() = runBlocking {
         val c = connect()
-        assertEquals("s-1", c.session)
+        assertEquals(CastLeft("s-1", null), c.left)
         assertEquals("receiver-0", device.next("CONNECT").first.destination)
         assertEquals("CC1AD845", device.next("LAUNCH").second.text("appId"))
         assertEquals("the player's own address", "t-s-1", device.next("CONNECT").first.destination)
@@ -110,7 +115,7 @@ class CastConnectionTest {
     @Test
     fun aPlayerThatOpensLateIsWaitedFor() = runBlocking {
         device.instead = { it.text("type") == "LAUNCH" && true.also { _ -> device.status(it.text("requestId")!!); device.running = true; device.status() } }
-        assertEquals("s-1", connect().session)
+        assertEquals("s-1", connect().left!!.session)
     }
 
     @Test
@@ -182,6 +187,9 @@ class CastConnectionTest {
             c.load(media())
             c.stop()
             assertEquals("The connection to the Cast device was lost.", refused("a pause") { c.pause() })
+            device.playing("PLAYING")
+            delay(500)
+            assertEquals("a word that came too late", Phase.Stopped, c.state.value.phase)
         } finally {
             slow.closeNow()
         }
@@ -217,15 +225,16 @@ class CastConnectionTest {
     fun aPlayerLeftRunningIsTakenUpAgain() = runBlocking {
         val first = connect()
         first.load(media())
+        val left = first.left
         first.close()
-        val again = connect(session = "s-1")
+        val again = connect(left)
         assertEquals(Phase.Playing, again.await(Phase.Playing).phase)
         assertEquals(12_500, again.state.value.positionMs)
         again.pause()
         assertNotNull(device.next("PAUSE"))
         again.close()
         device.session = "s-2"
-        assertEquals("The Cast device has stopped playing.", refused("another player") { connect(session = "s-1") })
+        assertEquals("The Cast device has stopped playing.", refused("another player") { connect(left) })
         assertNull("nothing was opened over it", device.got.filter { it.text!!.contains("LAUNCH") }.drop(1).firstOrNull())
     }
 
@@ -234,9 +243,10 @@ class CastConnectionTest {
     fun aPlayerWithNothingOnIsNotTakenUp() = runBlocking {
         val first = connect()
         first.load(media())
+        val left = first.left
         first.close()
         device.nothingOn = true
-        assertEquals("The Cast device has stopped playing.", refused("nothing") { connect(session = "s-1") })
+        assertEquals("The Cast device has stopped playing.", refused("nothing") { connect(left) })
     }
 
     @Test
@@ -303,6 +313,159 @@ class CastConnectionTest {
         assertEquals(3_000L, c.await(Phase.Playing).positionMs)
     }
 
+    /** Holds the answer to a request of [type]; the test gives it. */
+    private fun held(type: String): CompletableDeferred<String> {
+        val id = CompletableDeferred<String>()
+        device.instead = { b -> (b.text("type") == type).also { if (it) id.complete(b.text("requestId")!!) } }
+        return id
+    }
+
+    /** The device's next word may be read before the one who asked for the film goes on. */
+    @Test
+    fun whatFollowsTheAnswerToALoadIsHeard() = runBlocking {
+        val c = connect()
+        val load = held("LOAD")
+        val loading = async(start = CoroutineStart.UNDISPATCHED) { c.load(media(at = 3_000)) }
+        val id = load.await()
+        // From here this one thread is kept busy, so load() cannot go on before all is read.
+        device.playing("BUFFERING", id, at = "3", media = 8)
+        device.playing("PLAYING", at = "3", media = 8)
+        device.allRead()
+        assertTrue("load() went on, so this proves nothing", loading.isActive)
+        assertEquals(Phase.Playing, c.state.value.phase)
+        loading.await()
+        device.media = 8
+        c.pause()
+        assertEquals("8", device.next("PAUSE").second.text("mediaSessionId"))
+    }
+
+    /** Another phone may join the same player and put its own film there. */
+    @Test
+    fun anotherPhonesFilmEndsThisOne() = runBlocking {
+        val c = connect()
+        device.playing("PLAYING", media = 5)
+        device.allRead()
+        assertEquals("nothing of ours is on", Phase.Ready, c.state.value.phase)
+        c.load(media(at = 3_000))
+        c.await(Phase.Playing)
+        now += 4_000
+        device.playing("PLAYING", at = "55", media = 9)
+        val end = c.await(Phase.Stopped)
+        assertEquals("the place is our film's", 7_000L, end.positionMs)
+        refused("a pause of their film") { c.pause() }
+        assertNull(device.got.firstOrNull { it.text!!.contains("PAUSE") })
+    }
+
+    /** A late word of the film before is no other phone's film. */
+    @Test
+    fun theFilmBeforeDoesNotEndThisOne() = runBlocking {
+        val c = connect()
+        c.load(media())
+        val load = held("LOAD")
+        val loading = async { c.load(media(at = 3_000)) }
+        val id = load.await()
+        device.playing("PLAYING", id, at = "3", media = 8)
+        loading.await()
+        device.playing("PAUSED", at = "50", media = 7)
+        device.allRead()
+        assertEquals(Phase.Playing, c.state.value.phase)
+        assertEquals(3_000L, c.state.value.positionMs)
+    }
+
+    @Test
+    fun anotherPhonesFilmIsNotTakenUp() = runBlocking {
+        val first = connect()
+        first.load(media())
+        val left = first.left!!
+        first.close()
+        device.media = 9
+        assertEquals("The Cast device has stopped playing.", refused("their film") { connect(left) })
+        device.media = 7
+        assertEquals("control: our own", Phase.Playing, connect(left).await(Phase.Playing).phase)
+    }
+
+    /** The connection went before the device took the film: its player is taken up, to load it again. */
+    @Test
+    fun aPlayerThatNeverGotTheFilmIsTakenUpEmpty() = runBlocking {
+        val first = connect()
+        val left = first.left!!
+        first.close()
+        device.nothingOn = true
+        assertEquals(Phase.Ready, connect(left).state.value.phase)
+    }
+
+    @Test
+    fun aLoadAfterTheEndIsRefusedAndChangesNothing() = runBlocking {
+        val c = connect()
+        c.load(media())
+        c.stop()
+        assertEquals(Phase.Stopped, c.state.value.phase)
+        refused("a load") { c.load(media()) }
+        assertEquals(Phase.Stopped, c.state.value.phase)
+    }
+
+    /** Numbers are easy to guess, so an answer counts only from where the question went. */
+    @Test
+    fun anAnswerCountsOnlyFromTheOneWhoWasAsked() = runBlocking {
+        val c = connect()
+        c.load(media())
+        val pause = held("PAUSE")
+        val pausing = async { c.pause() }
+        val id = pause.await()
+        val status = """{"type":"MEDIA_STATUS","requestId":$id,"status":[]}"""
+        for ((text, namespace, from) in listOf(
+            Triple(status, "media", "t-other"),
+            Triple(status, "receiver", "receiver-0"),
+            Triple("""{"type":"RECEIVER_STATUS","requestId":$id}""", "receiver", "receiver-0"),
+            Triple("""{"type":"INVALID_REQUEST","requestId":$id}""", "receiver", "t-s-1"),
+            Triple("""{"type":"RECEIVER_STATUS","requestId":$id}""", "media", "t-s-1"),
+        )) {
+            device.say(text, namespace, from)
+            device.allRead()
+            repeat(20) { yield() }
+            assertTrue("taken for the answer: $text on $namespace from $from", pausing.isActive)
+        }
+        device.playing("PAUSED", id)
+        pausing.await()
+    }
+
+    /** With the phone's messages unread the network takes no more, and a write waits without end. */
+    @Test
+    fun aDeviceThatStopsReadingIsGivenUpInTime() = runBlocking {
+        val deaf = StuckSocket(device.port)
+        val c = CastConnection.over({ now }, null, quick.copy(answerMs = 2_000, pingMs = 60_000)) { deaf }.also { open += it }
+        c.load(media())
+        deaf.stuck = true
+        val pausing = async(Dispatchers.Default) { refused("a pause") { c.pause() } }
+        try {
+            withTimeout(15_000) { pausing.await() }
+            assertEquals("The connection to the Cast device was lost.", c.await(Phase.Lost).message)
+        } finally {
+            deaf.close()
+        }
+    }
+
+    /** Its writes wait until it is closed, as a real one's do when the other end reads nothing. */
+    private class StuckSocket(port: Int) : Socket(InetAddress.getLoopbackAddress(), port) {
+        @Volatile var stuck = false
+        private val closed = CountDownLatch(1)
+
+        override fun getOutputStream(): OutputStream = object : FilterOutputStream(super.getOutputStream()) {
+            override fun write(b: ByteArray, off: Int, len: Int) {
+                if (stuck) {
+                    closed.await()
+                    throw IOException("closed")
+                }
+                out.write(b, off, len)
+            }
+        }
+
+        override fun close() {
+            closed.countDown()
+            super.close()
+        }
+    }
+
     @Test
     fun aCancelWhileItConnectsLeavesNoSocketOpen() = runBlocking {
         val reaching = CompletableDeferred<Unit>()
@@ -349,6 +512,8 @@ class CastConnectionTest {
     @Test
     fun deeplyNestedJsonEndsNothingButItself() = runBlocking {
         val c = connect()
+        c.load(media())
+        c.pause()
         device.say("""{"type":"X","a":""" + "[".repeat(60_000), "receiver")
         device.playing("PLAYING")
         assertEquals(Phase.Playing, c.await(Phase.Playing).phase)
@@ -433,12 +598,12 @@ class CastConnectionTest {
         val tls = SSLContext.getInstance("TLS").apply { init(managers.keyManagers, null, null) }
         val socket: ServerSocket = tls.serverSocketFactory.createServerSocket(0, 5, InetAddress.getLoopbackAddress())
         FakeCastDevice(socket).use { tv ->
-            val c = async { CastConnection.over({ now }) { CastConnection.secure("127.0.0.1", tv.port) } }.await().also { open += it }
+            val c = async { CastConnection.over({ now }, wrap = { CastConnection.secure(it, "127.0.0.1", tv.port) }) { CastConnection.reach("127.0.0.1", tv.port) } }.await().also { open += it }
             assertEquals(Phase.Ready, c.state.value.phase)
         }
         // Control: the same call to a device without TLS fails with words, not a crash.
         assertEquals("The Cast device could not be reached.", refused("no TLS") {
-            open += CastConnection.over({ now }) { CastConnection.secure("127.0.0.1", device.port) }
+            open += CastConnection.over({ now }, wrap = { CastConnection.secure(it, "127.0.0.1", device.port) }) { CastConnection.reach("127.0.0.1", device.port) }
         })
     }
 }
