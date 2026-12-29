@@ -156,7 +156,7 @@ Also asked the same day: item 1 above, changed to a splash animation, and items 
 
 ### 15. ~~Friends' titles on the TV~~ (built in #288)
 
-**Left:** a friend's title always starts from the beginning, on the web too, although its place is saved.
+~~**Left:** a friend's title always starts from the beginning, on the web too, although its place is saved.~~ (fixed: each person's place is kept on their own server)
 
 **Asked:** titles from linked servers in the TV app, as the web app has them.
 
@@ -230,6 +230,7 @@ Found while building or reviewing the items above. None loses data; most need an
 - ~~Automatic subtitles: two refused files in one pass pause it for a day even when a download between them worked. Count again from zero after one that works, and test that the second refusal pauses.~~ (fixed)
 - ~~Automatic subtitles: a used-up quota is logged on every pass, not once.~~ (fixed)
 - ~~A failed ffmpeg run keeps its size guess for ten minutes.~~ (fixed)
+- A profile or an account cannot be deleted (checked 2026-12-29: no route in `server/internal/api/server.go`, no `vcrx user` command, and no statement in the server deletes a row of `users`). Deleting one must take everything kept about that person with it.
 
 **Code**
 
