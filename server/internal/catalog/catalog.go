@@ -373,45 +373,81 @@ func (c *Catalog) enrich(ctx context.Context, pol policy.Policy, userID int64, b
 	}
 
 	// Children and unplayed episodes for shows and seasons.
-	cond, cargs := pol.ItemCond("e")
+	return c.countEpisodes(ctx, pol, userID, byID)
+}
+
+// countEpisodes fills the child counts, unplayed counts and watched marks of
+// the shows and seasons in byID, one statement for each count however many
+// titles the page holds: asked title by title, a Home with 180 shows ran 360
+// statements.
+func (c *Catalog) countEpisodes(ctx context.Context, pol policy.Policy, userID int64, byID map[int64]*ItemSummary) error {
+	parents := map[string][]int64{}
 	for id, s := range byID {
-		if s.Kind != "show" && s.Kind != "season" {
-			continue
+		if s.Kind == "show" || s.Kind == "season" {
+			parents[s.Kind] = append(parents[s.Kind], id)
 		}
-		var children, episodes, unplayed int
+	}
+	for kind, ids := range parents {
+		// A title with nothing to count has no line in the answers.
+		children, unplayed := make([]int, len(ids)), make([]int, len(ids))
+		for i, id := range ids {
+			byID[id].ChildCount, byID[id].Watch.UnplayedCount, byID[id].Watch.Played = &children[i], &unplayed[i], false
+		}
 		// Only children the caller may see count, so a hidden season is not
 		// betrayed by "3 seasons" over two.
-		chCond, chArgs := pol.ItemCond("ch")
-		if err := c.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM items ch WHERE ch.parent_id = ? AND `+chCond,
-			append([]any{id}, chArgs...)...).Scan(&children); err != nil {
+		cond, args := pol.ItemCond("ch")
+		rows, err := c.DB.QueryContext(ctx, `SELECT ch.parent_id, COUNT(*) FROM items ch INDEXED BY items_parent
+			WHERE ch.parent_id IN (`+placeholders(len(ids))+`) AND `+cond+` GROUP BY ch.parent_id`, append(int64Args(ids), args...)...)
+		if err != nil {
 			return err
 		}
-		if err := c.DB.QueryRowContext(ctx, episodeCountSQL(s.Kind, cond), append([]any{userID, id}, cargs...)...).Scan(&episodes, &unplayed); err != nil {
+		if err := each(rows, func() error {
+			var id int64
+			var n int
+			if err := rows.Scan(&id, &n); err != nil {
+				return err
+			}
+			*byID[id].ChildCount = n
+			return nil
+		}); err != nil {
 			return err
 		}
-		s.ChildCount = &children
-		s.Watch.UnplayedCount = &unplayed
-		s.Watch.Played = episodes > 0 && unplayed == 0
+		cond, args = pol.ItemCond("e")
+		rows, err = c.DB.QueryContext(ctx, episodeCountSQL(kind, len(ids), cond), append(append([]any{userID}, int64Args(ids)...), args...)...)
+		if err != nil {
+			return err
+		}
+		if err := each(rows, func() error {
+			var id int64
+			var episodes, left int
+			if err := rows.Scan(&id, &episodes, &left); err != nil {
+				return err
+			}
+			*byID[id].Watch.UnplayedCount = left
+			byID[id].Watch.Played = episodes > 0 && left == 0
+			return nil
+		}); err != nil {
+			return err
+		}
 	}
 	return nil
 }
 
-// episodeCountSQL counts a show's or season's episodes the caller may see,
-// and how many they have not played. It takes the user id, the show or season
-// id, then the policy's arguments. The query starts from the show or season:
-// left to choose, SQLite scanned every episode in a restricted user's libraries
-// through the (library_id, kind) index, about 50 ms a show on 10,000 episodes,
-// which made a page of 100 shows take five seconds for a friend.
-func episodeCountSQL(kind, cond string) string {
-	from := "items e INDEXED BY items_parent"
-	scope := "e.parent_id = ?"
+// episodeCountSQL counts, for each of n shows or seasons, the episodes the
+// caller may see and how many they have not played. It takes the user id, the
+// shows' or seasons' ids, then the policy's arguments. The query starts from
+// the show or season: left to choose, SQLite scanned every episode in a
+// restricted user's libraries through the (library_id, kind) index, about 50 ms
+// a show on 10,000 episodes, which made a page of 100 shows take five seconds
+// for a friend.
+func episodeCountSQL(kind string, n int, cond string) string {
+	from, parent := "items e INDEXED BY items_parent", "e.parent_id"
 	if kind == "show" {
-		from = "items se CROSS JOIN items e ON e.parent_id = se.id"
-		scope = "se.parent_id = ?"
+		from, parent = "items se INDEXED BY items_parent CROSS JOIN items e INDEXED BY items_parent ON e.parent_id = se.id", "se.parent_id"
 	}
-	return `SELECT COUNT(*), COALESCE(SUM(CASE WHEN w.played = 1 THEN 0 ELSE 1 END), 0)
+	return `SELECT ` + parent + `, COUNT(*), COALESCE(SUM(CASE WHEN w.played = 1 THEN 0 ELSE 1 END), 0)
 		FROM ` + from + ` LEFT JOIN watch_state w ON w.item_id = e.id AND w.user_id = ?
-		WHERE e.kind = 'episode' AND ` + scope + ` AND ` + cond
+		WHERE e.kind = 'episode' AND ` + parent + ` IN (` + placeholders(n) + `) AND ` + cond + ` GROUP BY ` + parent
 }
 
 // Search matches titles of movies, shows and episodes. Prefix matches rank first.
