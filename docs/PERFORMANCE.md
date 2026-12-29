@@ -17,6 +17,7 @@ Three kinds of check:
 - how many statements it runs. A question asked again for every card shows up here.
 - that no table is read from end to end, from SQLite's own query plan. The few that may be are listed in the test with the reason.
 - how many memory allocations it makes, with room to spare.
+- that a page with a limit is full. A page with a few titles hides what each title costs.
 
 `TestIdleScanCostsTheSameForMoreFiles` (`server/internal/library/idle_scan_test.go`) holds that a scan that finds nothing new opens no file, and asks the database the same number of questions for 160 files as for 40.
 
@@ -26,7 +27,7 @@ When one of these fails after a change that is right, raise its number in the sa
 
 ### Web
 
-`scripts/web-smoke.mjs` opens Home with an empty browser cache, then again. It prints requests and bytes. It fails when Home asks the API more than 14 questions, or when the second visit fetches a picture again.
+`scripts/web-smoke.mjs` opens Home with an empty browser cache, then again. It prints requests and bytes. It fails when Home asks the API more than 14 questions, or when the second visit fetches a picture again. The second visit must draw Home and load every picture the first one did, so a Home that failed does not pass.
 
 ## Run by hand
 
