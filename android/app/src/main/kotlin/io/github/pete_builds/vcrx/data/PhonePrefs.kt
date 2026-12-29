@@ -5,6 +5,7 @@ import io.github.pete_builds.vcrx.net.ApiJson
 import io.github.pete_builds.vcrx.net.Library
 import io.github.pete_builds.vcrx.net.MusicAlbum
 import io.github.pete_builds.vcrx.net.User
+import io.github.pete_builds.vcrx.player.NextEpisode
 import kotlinx.serialization.builtins.ListSerializer
 
 /** The phone's own choices and the little it keeps for offline starts. Never the token. */
@@ -25,6 +26,15 @@ class PhonePrefs(context: Context) {
     var podcastSpeed: Float
         get() = prefs.getFloat(KEY_PODCAST_SPEED, 1f)
         set(value) = prefs.edit().putFloat(KEY_PODCAST_SPEED, value).apply()
+
+    /** When casting: whether the next episode starts by itself, and after how many seconds. As on the TV. */
+    var autoPlayNext: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_PLAY_NEXT, NextEpisode.AUTO_PLAY)
+        set(value) = prefs.edit().putBoolean(KEY_AUTO_PLAY_NEXT, value).apply()
+
+    var countdownSeconds: Int
+        get() = prefs.getInt(KEY_COUNTDOWN_SECONDS, NextEpisode.COUNTDOWN)
+        set(value) = prefs.edit().putInt(KEY_COUNTDOWN_SECONDS, value).apply()
 
     fun cachedMe(): User? = prefs.getString(KEY_ME, null)?.let { runCatching { ApiJson.decodeFromString(User.serializer(), it) }.getOrNull() }
 
@@ -56,6 +66,8 @@ class PhonePrefs(context: Context) {
 
     private companion object {
         const val KEY_WIFI_ONLY = "wifi_only"
+        const val KEY_AUTO_PLAY_NEXT = "auto_play_next"
+        const val KEY_COUNTDOWN_SECONDS = "countdown_seconds"
         const val KEY_ME = "me"
         const val KEY_LIBRARIES = "libraries"
         const val KEY_RECENT_ALBUMS = "recent_albums"

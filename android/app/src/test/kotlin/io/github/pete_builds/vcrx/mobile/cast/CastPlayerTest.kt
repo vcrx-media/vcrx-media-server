@@ -11,6 +11,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -389,6 +390,19 @@ class CastPlayerTest {
         assertNull(p.now.value)
         assertEquals("the session it made is ended, at the place it had", listOf(40_000L), stops("p4"))
         assertEquals("nothing played", 0, device.got.count { it.text!!.contains("LOAD") })
+    }
+
+    @Test
+    fun anotherPersonOnThePhoneEndsIt() = run { p ->
+        val session = MutableStateFlow(3L)
+        p.endWith(session)
+        p.start(found, episode(4))
+        p.playing(4)
+        assertNotNull("this session goes on", p.now.value)
+        session.value++
+        p.now.first { it == null }
+        device.next("STOP")
+        assertEquals(1, stops("p4").size)
     }
 
     @Test

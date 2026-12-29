@@ -2,6 +2,7 @@ package io.github.pete_builds.vcrx.tv.player
 
 import androidx.media3.common.Player
 import io.github.pete_builds.vcrx.net.Track
+import io.github.pete_builds.vcrx.player.NextEpisode
 import io.github.pete_builds.vcrx.tv.settings.AudioPrefs
 import io.github.pete_builds.vcrx.tv.settings.Languages
 import io.github.pete_builds.vcrx.tv.settings.PlaybackPrefs
@@ -37,8 +38,7 @@ object PlaybackPolicy {
     }
 
     /** Seconds of Up Next countdown, or null for no countdown (the next episode waits for Play). */
-    fun countdownSeconds(prefs: PlaybackPrefs): Int? =
-        if (prefs.autoPlayNext) prefs.countdownSeconds.coerceIn(MIN_COUNTDOWN, MAX_COUNTDOWN) else null
+    fun countdownSeconds(prefs: PlaybackPrefs): Int? = NextEpisode.countdownSeconds(prefs.autoPlayNext, prefs.countdownSeconds)
 
     fun skipBackMs(prefs: PlaybackPrefs): Long = prefs.skipBackSeconds.coerceIn(MIN_SKIP, MAX_SKIP) * 1_000L
 
@@ -75,8 +75,6 @@ object PlaybackPolicy {
     fun keepScreenOn(playWhenReady: Boolean, playbackState: Int): Boolean =
         playWhenReady && (playbackState == Player.STATE_READY || playbackState == Player.STATE_BUFFERING)
 
-    private const val MIN_COUNTDOWN = 3
-    private const val MAX_COUNTDOWN = 60
     private const val MIN_SKIP = 5
     private const val MAX_SKIP = 120
 }
