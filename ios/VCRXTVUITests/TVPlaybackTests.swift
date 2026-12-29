@@ -81,7 +81,10 @@ final class TVPlaybackTests: PlaybackTestCase {
         remote.press(.down)
         try must(app.buttons["Audio: German"].waitForExistence(timeout: 5), "the choice did not open")
         pause(1)
+        XCTAssertTrue(app.buttons["Audio: German"].isSelected, "the audio did not change")
         shot("Twin Rivers, German audio chosen")
+        remote.press(.menu)
+        pause(1)
     }
 
     func testNetworkGoneAndServerRestarted() async throws {

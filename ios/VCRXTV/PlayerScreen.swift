@@ -147,9 +147,23 @@ struct PlayerScreen: View {
         Button { pick(); choosing = false } label: {
             if chosen { Label(name, systemImage: "checkmark") } else { Text(name) }
         }
-        .tint(.white)
+        .buttonStyle(ChoiceStyle())
         .focused($focus, equals: .choice(name))
+        .accessibilityAddTraits(chosen ? .isSelected : [])
     }
 
     private static let off = "Subtitles off"
+}
+
+/// tvOS draws its own button's name and shape in the app's green, one on the other.
+private struct ChoiceStyle: ButtonStyle {
+    @Environment(\.isFocused) private var isFocused
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .padding(.horizontal, 28).padding(.vertical, 14)
+            .foregroundStyle(isFocused ? .black : .white)
+            .background(isFocused ? .white : .black.opacity(0.6), in: .capsule)
+            .opacity(configuration.isPressed ? 0.7 : 1)
+    }
 }
