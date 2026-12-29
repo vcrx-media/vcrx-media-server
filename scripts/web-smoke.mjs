@@ -821,7 +821,7 @@ async function main() {
   await podcasts(s, evaluate, ids, { reset: () => { exceptions = []; }, first: () => exceptions[0] });
   await podcastDashboard(s, evaluate, ids, { reset: () => { exceptions = []; }, first: () => exceptions[0] }, net);
   exceptions = [];
-  await guideChecks({ s, base, evaluate, press, fail, net, exceptions: () => exceptions,
+  await guideChecks({ s, base, evaluate, press, fail, net, album: ids.liveAlbum, exceptions: () => exceptions,
     onEvent: (fn) => listeners.push((m) => { if (m.sessionId === sessionId) fn(m); }) });
   await liveMusicArchive(s, evaluate, ids, { reset: () => { exceptions = []; }, first: () => exceptions[0] });
   // Extras: Harbor Lights has a -trailer file and two extras folders, and Quiet

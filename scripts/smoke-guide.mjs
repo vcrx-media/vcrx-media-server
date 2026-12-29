@@ -107,7 +107,7 @@ async function serveProvider() {
   return { server, url: `http://127.0.0.1:${server.address().port}` };
 }
 
-export async function guideChecks({ s, base, evaluate, press, fail, net, onEvent, exceptions }) {
+export async function guideChecks({ s, base, evaluate, press, fail, net, onEvent, album, exceptions }) {
   console.log("guide: the rules, the page, the night the clocks change");
   const bad = (what) => fail("guide", what);
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -247,9 +247,14 @@ export async function guideChecks({ s, base, evaluate, press, fail, net, onEvent
     const size = async (width, height) => {
       await s("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
       await sleep(900);
-      return evaluate(`const g = ${grid}, ticks = [...document.querySelectorAll(".guide-ticks span")].map((e) => parseFloat(e.style.left));
+      return evaluate(`
+        const g = ${grid}, box = g.getBoundingClientRect();
+        // In sight only: what is drawn ready beyond the right edge may wait for its own read, at some hours of the day.
+        const loading = () => [...document.querySelectorAll(".guide-cell.loading")].filter((e) => { const c = e.getBoundingClientRect(); return c.left < box.right && c.top < box.bottom; }).length;
+        ${wait("loading() === 0")}
+        const ticks = [...document.querySelectorAll(".guide-ticks span")].map((e) => parseFloat(e.style.left));
         const px = (n) => parseFloat(getComputedStyle(g).getPropertyValue(n));
-        return { ticks: ticks.slice(0, 2), want: [px("--guide-col"), px("--guide-col") + px("--guide-slot")], loading: document.querySelectorAll(".guide-cell.loading").length };`);
+        return { ticks: ticks.slice(0, 2), want: [px("--guide-col"), px("--guide-col") + px("--guide-slot")], loading: loading() };`);
     };
     await s("Emulation.setDeviceMetricsOverride", { width: 700, height: 500, deviceScaleFactor: 1, mobile: false });
     await freshGuide();
@@ -285,6 +290,23 @@ export async function guideChecks({ s, base, evaluate, press, fail, net, onEvent
     await key("Enter");
     now = await state(ready);
     expect("Enter tries again", now.at.startsWith("Evening Film 1,") && !now.note, now);
+
+    // Music under the guide: the last channel, stays above the player bar.
+    if (!album) bad("no album to play under the guide (run against scripts/dev-server.sh)");
+    for (const [name, width, height, mobile] of album ? [["a desktop", 1280, 800, false], ["a phone", 390, 844, true]] : []) {
+      await s("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile });
+      await s("Page.navigate", { url: "about:blank" });
+      await s("Page.navigate", { url: `${base}/#/music/album/${album}` });
+      const bar = `document.getElementById("music-bar")`;
+      await evaluate(`${wait(`document.querySelector(".music-head .btn-primary")`)} document.querySelector(".music-head .btn-primary").click();
+        ${wait(`${bar} && !${bar}.hidden`)} location.hash = "#/live/guide"; ${ready}`);
+      await key("PageDown", 30);
+      const last = await evaluate(`${wait(`document.getElementById(${grid}.getAttribute("aria-activedescendant"))?.getAttribute("aria-label") === "No guide"`)}
+        const at = document.getElementById(${grid}.getAttribute("aria-activedescendant")), top = ${bar}.getBoundingClientRect().top;
+        return { at: at?.getAttribute("aria-label"), about: document.querySelector(".guide-info").innerText, bar: !${bar}.hidden, row: at?.getBoundingClientRect().bottom - top, box: ${grid}.getBoundingClientRect().bottom - top };`);
+      expect(`the last channel stays above the music bar on ${name}`, last.bar && last.at && last.about.includes(`Sample ${CHANNELS}`) && last.row <= 0 && last.box <= 0, last);
+      await evaluate(`${bar}.querySelector('[aria-label="Stop and clear the queue"]')?.click();`);
+    }
 
     // A phone: nothing wider than the screen, and a tap shows the details.
     await s("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
