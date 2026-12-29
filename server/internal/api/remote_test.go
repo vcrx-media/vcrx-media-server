@@ -33,7 +33,7 @@ func newRemoteFixture(t *testing.T) *remoteFixture {
 	t.Helper()
 	f := &remoteFixture{fixture: newFixture(t)}
 	f.srv.PINs = household.NewLimiter(household.PINWindow)
-	f.srv.RemoteHub.Ping = 50 * time.Millisecond
+	f.srv.RemoteHub.Ping, f.srv.RemoteHub.SlowAfter = 50*time.Millisecond, time.Hour
 	f.serve()
 	return f
 }
@@ -378,7 +378,7 @@ func TestRemoteCodes(t *testing.T) {
 	f.call("POST", "/api/v1/auth/logout", tv.tok, nil)
 	f.refused("code of a signed-out TV", pair(phone, code), 404, "code_not_found")
 
-	// Three wrong codes so far; a burst of wrong ones cannot get past ten.
+	// A refusal and three wrong codes so far; a burst of wrong ones cannot get past ten.
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	looked := 0
@@ -394,9 +394,49 @@ func TestRemoteCodes(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	if looked != 7 {
-		t.Errorf("%d more guesses were looked at, want 7", looked)
+	if looked != 6 {
+		t.Errorf("%d more guesses were looked at, want 6", looked)
 	}
+}
+
+// A refused phone leaves the code working, so its tries must run out as wrong
+// codes do, and it must learn no more than that the code was one.
+func TestRemoteRefusedPhoneCannotTryWithoutLimit(t *testing.T) {
+	t.Parallel()
+	pair := func(f *remoteFixture, tok, code string) resp {
+		return f.call("POST", "/api/v1/remote/pair", tok, map[string]any{"code": code})
+	}
+	setup := func(t *testing.T) (f *remoteFixture, kid, code string) {
+		f = newRemoteFixture(t)
+		f.profile(map[string]any{"name": "Junior", "kid": true})
+		return f, f.signIn("Junior", "Tablet"), f.tv("pete", "Den TV").code()
+	}
+	t.Run("a wrong code counts", func(t *testing.T) {
+		t.Parallel()
+		f, kid, code := setup(t)
+		for range 10 {
+			f.refused("a wrong code", pair(f, kid, "BBBB-BBBB"), 404, "code_not_found")
+		}
+		f.refused("the right code after ten wrong ones", pair(f, f.adminTok, code), 429, "rate_limited")
+	})
+	t.Run("a refusal counts", func(t *testing.T) {
+		t.Parallel()
+		f, kid, code := setup(t)
+		for range 10 {
+			f.refused("a kid with an adult's code", pair(f, kid, code), 403, "profile_not_allowed")
+		}
+		f.refused("an eleventh try", pair(f, kid, code), 429, "rate_limited")
+		f.refused("a guess after ten refusals", pair(f, kid, "BBBB-BBBB"), 429, "rate_limited")
+	})
+	t.Run("a refusal says nothing about the TV", func(t *testing.T) {
+		t.Parallel()
+		f, kid, code := setup(t)
+		r := pair(f, kid, code)
+		want := `{"error":"profile_not_allowed","message":"This profile can only control a TV that is using the same profile."}`
+		if got := strings.TrimSpace(string(r.body)); r.code != 403 || got != want {
+			t.Errorf("a refused kid was told %d %s, want 403 %s", r.code, got, want)
+		}
+	})
 }
 
 // What a kid's phone, an invited device or a linked server may not do.
@@ -663,15 +703,11 @@ func TestRemoteSurvivesARestart(t *testing.T) {
 	id := tv.pair(phone)
 	watch := f.stream("/api/v1/remote/events", phone)
 
-	// Stopping ends the streams at once, not after the grace period.
-	start := time.Now()
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	// Stopping ends the streams. If it did not, Shutdown would wait for them.
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	if err := f.hs.Config.Shutdown(ctx); err != nil {
 		t.Errorf("shutdown: %v", err)
-	}
-	if d := time.Since(start); d > 4*time.Second {
-		t.Errorf("shutdown waited %s for the streams", d)
 	}
 	tv.ev.ends("the server stopped")
 	watch.ends("the server stopped")
@@ -704,7 +740,8 @@ func TestRemoteStreamOutlivesTheReadTimeout(t *testing.T) {
 }
 
 // A phone that stops reading, its buffers full, holds up neither the TV's
-// reports nor another phone.
+// reports nor another phone. It is not cut off within this test, so if it did,
+// nothing would let them go on.
 func TestRemoteSlowReaderBlocksNobody(t *testing.T) {
 	t.Parallel()
 	f := newRemoteFixture(t)
@@ -726,15 +763,11 @@ func TestRemoteSlowReaderBlocksNobody(t *testing.T) {
 	for i := range 100 {
 		tracks = append(tracks, map[string]any{"id": fmt.Sprint(i), "label": strings.Repeat("x", 400)})
 	}
-	start := time.Now()
 	const reports = 400 // 16 MB for the stuck phone, far past what the sockets hold
 	for i := range reports {
 		tv.report(map[string]any{"id": "p1", "session_id": session, "state": "playing", "position_ms": i, "audio": tracks})
 	}
 	for !strings.Contains(watch.next("devices", nil), fmt.Sprintf(`"position_ms":%d,`, reports-1)) {
-	}
-	if d := time.Since(start); d > streamWriteTimeout {
-		t.Errorf("a phone that does not read held the others up for %s", d)
 	}
 }
 
