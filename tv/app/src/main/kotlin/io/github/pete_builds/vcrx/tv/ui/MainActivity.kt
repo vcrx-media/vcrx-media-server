@@ -37,6 +37,7 @@ import io.github.pete_builds.vcrx.tv.music.AudioKey
 import io.github.pete_builds.vcrx.tv.music.AudiobookPlayer
 import io.github.pete_builds.vcrx.tv.music.DarkScreen
 import io.github.pete_builds.vcrx.tv.music.MusicPlayer
+import io.github.pete_builds.vcrx.tv.remote.RemoteWant
 import io.github.pete_builds.vcrx.tv.ui.browse.BrowseScreen
 import io.github.pete_builds.vcrx.tv.ui.connect.ConnectScreen
 import io.github.pete_builds.vcrx.tv.ui.connect.LoginScreen
@@ -229,7 +230,13 @@ private fun PhoneRemoteReaches(nav: NavHostController) {
     val entry by nav.currentBackStackEntryAsState()
     LaunchedEffect(entry) { remote.inside = entry != null && runCatching { nav.getBackStackEntry<BrowseRoute>() }.isSuccess }
     DisposableEffect(nav) { onDispose { remote.inside = false } }
-    LaunchedEffect(nav) { remote.want.filterNotNull().collect { nav.popBackStack(BrowseRoute, false) } }
+    LaunchedEffect(nav) {
+        remote.want.filterNotNull().collect {
+            nav.popBackStack(BrowseRoute, false)
+            // Browse has turned to its section by now (BrowseViewModel). The search page takes the words itself.
+            if (it == RemoteWant.Home) remote.want.value = null
+        }
+    }
 }
 
 /**
