@@ -4,6 +4,11 @@ import java.io.IOException
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.KSerializer
@@ -21,6 +26,7 @@ import okhttp3.Response
 import okio.Buffer
 import okio.BufferedSource
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 
 /**
  * The /api/v1 routes the apps use, some of them only one app. Every call throws
@@ -350,6 +356,38 @@ class ServerApi(
         return answer.body
     }
 
+    /**
+     * One of the server's event streams, read until it ends (then the flow completes)
+     * or fails. The server sends something every ten seconds, so thirty of silence is a
+     * dead connection. Cancelling the collector closes it at once.
+     */
+    internal fun events(path: String): Flow<ServerEvent> = channelFlow {
+        val call = client.newBuilder().readTimeout(30, TimeUnit.SECONDS).callTimeout(0, TimeUnit.SECONDS).build()
+            .newCall(Request.Builder().url(url(path)).header("Accept", "text/event-stream").build())
+        // A blocked read hears nothing of a cancelled coroutine; closing the call ends it.
+        val closer = launch { try { awaitCancellation() } finally { call.cancel() } }
+        try {
+            call.await().use { response ->
+                if (!response.isSuccessful) {
+                    val error = httpError(response.code, response.body.string(), json)
+                    if (error is ApiException.Unauthorized) unauthorized(error, response.request.header("Authorization"))
+                    throw error
+                }
+                val source = response.body.source()
+                var name = ""
+                while (true) {
+                    val line = source.readUtf8Line() ?: break
+                    if (line.startsWith("event: ")) name = line.substring(7)
+                    else if (line.startsWith("data: ")) send(ServerEvent(name, line.substring(6)))
+                }
+            }
+        } catch (e: IOException) {
+            throw unreachable(e)
+        } finally {
+            closer.cancel()
+        }
+    }.flowOn(Dispatchers.IO)
+
     private class Exchange(val status: Int, val body: ByteArray, val retryAfter: Int?, val authorization: String?)
 
     /** Runs the call and returns the raw answer, for the routes that are not JSON. */
@@ -385,7 +423,7 @@ class ServerApi(
      * dispatcher: callers are often on Main, and a body larger than OkHttp's first
      * buffer is still on the socket.
      */
-    internal suspend fun <T> send(request: Request, serializer: KSerializer<T>?, authRoute: Boolean = true): T {
+    internal suspend fun <T> send(request: Request, serializer: KSerializer<T>?, authRoute: Boolean = true, only: Int? = null): T {
         val (status, body, authorization) = try {
             withContext(Dispatchers.IO) {
                 client.newCall(request).await().use { response ->
@@ -400,6 +438,7 @@ class ServerApi(
             if (error is ApiException.Unauthorized && authRoute) unauthorized(error, authorization)
             throw error
         }
+        if (only != null && status != only) throw ApiException.BadResponse("The server did not say whether it was done.")
         @Suppress("UNCHECKED_CAST")
         if (serializer == null) return Unit as T
         return try {
@@ -416,6 +455,9 @@ class ServerApi(
         val EMPTY_BODY: RequestBody = ByteArray(0).toRequestBody(null)
     }
 }
+
+/** One event of a server event stream; [data] is JSON. */
+internal data class ServerEvent(val name: String, val data: String)
 
 /** One answer from a subtitle URL. */
 sealed interface SubtitleAnswer {
