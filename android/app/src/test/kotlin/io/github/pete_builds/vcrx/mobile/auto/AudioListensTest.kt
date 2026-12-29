@@ -82,12 +82,23 @@ class AudioListensTest {
     @Test
     fun anInvitedDeviceUsesOneListenPerTrack() {
         listens.streamOnly(true)
+        fun load(path: String) = listens.resolve("http://192.168.1.20:3750$path")
+        assertEquals("http://192.168.1.20:3750/api/v1/music/tracks/3/file?session=t3", load("/api/v1/music/tracks/3/file"))
         start(AudioKind.Music, 3)
+        // Loaded ahead while 3 plays, then played.
+        load("/api/v1/music/tracks/4/file")
+        assertEquals(listOf("t3 start 0"), sent)
         listens.end(5_000, 0)
-        start(AudioKind.Book, 7)
+        start(AudioKind.Music, 4)
+        // Loaded ahead, and the queue ends before it plays.
+        assertEquals("http://192.168.1.20:3750/api/v1/audiobooks/files/7/file?session=f7", load("/api/v1/audiobooks/files/7/file"))
+        listens.end(6_000, 0)
         listens.closeUnplayed()
-        assertEquals(listOf("t3 start 0", "t3 stop 5000", "f7 start 0", "f7 stop 0"), sent)
-        assertEquals(2, server.asked.size)
+        assertEquals(listOf("t3 start 0", "t3 stop 5000", "t4 start 0", "t4 stop 6000", "f7 stop 0"), sent)
+        assertEquals(
+            listOf("/api/v1/music/tracks/3/sessions", "/api/v1/music/tracks/4/sessions", "/api/v1/audiobooks/files/7/sessions"),
+            server.asked,
+        )
     }
 
     /** Not at 0, where the next track already is when Media3 names it. */

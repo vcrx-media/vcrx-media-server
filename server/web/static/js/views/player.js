@@ -27,6 +27,20 @@ import { state } from "../app.js";
 // or leaving it is a new session at the same position (switchBurn). The
 // session is asked for first, so a refusal leaves playback as it is.
 let handoff = null; // that new session, for the view that plays it
+
+// justThis: play this title and nothing by itself before or after it. The server
+// marks such a pick (restricted in POST /picks: for kids, a family or several
+// people), and just=1 in the address keeps it so, since trailers and the next
+// episode go by the signed-in person's own rules.
+const justThis = (params) => params.get("just") === "1";
+
+// playPath is the player's address for a title. Asked for on a page that was
+// opened from such a pick, it stays with that rule.
+export function playPath(id, query = {}, just = justThis(new URLSearchParams(location.hash.split("?")[1]))) {
+  const q = new URLSearchParams({ ...query, ...(just ? { just: "1" } : {}) });
+  return `/play/${id}` + (String(q) && `?${q}`);
+}
+
 export async function playerView({ match, params }) {
   // #/peer/<peer>/play/<item> plays a friend's title: the same player, every
   // call under /peers/<peer>, which this server relays to the friend's.
@@ -42,6 +56,9 @@ export async function playerView({ match, params }) {
   // A trailer or other extra of the item (views/extras.js) plays from its start.
   if (params.get("extra")) Object.assign(body, { extra_id: Number(params.get("extra")), start_position_ms: 0 });
 
+  const just = justThis(params);
+  const nextHash = (next) => (peerId ? `#/peer/${peerId}` : "#") + playPath(next.id, {}, just);
+
   const back = () => (history.length > 1 ? history.back() : (location.hash = itemHash));
   const backBtn = h("button", { class: "btn btn-small", type: "button", onclick: back, "aria-label": "Back" }, icon("back"), "Back");
   const shell = h("div", { class: "player" });
@@ -50,7 +67,7 @@ export async function playerView({ match, params }) {
   // pre-roll, when a movie on this server starts from the beginning. The
   // movie itself opens once they end or Skip is pressed, so nothing played
   // first touches watch state.
-  if (!peerId && !body.extra_id && params.get("start") === "0" && params.get("before") !== "done") {
+  if (!just && !peerId && !body.extra_id && params.get("start") === "0" && params.get("before") !== "done") {
     const before = await api(`/items/${itemId}/before`).catch(() => ({ clips: [] }));
     if ((before.clips || []).length) {
       const next = new URLSearchParams(params);
@@ -482,7 +499,7 @@ export async function playerView({ match, params }) {
   shell.append(...[video, h("div", { class: "top" }, backBtn, h("div", { class: "ptitle" }, title), audioSel,
     converted ? h("span", { class: "pill", title: session.reason }, convertedLabel(session.decision)) : null,
     ccBtn, subSel, timing && timing.el, sendBtn), controls, status, overlay, finder && finder.el].filter(Boolean));
-  skipButtons({ shell, video, session, pos, seekTo, durationMs: dur, hasNext: !!item.next_episode });
+  skipButtons({ shell, video, session, pos, seekTo, durationMs: dur, hasNext: !!item.next_episode && !just });
 
   video.addEventListener("loadedmetadata", () => {
     if (!converted && session.resume_position_ms > 0 && video.currentTime < 1) video.currentTime = session.resume_position_ms / 1000;
@@ -528,9 +545,10 @@ export async function playerView({ match, params }) {
   // Up Next: after an episode, count down and play the following one.
   let upNextTimer = null;
   function upNext(next) {
+    if (just) return nextWaits(next);
     let left = 10;
     const msg = h("p", { class: "muted" });
-    const play = () => { clearInterval(upNextTimer); location.hash = peerId ? `#/peer/${peerId}/play/${next.id}` : `#/play/${next.id}`; };
+    const play = () => { clearInterval(upNextTimer); location.hash = nextHash(next); };
     const cancel = () => { clearInterval(upNextTimer); back(); };
     const tick = () => { msg.textContent = `${episodeCode(next)} · ${next.title} starts in ${left} s.`; };
     tick();
@@ -545,6 +563,16 @@ export async function playerView({ match, params }) {
       if (left <= 0) play();
       else tick();
     }, 1000);
+  }
+  // nextWaits is Up Next for a title that plays alone: nothing starts by itself.
+  function nextWaits(next) {
+    overlay.replaceChildren(h("div", { class: "error-box up-next" }, h("h2", {}, "Up next"),
+      h("p", { class: "muted" }, "The next episode does not start by itself, because this one was picked for everyone watching."),
+      h("div", { class: "actions" },
+        h("button", { class: "btn btn-primary", type: "button", onclick: back }, "Back"),
+        h("button", { class: "btn", type: "button", onclick: () => { location.hash = nextHash(next); } }, icon("play"), "Play next episode"))));
+    overlay.hidden = false;
+    overlay.querySelector(".btn-primary").focus();
   }
   video.addEventListener("error", async () => {
     if (ended || !video.getAttribute("src")) return;
@@ -684,7 +712,7 @@ export async function playerView({ match, params }) {
     set("seekto", (d) => seekTo(d.seekTime * 1000));
     set("previoustrack", null);
     set("nexttrack", item.kind === "episode" && item.next_episode ? () => {
-      location.hash = peerId ? `#/peer/${peerId}/play/${item.next_episode.id}` : `#/play/${item.next_episode.id}`;
+      location.hash = nextHash(item.next_episode);
     } : null);
     for (const ev of ["play", "pause", "seeked", "loadedmetadata"]) video.addEventListener(ev, sessionPosition);
     video.addEventListener("play", () => { ms.playbackState = "playing"; });

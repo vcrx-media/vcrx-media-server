@@ -9,11 +9,16 @@ import { dueDate, returnButton } from "./lend.js";
 import { applyWash } from "../wash.js";
 import { playOnTV } from "../remote.js";
 import { scroller } from "./home.js";
+import { playPath } from "./player.js";
 
 // The details page for a movie, show, season or episode.
 export async function itemView({ match, params }) {
   const id = Number(match[1]);
   const item = await api(`/items/${id}`);
+  // From a pick for several people: Play starts the episode picked for them all, or
+  // nothing when it is gone, never the next one by the caller's rules alone.
+  const picked = item.kind === "show" && Number(params.get("episode"));
+  if (picked) item.next_episode = await api(`/items/${picked}`).catch(() => null);
   const playable = item.kind === "movie" || item.kind === "episode";
   const isAdmin = !!(state.me && state.me.is_admin);
   const [children, history] = await Promise.all([
@@ -152,11 +157,7 @@ function actions(item) {
         h("option", { value: v.id }, versionLabel(v) || `Version ${i + 1}`)));
     }
     const playUrl = (start) => {
-      const q = new URLSearchParams();
-      if (versionSel) q.set("version", versionSel.value);
-      if (start !== undefined) q.set("start", String(start));
-      const qs = q.toString();
-      return `/play/${item.id}${qs ? "?" + qs : ""}`;
+      return playPath(item.id, { ...(versionSel ? { version: versionSel.value } : {}), ...(start !== undefined ? { start } : {}) });
     };
     if (w.position_ms > 0 && !w.played) {
       row.append(
@@ -181,7 +182,7 @@ function actions(item) {
     }
   } else if (item.next_episode) {
     const n = item.next_episode;
-    row.append(h("button", { class: "btn btn-primary btn-large", type: "button", onclick: () => go(`/play/${n.id}`) }, icon("play"),
+    row.append(h("button", { class: "btn btn-primary btn-large", type: "button", onclick: () => go(playPath(n.id)) }, icon("play"),
       `${n.watch && n.watch.position_ms > 0 ? "Resume" : "Play"} ${episodeCode(n)}`));
   }
   row.append(...extraActions(item));
@@ -399,7 +400,7 @@ function episodeCard(ep) {
   const where = w.played ? "Watched" : w.position_ms > 0 && w.duration_ms ? `${clock(Math.max(0, w.duration_ms - w.position_ms))} left` : runtime(ep.runtime_ms);
   const link = h("a", { class: "card landscape ep-link", href: `#/item/${ep.id}` }, cardArt(ep, { landscape: true }),
     h("div", { class: "title" }, name), h("div", { class: "sub" }, [code, where].filter(Boolean).join(" · ")));
-  const play = h("button", { class: "ep-play", type: "button", "aria-label": `Play ${code} ${ep.title}`.trim(), onclick: () => go(`/play/${ep.id}`) },
+  const play = h("button", { class: "ep-play", type: "button", "aria-label": `Play ${code} ${ep.title}`.trim(), onclick: () => go(playPath(ep.id)) },
     h("span", {}, icon("play")));
   return h("div", { class: "ep-card" + (w.played ? " watched" : "") }, link, play);
 }

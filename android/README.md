@@ -70,7 +70,7 @@ The unit tests are plain JVM tests of the logic that decides things: the token s
 2. Open it. Android asks you to allow installs from the app you opened it with (Files, Chrome): allow it once, then Install.
 3. Open VCRX, enter your server (for example `192.168.1.20`, which becomes `http://192.168.1.20:3750`), and sign in, or tap **Open an invite link** and paste the link from the server's Settings > Devices.
 
-To update, install a newer APK signed with the same key over the old one; sign-in and downloads stay.
+To update, use **App updates** in the app's Settings ([APP-UPDATES.md](../docs/APP-UPDATES.md#update-an-app)), or install a newer APK signed with the same key over the old one; sign-in and downloads stay.
 
 ## Android Auto
 

@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"strconv"
@@ -338,12 +339,6 @@ func (p *picker) nextEpisodes(shows []int64) error {
 		if err := rows.Scan(&id, &st.id, &ep.first, &st.played, &st.pos, &st.lastAt, &ep.rating, &ep.runtimeMs); err != nil {
 			return err
 		}
-		// An episode's own rating that is not a known one, such as NR, is not
-		// for kids. One with none of its own goes by its show's, which the
-		// policy has checked.
-		if own := strings.TrimSpace(ep.rating); p.want.Audience == "kids" && own != "" && policy.ContentRatingRank(own) < 0 {
-			return nil
-		}
 		ep.id, ep.played = st.id, st.played
 		states[id] = append(states[id], st)
 		eps[st.id] = ep
@@ -410,7 +405,9 @@ func (p *picker) load(chosen []*pickTitle) ([]Pick, error) {
 		pick := Pick{Overview: plots[t.id], Genres: append([]string{}, t.genres...),
 			Confidence: []string{"high", "medium", "low", "low"}[t.unknowns()], Reasons: p.reasons(t, common[t.id])}
 		item := byID[t.id]
+		rating := p.opened[t.id].rating
 		if ep := p.opened[t.id].ep; ep != nil {
+			rating = cmp.Or(ep.rating, rating)
 			if pick.Episode = byID[ep.id]; pick.Episode == nil {
 				continue // gone since it was opened
 			}
@@ -419,6 +416,9 @@ func (p *picker) load(chosen []*pickTitle) ([]Pick, error) {
 			continue
 		}
 		pick.Item = *item
+		if rating != "" {
+			pick.ContentRating = &rating
+		}
 		out = append(out, pick)
 	}
 	return out, nil

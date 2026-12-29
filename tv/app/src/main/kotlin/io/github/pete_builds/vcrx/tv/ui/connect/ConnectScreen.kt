@@ -44,11 +44,12 @@ import io.github.pete_builds.vcrx.tv.ui.components.Wordmark
 import io.github.pete_builds.vcrx.tv.ui.graphViewModel
 import io.github.pete_builds.vcrx.tv.ui.theme.Gray
 import io.github.pete_builds.vcrx.tv.ui.theme.Accent
+import io.github.pete_builds.vcrx.update.API_VERSION
+import io.github.pete_builds.vcrx.update.serverTooNew
 import kotlinx.coroutines.launch
 
 /** The contract's fixed product id in GET /api/v1/server, not a display name. */
 const val PRODUCT = "vcrx-media-server"
-const val API_VERSION = 1
 
 /** At most this many found servers are listed, so the address field and buttons stay in reach. */
 private const val MAX_SHOWN_SERVERS = 3
@@ -140,7 +141,11 @@ class ConnectViewModel(private val graph: AppGraph) : ViewModel() {
                 when {
                     info.product != PRODUCT -> error = graph.resources.getString(R.string.error_not_server, base)
                     info.apiVersion != API_VERSION ->
-                        error = "This server speaks API version ${info.apiVersion}; this app needs version $API_VERSION."
+                        error = if (serverTooNew(info.apiVersion)) {
+                            "This server is newer than this app supports. Update the app from the VCRX release page."
+                        } else {
+                            "This server is too old for this app. Update the server."
+                        }
                     else -> {
                         val sameServer = graph.settings.serverUrl == base
                         graph.settings.serverUrl = base

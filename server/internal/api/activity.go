@@ -141,7 +141,7 @@ func (c ctxReader) Read(p []byte) (int, error) {
 func (c ctxReader) Seek(off int64, whence int) (int64, error) { return c.rs.Seek(off, whence) }
 
 func (s *Server) activityNow(w http.ResponseWriter, r *http.Request) {
-	out, err := s.Activity.NowPlaying(r.Context())
+	out, err := s.Activity.NowPlaying(r.Context(), s.casts.playing())
 	if err != nil {
 		s.internal(w, r, err)
 		return

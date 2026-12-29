@@ -40,6 +40,7 @@ fun SettingsScreen(onSwitchProfile: () -> Unit, onSignedOut: () -> Unit) {
         if (invited) Text("An invited device: it streams but cannot download.", color = Brand.Muted)
         if (!invited) BrandButton("Switch profile", onClick = onSwitchProfile)
         QuietButton("Sign out", onClick = { confirm = true })
+        UpdateSection()
         Text("About", style = SectionTitle)
         Text("VCRX for Android ${BuildConfig.VERSION_NAME}", color = Brand.Muted)
         Text("Free software under the AGPL. No telemetry; it talks only to your server.", color = Brand.Muted, style = MaterialTheme.typography.bodySmall)
