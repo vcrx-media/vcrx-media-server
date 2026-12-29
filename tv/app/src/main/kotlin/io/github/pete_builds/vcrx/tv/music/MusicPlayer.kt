@@ -446,7 +446,7 @@ class MusicPlayer private constructor(private val context: Context, private val 
         listenJob = scope.launch {
             val session = try {
                 if (listens.enabled) {
-                    listens.get(track.id)
+                    listens.get(track.id) ?: return@launch
                 } else {
                     graph.api.musicListen(track.id, capabilities()).let { OpenListen(it.sessionId, it.heartbeatIntervalMs) }
                 }

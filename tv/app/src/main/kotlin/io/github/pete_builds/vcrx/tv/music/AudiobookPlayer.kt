@@ -288,7 +288,7 @@ class AudiobookPlayer private constructor(private val context: Context, private 
         listenJob = scope.launch {
             val session = try {
                 if (listens.enabled) {
-                    listens.get(file.id)
+                    listens.get(file.id) ?: return@launch
                 } else {
                     graph.api.audiobookListen(file.id, capabilities()).let { OpenListen(it.sessionId, it.heartbeatIntervalMs) }
                 }
