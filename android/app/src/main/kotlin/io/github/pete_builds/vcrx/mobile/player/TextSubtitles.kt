@@ -11,6 +11,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * The text subtitle on screen: its file, asked for with [ask], drawn in file time.
@@ -40,7 +41,7 @@ internal class TextSubtitles(
             } catch (_: ApiException) {
                 null
             }
-            // A cancelled request can still fail: the read of its body is not interrupted.
+            // A request can still end just after its cancel, with the file or an error.
             ensureActive()
             if (answer != null) {
                 cues = WebVtt.parse(String(answer.bytes, Charsets.UTF_8))
@@ -55,19 +56,13 @@ internal class TextSubtitles(
     fun at(positionMs: Long): String? = if (cues.isEmpty()) null else WebVtt.at(cues, positionMs)
 
     /** Null when the server takes too long to read the track out of the file. */
-    private suspend fun load(url: String): SubtitleAnswer.Ready? {
-        var waited = 0L
-        while (waited <= GIVE_UP_MS) {
-            when (val answer = ask(url)) {
-                is SubtitleAnswer.Ready -> return answer
-                is SubtitleAnswer.Preparing -> {
-                    val pause = (answer.retryAfterSeconds ?: 5).coerceIn(2, 15) * 1000L
-                    delay(pause)
-                    waited += pause
-                }
-            }
+    private suspend fun load(url: String): SubtitleAnswer.Ready? = withTimeoutOrNull(GIVE_UP_MS) {
+        var answer = ask(url)
+        while (answer is SubtitleAnswer.Preparing) {
+            delay((answer.retryAfterSeconds ?: 5).coerceIn(2, 15) * 1000L)
+            answer = ask(url)
         }
-        return null
+        answer as SubtitleAnswer.Ready
     }
 
     private companion object {

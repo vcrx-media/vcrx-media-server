@@ -8,7 +8,6 @@ import java.io.File
 import java.io.IOException
 import java.io.OutputStream
 import java.security.MessageDigest
-import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -44,10 +43,10 @@ class UpdateDownload(
                 api.appFile(platform, file) { source ->
                     val chunk = ByteArray(64 * 1024)
                     while (true) {
-                        coroutineContext.ensureActive()
+                        ensureActive()
                         val n = source.read(chunk)
                         // The read may have waited past a cancel: nothing more is reported then.
-                        coroutineContext.ensureActive()
+                        ensureActive()
                         if (n < 0) break
                         received += n
                         if (received > file.size) throw UpdateRefused(Refusal.WRONG_FILE)

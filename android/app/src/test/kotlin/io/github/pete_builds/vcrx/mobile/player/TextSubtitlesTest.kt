@@ -6,6 +6,7 @@ import io.github.pete_builds.vcrx.net.SubtitleSource
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -55,7 +56,19 @@ class TextSubtitlesTest {
         assertEquals("still waiting", slow to 0, subtitles.choice to messages)
         scope.advanceUntilIdle()
         assertEquals(null to 1, subtitles.choice to messages)
-        assertEquals(20 * 60_000L + 10_000, scope.currentTime)
+        assertEquals(20 * 60_000L, scope.currentTime)
+    }
+
+    /** Each answer takes 9 seconds and the pause after it 10: both count, and the limit ends a request that is still open. */
+    @Test
+    fun theTimeTheRequestsTakeCountsToo() {
+        val busy = TextSubtitles(scope, { url -> delay(9_000).let { answer(url) } }) { messages++ }
+        busy.choose(slow)
+        scope.advanceTimeBy(20 * 60_000L)
+        assertEquals("still waiting", slow to 0, busy.choice to messages)
+        scope.advanceUntilIdle()
+        assertEquals(null to 1, busy.choice to messages)
+        assertEquals(20 * 60_000L, scope.currentTime)
     }
 
     /** The forced subtitle is asked for first, and its answer can come after that of the viewer's pick. */
@@ -82,7 +95,7 @@ class TextSubtitlesTest {
         assertNull(late.at(1_500))
     }
 
-    /** The read of a body goes on after the cancel, so its end still arrives, as a file or as an error. */
+    /** A request can still end just after its cancel, as a file or as an error. */
     @Test
     fun aRequestThatEndsAfterItsCancelChangesNothing() {
         for (left in listOf(broken, good)) {
