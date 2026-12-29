@@ -429,6 +429,8 @@ export async function guideChecks({ s, base, evaluate, press, fail, net, onEvent
     await press("ArrowDown", "ArrowDown", 40);
     await press("f", "KeyF", 70, "f");
     now = await look(`lines().length === 1`);
+    // The page changes before the server has answered.
+    for (let i = 0; i < 40 && (await mine()) !== now.first; i++) await sleep(100);
     expect("F there takes one off, and the row goes", now.first === (await mine()) && now.lines === 1 && now.focus === "Guide", now);
     await press("f", "KeyF", 70, "f");
     now = await look(`group() === "All channels"`);
