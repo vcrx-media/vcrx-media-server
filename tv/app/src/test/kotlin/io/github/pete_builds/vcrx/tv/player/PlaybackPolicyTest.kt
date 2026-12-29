@@ -2,6 +2,8 @@ package io.github.pete_builds.vcrx.tv.player
 
 import androidx.media3.common.Player
 import io.github.pete_builds.vcrx.net.Track
+import io.github.pete_builds.vcrx.player.SeekSteps
+import io.github.pete_builds.vcrx.player.StreamKinds
 import io.github.pete_builds.vcrx.tv.settings.AudioPrefs
 import io.github.pete_builds.vcrx.tv.settings.PlaybackPrefs
 import io.github.pete_builds.vcrx.tv.settings.ResumeMode

@@ -17,8 +17,12 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.extractor.DefaultExtractorsFactory
+import io.github.pete_builds.vcrx.music.ListenSessions
+import io.github.pete_builds.vcrx.music.OpenListen
+import io.github.pete_builds.vcrx.music.PodcastPlayback
+import io.github.pete_builds.vcrx.music.ProgressClock
 import io.github.pete_builds.vcrx.tv.AppGraph
-import io.github.pete_builds.vcrx.caps.CapabilityProbe
+import io.github.pete_builds.vcrx.caps.tvCapabilities
 import io.github.pete_builds.vcrx.dlna.DlnaEntry
 import io.github.pete_builds.vcrx.dlna.DlnaMediaSourceFactory
 import io.github.pete_builds.vcrx.dlna.DlnaUri
@@ -108,7 +112,7 @@ class MusicPlayer private constructor(private val context: Context, private val 
     private var listenSession: String? = null
     private var listenTrack: Long? = null
     private var listenJob: Job? = null
-    private val listens = ListenSessions(Regex("/api/v1/music/tracks/(\\d+)/")) { id ->
+    private val listens = ListenSessions(ListenSessions.TRACKS) { id ->
         graph.api.musicListen(id, capabilities()).let { OpenListen(it.sessionId, it.heartbeatIntervalMs) }
     }
     private var ticker: Job? = null
@@ -174,7 +178,7 @@ class MusicPlayer private constructor(private val context: Context, private val 
     }
 
     private suspend fun capabilities(): Capabilities =
-        caps ?: withContext(Dispatchers.Default) { musicCapabilities(CapabilityProbe.probe(context)) }.also { caps = it }
+        caps ?: withContext(Dispatchers.Default) { musicCapabilities(tvCapabilities(context)) }.also { caps = it }
 
     private suspend fun fetch(request: MusicQueueRequest): List<MusicTrack> = graph.api.musicQueue(request)
 
