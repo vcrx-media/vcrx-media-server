@@ -55,7 +55,7 @@ export async function picksGuards({ s, base, evaluate, fail, helpers, exceptions
 
       // Restricted: Play and Details both say that nothing else may start.
       const details = cards()[0].querySelector('[aria-label^="Details"]').getAttribute("href");
-      if (!details.endsWith("?just=1")) return "Details of a pick made with a kid leads to " + details;
+      if (!/\\?just=1(&episode=\\d+)?$/.test(details)) return "Details of a pick made with a kid leads to " + details;
 
       // Not answered: nothing kept shows. Then the kid's limit is lower.
       on((path) => (path === "/picks" ? Promise.reject(new TypeError("offline")) : null));
@@ -134,7 +134,49 @@ export async function picksGuards({ s, base, evaluate, fail, helpers, exceptions
     await at("#/item/" + show + "?just=1", () => document.querySelector(".hero .btn-primary") && document.querySelector(".ep-play"));
     document.querySelector(".hero .btn-primary").click();
     await until(playing);
-    if (!location.hash.endsWith("just=1")) return "Play on the page of a restricted pick leads to " + location.hash;`);
+    if (!location.hash.endsWith("just=1")) return "Play on the page of a restricted pick leads to " + location.hash;
+
+    // And to the episode picked, not the show's next one by the caller's rules alone.
+    await choices();
+    kind("episode");
+    document.querySelector('input[name="pick-audience"][value="family"]').click();
+    await pressButton("Find something");
+    const card = cards()[0], own = card.dataset.item;
+    card.querySelector(".btn-primary").click();
+    await until(playing);
+    const picked = location.hash.match(/play\\/(\\d+)/)[1], other = String(first) === picked ? show : first;
+    await at("#/", () => document.querySelector(".picks-entry"));
+    await at("#/picks", () => cards().length);
+    on((path, method, body, go) => (path === "/items/" + own ? go().then((r) => r.json()).then((it) => json({ ...it, next_episode: { ...it.next_episode, id: Number(other) } })) : null));
+    document.querySelector('.pick[data-item="' + own + '"] [aria-label^="Details"]').click();
+    await until(() => document.querySelector(".hero .btn-primary"));
+    document.querySelector(".hero .btn-primary").click();
+    await until(playing);
+    if (!location.hash.startsWith("#/play/" + picked + "?")) return "picked episode " + picked + ", but Play on its page leads to " + location.hash;`);
+
+  await check("choices that arrive for a page left before", `
+    await choices();
+    const held = gate(), asked = [];
+    let n = 0;
+    const some = (people) => json({ genres: [], decades: [], people, sharing: null });
+    const ana = { id: 987654, name: "Ana", kid: false, color: "#008F11", avatar_url: null };
+    on((path, method, body) => {
+      if (path === "/picks/options") return n++ === 0 ? held.p.then(() => some([])) : some([ana]);
+      if (path !== "/picks") return null;
+      asked.push(body.with);
+      return json({ seed: 1, relaxed: [], more: false, restricted: true, picks: [], empty: "nothing", message: "Nothing." });
+    });
+    await at("#/", () => document.querySelector(".picks-entry"));
+    location.hash = "#/picks";
+    await until(() => n === 1);
+    await at("#/", () => document.querySelector(".picks-entry"));
+    await at("#/picks", () => document.querySelector(".pick-people input"));
+    document.querySelector(".pick-people input").click();
+    held.open();
+    await sleep(300);
+    if (!document.querySelector(".pick-people input").checked) return "the person is no longer checked";
+    await pressButton("Find something");
+    if (String(asked) !== "987654") return "asked with " + JSON.stringify(asked) + ", though Ana is checked";`);
 
   await check("an answer overtaken by another", `
     await choices();
@@ -223,6 +265,34 @@ export async function picksGuards({ s, base, evaluate, fail, helpers, exceptions
     await until(() => !box().disabled);
     if ((await api("/picks/options")).sharing.on !== was) return "it did not go back";`);
 
+  await check("sharing on its way while the page is drawn again", `
+    await choices();
+    const box = () => [...document.querySelectorAll(".pick-foot label")].find((l) => l.innerText.includes("include me")).querySelector("input");
+    const held = gate(), was = box().checked;
+    let sent = 0;
+    on((path, method, body, go) => (path === "/me/shared-picks" && ++sent ? held.p.then(go) : null));
+    box().click();
+    await pressButton("Find something");
+    await answered(() => button("Change choices").click());
+    if (box().checked === was || !box().disabled) return "drawn again: checked " + box().checked + ", disabled " + box().disabled;
+    box().click();
+    held.open();
+    await until(() => !box().disabled);
+    if (box().checked === was || sent !== 1) return "after saving: " + box().checked + ", writes " + sent;
+    // Refused, it goes back, on the page drawn since too.
+    const no = gate();
+    on((path) => (path === "/me/shared-picks" ? no.p.then(() => new Response('{"message":"Not now."}', { status: 500, headers: { "Content-Type": "application/json" } })) : null));
+    box().click();
+    await pressButton("Find something");
+    await answered(() => button("Change choices").click());
+    no.open();
+    await until(() => !box().disabled);
+    if (box().checked === was) return "after a refusal it shows what was not saved";
+    off();
+    box().click();
+    await until(() => !box().disabled);
+    if ((await api("/picks/options")).sharing.on !== was) return "it did not go back";`);
+
   await check("a very large library", `
     await choices();
     const asked = [];
@@ -247,7 +317,7 @@ export async function picksGuards({ s, base, evaluate, fail, helpers, exceptions
     await choices();
     document.body.classList.add("has-music-bar");
     await sleep(100);
-    const bar = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--music-bar-h"));
+    const bar = parseFloat(getComputedStyle(document.body).getPropertyValue("--music-bar-h"));
     const free = document.getElementById("tabbar").getBoundingClientRect().top - bar;
     const bottom = document.querySelector(".pick-form .pick-go").getBoundingClientRect().bottom;
     const scrolls = document.documentElement.scrollHeight > innerHeight + 200;

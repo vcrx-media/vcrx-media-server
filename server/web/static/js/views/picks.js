@@ -35,11 +35,13 @@ let saving = Promise.resolve();
 
 export async function picksView() {
   if (kept.user !== state.me.id) kept = fresh(state.me.id);
-  kept.turn++;
+  const mine = kept, turn = ++kept.turn;
   const page = h("div", { class: "picks" });
+  const view = { el: page, title: "What should we watch?" };
   await saving;
   // Read again on each visit: someone may have stopped sharing.
   const options = await api("/picks/options");
+  if (mine !== kept || turn !== mine.turn) return view; // left since: the choices are a later visit's
   const people = new Set(options.people.map((p) => p.id));
   if (kept.want.with.some((id) => !people.has(id))) {
     kept.want.with = kept.want.with.filter((id) => people.has(id));
@@ -48,7 +50,7 @@ export async function picksView() {
   }
   const redraw = () => (kept.answer ? drawPicks(page, options, redraw) : drawChoices(page, options, redraw));
   await showKept(page, redraw);
-  return { el: page, title: "What should we watch?" };
+  return view;
 }
 
 // showKept asks the server about the picks kept from before, then shows them:
@@ -150,25 +152,32 @@ function footer(options, redraw) {
     dismissed.disabled = false;
   });
   let sharing = null;
-  if (options.sharing && options.sharing.can_change) {
-    sharing = check("Let others in the household include me", options.sharing.on, async (on, box) => {
-      // One change at a time, so that the last one made is the one that stays.
+  const share = options.sharing;
+  if (share && share.can_change) {
+    // One change at a time, so that the last one made is the one that stays. The
+    // page may be drawn again meanwhile: share has what is on its way (next) and
+    // the box on the page now.
+    sharing = check("Let others in the household include me", share.next ?? share.on, async (on, box) => {
       const focused = document.activeElement === box;
+      share.next = on;
       box.disabled = true;
       let saved;
       saving = new Promise((r) => { saved = r; });
       try {
         await api("/me/shared-picks", { method: "PUT", body: { shared: on } });
-        options.sharing.on = on;
+        share.on = on;
         toast(on ? "Others can include you now" : "Others can no longer include you");
       } catch (e) {
-        box.checked = !on;
         toast(e.message);
       }
       saved();
-      box.disabled = false;
-      if (focused) box.focus();
+      share.next = null;
+      share.box.checked = share.on;
+      share.box.disabled = false;
+      if (focused && share.box === box) box.focus();
     });
+    share.box = sharing.querySelector("input");
+    share.box.disabled = share.next != null;
   }
   return h("div", { class: "pick-foot" }, sharing,
     sharing ? h("p", { class: "muted pick-hint" }, "They get titles you may both open. They never see what you have watched.") : null,
@@ -280,7 +289,8 @@ function pickCard(pick, answer) {
   const resume = w.position_ms > 0 && !w.played;
   const code = ep ? episodeCode(ep) : "";
   // A restricted pick carries that on to its page and the player: see justThis.
-  const page = `/item/${it.id}${answer.restricted ? "?just=1" : ""}`;
+  // So does its episode: the show's own next one goes by the caller's rules alone.
+  const page = `/item/${it.id}${answer.restricted ? `?just=1${ep ? `&episode=${ep.id}` : ""}` : ""}`;
   // Wide art where there is some, else the poster over its own blur.
   const art = h("a", { class: "pick-art", href: `#${page}`, tabindex: "-1", "aria-hidden": "true" });
   const poster = () => {

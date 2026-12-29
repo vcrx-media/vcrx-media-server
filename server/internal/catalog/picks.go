@@ -57,7 +57,8 @@ type PicksQuery struct {
 	Exclude []int64 `json:"exclude"`
 	Limit   int     `json:"limit"`
 	// Only asks again about titles picked before, instead of for new ones: which
-	// of them may still be shown, as they are now.
+	// of them may still be shown, as they are now. Nil is not asking; an empty
+	// list asks about none, and gets none.
 	Only []int64 `json:"only"`
 }
 
@@ -177,7 +178,7 @@ func (c *Catalog) Picks(ctx context.Context, pol policy.Policy, userID int64, ot
 	}
 	out := Picks{Seed: *want.Seed, Picks: []Pick{}, Relaxed: []RelaxedChoice{},
 		Restricted: want.Audience == "kids" || want.Audience == "family" || len(others) > 0}
-	if len(want.Only) > 0 {
+	if want.Only != nil {
 		chosen, err := p.still(want.Only)
 		if err != nil {
 			return Picks{}, err

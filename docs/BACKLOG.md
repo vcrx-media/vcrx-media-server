@@ -19,7 +19,7 @@ What VCRX lacks most is maturity rather than features. In this order:
 3. **Playback tests with real files** (item 18): Dolby Vision, 4K HDR and surround sound on a real TV.
 4. ~~An ARM image and a Linux installer (item 19)~~ (built; not yet published from a real tag).
 5. **Two or three installs by friends**, on their own machines, fixing whatever trips them up (item 20).
-6. **The next device** (Apple TV, iPhone, Roku or another), chosen by what those people use. If nobody asks, build none.
+6. **The next devices: iPhone and iPad, then Apple TV** (chosen 2026-12-29). A playback trial comes first; if it is not good enough, the work stops there. Apple TV gets screens of its own, made for its remote. The plan and its costs are in [How the apps share code](adr/SHARED-CLIENT-ARCHITECTURE.md). Any device after those is chosen by what those people use.
 
 ## Asked for (Pete, 2026-11-30)
 
@@ -122,11 +122,11 @@ Also asked the same day: item 1 above, changed to a splash animation, and items 
 
 **Shape of the work:** server and web. Let an admin rename a library in Settings > Libraries, keeping its id, items, grants and watch history, and make a library declared in `vcrx.yaml` keep its link after the rename, so the next restart does not add it again. Every app then shows the new name with no change of its own. Also change the library type's label from "TV" to "TV Shows" in `views/manage.js` and `views/dlna.js`. Test that a rename followed by a restart leaves one library with its watch history.
 
-### 11. A full IPTV guide (the TV grid is built in #277; the web grid is left)
+### 11. ~~A full IPTV guide~~ (the TV grid is built in #277, the web grid after it)
 
 **Asked:** the guide grid left over from item 6.
 
-**Today:** the IPTV screen shows what is on now and next for each channel. There is no view of the evening ahead in any app. The server already has the route for it, `GET /api/v1/live/guide`, so the work is in the clients.
+**Today:** the IPTV screen shows what is on now and next for each channel. There was no view of the evening ahead in any app. The server already has the route for it, `GET /api/v1/live/guide`, so the work is in the clients.
 
 **Shape of the work:** TV first, then the web. Channels down the side and time across the top, opening on now, with the same groups and favourites as the IPTV screen. Choosing what is on now plays the channel; choosing something later shows its details. Load only the channels and hours on screen, since a guide can hold tens of thousands of programmes.
 
@@ -206,19 +206,20 @@ Found while building or reviewing the items above. None loses data; most need an
 
 - ~~Web: the "Playback failed" box stays after a seek that then works.~~ (fixed)
 - ~~Web: after leaving in the middle of a subtitle switch, its message can still show on the next page.~~ (fixed)
-- Phone: a seek while a converted film is paused starts it.
-- Phone: Home pressed while a converted stream loads closes the player instead of opening the small window.
-- Phone: after a failed seek the error shows while the old stream plays on.
-- Phone: a text subtitle picked before the first stream opens is replaced by the forced one.
-- Phone: a drag on the music slider is not reset when the song changes under it.
+- ~~Phone: a seek while a converted film is paused starts it.~~ (fixed)
+- ~~Phone: Home pressed while a converted stream loads closes the player instead of opening the small window.~~ (fixed)
+- ~~Phone: after a failed seek the error shows while the old stream plays on.~~ (fixed)
+- ~~Phone: a text subtitle picked before the first stream opens is replaced by the forced one.~~ (fixed)
+- ~~Phone: a drag on the music slider is not reset when the song changes under it.~~ (fixed)
 - A drawn-in picture subtitle on a narrow phone video is small; nobody has looked at one.
 - TV: the screen does not go black while a dialog is open, so one left open for hours of music is a still picture.
-- TV: the IPTV guide's cache should drop what was used longest ago.
+- ~~TV: the IPTV guide's cache should drop what was used longest ago.~~ (fixed)
 
 **Lists**
 
 - Android Auto reads an audiobook or podcast list again for each page the car asks for. A kept list must not outlive a profile switch.
-- Music albums and artists are still asked for once, 500 at most.
+- ~~Music albums and artists are still asked for once, 500 at most.~~ (fixed)
+- Phone: a film or show library lists 500 titles at most. The rest is reached by search only.
 
 **Server**
 

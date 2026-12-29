@@ -14,6 +14,10 @@ import { playPath } from "./player.js";
 export async function itemView({ match, params }) {
   const id = Number(match[1]);
   const item = await api(`/items/${id}`);
+  // From a pick for several people: Play starts the episode picked for them all, or
+  // nothing when it is gone, never the next one by the caller's rules alone.
+  const picked = item.kind === "show" && Number(params.get("episode"));
+  if (picked) item.next_episode = await api(`/items/${picked}`).catch(() => null);
   const playable = item.kind === "movie" || item.kind === "episode";
   const isAdmin = !!(state.me && state.me.is_admin);
   const [children, history] = await Promise.all([

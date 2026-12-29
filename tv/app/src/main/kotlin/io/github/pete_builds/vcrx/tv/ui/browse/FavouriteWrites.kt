@@ -12,7 +12,7 @@ import kotlinx.coroutines.launch
 class FavouriteWrites(
     private val scope: CoroutineScope,
     private val send: suspend (channelId: Long, on: Boolean) -> Unit,
-    /** The server refused the newest state for a channel: put the screen back. */
+    /** The server refused the newest state for a channel: put the screen back to [on], the last state it confirmed. */
     private val failed: (channelId: Long, on: Boolean) -> Unit,
     /** No write is on its way any more. */
     private val idle: () -> Unit = {},
@@ -36,17 +36,19 @@ class FavouriteWrites(
      */
     fun current(start: Mark): Boolean = start.idle && start.edits == edits && writing.isEmpty()
 
-    /** The channel should now be a favourite ([on]) or not. */
+    /** The channel should now be a favourite ([on]) or not; it was the opposite until now. */
     fun set(channelId: Long, on: Boolean) {
         edits++
         wanted[channelId] = on
         if (!writing.add(channelId)) return
         scope.launch {
+            var stored = !on
             try {
                 while (true) {
                     val want = wanted[channelId] ?: break
                     val ok = try {
                         send(channelId, want)
+                        stored = want
                         true
                     } catch (e: CancellationException) {
                         throw e
@@ -56,7 +58,7 @@ class FavouriteWrites(
                     // Held again meanwhile: send the newest, if it differs.
                     if (wanted[channelId] != want) continue
                     wanted.remove(channelId)
-                    if (!ok) failed(channelId, want)
+                    if (!ok && stored != want) failed(channelId, stored)
                 }
             } finally {
                 writing.remove(channelId)

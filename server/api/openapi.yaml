@@ -5108,7 +5108,7 @@ components:
         seed: { type: [integer, "null"], description: Repeats an answer. Leave out for a new shuffle; the answer says which seed it used. }
         exclude: { type: array, maxItems: 1000, items: { type: integer }, description: "Item ids already shown, for a fresh set. Their other copies are left out too." }
         limit: { type: integer, minimum: 1, maximum: 12, default: 3 }
-        only: { type: array, maxItems: 12, items: { type: integer }, description: "Item ids picked before. The answer is which of them may still be shown, in this order, with their watch state now; exclude, limit and the choices that can be dropped do not count, relaxed is empty and more false. Ask this before showing kept picks again: access may have changed." }
+        only: { type: [array, "null"], maxItems: 12, items: { type: integer }, description: "Item ids picked before. Leave out, or null, to ask for new picks: an empty list asks about none and is answered with none (empty is gone). The answer is which of them may still be shown, in this order, with their watch state now; exclude, limit and the choices that can be dropped do not count, relaxed is empty and more false. Ask this before showing kept picks again: access may have changed." }
     Picks:
       type: object
       required: [seed, picks, relaxed, more, restricted]

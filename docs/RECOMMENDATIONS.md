@@ -77,7 +77,7 @@ Invited devices, linked servers and accounts outside the household get picks fro
 
 A trailer before a film, and the next episode after one, go by the rules of the person signed in. A pick for kids, for a family or for several people may have stricter rules than that. So the server marks those answers `restricted`, and then nothing starts by itself: no trailer or pre-roll comes before the pick, and after an episode the player says that the next one waits for you. You can still start it yourself.
 
-The address of the player carries this (`just=1`), and so does the pick's own page, for the Play buttons on it. A title opened in another way, such as from Home, plays as usual.
+The address of the player carries this (`just=1`), and so does the pick's own page, for the Play buttons on it. For a show that page also carries the episode that was picked (`episode=`), so Play there starts the episode that is open to everyone. The show's usual next episode goes by the rules of the person signed in alone. A title opened in another way, such as from Home, plays as usual.
 
 The TV app keeps to the same rule, for the pick and for its Details page. The phone app plays no trailers and no next episode by itself.
 

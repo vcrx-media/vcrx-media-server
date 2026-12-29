@@ -851,8 +851,10 @@ func TestPicksAskedAboutAgain(t *testing.T) {
 	want("dismissed since", again(PicksQuery{}), "Two", "Serial", "One")
 	f.runs(two, 200)
 	want("longer than the limit", again(PicksQuery{MaxMinutes: 150}), "Serial", "One")
-	if p := f.picks(f.friend, PicksQuery{Only: []int64{three}}); p.Empty != "gone" || p.Message == "" {
-		t.Errorf("none left: empty %q, message %q", p.Empty, p.Message)
+	for what, only := range map[string][]int64{"none left": {three}, "none asked about": {}} {
+		if p := f.picks(f.friend, PicksQuery{Only: only}); len(p.Picks) > 0 || p.Empty != "gone" || p.Message == "" {
+			t.Errorf("%s: %d picks, empty %q, message %q", what, len(p.Picks), p.Empty, p.Message)
+		}
 	}
 }
 
