@@ -1209,9 +1209,14 @@ async function main() {
       holding = false;
       for (const requestId of held) await s("Fetch.continueRequest", { requestId }).catch(() => {});
       await sleep(2500);
-      const at = await evaluate(`return Number(document.querySelector(".player .pc-bar").value);`);
-      await net.stopIntercepting();
       const [from, to] = c.hold ? [first, later] : [0, later];
+      // The bar moves once the released stream plays, which a busy machine can
+      // take longer than that to start.
+      const at = await evaluate(`
+        const at = () => Number(document.querySelector(".player .pc-bar").value);
+        ${wait(`at() >= ${from} && at() < ${to}`)}
+        return at();`);
+      await net.stopIntercepting();
       if (failed < Math.max(1, c.fail)) fail("picture subtitles", `${c.name}: nothing was made to fail`);
       else if (!(at >= from && at < to)) fail("picture subtitles", `${c.name}: the bar says ${at}, want ${from} or a little on`);
       else console.log(`  ${c.name}: the position is the stream's`);

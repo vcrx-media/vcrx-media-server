@@ -127,7 +127,7 @@ class AppGraph(context: Context) {
         val user = me ?: api.me()
         val allowed = !user.contentLimited && api.profiles().let { r ->
             val kid = HomeNetworkAccess.kidOf(r.profiles.associate { it.id to it.kid }, r.currentId, user.id)
-            HomeNetworkAccess.allowed(known = true, invited = user.kind == "token", kid = kid, limited = false)
+            HomeNetworkAccess.allowed(known = true, invited = user.isInvitedDevice, kid = kid, limited = false)
         }
         if (!allowed) {
             MusicPlayer.stopHomeNetwork()

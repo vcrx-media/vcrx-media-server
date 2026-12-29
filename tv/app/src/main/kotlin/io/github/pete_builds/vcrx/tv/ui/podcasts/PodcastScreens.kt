@@ -51,11 +51,11 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewModelScope
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
+import io.github.pete_builds.vcrx.music.PodcastPlayback
 import io.github.pete_builds.vcrx.tv.AppGraph
 import io.github.pete_builds.vcrx.tv.graph
 import io.github.pete_builds.vcrx.tv.music.MusicPlayer
 import io.github.pete_builds.vcrx.tv.music.MusicState
-import io.github.pete_builds.vcrx.tv.music.PodcastPlayback
 import io.github.pete_builds.vcrx.net.ApiException
 import io.github.pete_builds.vcrx.net.Podcast
 import io.github.pete_builds.vcrx.net.PodcastCategories

@@ -18,8 +18,10 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.extractor.DefaultExtractorsFactory
+import io.github.pete_builds.vcrx.music.ListenSessions
+import io.github.pete_builds.vcrx.music.OpenListen
 import io.github.pete_builds.vcrx.tv.AppGraph
-import io.github.pete_builds.vcrx.caps.CapabilityProbe
+import io.github.pete_builds.vcrx.caps.tvCapabilities
 import io.github.pete_builds.vcrx.music.BookPosition
 import io.github.pete_builds.vcrx.net.ApiException
 import io.github.pete_builds.vcrx.net.AudiobookFile
@@ -81,7 +83,7 @@ class AudiobookPlayer private constructor(private val context: Context, private 
     private var listenSession: String? = null
     private var listenFile: Long? = null
     private var listenJob: Job? = null
-    private val listens = ListenSessions(Regex("/api/v1/audiobooks/files/(\\d+)/")) { id ->
+    private val listens = ListenSessions(ListenSessions.BOOK_FILES) { id ->
         graph.api.audiobookListen(id, capabilities()).let { OpenListen(it.sessionId, it.heartbeatIntervalMs) }
     }
     private var ticker: Job? = null
@@ -108,7 +110,7 @@ class AudiobookPlayer private constructor(private val context: Context, private 
     }
 
     private suspend fun capabilities(): Capabilities =
-        caps ?: withContext(Dispatchers.Default) { musicCapabilities(CapabilityProbe.probe(context)) }.also { caps = it }
+        caps ?: withContext(Dispatchers.Default) { musicCapabilities(tvCapabilities(context)) }.also { caps = it }
 
     private fun ensurePlayer(): ExoPlayer = player ?: run {
         val http = OkHttpDataSource.Factory(graph.httpClient)

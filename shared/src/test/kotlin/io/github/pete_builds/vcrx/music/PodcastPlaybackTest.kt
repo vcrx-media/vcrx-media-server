@@ -1,8 +1,9 @@
-package io.github.pete_builds.vcrx.tv.music
+package io.github.pete_builds.vcrx.music
 
 import io.github.pete_builds.vcrx.net.PodcastEpisode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -22,9 +23,9 @@ class PodcastPlaybackTest {
         assertEquals(0.8f, PodcastPlayback.clampSpeed(0.1f), 0f)
         assertEquals(2.5f, PodcastPlayback.clampSpeed(9f), 0f)
         assertEquals(1.0f, PodcastPlayback.clampSpeed(Float.NaN), 0f)
-        assertEquals(1.2f, PodcastPlayback.nextSpeed(1.0f), 0f)
-        assertEquals(0.8f, PodcastPlayback.nextSpeed(2.5f), 0f)
         assertTrue(PodcastPlayback.SPEEDS.all { it in PodcastPlayback.MIN_SPEED..PodcastPlayback.MAX_SPEED })
+        assertEquals(1.2f, PodcastPlayback.nextSpeed(1.0f), 0f)
+        assertEquals("after the fastest, the slowest", 0.8f, PodcastPlayback.nextSpeed(2.5f), 0f)
         assertEquals("1.5×", PodcastPlayback.speedLabel(1.5f))
         assertEquals("1×", PodcastPlayback.speedLabel(1.0f))
     }
@@ -38,22 +39,23 @@ class PodcastPlaybackTest {
     }
 
     @Test
+    fun progressBarOnlyForAnEpisodePartWay() {
+        val e = PodcastEpisode(1, durationSeconds = 600, positionSeconds = 150.0)
+        assertEquals(0.25f, PodcastPlayback.progress(e)!!, 0.0001f)
+        assertNull("played", PodcastPlayback.progress(e.copy(played = true)))
+        assertNull("not started", PodcastPlayback.progress(e.copy(positionSeconds = 0.0)))
+        assertNull("length unknown", PodcastPlayback.progress(e.copy(durationSeconds = null)))
+        assertNull("length zero", PodcastPlayback.progress(e.copy(durationSeconds = 0)))
+        assertEquals("a place past the feed's length stays full", 1f, PodcastPlayback.progress(e.copy(positionSeconds = 900.0))!!, 0f)
+    }
+
+    @Test
     fun remainingTime() {
         assertEquals("10 min", PodcastPlayback.remaining(PodcastEpisode(id = 1, durationSeconds = 600)))
         assertEquals("9 min left", PodcastPlayback.remaining(PodcastEpisode(id = 1, durationSeconds = 600, positionSeconds = 60.0)))
         assertEquals("1 h 30 min", PodcastPlayback.remaining(PodcastEpisode(id = 1, durationSeconds = 5400)))
         assertEquals("Played", PodcastPlayback.remaining(PodcastEpisode(id = 1, durationSeconds = 600, played = true)))
         assertEquals(null, PodcastPlayback.remaining(PodcastEpisode(id = 1)))
-    }
-
-    @Test
-    fun progressBarOnlyForAStartedUnplayedEpisodeOfKnownLength() {
-        assertEquals(0.25f, PodcastPlayback.progress(PodcastEpisode(id = 1, durationSeconds = 600, positionSeconds = 150.0))!!, 0.0001f)
-        assertEquals(null, PodcastPlayback.progress(PodcastEpisode(id = 1, durationSeconds = 600)))
-        assertEquals(null, PodcastPlayback.progress(PodcastEpisode(id = 1, durationSeconds = 600, positionSeconds = 150.0, played = true)))
-        assertEquals(null, PodcastPlayback.progress(PodcastEpisode(id = 1, positionSeconds = 150.0)))
-        // A place past a short feed length still draws a full bar, never more.
-        assertEquals(1f, PodcastPlayback.progress(PodcastEpisode(id = 1, durationSeconds = 100, positionSeconds = 150.0))!!, 0f)
     }
 
     @Test
