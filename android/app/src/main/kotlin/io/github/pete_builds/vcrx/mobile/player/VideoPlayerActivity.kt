@@ -712,7 +712,7 @@ class VideoPlayerActivity : ComponentActivity() {
             Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { finish() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Color.White) }
                 Column(Modifier.weight(1f)) {
-                    Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1)
+                    Text(title, color = Color.White, style = MaterialTheme.typography.titleMedium, maxLines = 1)
                     label?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Brand.Muted) }
                 }
                 if (session?.webVttSubtitles?.isNotEmpty() == true || pictureTracks().isNotEmpty()) {

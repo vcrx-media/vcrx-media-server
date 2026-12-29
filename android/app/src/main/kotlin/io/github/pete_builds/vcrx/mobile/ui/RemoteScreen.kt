@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -55,6 +56,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -100,24 +102,29 @@ fun RemoteScreen() {
     LaunchedEffect(owner) { owner.repeatOnLifecycle(Lifecycle.State.STARTED) { controller.run() } }
     LaunchedEffect(online) { if (online) controller.retryNow() }
 
-    val tv = devices.firstOrNull { it.id == chosen } ?: devices.firstOrNull { it.online } ?: devices.firstOrNull()
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    val tv = devices.firstOrNull { it.id == chosen } ?: devices.firstOrNull { it.playback != null } ?: devices.firstOrNull { it.online } ?: devices.firstOrNull()
+    val scroll = rememberScrollState()
+    Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         if (!live) Text("Connecting to the server", color = Brand.Muted)
         if (devices.size > 1) Tvs(devices, tv) { chosen = it }
-        if (tv != null) Controls(controller, tv, devices, onMoved = { chosen = it })
+        // A server that stops says every TV is off, and then nobody can know.
+        if (tv != null && (live || tv.online)) Controls(controller, tv, devices, onMoved = { chosen = it })
         if (devices.isNotEmpty()) {
             Text("Paired TVs", style = SectionTitle)
             devices.forEach { d ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(d.name)
-                        Text("${d.profile} · ${if (d.online) "On" else "Off"}", color = Brand.Muted, style = MaterialTheme.typography.bodySmall)
+                        Text(listOfNotNull(d.profile, if (d.online) "On" else "Off".takeIf { live }).joinToString(" · "), color = Brand.Muted, style = MaterialTheme.typography.bodySmall)
                     }
                     QuietButton("Remove", onClick = { removing = d })
                 }
             }
         }
-        PairForm { chosen = it }
+        PairForm {
+            chosen = it
+            scope.launch { scroll.animateScrollTo(0) }
+        }
     }
     removing?.let { d ->
         AlertDialog(
@@ -148,7 +155,7 @@ private suspend fun orSay(context: android.content.Context, run: suspend () -> U
 private fun Tvs(devices: List<RemoteDevice>, tv: RemoteDevice?, onPick: (Long) -> Unit) {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         devices.forEach { d ->
-            if (d.id == tv?.id) BrandButton(d.name, onClick = {}) else QuietButton(d.name, onClick = { onPick(d.id) })
+            if (d.id == tv?.id) BrandButton(d.name, onClick = {}, maxLines = 1) else QuietButton(d.name, onClick = { onPick(d.id) }, maxLines = 1)
         }
     }
 }
@@ -157,6 +164,8 @@ private fun Tvs(devices: List<RemoteDevice>, tv: RemoteDevice?, onPick: (Long) -
 private fun PairForm(onPaired: (Long) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    // Giving up the focus closes the keyboard, which would cover the controls.
+    val focus = LocalFocusManager.current
     var code by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
@@ -168,6 +177,7 @@ private fun PairForm(onPaired: (Long) -> Unit) {
                 try {
                     val tv = context.graph.api.remotePair(code.trim())
                     code = ""
+                    focus.clearFocus()
                     onPaired(tv.id)
                     say(context, "Paired with ${tv.name}")
                 } catch (e: ApiException) {
@@ -183,7 +193,7 @@ private fun PairForm(onPaired: (Long) -> Unit) {
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
         OutlinedTextField(
             code,
-            { code = it.take(12) },
+            { code = it.take(12).uppercase() },
             placeholder = { Text("BCDF-GHJK") },
             singleLine = true,
             isError = error != null,
@@ -380,12 +390,13 @@ private fun Volume(controller: RemoteController, tv: RemoteDevice, send: (Remote
     val context = LocalContext.current
     val steps = remember(tv.id) { VolumeSteps() }
     // Only the newest level matters: a held key does not queue up presses.
-    val levels = remember(tv.id) { Channel<Int>(Channel.CONFLATED) }
-    LaunchedEffect(tv.id) { for (level in levels) orSay(context) { controller.send(tv.id, RemoteCommand(RemoteType.VOLUME, level = level)) } }
-    val reported by rememberUpdatedState(volume.level)
+    val levels = remember(tv.id) { Channel<RemoteCommand>(Channel.CONFLATED) }
+    LaunchedEffect(tv.id) { for (command in levels) orSay(context) { controller.send(tv.id, command) } }
+    val set = { command: RemoteCommand -> levels.trySend(controller.pressed(command)); Unit }
+    val reported by rememberUpdatedState(volume)
     val activity = LocalActivity.current as? MainActivity
     DisposableEffect(activity, tv.id) {
-        val keys = { up: Boolean -> levels.trySend(steps.press(up, reported, SystemClock.elapsedRealtime())); Unit }
+        val keys = { up: Boolean -> steps.press(up, reported, SystemClock.elapsedRealtime())?.let(set); Unit }
         activity?.volumeKeys = keys
         onDispose { if (activity?.volumeKeys === keys) activity.volumeKeys = null }
     }
@@ -398,13 +409,13 @@ private fun Volume(controller: RemoteController, tv: RemoteDevice, send: (Remote
             value = if (drag >= 0) drag else volume.level / 100f,
             onChange = { drag = it },
             onDone = {
-                if (drag >= 0) levels.trySend((drag * 100).toInt())
+                if (drag >= 0) set(RemoteCommand(RemoteType.VOLUME, level = (drag * 100).toInt(), muted = if (volume.muted) false else null))
                 drag = -1f
             },
             enabled = true,
             modifier = Modifier.weight(1f),
         )
-        Text(if (volume.muted) "Muted" else "${volume.level}", Modifier.padding(start = 12.dp).width(48.dp), color = Brand.Muted)
+        Text(if (volume.muted) "Muted" else "${volume.level}", Modifier.padding(start = 12.dp).widthIn(min = 48.dp), color = Brand.Muted, maxLines = 1)
     }
 }
 
@@ -428,7 +439,13 @@ private fun Pad(key: (String) -> Unit) {
 @Composable
 private fun SearchOnTv(onSend: (String) -> Unit) {
     var words by remember { mutableStateOf("") }
-    val go = { if (words.isNotBlank()) onSend(words.trim()) }
+    val focus = LocalFocusManager.current
+    val go = {
+        if (words.isNotBlank()) {
+            onSend(words.trim())
+            focus.clearFocus()
+        }
+    }
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
         OutlinedTextField(
             words,
