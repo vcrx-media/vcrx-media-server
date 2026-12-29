@@ -22,7 +22,13 @@ type pickHistory struct {
 	recent    filmSet
 	dismissed filmSet
 	series    map[int64]bool // film series with a finished film
-	shows     []itemFilm     // the ones touched, each copy on its own
+	shows     map[int64]showPast
+}
+
+// showPast is one copy of a show the caller has watched some of, and when last.
+type showPast struct {
+	film filmID
+	at   int64
 }
 
 // itemFilm is an item and the title it is a copy of.
@@ -101,7 +107,7 @@ func (c *Catalog) newPicker(ctx context.Context, pol policy.Policy, userID int64
 
 // pickHistory reads the caller's own watch state, plays and dismissed titles.
 func (q *homeQuery) pickHistory() (pickHistory, error) {
-	h := pickHistory{series: map[int64]bool{}}
+	h := pickHistory{series: map[int64]bool{}, shows: map[int64]showPast{}}
 	// A played row's updated_at counts too: marking a title watched changes
 	// nothing else, and last_played_at may be when it was paused, long before.
 	rows, err := q.c.DB.QueryContext(q.ctx, `WITH past AS (
@@ -133,7 +139,7 @@ func (q *homeQuery) pickHistory() (pickHistory, error) {
 			h.recent.add(f)
 		}
 		if f.kind == "show" {
-			h.shows = append(h.shows, itemFilm{id, f})
+			h.shows[id] = showPast{f, at}
 		}
 		if played && f.kind == "movie" {
 			h.finished.add(f)
@@ -256,21 +262,24 @@ func (c *Catalog) alikeTo(q *homeQuery, id int64) (alikeEntry, error) {
 }
 
 // open checks titles against everyone's policy, and finds each show's next
-// episode. The films before a next film are checked with it. What was opened
-// before is not read again.
+// episode. The films before a next film, and the copies of a show watched more
+// recently, are checked with it. What was opened before is not read again.
 func (p *picker) open(titles []*pickTitle) error {
 	var ids []int64
-	add := func(t *pickTitle) {
-		if _, done := p.opened[t.id]; !done {
-			p.opened[t.id] = opening{}
-			ids = append(ids, t.id)
+	add := func(id int64) {
+		if _, done := p.opened[id]; !done {
+			p.opened[id] = opening{}
+			ids = append(ids, id)
 		}
 	}
 	for _, t := range titles {
-		add(t)
+		add(t.id)
+		for _, id := range p.laterCopies(t) {
+			add(id)
+		}
 		if p.past.series[t.series] {
 			for _, f := range p.before(t) {
-				add(f)
+				add(f.id)
 			}
 		}
 	}
@@ -306,17 +315,11 @@ func (p *picker) open(titles []*pickTitle) error {
 }
 
 // nextEpisodes finds, for each show, the episode Play would start for the
-// caller among the ones everyone here may see (pickNext). What they watched of
-// another copy of the show counts. Specials count only for a show that has
-// nothing else.
+// caller (NextEpisode) among the ones everyone here may see.
 func (p *picker) nextEpisodes(shows []int64) error {
-	elsewhere, err := p.watchedElsewhere(shows)
-	if err != nil {
-		return err
-	}
 	// everyone's condition is on the alias i, so the episode is i here. CROSS
 	// JOIN starts from the shows, as in followingSQL.
-	rows, err := p.q.c.DB.QueryContext(p.q.ctx, `SELECT s.parent_id, i.id, COALESCE(s.season_number, -1), COALESCE(i.episode_number, -1), COALESCE(w.played, 0),
+	rows, err := p.q.c.DB.QueryContext(p.q.ctx, `SELECT s.parent_id, i.id, COALESCE(s.season_number = 1 AND i.episode_number = 1, 0), COALESCE(w.played, 0),
 			COALESCE(w.position_ms, 0), COALESCE(w.last_played_at, 0), COALESCE(i.content_rating, ''),
 			MAX(COALESCE(i.runtime_ms, 0), COALESCE((SELECT MAX(v.duration_ms) FROM media_versions v WHERE v.item_id = i.id AND v.missing_since IS NULL), 0))
 		FROM items s CROSS JOIN items i ON i.parent_id = s.id LEFT JOIN watch_state w ON w.item_id = i.id AND w.user_id = ?
@@ -326,18 +329,13 @@ func (p *picker) nextEpisodes(shows []int64) error {
 	if err != nil {
 		return err
 	}
-	type show struct {
-		specials bool // it has nothing else: ordinary episodes sort first
-		states   []episodeState
-		eps      map[int64]nextEpisode
-	}
-	found := map[int64]*show{}
+	states := map[int64][]episodeState{}
+	eps := map[int64]nextEpisode{}
 	err = each(rows, func() error {
 		var id int64
-		var no episodeNo
 		var st episodeState
 		var ep nextEpisode
-		if err := rows.Scan(&id, &st.id, &no.season, &no.episode, &st.played, &st.pos, &st.lastAt, &ep.rating, &ep.runtimeMs); err != nil {
+		if err := rows.Scan(&id, &st.id, &ep.first, &st.played, &st.pos, &st.lastAt, &ep.rating, &ep.runtimeMs); err != nil {
 			return err
 		}
 		// An episode's own rating that is not a known one, such as NR, is not
@@ -346,31 +344,16 @@ func (p *picker) nextEpisodes(shows []int64) error {
 		if own := strings.TrimSpace(ep.rating); p.want.Audience == "kids" && own != "" && policy.ContentRatingRank(own) < 0 {
 			return nil
 		}
-		special := no.season == 0
-		if copied, ok := elsewhere[id][no]; ok {
-			st.played = st.played || copied.played
-			if copied.lastAt > st.lastAt {
-				st.pos, st.lastAt = copied.pos, copied.lastAt
-			}
-		}
-		s := found[id]
-		if s == nil {
-			s = &show{specials: special, eps: map[int64]nextEpisode{}}
-			found[id] = s
-		}
-		if special && !s.specials {
-			return nil
-		}
-		ep.id, ep.played, ep.first = st.id, st.played, no == episodeNo{1, 1}
-		s.states = append(s.states, st)
-		s.eps[st.id] = ep
+		ep.id, ep.played = st.id, st.played
+		states[id] = append(states[id], st)
+		eps[st.id] = ep
 		return nil
 	})
 	if err != nil {
 		return err
 	}
-	for id, s := range found {
-		ep := s.eps[pickNext(s.states)]
+	for id, s := range states {
+		ep := eps[pickNext(s)]
 		o := p.opened[id]
 		o.ep = &ep
 		p.opened[id] = o
@@ -378,55 +361,22 @@ func (p *picker) nextEpisodes(shows []int64) error {
 	return nil
 }
 
-type episodeNo struct{ season, episode int64 }
-
-// watchedElsewhere is the caller's own progress in the other copies of each
-// show, by episode number.
-func (p *picker) watchedElsewhere(shows []int64) (map[int64]map[episodeNo]episodeState, error) {
-	copyOf := map[int64][]int64{}
-	var copies []int64
-	for _, t := range p.all {
-		if t.kind != "show" || !slices.Contains(shows, t.id) || !p.past.touched.has(t.film) {
-			continue
-		}
-		var self filmSet
-		self.add(t.film)
-		for _, s := range p.past.shows {
-			if s.id != t.id && self.has(s.film) {
-				copyOf[s.id] = append(copyOf[s.id], t.id)
-				copies = append(copies, s.id)
-			}
-		}
-	}
-	out := map[int64]map[episodeNo]episodeState{}
-	if len(copies) == 0 {
-		return out, nil
-	}
-	rows, err := p.q.c.DB.QueryContext(p.q.ctx, `SELECT s.parent_id, s.season_number, e.episode_number, w.played, w.position_ms, COALESCE(w.last_played_at, 0)
-		FROM items s CROSS JOIN items e ON e.parent_id = s.id JOIN watch_state w ON w.item_id = e.id AND w.user_id = ?
-		WHERE s.parent_id IN (`+placeholders(len(copies))+`) AND e.kind = 'episode' AND s.season_number IS NOT NULL AND e.episode_number IS NOT NULL
-		ORDER BY COALESCE(w.last_played_at, 0), e.id`, append([]any{p.q.user}, int64Args(copies)...)...)
-	if err != nil {
-		return nil, err
-	}
-	return out, each(rows, func() error {
-		var from int64
-		var no episodeNo
-		var st episodeState
-		if err := rows.Scan(&from, &no.season, &no.episode, &st.played, &st.pos, &st.lastAt); err != nil {
-			return err
-		}
-		for _, show := range copyOf[from] {
-			if out[show] == nil {
-				out[show] = map[episodeNo]episodeState{}
-			}
-			// The latest progress, and played if any copy was.
-			merged := st
-			merged.played = st.played || out[show][no].played
-			out[show][no] = merged
-		}
+// laterCopies are the other copies of a show the caller has watched more
+// recently than this one.
+func (p *picker) laterCopies(t *pickTitle) []int64 {
+	if t.kind != "show" || !p.past.touched.has(t.film) {
 		return nil
-	})
+	}
+	var self filmSet
+	self.add(t.film)
+	var out []int64
+	mine := p.past.shows[t.id].at
+	for id, s := range p.past.shows {
+		if id != t.id && self.has(s.film) && (s.at > mine || s.at == mine && id < t.id) {
+			out = append(out, id)
+		}
+	}
+	return out
 }
 
 // load turns chosen titles into picks, with their reasons.

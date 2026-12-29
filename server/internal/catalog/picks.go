@@ -325,11 +325,7 @@ func (c *Catalog) DismissedPicks(ctx context.Context, pol policy.Policy, userID 
 	}
 	var listed filmSet
 	var copies [][]int64 // each title's, the dismissed one first
-	var ask []int64
 	for _, d := range dismissed {
-		if len(copies) == maxDismissed {
-			break
-		}
 		if listed.has(d.film) {
 			continue
 		}
@@ -343,16 +339,22 @@ func (c *Catalog) DismissedPicks(ctx context.Context, pol policy.Policy, userID 
 			}
 		}
 		copies = append(copies, ids)
-		ask = append(ask, ids...)
 	}
-	ok, err := q.visibleSet(ask)
-	if err != nil {
-		return nil, err
-	}
+	// The limit is on what the caller may see, so hidden titles never push
+	// others off the list.
 	var show []int64
-	for _, ids := range copies {
-		if i := slices.IndexFunc(ids, func(id int64) bool { return ok[id] }); i >= 0 {
-			show = append(show, ids[i])
+	for batch := range slices.Chunk(copies, maxDismissed) {
+		ok, err := q.visibleSet(slices.Concat(batch...))
+		if err != nil {
+			return nil, err
+		}
+		for _, ids := range batch {
+			if i := slices.IndexFunc(ids, func(id int64) bool { return ok[id] }); i >= 0 && len(show) < maxDismissed {
+				show = append(show, ids[i])
+			}
+		}
+		if len(show) == maxDismissed {
+			break
 		}
 	}
 	return c.Summaries(ctx, pol, userID, show)

@@ -162,6 +162,7 @@ func picksPerformance(t *testing.T, f *homeFx) {
 		{"admin, anything", f.admin, nil, PicksQuery{}},
 		{"friend, one press", f.friend, nil, PicksQuery{Seen: "unwatched", HideRecent: true}},
 		{"friend, funny under 120", f.friend, nil, PicksQuery{Mood: "funny", MaxMinutes: 120, Seen: "unwatched"}},
+		{"friend, all are too long", f.friend, nil, PicksQuery{MaxMinutes: 5}},
 		{"friend, an episode", f.friend, nil, PicksQuery{Kind: "episode"}},
 		{"admin with friend", f.admin, []policy.Policy{f.friend}, PicksQuery{Mood: "exciting"}},
 		{"friend, choices to drop", f.friend, nil, PicksQuery{Mood: "funny", Genre: "Nothing", Decade: 1880, MinRating: 9.9}},
