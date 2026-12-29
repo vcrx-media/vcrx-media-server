@@ -23,6 +23,8 @@ data class PicksRequest(
     val seed: Long? = null,
     /** Titles already shown. */
     val exclude: List<Long> = emptyList(),
+    /** Set, it asks only which of these picks from before may still show, as they are now. */
+    val only: List<Long> = emptyList(),
 )
 
 @Serializable
@@ -33,6 +35,11 @@ data class PicksAnswer(
     val relaxed: List<DroppedChoice> = emptyList(),
     /** Asking again without these would find others. */
     val more: Boolean = false,
+    /**
+     * Picked by stricter rules than those of the person signed in, such as for
+     * kids: nothing may start by itself before or after one of these.
+     */
+    val restricted: Boolean = true,
     /** Why there are no picks. */
     val empty: String? = null,
     val message: String? = null,
@@ -40,6 +47,9 @@ data class PicksAnswer(
     companion object {
         /** [empty] when every title that fits was shown already. */
         const val RAN_OUT = "ran_out"
+
+        /** [empty] when none of the picks asked about again may show. */
+        const val GONE = "gone"
     }
 }
 
@@ -49,6 +59,8 @@ data class Pick(
     /** For a show, the episode to play. */
     val episode: Item? = null,
     val overview: String = "",
+    /** Of the episode, or else of the title. */
+    @SerialName("content_rating") val contentRating: String? = null,
     val genres: List<String> = emptyList(),
     val reasons: List<PickReason> = emptyList(),
 )

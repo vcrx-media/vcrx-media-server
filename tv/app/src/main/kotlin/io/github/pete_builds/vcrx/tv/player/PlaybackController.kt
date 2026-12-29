@@ -62,6 +62,8 @@ class PlaybackController(
     private val dlna: DlnaVideo? = null,
     /** Set when the item is on a friend's server; [itemId] is its id there. */
     override val friend: Friend? = null,
+    /** The next episode waits to be asked for: see [io.github.pete_builds.vcrx.tv.ui.AppActions.alone]. */
+    val alone: Boolean = false,
 ) : PlaybackRemote {
     private val graph = activity.graph
     private val scope: CoroutineScope = activity.lifecycleScope
@@ -158,7 +160,7 @@ class PlaybackController(
     private val keys = RemoteKeys(this, controls)
     private val upNext = UpNextCountdown(
         scope,
-        PlaybackPolicy.countdownSeconds(prefs.playback),
+        PlaybackPolicy.countdownSeconds(prefs.playback, alone),
         show = { phase = it },
         showing = { phase is Phase.UpNext },
         play = ::playNextEpisode,
@@ -566,7 +568,7 @@ class PlaybackController(
         val next = RemoteRules.nextToPlay(phase, released, nextEpisode) ?: return
         // Before the next one opens, so this one's place is saved, its decoder is free and a second press does nothing.
         finishPlayback()
-        activity.startActivity(PlayerActivity.intent(activity, nextPlay(next, friend)))
+        activity.startActivity(PlayerActivity.intent(activity, nextPlay(next, friend, alone)))
         activity.finish()
     }
 

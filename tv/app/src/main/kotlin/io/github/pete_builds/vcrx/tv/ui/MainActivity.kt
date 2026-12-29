@@ -183,7 +183,9 @@ class MainActivity : ComponentActivity() {
                 composable<BrowseRoute> { BrowseScreen() }
                 composable<DetailsRoute> { entry ->
                     val route = entry.toRoute<DetailsRoute>()
-                    DetailsScreen(route.itemId, route.fromContinue)
+                    CompositionLocalProvider(LocalAppActions provides if (route.alone) actions.alone() else actions) {
+                        DetailsScreen(route.itemId, route.fromContinue)
+                    }
                 }
                 composable<CollectionRoute> { entry ->
                     val route = entry.toRoute<CollectionRoute>()

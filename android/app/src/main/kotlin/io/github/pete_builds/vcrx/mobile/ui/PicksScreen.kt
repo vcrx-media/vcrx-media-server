@@ -27,6 +27,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -38,6 +39,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -64,6 +66,13 @@ fun PicksScreen(onItem: (Long) -> Unit) {
     val api = LocalContext.current.graph.api
     val model = viewModel { PicksViewModel(api) }.model
     val state by model.state.collectAsStateWithLifecycle()
+    // Back from the player, a title's page or another app: the picks are asked about again.
+    var looked by remember { mutableStateOf(false) }
+    LifecycleResumeEffect(model) {
+        model.lookAgain()
+        looked = true
+        onPauseOrDispose { }
+    }
     val options = state.options
     val failed = state.failed
     val answer = state.answer
@@ -75,7 +84,7 @@ fun PicksScreen(onItem: (Long) -> Unit) {
                 if (options != null) QuietButton("Change choices", onClick = model::change)
             }
         }
-        state.asking || options == null -> Centered { CircularProgressIndicator(color = Brand.Green) }
+        state.asking || options == null || (answer != null && !looked) -> Centered { CircularProgressIndicator(color = Brand.Green) }
         answer != null -> Results(model, state, options, answer, onItem)
         else -> Choices(model, state, options)
     }
@@ -174,9 +183,9 @@ private fun Results(model: PicksModel, state: PicksState, options: PicksOptions,
         }
         item(key = "foot") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (state.ranOut && answer.picks.isNotEmpty()) Text("That is everything that fits.", color = Brand.Muted)
+                state.end?.let { Text(it, color = Brand.Muted) }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    if (answer.more) BrandButton("Show me others", onClick = model::others) else if (state.ranOut) BrandButton("Start again", onClick = model::startAgain)
+                    if (state.more) BrandButton("Show me others", onClick = model::others) else if (state.ranOut) BrandButton("Start again", onClick = model::startAgain)
                     QuietButton("Change choices", onClick = model::change)
                 }
             }

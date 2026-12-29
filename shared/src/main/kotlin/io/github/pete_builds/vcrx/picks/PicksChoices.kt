@@ -73,7 +73,7 @@ object PicksChoices {
         val play = pick.episode ?: pick.item
         return listOfNotNull(
             pick.item.year?.toString(),
-            play.contentRating ?: pick.item.contentRating,
+            pick.contentRating,
             play.runtimeMs?.let { "${it / 60_000} min" },
             pick.genres.take(3).joinToString(", "),
         ).filter { it.isNotBlank() }

@@ -17,5 +17,8 @@ object UpNextText {
         return ((ofSeconds - secondsLeft + 1).toFloat() / ofSeconds).coerceIn(0f, 1f)
     }
 
+    /** Under the title, when the next episode waits because of who the first was picked for. */
+    const val WAITS = "The next episode does not start by itself, because this one was picked for everyone watching."
+
     private val SPACE = Regex("\\s+")
 }

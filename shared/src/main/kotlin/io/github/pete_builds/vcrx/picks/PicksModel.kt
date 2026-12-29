@@ -30,26 +30,48 @@ data class PicksState(
     val dismissed: Set<Long> = emptySet(),
     /** Every title dismissed before; null until asked for. */
     val dismissedBefore: List<Item>? = null,
+    /** Every title picked since the question was asked, for "Show me others" to leave out. */
+    val shown: List<Long> = emptyList(),
     val asking: Boolean = false,
     /** Why the last question got no answer; [PicksModel.retry] asks it again. */
     val failed: ApiException? = null,
     /** A small thing that did not work, such as a dismissal, in words to show. */
     val notice: String? = null,
 ) {
-    /** Everything that fits has been shown. */
-    val ranOut: Boolean get() = answer != null && !answer.more && (answer.picks.isNotEmpty() || answer.empty == PicksAnswer.RAN_OUT)
+    /** Leaving out fewer than were shown would bring the first ones back. */
+    private val full: Boolean get() = shown.size > MAX_EXCLUDE
+
+    /** "Show me others" would find some. */
+    val more: Boolean get() = answer?.more == true && !full
+
+    /** There are no others to ask for, only the beginning. */
+    val ranOut: Boolean get() = answer != null && !more && (answer.picks.isNotEmpty() || answer.empty in BEGIN_AGAIN)
+
+    /** Why there are no others, to show under the last picks. */
+    val end: String? get() = when {
+        !ranOut || answer?.picks.isNullOrEmpty() -> null
+        full -> "You have been shown ${shown.size} titles. Start again to see more."
+        else -> "That is everything that fits."
+    }
+
+    private companion object {
+        /** The most titles the server takes to leave out. */
+        const val MAX_EXCLUDE = 1000
+        val BEGIN_AGAIN = setOf(PicksAnswer.RAN_OUT, PicksAnswer.GONE)
+    }
 }
 
 /**
  * "What should we watch?" for both apps: what is chosen, the server's answer, and
  * what happens to it. The server picks; the only thing kept here for "Show me
- * others" is the seed and the titles already shown.
+ * others" is the seed and the titles already shown. Picks shown before are asked
+ * about again before they show another time ([lookAgain]).
  */
 class PicksModel(private val api: ServerApi, private val scope: CoroutineScope) {
     private val _state = MutableStateFlow(PicksState())
     val state: StateFlow<PicksState> = _state.asStateFlow()
 
-    private var shown: List<Long> = emptyList()
+    private var saving: Job? = null
     private var job: Job? = null
     private var last: () -> Unit = ::load
 
@@ -73,9 +95,8 @@ class PicksModel(private val api: ServerApi, private val scope: CoroutineScope) 
     fun find(surprise: Boolean = false) {
         _state.update {
             val mood = if (surprise) PicksChoices.SURPRISE else it.want.mood.takeIf { m -> m != PicksChoices.SURPRISE }.orEmpty()
-            it.copy(want = it.want.copy(mood = mood))
+            it.copy(want = it.want.copy(mood = mood), shown = emptyList())
         }
-        shown = emptyList()
         send(null)
     }
 
@@ -87,16 +108,55 @@ class PicksModel(private val api: ServerApi, private val scope: CoroutineScope) 
 
     fun retry() = last()
 
+    /**
+     * The page is in front again, after the player, another page or the TV's
+     * sleep. What may show can have changed since, and so has the place to
+     * resume from: no pick shows until the server has answered for it.
+     */
+    fun lookAgain() {
+        val before = _state.value
+        if (before.options == null || before.asking) return
+        if (before.answer == null) small { readOptions() } else ask(::lookAgain) { if (readOptions()) askAboutPicks() }
+    }
+
+    /** False when someone included no longer shares, which ends the picks made together. */
+    private suspend fun readOptions(): Boolean {
+        saving?.join()
+        val options = api.picksOptions()
+        val with = _state.value.want.with.filter { id -> options.people.any { it.id == id } }
+        val same = with == _state.value.want.with
+        _state.update {
+            if (same) it.copy(options = options)
+            else it.copy(options = options, want = it.want.copy(with = with), answer = null, notice = STOPPED_SHARING)
+        }
+        return same
+    }
+
+    private suspend fun askAboutPicks() {
+        val state = _state.value
+        val answer = state.answer ?: return
+        val ids = answer.picks.map { it.item.id } - state.dismissed
+        // With no ids it would be a new question.
+        val now = if (ids.isEmpty()) answer.copy(picks = emptyList()) else api.picks(state.want.copy(seed = answer.seed, only = ids))
+        _state.update {
+            it.copy(answer = answer.copy(picks = now.picks, restricted = now.restricted, empty = now.empty, message = now.message), dismissed = emptySet())
+        }
+    }
+
     /** Back to the choices, as they were. */
     fun change() {
         job?.cancel()
         _state.update { it.copy(answer = null, asking = false, failed = null, notice = null) }
     }
 
-    fun dismiss(pick: Pick) = setDismissed(pick.item.id, true)
+    fun dismiss(pick: Pick) {
+        setDismissed(pick.item.id, true)
+    }
 
     /** Takes a dismissal back, from the picks or from the list of all of them. */
-    fun undo(itemId: Long) = setDismissed(itemId, false)
+    fun undo(itemId: Long) {
+        setDismissed(itemId, false)
+    }
 
     private fun setDismissed(id: Long, on: Boolean) = small {
         api.setPickDismissed(id, on)
@@ -105,20 +165,25 @@ class PicksModel(private val api: ServerApi, private val scope: CoroutineScope) 
         }
     }
 
-    fun loadDismissed() = small {
-        val items = api.dismissedPicks()
-        _state.update { it.copy(dismissedBefore = items) }
+    fun loadDismissed() {
+        small {
+            val items = api.dismissedPicks()
+            _state.update { it.copy(dismissedBefore = items) }
+        }
     }
 
-    fun setSharing(on: Boolean) = small {
-        api.setSharedPicks(on)
-        _state.update { it.copy(options = it.options?.copy(sharing = it.options.sharing?.copy(on = on))) }
+    /** One change at a time: two at once could reach the server in the other order. */
+    fun setSharing(on: Boolean) {
+        if (saving?.isActive == true) return
+        saving = small {
+            api.setSharedPicks(on)
+            _state.update { it.copy(options = it.options?.copy(sharing = it.options.sharing?.copy(on = on))) }
+        }
     }
 
     private fun send(seed: Long?): Unit = ask({ send(seed) }) {
-        val answer = api.picks(_state.value.want.copy(seed = seed, exclude = shown))
-        shown = (shown + answer.picks.map { it.item.id }).takeLast(MAX_EXCLUDE)
-        _state.update { it.copy(answer = answer, dismissed = emptySet()) }
+        val answer = api.picks(_state.value.want.copy(seed = seed, exclude = _state.value.shown))
+        _state.update { it.copy(answer = answer, shown = it.shown + answer.picks.map { p -> p.item.id }, dismissed = emptySet()) }
     }
 
     /** One question at a time: a later one gives the earlier up. */
@@ -137,19 +202,16 @@ class PicksModel(private val api: ServerApi, private val scope: CoroutineScope) 
     }
 
     /** Something small beside the page: a failure is a line, never the page. */
-    private fun small(action: suspend () -> Unit) {
-        scope.launch {
-            try {
-                _state.update { it.copy(notice = null) }
-                action()
-            } catch (e: ApiException) {
-                _state.update { it.copy(notice = e.message) }
-            }
+    private fun small(action: suspend () -> Unit): Job = scope.launch {
+        try {
+            _state.update { it.copy(notice = null) }
+            action()
+        } catch (e: ApiException) {
+            _state.update { it.copy(notice = e.message) }
         }
     }
 
     private companion object {
-        /** The most titles the server takes to leave out. */
-        const val MAX_EXCLUDE = 1000
+        const val STOPPED_SHARING = "Someone you picked is not sharing picks any more. Choose who is watching again."
     }
 }

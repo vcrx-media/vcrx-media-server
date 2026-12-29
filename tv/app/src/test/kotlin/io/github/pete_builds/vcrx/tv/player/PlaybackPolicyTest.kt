@@ -47,6 +47,7 @@ class PlaybackPolicyTest {
         assertEquals(10, PlaybackPolicy.countdownSeconds(PlaybackPrefs()))
         assertEquals(30, PlaybackPolicy.countdownSeconds(PlaybackPrefs(countdownSeconds = 30)))
         assertNull(PlaybackPolicy.countdownSeconds(PlaybackPrefs(autoPlayNext = false, countdownSeconds = 30)))
+        assertNull("picked for kids", PlaybackPolicy.countdownSeconds(PlaybackPrefs(), alone = true))
         // A stored value from outside the offered range is kept sensible.
         assertEquals(3, PlaybackPolicy.countdownSeconds(PlaybackPrefs(countdownSeconds = 0)))
     }

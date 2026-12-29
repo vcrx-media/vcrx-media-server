@@ -68,7 +68,11 @@ internal fun PicksResults(vm: PicksViewModel, state: PicksState, options: PicksO
     val snap = { at: Int -> Modifier.onFocusChanged { if (it.hasFocus) scope.launch { list.animateScrollToItem(at) } } }
     // A dismissal that did not work leaves its button, and focus, where they were.
     LaunchedEffect(state.notice) { if (state.notice != null) focus.wanted = null }
-    CompositionLocalProvider(LocalBringIntoViewSpec provides RowsSnapThemselves) {
+    val actions = LocalAppActions.current
+    CompositionLocalProvider(
+        LocalBringIntoViewSpec provides RowsSnapThemselves,
+        LocalAppActions provides if (answer.restricted) actions.alone() else actions,
+    ) {
         LazyColumn(Modifier.fillMaxSize(), list, contentPadding = PaddingValues(horizontal = 48.dp, vertical = 27.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
             item(key = "head") {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -87,22 +91,22 @@ internal fun PicksResults(vm: PicksViewModel, state: PicksState, options: PicksO
             }
             item(key = "foot") {
                 Column(snap(answer.picks.size + 1), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    if (state.ranOut && answer.picks.isNotEmpty()) Text("That is everything that fits.", style = MaterialTheme.typography.bodyMedium, color = Gray)
+                    state.end?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = Gray) }
                     // Down from a pick enters at the main button, not at whichever is nearest.
                     val main = remember { FocusRequester() }
                     Row(Modifier.focusRestorer(main).focusGroup(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        val first = focus.target(if (answer.picks.isEmpty()) FIRST_PICK else "foot", main)
-                        val asks = answer.more || state.ranOut
+                        val first = focus.target(if (answer.picks.isEmpty()) FIRST_PICK else FOOT, main)
+                        val asks = state.more || state.ranOut
                         if (asks) {
-                            BrandButton(if (answer.more) "Show me others" else "Start again", {
+                            BrandButton(if (state.more) "Show me others" else "Start again", {
                                 focus.wanted = FIRST_PICK
-                                if (answer.more) vm.model.others() else vm.model.startAgain()
+                                if (state.more) vm.model.others() else vm.model.startAgain()
                             }, first, primary = true)
                         }
                         BrandButton("Change choices", {
                             focus.wanted = FIND
                             vm.model.change()
-                        }, (if (asks) focus.target("change") else first).focusProperties { right = FocusRequester.Cancel })
+                        }, (if (asks) focus.target(CHANGE) else first).focusProperties { right = FocusRequester.Cancel })
                     }
                 }
             }

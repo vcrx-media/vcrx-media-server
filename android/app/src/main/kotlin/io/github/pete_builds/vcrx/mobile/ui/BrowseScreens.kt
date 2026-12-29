@@ -64,13 +64,13 @@ fun HomeScreen(onItem: (Long) -> Unit, onPicks: () -> Unit) {
         }
     }
     Loadable(Unit, { graph.api.home() }) { rows ->
-        if (rows.isEmpty()) return@Loadable Message("Nothing here yet. Add a library on the server.")
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
             if (picks) {
                 item(key = "picks") {
                     BrandButton("What should we watch?", onClick = onPicks, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp))
                 }
             }
+            if (rows.isEmpty()) item(key = "empty") { Message("Nothing here yet. Add a library on the server.") }
             items(rows, key = { it.id }) { row ->
                 Column {
                     Text(row.title, style = SectionTitle, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))

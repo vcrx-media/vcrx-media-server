@@ -32,6 +32,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.tv.material3.MaterialTheme
@@ -40,6 +41,7 @@ import io.github.pete_builds.vcrx.picks.PicksChoices
 import io.github.pete_builds.vcrx.picks.PicksModel
 import io.github.pete_builds.vcrx.picks.PicksQuestion
 import io.github.pete_builds.vcrx.picks.PicksState
+import io.github.pete_builds.vcrx.net.Pick
 import io.github.pete_builds.vcrx.net.PicksOptions
 import io.github.pete_builds.vcrx.tv.AppGraph
 import io.github.pete_builds.vcrx.tv.ui.components.BrandButton
@@ -67,6 +69,19 @@ class PicksViewModel(graph: AppGraph) : ViewModel() {
 class PicksFocus {
     var wanted by mutableStateOf<String?>(null)
     var last: String? = null
+
+    /**
+     * The page is drawn anew, with [picks] or, when null, the choices: the control
+     * asked for or left last takes the remote, or the first one when it is not here.
+     */
+    fun comeBack(picks: List<Pick>?) {
+        val name = wanted ?: last
+        wanted = when {
+            picks == null -> name.takeIf { it == DISMISSED } ?: FIND
+            name == FOOT || name == CHANGE -> name.takeIf { picks.isNotEmpty() } ?: FIRST_PICK
+            else -> name?.takeIf { picks.any { p -> name.endsWith("-${p.item.id}") } } ?: FIRST_PICK
+        }
+    }
 }
 
 @Composable
@@ -79,6 +94,8 @@ internal fun PicksFocus.target(name: String, requester: FocusRequester = remembe
 }
 
 internal const val FIND = "find"
+internal const val FOOT = "foot"
+internal const val CHANGE = "change"
 private const val MORE = "more"
 private const val DISMISSED = "dismissed"
 
@@ -87,14 +104,21 @@ private const val DISMISSED = "dismissed"
 fun PicksScreen() {
     val vm = graphViewModel(key = "picks") { PicksViewModel(it) }
     val state by vm.model.state.collectAsStateWithLifecycle()
-    // Back from Details or a new visit: the control that had the remote takes it again.
-    LaunchedEffect(Unit) { vm.focus.wanted = vm.focus.last ?: FIND }
+    // Back from the player, Details or a new visit: the picks are asked about again.
+    var looked by remember { mutableStateOf(false) }
+    LifecycleResumeEffect(vm) {
+        vm.model.lookAgain()
+        looked = true
+        onPauseOrDispose { }
+    }
+    // Once the page is drawn again, the control that had the remote takes it.
+    LaunchedEffect(state.asking) { if (!state.asking) vm.focus.comeBack(state.answer?.picks) }
     Box(Modifier.fillMaxSize().background(Black)) {
         val options = state.options
         val failed = state.failed
         val answer = state.answer
         when {
-            state.asking -> LoadingView()
+            state.asking || (answer != null && !looked) -> LoadingView()
             failed != null -> ErrorView(failed, onRetry = { vm.focus.wanted = if (options == null) FIND else FIRST_PICK; vm.model.retry() })
             options == null -> LoadingView()
             answer != null -> PicksResults(vm, state, options, answer)

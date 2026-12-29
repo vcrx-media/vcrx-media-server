@@ -18,6 +18,7 @@ class FriendPlaybackTest {
         val next = Item(id = 8, kind = "episode", title = "Second Kite", showTitle = "The Hill Club", seasonNumber = 1, episodeNumber = 2)
         assertEquals(NextPlay(8, robin, "The Hill Club  S1E2  Second Kite"), nextPlay(next, robin))
         assertEquals(null, nextPlay(next, null).friend)
+        assertTrue("the next one keeps to the rule too", nextPlay(next, null, alone = true).alone)
     }
 
     @Test

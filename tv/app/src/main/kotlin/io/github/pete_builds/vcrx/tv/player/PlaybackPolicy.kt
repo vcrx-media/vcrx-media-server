@@ -37,8 +37,8 @@ object PlaybackPolicy {
     }
 
     /** Seconds of Up Next countdown, or null for no countdown (the next episode waits for Play). */
-    fun countdownSeconds(prefs: PlaybackPrefs): Int? =
-        if (prefs.autoPlayNext) prefs.countdownSeconds.coerceIn(MIN_COUNTDOWN, MAX_COUNTDOWN) else null
+    fun countdownSeconds(prefs: PlaybackPrefs, alone: Boolean = false): Int? =
+        if (prefs.autoPlayNext && !alone) prefs.countdownSeconds.coerceIn(MIN_COUNTDOWN, MAX_COUNTDOWN) else null
 
     fun skipBackMs(prefs: PlaybackPrefs): Long = prefs.skipBackSeconds.coerceIn(MIN_SKIP, MAX_SKIP) * 1_000L
 

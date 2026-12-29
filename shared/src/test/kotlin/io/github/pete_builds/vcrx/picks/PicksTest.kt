@@ -11,6 +11,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import okhttp3.MediaType.Companion.toMediaType
@@ -84,7 +85,7 @@ class PicksTest {
         m.others()
         assertFalse("the server has more", m.settle { it.answer?.picks?.size == 1 }.ranOut)
         assertEquals(PicksRequest(seed = 77, exclude = listOf(1, 2)), lastAsked())
-        answer(more = false)
+        answers[PICKS] = """{"seed":77,"picks":[],"relaxed":[],"more":false,"empty":"together"}"""
         m.others()
         val end = m.settle { it.answer?.picks?.isEmpty() == true }
         assertEquals(listOf(1L, 2L, 3L), lastAsked().exclude)
@@ -97,15 +98,80 @@ class PicksTest {
     }
 
     @Test
-    fun aLongEveningLeavesOutNoMoreTitlesThanTheServerTakes() {
+    fun afterAThousandTitlesItBeginsAgainRatherThanRepeat() {
         val m = model()
-        answer(*LongArray(1001) { it + 1L })
+        answer(*LongArray(1000) { it + 1L })
         m.find()
-        m.settle { it.answer != null }
+        assertTrue("the server takes a thousand", m.settle { it.answer != null }.more)
         answer(2000)
         m.others()
-        m.settle { it.answer?.picks?.size == 1 }
-        assertEquals("the oldest goes first", (2L..1001L).toList(), lastAsked().exclude)
+        val end = m.settle { it.answer?.picks?.size == 1 }
+        assertEquals((1L..1000L).toList(), lastAsked().exclude)
+        assertFalse(end.more)
+        assertTrue(end.ranOut)
+        assertEquals("You have been shown 1001 titles. Start again to see more.", end.end)
+        m.startAgain()
+        m.settle { it.more }
+        assertEquals(emptyList<Long>(), lastAsked().exclude)
+    }
+
+    @Test
+    fun picksShownBeforeAreAskedAboutAgain() {
+        val m = model()
+        answer(1, 2, 3)
+        m.include(5, true)
+        m.find()
+        val before = m.settle { it.answer != null }.answer!!
+        answers["PUT /picks/dismissed/3"] = "{}"
+        m.dismiss(before.picks[2])
+        m.settle { it.dismissed == setOf(3L) }
+
+        // No answer: none of them show, and the next try asks the same.
+        answers[PICKS] = null
+        m.lookAgain()
+        assertTrue(m.settle { it.failed != null }.failed is ApiException.Unreachable)
+        answers[PICKS] = """{"seed":77,"picks":[{"item":{"id":2,"kind":"movie","title":"Film 2","watch":{"position_ms":5000}},"content_rating":"PG"}],"more":false,"restricted":true}"""
+        m.retry()
+        val after = m.settle { it.answer?.picks?.size == 1 }
+        assertEquals(PicksRequest(with = listOf(5), seed = 77, only = listOf(1, 2)), lastAsked())
+        assertEquals(2L, after.answer?.picks?.single()?.item?.id)
+        assertTrue("Play goes on from the new place", after.answer.picks.single().resumes)
+        assertTrue("there are still others", after.more)
+
+        // None is left, or every one was dismissed: nothing is asked in its place.
+        answers["PUT /picks/dismissed/2"] = "{}"
+        m.dismiss(after.answer.picks.single())
+        m.settle { it.dismissed == setOf(2L) }
+        val asked = sent.count { it.startsWith(PICKS) }
+        m.lookAgain()
+        m.settle { it.answer?.picks?.isEmpty() == true }
+        assertEquals(asked, sent.count { it.startsWith(PICKS) })
+    }
+
+    @Test
+    fun picksMadeWithSomeoneWhoStoppedSharingGo() {
+        val m = model()
+        answer(1)
+        m.include(5, true)
+        m.find()
+        m.settle { it.answer != null }
+        answers[OPTIONS] = """{"genres":[],"decades":[],"people":[],"sharing":null}"""
+        m.lookAgain()
+        val after = m.settle { it.answer == null }
+        assertEquals(emptyList<Long>(), after.want.with)
+        assertTrue(after.notice.orEmpty().contains("not sharing"))
+    }
+
+    @Test
+    fun onTheChoicesALookAgainKeepsThePage() {
+        val m = model()
+        val states = CopyOnWriteArrayList<Boolean>()
+        val watching = scope.launch { m.state.collect { states += it.asking } }
+        answers[OPTIONS] = """{"genres":["Western"],"decades":[],"people":[],"sharing":null}"""
+        m.lookAgain()
+        m.settle { it.options?.genres == listOf("Western") }
+        watching.cancel()
+        assertFalse("it never turns to the loading page", states.any { it })
     }
 
     @Test
@@ -181,6 +247,15 @@ class PicksTest {
         m.setSharing(true)
         m.settle { it.options?.sharing?.on == true }
         assertEquals("""PUT /me/shared-picks {"shared":true}""", sent.last())
+        // Two at once could reach the server in the other order.
+        val held = CountDownLatch(1)
+        slow.set(held)
+        m.setSharing(false)
+        while (slow.get() != null) Thread.sleep(5)
+        m.setSharing(true)
+        held.countDown()
+        m.settle { it.options?.sharing?.on == false }
+        assertEquals(3, sent.count { it.startsWith("PUT /me/shared-picks") })
     }
 
     @Test

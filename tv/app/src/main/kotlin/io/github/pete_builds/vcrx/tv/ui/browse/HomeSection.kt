@@ -53,7 +53,7 @@ import io.github.pete_builds.vcrx.tv.ui.friends.FriendsRow
 import io.github.pete_builds.vcrx.tv.settings.HomeLayout
 import io.github.pete_builds.vcrx.tv.ui.LocalAppActions
 import io.github.pete_builds.vcrx.tv.ui.components.CardShape
-import io.github.pete_builds.vcrx.tv.ui.components.EmptyView
+import io.github.pete_builds.vcrx.tv.ui.components.MessageView
 import io.github.pete_builds.vcrx.tv.ui.components.ItemCard
 import io.github.pete_builds.vcrx.tv.ui.components.SectionTitle
 import io.github.pete_builds.vcrx.tv.ui.components.LoadState
@@ -209,13 +209,12 @@ fun HomeSection(focus: BrowseFocus, onRetry: () -> Unit) {
     LoadStateContent(vm.state, onRetry = { vm.load(); onRetry() }) { loaded ->
         val rows = HomeLayout.arrange(loaded, homePrefs.home) { it.id }
         val friends = vm.friends
-        if (rows.isEmpty() && loaded.isNotEmpty() && friends == null) {
-            EmptyView("Every row is hidden", "Show them again in Settings, Home screen.")
-        } else if (rows.isEmpty() && friends == null) {
-            EmptyView(
-                "Nothing here yet",
-                "Add a library on the server and scan it, or ask the server admin to grant you one.",
-            )
+        if (rows.isEmpty() && friends == null) {
+            val actions = LocalAppActions.current
+            // The rows can be hidden, here or for everyone, and the library still be full.
+            val picks = ("What should we watch?" to actions::openPicks).takeIf { vm.picks }
+            if (loaded.isNotEmpty()) MessageView("Every row is hidden", "Show them again in Settings, Home screen.", primary = picks)
+            else MessageView("Nothing here yet", "Add a library on the server and scan it, or ask the server admin to grant you one.", primary = picks)
         } else {
             val heroItem = vm.hero
             val list = rememberLazyListState()
