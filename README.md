@@ -119,13 +119,14 @@ Adding users, backups, updates, building from source and the optional services (
 | [Phone remote](docs/REMOTE-CONTROL.md) | Controlling a TV from a phone or browser: pairing, who may control what, and the protocol |
 | [TV app](tv/README.md) | Building, installing and using the Google TV app |
 | [Android app](android/README.md) | Building and sideloading the phone and tablet app, downloads, Android Auto |
+| [Updates](docs/APP-UPDATES.md) | New releases, and app updates with or without the internet |
 | [Development](docs/DEVELOPMENT.md) | Building and testing the server and the web app |
 
 ## Security and privacy in brief
 
 - **LAN first.** Never forward port 3750 on your router. For access from outside, follow the [internet access guide](docs/INTERNET-ACCESS.md) or use a VPN. Admin routes answer only from your own network unless you allow otherwise.
 - **Locked down by default.** Passwords and PINs are hashed with argon2id, tokens and invites are stored only as hashes, and sign-in attempts are rate limited.
-- **Quiet.** No telemetry, usage reports or update checks. VCRX contacts TMDb, OpenSubtitles or YouTube only if you turn them on, and who watched what stays in your own database.
+- **Quiet.** No telemetry and no usage reports. VCRX looks for updates, or contacts TMDb, OpenSubtitles or YouTube, only if you turn that on, and who watched what stays in your own database.
 
 ## Licence
 
