@@ -1,0 +1,243 @@
+package io.github.pete_builds.vcrx.picks
+
+import io.github.pete_builds.vcrx.net.ApiException
+import io.github.pete_builds.vcrx.net.ApiJson
+import io.github.pete_builds.vcrx.net.PicksOptions
+import io.github.pete_builds.vcrx.net.PicksPerson
+import io.github.pete_builds.vcrx.net.PicksRequest
+import io.github.pete_builds.vcrx.net.ServerApi
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.job
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.Buffer
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.IOException
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+
+class PicksTest {
+    private val sent = CopyOnWriteArrayList<String>()
+
+    /** What the server says next, by "METHOD path"; no entry is a 404, as on an older server, and null no answer. */
+    private val answers = HashMap<String, String?>()
+    private val scope = CoroutineScope(Dispatchers.Unconfined)
+
+    /** Set, it keeps the next answer on its way until released. */
+    private val slow = AtomicReference<CountDownLatch?>()
+
+    private val api = ServerApi(
+        OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            val key = "${request.method} ${request.url.encodedPath.removePrefix("/api/v1")}"
+            sent += "$key ${Buffer().also { request.body?.writeTo(it) }.readUtf8()}".trim()
+            val body = if (key in answers) answers[key] ?: throw IOException("down") else null
+            slow.getAndSet(null)?.await(5, TimeUnit.SECONDS)
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(if (body == null) 404 else 200).message("answer")
+                .body((body ?: """{"error":"not_found","message":"Not found."}""").toResponseBody("application/json".toMediaType())).build()
+        }.build(),
+        { "http://192.168.1.20:3750" }, ApiJson, { null },
+    ) {}
+
+    @After
+    fun stop() = scope.cancel()
+
+    private fun pick(id: Long) = """{"item":{"id":$id,"kind":"movie","title":"Film $id"},"episode":null,"genres":[],"reasons":[{"kind":"new","text":"You have not watched it"}],"confidence":"high"}"""
+
+    private fun answer(vararg ids: Long, more: Boolean = true) {
+        answers[PICKS] = """{"seed":77,"picks":[${ids.joinToString(",") { pick(it) }}],"relaxed":[],"more":$more}"""
+    }
+
+    private fun PicksModel.settle(until: (PicksState) -> Boolean = { true }): PicksState =
+        runBlocking { withTimeout(5_000) { state.first { !it.asking && until(it) } } }
+
+    private fun model(): PicksModel {
+        answers[OPTIONS] = """{"genres":["Drama"],"decades":[1990],"people":[{"id":5,"name":"Sam","kid":false,"color":"#112233","avatar_url":null}],"sharing":{"on":false,"can_change":true}}"""
+        return PicksModel(api, scope).also { m -> m.settle { it.options != null } }
+    }
+
+    private fun lastAsked(): PicksRequest = ApiJson.decodeFromString(PicksRequest.serializer(), sent.last { it.startsWith(PICKS) }.removePrefix(PICKS).trim())
+
+    @Test
+    fun othersKeepTheSeedAndLeaveOutEverythingShown() {
+        val m = model()
+        answer(1, 2)
+        m.find()
+        m.settle { it.answer?.picks?.size == 2 }
+        assertEquals(PicksRequest(), lastAsked())
+        answer(3)
+        m.others()
+        assertFalse("the server has more", m.settle { it.answer?.picks?.size == 1 }.ranOut)
+        assertEquals(PicksRequest(seed = 77, exclude = listOf(1, 2)), lastAsked())
+        answer(more = false)
+        m.others()
+        val end = m.settle { it.answer?.picks?.isEmpty() == true }
+        assertEquals(listOf(1L, 2L, 3L), lastAsked().exclude)
+        assertFalse("nothing fits at all is not running out", end.ranOut)
+        // From the beginning: a new shuffle, nothing left out.
+        answer(1, more = false)
+        m.startAgain()
+        assertTrue(m.settle { it.answer?.picks?.size == 1 }.ranOut)
+        assertEquals(PicksRequest(), lastAsked())
+    }
+
+    @Test
+    fun aLongEveningLeavesOutNoMoreTitlesThanTheServerTakes() {
+        val m = model()
+        answer(*LongArray(1001) { it + 1L })
+        m.find()
+        m.settle { it.answer != null }
+        answer(2000)
+        m.others()
+        m.settle { it.answer?.picks?.size == 1 }
+        assertEquals("the oldest goes first", (2L..1001L).toList(), lastAsked().exclude)
+    }
+
+    @Test
+    fun surpriseMeAsksForAnyMoodAndFindSomethingForgetsIt() {
+        val m = model()
+        answer(1)
+        m.choose(PicksChoices.main[0].answers.first { it.label == "Funny" })
+        m.find()
+        assertEquals("funny", m.settle { it.answer != null }.want.mood)
+        m.change()
+        m.find(surprise = true)
+        m.settle { it.answer != null }
+        assertEquals("surprise", lastAsked().mood)
+        m.startAgain()
+        m.settle { it.answer != null }
+        assertEquals("surprise", lastAsked().mood)
+        m.change()
+        assertTrue("the page shows Any mood", PicksChoices.main[0].answers.first().isIn(m.state.value.want))
+        m.find()
+        m.settle { it.answer != null }
+        assertEquals("", lastAsked().mood)
+    }
+
+    @Test
+    fun aFailureKeepsTheChoicesAndAsksTheSameAgain() {
+        val m = model()
+        answer(1)
+        m.include(5, true)
+        m.find()
+        m.settle { it.answer != null }
+        answers[PICKS] = null
+        m.others()
+        assertTrue(m.settle { it.failed != null }.failed is ApiException.Unreachable)
+        answer(2)
+        m.retry()
+        val back = m.settle { it.answer?.picks?.single()?.item?.id == 2L }
+        assertNull(back.failed)
+        assertEquals(PicksRequest(with = listOf(5), seed = 77, exclude = listOf(1)), lastAsked())
+    }
+
+    @Test
+    fun aDismissalCanBeUndoneAndAFailedOneIsOnlyANotice() {
+        val m = model()
+        answer(1, 2)
+        m.find()
+        val pick = m.settle { it.answer != null }.answer!!.picks.first()
+        // Not found: nothing was dismissed, and the picks stay.
+        m.dismiss(pick)
+        val failed = m.settle { it.notice != null }
+        assertEquals(emptySet<Long>(), failed.dismissed)
+        assertEquals(2, failed.answer?.picks?.size)
+        answers["PUT /picks/dismissed/1"] = "{}"
+        m.dismiss(pick)
+        assertNull(m.settle { it.dismissed == setOf(1L) }.notice)
+        m.others()
+        m.settle()
+        assertEquals("a new answer has no Undo in it", emptySet<Long>(), m.state.value.dismissed)
+        answers["DELETE /picks/dismissed/1"] = "{}"
+        answers["GET /picks/dismissed"] = """{"items":[{"id":1,"kind":"movie","title":"Film 1"}]}"""
+        m.loadDismissed()
+        m.settle { it.dismissedBefore?.size == 1 }
+        m.undo(1)
+        m.settle { it.dismissedBefore?.isEmpty() == true }
+        assertEquals("DELETE /picks/dismissed/1", sent.last())
+    }
+
+    @Test
+    fun sharingChangesOnlyWhenTheServerTookIt() {
+        val m = model()
+        m.setSharing(true)
+        assertEquals(false, m.settle { it.notice != null }.options?.sharing?.on)
+        answers["PUT /me/shared-picks"] = "{}"
+        m.setSharing(true)
+        m.settle { it.options?.sharing?.on == true }
+        assertEquals("""PUT /me/shared-picks {"shared":true}""", sent.last())
+    }
+
+    @Test
+    fun anOlderServerIsAFailureTheScreenCanShow() {
+        val m = PicksModel(api, scope)
+        assertEquals(404, (m.settle { it.failed != null }.failed as ApiException.Http).status)
+        assertNull(m.state.value.options)
+    }
+
+    @Test
+    fun theSummaryUsesTheWordsOfTheChoices() {
+        val options = PicksOptions(listOf("Drama"), listOf(1990), listOf(PicksPerson(5, "Sam")))
+        assertEquals("Anything", PicksChoices.summary(PicksRequest(), options))
+        assertEquals(
+            "With Sam · Funny · Under 90 min · Drama · 1990s",
+            PicksChoices.summary(PicksRequest(mood = "funny", maxMinutes = 90, genre = "Drama", decade = 1990, with = listOf(5)), options),
+        )
+        assertEquals("Surprise me", PicksChoices.summary(PicksRequest(mood = "surprise"), options))
+    }
+
+    @Test
+    fun everyQuestionHasOneAnswerAndKeepsTheOthers() {
+        val options = PicksOptions(listOf("Drama"), listOf(1990))
+        var want = PicksRequest()
+        val questions = PicksChoices.main + PicksChoices.more(options)
+        for (q in questions) {
+            assertTrue(q.title, q.answers.first().isIn(want))
+            want = q.answers.last().choose(want)
+        }
+        for (q in questions) assertEquals(q.title, listOf(q.answers.last()), q.answers.filter { it.isIn(want) })
+    }
+
+    @Test
+    fun aLateAnswerNeverReplacesWhatCameAfterIt() {
+        val m = model()
+        fun late(after: () -> Unit) {
+            val held = CountDownLatch(1)
+            slow.set(held)
+            answer(1)
+            m.find()
+            while (slow.get() != null) Thread.sleep(5)
+            after()
+            held.countDown()
+            runBlocking { withTimeout(5_000) { scope.coroutineContext.job.children.toList().forEach { it.join() } } }
+        }
+        late {
+            answer(2)
+            m.find()
+            m.settle { it.answer != null }
+        }
+        assertEquals(2L, m.state.value.answer?.picks?.single()?.item?.id)
+        late { m.change() }
+        assertNull("still on the choices", m.state.value.answer)
+    }
+
+    private companion object {
+        const val OPTIONS = "GET /picks/options"
+        const val PICKS = "POST /picks"
+    }
+}

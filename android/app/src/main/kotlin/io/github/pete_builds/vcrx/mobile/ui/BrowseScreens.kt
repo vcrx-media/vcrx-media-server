@@ -26,6 +26,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -39,6 +40,7 @@ import io.github.pete_builds.vcrx.mobile.graph
 import io.github.pete_builds.vcrx.net.ApiException
 import io.github.pete_builds.vcrx.net.Item
 import io.github.pete_builds.vcrx.net.ServerApi
+import io.github.pete_builds.vcrx.net.picksOptions
 import kotlinx.coroutines.delay
 
 fun ServerApi.cardArt(item: Item, width: Int = 342): String? = when {
@@ -50,11 +52,25 @@ fun ServerApi.cardArt(item: Item, width: Int = 342): String? = when {
 
 /** Home: the rows the server lays out (Continue Watching, recently added, and the rest), as on every client. */
 @Composable
-fun HomeScreen(onItem: (Long) -> Unit) {
+fun HomeScreen(onItem: (Long) -> Unit, onPicks: () -> Unit) {
     val graph = LocalContext.current.graph
+    // An older server does not pick titles, and then there is no way in.
+    val picks by produceState(false) {
+        value = try {
+            graph.api.picksOptions()
+            true
+        } catch (_: ApiException) {
+            false
+        }
+    }
     Loadable(Unit, { graph.api.home() }) { rows ->
         if (rows.isEmpty()) return@Loadable Message("Nothing here yet. Add a library on the server.")
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+            if (picks) {
+                item(key = "picks") {
+                    BrandButton("What should we watch?", onClick = onPicks, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp))
+                }
+            }
             items(rows, key = { it.id }) { row ->
                 Column {
                     Text(row.title, style = SectionTitle, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))

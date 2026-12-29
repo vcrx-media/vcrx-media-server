@@ -4839,9 +4839,9 @@ components:
         sharing:
           type: [object, "null"]
           description: Whether others may include the caller, and whether the caller may change it (an admin does for a kid's profile).
-          required: [on, can_change]
+          required: ["on", can_change]
           properties:
-            on: { type: boolean }
+            "on": { type: boolean } # quoted: bare, YAML 1.1 readers take it for true
             can_change: { type: boolean }
     HomeLayoutRow:
       type: object

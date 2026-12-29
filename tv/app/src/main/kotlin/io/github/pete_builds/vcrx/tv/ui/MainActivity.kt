@@ -53,6 +53,7 @@ import io.github.pete_builds.vcrx.tv.ui.music.LocalMusicNav
 import io.github.pete_builds.vcrx.tv.ui.music.MusicNav
 import io.github.pete_builds.vcrx.tv.ui.music.musicScreens
 import io.github.pete_builds.vcrx.tv.ui.pair.PairScreen
+import io.github.pete_builds.vcrx.tv.ui.picks.PicksScreen
 import io.github.pete_builds.vcrx.tv.ui.profiles.ProfilePickerScreen
 import io.github.pete_builds.vcrx.tv.ui.rewind.RewindScreen
 import kotlinx.coroutines.flow.collectLatest
@@ -193,6 +194,7 @@ class MainActivity : ComponentActivity() {
                     FriendScreen(route.peerId, route.itemId, route.peerName)
                 }
                 composable<GuideRoute> { entry -> GuideScreen(entry.toRoute<GuideRoute>().channelId) }
+                composable<PicksRoute> { PicksScreen() }
                 composable<ProfilesRoute> { ProfilePickerScreen() }
                 composable<PairRoute> { PairScreen() }
                 composable<SettingsRoute> { entry -> SettingsScreen(entry.toRoute<SettingsRoute>().page) }

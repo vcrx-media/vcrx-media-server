@@ -45,6 +45,10 @@ object RewindRoute
 @Serializable
 data class FriendRoute(val peerId: Long, val itemId: Long, val peerName: String)
 
+/** "What should we watch?" */
+@Serializable
+object PicksRoute
+
 /** The IPTV guide grid, opening on [channelId]'s row; -1 for the first. */
 @Serializable
 data class GuideRoute(val channelId: Long = -1)
@@ -70,6 +74,8 @@ class AppActions(private val nav: NavController, private val activity: Activity)
     fun playFriend(friend: Friend, itemId: Long, versionId: Long?, title: String) {
         activity.startActivity(PlayerActivity.friendIntent(activity, friend, itemId, versionId, title))
     }
+
+    fun openPicks() = nav.navigate(PicksRoute) { launchSingleTop = true }
 
     fun openGuide(channelId: Long) = nav.navigate(GuideRoute(channelId)) { launchSingleTop = true }
 
