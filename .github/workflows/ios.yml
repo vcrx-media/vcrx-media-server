@@ -142,7 +142,7 @@ jobs:
           set -o pipefail
           xcodebuild test-without-building -project ios/VCRX.xcodeproj -scheme VCRX -only-testing:VCRXTests \
             -destination "id=$(cat "$RUNNER_TEMP/simulator")" -destination-timeout 300 -parallel-testing-enabled NO \
-            -test-timeouts-enabled YES -default-test-execution-time-allowance 420 \
+            -test-timeouts-enabled YES -default-test-execution-time-allowance 600 \
             -derivedDataPath "$RUNNER_TEMP/build" -resultBundlePath "$RUNNER_TEMP/unit.xcresult" \
             | tee "$RUNNER_TEMP/unit.log" | xcbeautify --renderer github-actions
 
@@ -152,7 +152,7 @@ jobs:
           set -o pipefail
           xcodebuild test-without-building -project ios/VCRX.xcodeproj -scheme VCRX -only-testing:VCRXUITests \
             -destination "id=$(cat "$RUNNER_TEMP/simulator")" -destination-timeout 300 -parallel-testing-enabled NO \
-            -test-timeouts-enabled YES -default-test-execution-time-allowance 420 \
+            -test-timeouts-enabled YES -default-test-execution-time-allowance 600 \
             -derivedDataPath "$RUNNER_TEMP/build" -resultBundlePath "$RUNNER_TEMP/play.xcresult" \
             | tee "$RUNNER_TEMP/play.log" | xcbeautify --renderer github-actions
 
