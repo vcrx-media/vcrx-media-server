@@ -92,10 +92,11 @@ export function lit(block, at) {
 }
 
 // action is what choosing a block does: what is on now plays, guide or none.
+// What has ended shows its details; the TV app never has it under the cursor.
 export function action(block, now) {
   if (!block) return "none";
   if (block.kind === "failed") return "retry";
-  if ((block.program || block).start <= now) return "watch";
+  if ((block.program || block).start <= now && block.stop > now) return "watch";
   return block.program ? "details" : "none";
 }
 
