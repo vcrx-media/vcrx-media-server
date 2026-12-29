@@ -27,18 +27,38 @@ data class OpenListen(val sessionId: String, val heartbeatMs: Long)
  * [pattern] finds a track's id in its URL (its first group). With [enabled]
  * false, as for the household's own accounts and profiles, URLs pass through
  * untouched and nothing is opened ahead.
+ *
+ * [closeLate] closes a session whose answer came after its queue was replaced.
+ * It may be called on Media3's loader thread.
  */
-class ListenSessions(private val pattern: Regex, private val openListen: suspend (Long) -> OpenListen) {
+class ListenSessions(
+    private val pattern: Regex,
+    private val closeLate: (sessionId: String) -> Unit,
+    private val openListen: suspend (Long) -> OpenListen,
+) {
     private val opening = Mutex()
     private val open = HashMap<Long, OpenListen>()
+
+    /** Counts the queues, one more at each [drain]; guarded by [open]. */
+    private var queue = 0
 
     /** Whether tracks are asked for inside a listen: true for an invited device. */
     @Volatile
     var enabled = false
 
-    /** The listen for track [id], opened when there is none. */
-    suspend fun get(id: Long): OpenListen = opening.withLock {
-        synchronized(open) { open[id] } ?: openListen(id).also { l -> synchronized(open) { open[id] = l } }
+    /**
+     * The listen for track [id], opened when there is none. One answered after its queue was
+     * replaced is closed and not kept: the server ends an idle listen, and a later queue would be refused.
+     */
+    suspend fun get(id: Long): OpenListen {
+        // Before the lock, where a request of the old queue may wait past the new one's start.
+        val mine = synchronized(open) { queue }
+        return opening.withLock {
+            synchronized(open) { open[id] } ?: openListen(id).also { l ->
+                val late = synchronized(open) { (mine != queue).also { if (!it) open[id] = l } }
+                if (late) closeLate(l.sessionId)
+            }
+        }
     }
 
     /** Forgets track [id]'s listen, which the player is closing. */
@@ -46,8 +66,11 @@ class ListenSessions(private val pattern: Regex, private val openListen: suspend
         synchronized(open) { open.remove(id) }
     }
 
-    /** Forgets every listen still open, and returns their sessions to close: tracks loaded ahead and never played. */
-    fun drain(): List<String> = synchronized(open) { open.values.map { it.sessionId }.also { open.clear() } }
+    /** The queue is over: forgets every listen still open, and returns their sessions to close: tracks loaded ahead and never played. */
+    fun drain(): List<String> = synchronized(open) {
+        queue++
+        open.values.map { it.sessionId }.also { open.clear() }
+    }
 
     /** The track id [url] asks for, or null when it is not one of this player's files. */
     fun fileId(url: String): Long? = pattern.find(url)?.groupValues?.get(1)?.toLongOrNull()

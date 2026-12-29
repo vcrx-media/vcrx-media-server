@@ -112,7 +112,7 @@ class MusicPlayer private constructor(private val context: Context, private val 
     private var listenSession: String? = null
     private var listenTrack: Long? = null
     private var listenJob: Job? = null
-    private val listens = ListenSessions(ListenSessions.TRACKS) { id ->
+    private val listens = ListenSessions(ListenSessions.TRACKS, closeLate = ::closeUnheard) { id ->
         graph.api.musicListen(id, capabilities()).let { OpenListen(it.sessionId, it.heartbeatIntervalMs) }
     }
     private var ticker: Job? = null
@@ -262,7 +262,7 @@ class MusicPlayer private constructor(private val context: Context, private val 
         val start = playable.indexOf(wanted).coerceAtLeast(0)
         val q = MusicQueue(playable, start, shuffle).also { it.repeat = queue?.repeat ?: Repeat.Off }
         endListen()
-        closeUnplayed(listens) { id -> graph.playbackEvents.send(id, PlaybackEvent(type = "stop", positionMs = 0)) }
+        closeUnplayed(listens, ::closeUnheard)
         liveShow = live
         this.homeNetwork = homeNetwork
         session++
@@ -388,7 +388,7 @@ class MusicPlayer private constructor(private val context: Context, private val 
     fun stop() {
         endListen()
         finishEpisode()
-        closeUnplayed(listens) { id -> graph.playbackEvents.send(id, PlaybackEvent(type = "stop", positionMs = 0)) }
+        closeUnplayed(listens, ::closeUnheard)
         ticker?.cancel()
         player?.run {
             removeListener(listener)
@@ -437,6 +437,8 @@ class MusicPlayer private constructor(private val context: Context, private val 
             }
         }
     }
+
+    private fun closeUnheard(sessionId: String) = graph.playbackEvents.send(sessionId, PlaybackEvent(type = "stop", positionMs = 0))
 
     private fun beginListen() {
         endListen()

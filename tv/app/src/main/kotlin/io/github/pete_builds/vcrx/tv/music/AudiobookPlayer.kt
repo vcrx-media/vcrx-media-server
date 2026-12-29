@@ -83,7 +83,7 @@ class AudiobookPlayer private constructor(private val context: Context, private 
     private var listenSession: String? = null
     private var listenFile: Long? = null
     private var listenJob: Job? = null
-    private val listens = ListenSessions(ListenSessions.BOOK_FILES) { id ->
+    private val listens = ListenSessions(ListenSessions.BOOK_FILES, closeLate = ::closeUnheard) { id ->
         graph.api.audiobookListen(id, capabilities()).let { OpenListen(it.sessionId, it.heartbeatIntervalMs) }
     }
     private var ticker: Job? = null
@@ -101,7 +101,7 @@ class AudiobookPlayer private constructor(private val context: Context, private 
         }
         saveNow()
         endListen()
-        closeUnplayed(listens) { id -> graph.playbackEvents.send(id, PlaybackEvent(type = "stop", positionMs = 0)) }
+        closeUnplayed(listens, ::closeUnheard)
         book = q
         files = q.files
         var pos = atS ?: if (fromStart || q.progress.finished) 0.0 else q.progress.positionS
@@ -224,7 +224,7 @@ class AudiobookPlayer private constructor(private val context: Context, private 
     fun stop() {
         saveNow()
         endListen()
-        closeUnplayed(listens) { id -> graph.playbackEvents.send(id, PlaybackEvent(type = "stop", positionMs = 0)) }
+        closeUnplayed(listens, ::closeUnheard)
         ticker?.cancel()
         player?.run {
             removeListener(listener)
@@ -279,6 +279,8 @@ class AudiobookPlayer private constructor(private val context: Context, private 
             }
         }
     }
+
+    private fun closeUnheard(sessionId: String) = graph.playbackEvents.send(sessionId, PlaybackEvent(type = "stop", positionMs = 0))
 
     private fun beginListen() {
         endListen()

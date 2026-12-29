@@ -36,8 +36,8 @@ class AudioListens(
 
     private val openTrack: suspend (Long) -> OpenListen = { id -> api.musicListen(id, capabilities()).let { OpenListen(it.sessionId, it.heartbeatIntervalMs) } }
     private val openBookFile: suspend (Long) -> OpenListen = { id -> api.audiobookListen(id, capabilities()).let { OpenListen(it.sessionId, it.heartbeatIntervalMs) } }
-    private val tracks = ListenSessions(ListenSessions.TRACKS, openTrack)
-    private val bookFiles = ListenSessions(ListenSessions.BOOK_FILES, openBookFile)
+    private val tracks = ListenSessions(ListenSessions.TRACKS, ::closeUnheard, openTrack)
+    private val bookFiles = ListenSessions(ListenSessions.BOOK_FILES, ::closeUnheard, openBookFile)
 
     /** The listen for what plays now. */
     private var current: Listen? = null
@@ -69,8 +69,9 @@ class AudioListens(
             runCatching { if (inside) sessions.get(id) else open(id) }.getOrNull()?.let {
                 if (mine != turn) {
                     // Skipped before the server answered. An invited device's listen stays with those
-                    // opened ahead, for a way back to the track, and [closeUnplayed] closes it.
-                    if (!inside) send(it.sessionId, PlaybackEvent("stop", 0))
+                    // opened ahead, for a way back to the track, until [closeUnplayed]; one answered
+                    // after that, [ListenSessions] has closed.
+                    if (!inside) closeUnheard(it.sessionId)
                     return@let
                 }
                 current = Listen(it.sessionId, kind, id, it.heartbeatMs.coerceAtLeast(5_000))
@@ -111,6 +112,8 @@ class AudioListens(
 
     /** Closes the listens opened ahead for tracks and files that never played: a new queue, or the player going away. */
     fun closeUnplayed() {
-        (tracks.drain() + bookFiles.drain()).forEach { send(it, PlaybackEvent("stop", 0)) }
+        (tracks.drain() + bookFiles.drain()).forEach(::closeUnheard)
     }
+
+    private fun closeUnheard(sessionId: String) = send(sessionId, PlaybackEvent("stop", 0))
 }
