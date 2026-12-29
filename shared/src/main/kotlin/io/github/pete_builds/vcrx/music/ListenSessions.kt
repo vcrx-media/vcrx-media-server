@@ -2,6 +2,7 @@ package io.github.pete_builds.vcrx.music
 
 import android.net.Uri
 import androidx.annotation.OptIn
+import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.ResolvingDataSource
@@ -98,13 +99,17 @@ class ListenSessions(
 
     /** A data source that asks for every track of this player inside its listen. */
     @OptIn(UnstableApi::class)
-    fun dataSource(upstream: DataSource.Factory): DataSource.Factory = ResolvingDataSource.Factory(upstream) { spec ->
-        val url = spec.uri.toString()
-        val resolved = resolve(url)
-        if (resolved == url) spec else spec.withUri(Uri.parse(resolved))
-    }
+    fun dataSource(upstream: DataSource.Factory): DataSource.Factory = resolving(upstream, ::resolve)
 
     companion object {
+        /** A data source that opens what [resolve] answers for each URL. */
+        @OptIn(UnstableApi::class)
+        fun resolving(upstream: DataSource.Factory, resolve: (String) -> String): DataSource.Factory = ResolvingDataSource.Factory(upstream) { spec ->
+            val url = spec.uri.toString()
+            val resolved = resolve(url)
+            if (resolved == url) spec else spec.withUri(Uri.parse(resolved))
+        }
+
         /** Music track files and streams: /api/v1/music/tracks/{id}/file and /stream. */
         val TRACKS = Regex("/api/v1/music/tracks/(\\d+)/(?:file|stream)")
 
@@ -114,6 +119,15 @@ class ListenSessions(
          * as for music (server/internal/api/invites.go, streamOnly).
          */
         val BOOK_FILES = Regex("/api/v1/audiobooks/files/(\\d+)/(?:file|stream)")
+
+        /**
+         * Whether a jump in the player's place ends the listen: it left the track, or went round to its
+         * start on repeat. A seek inside the track does not. Media3 reports the jump, with the place in the
+         * old track, before it names the next one; after that the player's own position is the new track's.
+         */
+        @OptIn(UnstableApi::class)
+        fun ends(from: Player.PositionInfo, to: Player.PositionInfo, reason: Int): Boolean =
+            from.windowUid != to.windowUid || reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION
 
         private val SESSION = Regex("[?&]session=")
 
