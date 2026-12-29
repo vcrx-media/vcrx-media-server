@@ -204,7 +204,10 @@ final class PlaybackTests: XCTestCase {
 
     private func tapFilm(_ title: String) throws {
         let film = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
-        try must(film.waitForExistence(timeout: 60), "\(title) is not in the list")
+        try must(app.navigationBars["Films"].waitForExistence(timeout: 60), "no list")
+        // A phone shows part of the list, and the rest does not exist until it is scrolled to.
+        for _ in 0..<8 where !film.waitForExistence(timeout: 5) { app.swipeUp() }
+        try must(film.exists, "\(title) is not in the list")
         for _ in 0..<8 where !film.isHittable { app.swipeUp() }
         film.tap()
         try must(app.staticTexts["position"].waitForExistence(timeout: 30), "the player did not open")
