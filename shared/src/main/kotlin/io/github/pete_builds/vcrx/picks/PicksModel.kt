@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 data class PicksState(
     /** Null until the server has said what can be chosen. */
@@ -81,8 +82,7 @@ class PicksModel(private val api: ServerApi, private val scope: CoroutineScope) 
     private val _state = MutableStateFlow(PicksState())
     val state: StateFlow<PicksState> = _state.asStateFlow()
 
-    private var saving: Job? = null
-    private var presses = 0
+    private val sharing = api.sharingChanges
     private var job: Job? = null
     private var listing: Job? = null
     private var last: () -> Unit = ::load
@@ -91,10 +91,7 @@ class PicksModel(private val api: ServerApi, private val scope: CoroutineScope) 
     private var regroup = false
 
     /** Asks what can be chosen. */
-    private fun load() = ask(::load) {
-        val options = api.picksOptions()
-        _state.update { it.copy(options = options) }
-    }
+    private fun load(): Unit = ask(::load) { readOptions() }
 
     fun choose(choice: PicksChoice) = _state.update { it.copy(want = choice.choose(it.want)) }
 
@@ -143,12 +140,16 @@ class PicksModel(private val api: ServerApi, private val scope: CoroutineScope) 
     /** False when someone included no longer shares, which ends the picks made together. */
     private suspend fun readOptions(): Boolean {
         var options: PicksOptions
+        var stalled: Job?
         do {
-            // A change of sharing made meanwhile: these options may be from before it.
-            val change = saving
-            change?.join()
+            // A change of sharing made meanwhile, or on a page left since: these options may be from before it.
+            val change = sharing.last
+            withTimeoutOrNull(api.silenceLimitMs) { change?.join() }
+            stalled = change?.takeIf { !it.isCompleted }
             options = api.picksOptions()
-        } while (saving !== change)
+        } while (sharing.last !== change)
+        // The page does not wait longer for that change, and is read again once it is in.
+        stalled?.let { small { it.join(); readOptions() } }
         regroup = false
         val with = _state.value.want.with.filter { id -> options.people.any { it.id == id } }
         val same = with == _state.value.want.with
@@ -223,13 +224,13 @@ class PicksModel(private val api: ServerApi, private val scope: CoroutineScope) 
      * failed or the page is left, but never for someone else who signed in since.
      */
     fun setSharing(on: Boolean) {
-        val press = ++presses
-        val before = saving
+        val press = ++sharing.presses
+        val before = sharing.last
         val session = api.session
-        saving = small {
+        sharing.last = small {
             withContext(NonCancellable) {
                 before?.join()
-                if (press != presses || session != api.session) return@withContext
+                if (press != sharing.presses || session != api.session) return@withContext
                 _state.update { it.copy(notice = null) }
                 api.setSharedPicks(on)
                 _state.update { it.copy(options = it.options?.copy(sharing = it.options.sharing?.copy(on = on))) }

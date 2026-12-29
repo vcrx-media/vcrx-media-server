@@ -46,6 +46,11 @@ class ServerApi(
     /** Whose requests these are now: it changes when someone else signs in. */
     internal val session: String? get() = currentToken()
 
+    /** How long the server may stay silent before a request fails. */
+    internal val silenceLimitMs: Long get() = client.readTimeoutMillis.toLong()
+
+    internal val sharingChanges = SharingChanges()
+
     /** This same API that follows no redirect, for what may come from this server and nowhere else. */
     internal val staying: ServerApi by lazy {
         ServerApi(client.newBuilder().followRedirects(false).followSslRedirects(false).build(), baseUrl, json, currentToken, clientName, onUnauthorized)

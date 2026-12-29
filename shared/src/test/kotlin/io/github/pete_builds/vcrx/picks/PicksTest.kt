@@ -51,8 +51,7 @@ class PicksTest {
     /** Set, it keeps the next answer on its way until released. */
     private val slow = AtomicReference<CountDownLatch?>()
 
-    private val api = ServerApi(
-        OkHttpClient.Builder().addInterceptor { chain ->
+    private val client = OkHttpClient.Builder().addInterceptor { chain ->
             val request = chain.request()
             val key = "${request.method} ${request.url.encodedPath.removePrefix("/api/v1")}"
             sent += "$key ${Buffer().also { request.body?.writeTo(it) }.readUtf8()}".trim()
@@ -61,9 +60,10 @@ class PicksTest {
             slow.getAndSet(null)?.await(5, TimeUnit.SECONDS)
             Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(if (code != null) 403 else if (body == null) 404 else 200).message("answer")
                 .body((body.takeIf { code == null } ?: """{"error":"${code ?: "not_found"}","message":"Not this time."}""").toResponseBody("application/json".toMediaType())).build()
-        }.build(),
-        { "http://192.168.1.20:3750" }, ApiJson, { token },
-    ) {}
+        }.build()
+    private val api = api(client)
+
+    private fun api(client: OkHttpClient) = ServerApi(client, { "http://192.168.1.20:3750" }, ApiJson, { token }) {}
 
     @After
     fun stop() = scope.cancel()
@@ -431,12 +431,57 @@ class PicksTest {
         assertNull("what failed is not what is set", m.state.value.notice)
     }
 
+    /** The scope of a page that can be left. */
+    private fun page() = CoroutineScope(scope.coroutineContext + Job(scope.coroutineContext.job))
+
+    @Test
+    fun aPressOnThePageOpenedAgainComesAfterTheOnesBefore() {
+        model()
+        answers["PUT /me/shared-picks"] = "{}"
+        val left = page()
+        PicksModel(api, left).held({ setSharing(true) }) {
+            setSharing(false)
+            left.cancel()
+            opened().setSharing(true)
+            assertEquals(listOf(true), sharingSent())
+        }
+        assertEquals("the last press of all, and not the No from before", listOf(true, true), sharingSent())
+    }
+
+    @Test
+    fun thePageOpenedAgainIsReadAfterAChangeStillOnItsWay() {
+        model()
+        answers["PUT /me/shared-picks"] = "{}"
+        val left = page()
+        sent.clear()
+        PicksModel(api, left).held({ setSharing(true) }) {
+            setSharing(false)
+            left.cancel()
+            opened()
+        }
+        assertEquals(listOf("PUT", "PUT", "GET"), sent.map { it.substringBefore(" ") })
+    }
+
+    @Test
+    fun aStalledChangeOfSharingDoesNotKeepThePageShut() {
+        model()
+        val api = api(client.newBuilder().readTimeout(100, TimeUnit.MILLISECONDS).build())
+        answers["PUT /me/shared-picks"] = "{}"
+        val left = page()
+        sent.clear()
+        PicksModel(api, left).held({ setSharing(true) }) {
+            left.cancel()
+            PicksModel(api, scope).also { it.lookAgain() }.settle { it.options != null }
+        }
+        assertEquals("read again once the change is in", listOf("PUT", "GET", "GET"), sent.map { it.substringBefore(" ") })
+    }
+
     @Test
     fun aPressStillWaitingGoesOutAfterThePageIsLeftButNeverForSomeoneElse() {
         answers["PUT /me/shared-picks"] = "{}"
         fun leave(then: () -> Unit) {
             sent.clear()
-            val page = CoroutineScope(scope.coroutineContext + Job(scope.coroutineContext.job))
+            val page = page()
             PicksModel(api, page).held({ setSharing(true) }) {
                 setSharing(false)
                 page.cancel()

@@ -1,5 +1,6 @@
 package io.github.pete_builds.vcrx.net
 
+import kotlinx.coroutines.Job
 import okhttp3.Request
 
 /** What can be chosen. A 404 is an older server, which has no picks. */
@@ -14,6 +15,12 @@ suspend fun ServerApi.dismissedPicks(): List<Item> = get("/api/v1/picks/dismisse
 suspend fun ServerApi.setPickDismissed(itemId: Long, on: Boolean) {
     val request = Request.Builder().url(url("/api/v1/picks/dismissed/$itemId"))
     send<Unit>((if (on) request.put(ServerApi.EMPTY_BODY) else request.delete()).build(), null)
+}
+
+/** Changes of sharing on their way. They outlive the page they were made on, so every page shares them. */
+internal class SharingChanges {
+    var last: Job? = null
+    var presses = 0
 }
 
 /** Lets others in the household include this profile in their picks, or stops it. */
