@@ -13,20 +13,20 @@ import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
-import androidx.media3.decoder.ffmpeg.FfmpegLibrary
 import androidx.media3.exoplayer.audio.AudioCapabilities
 import io.github.pete_builds.vcrx.net.Capabilities
 
 /**
  * Reads what this device can actually play: decoders from MediaCodecList, HDR from
- * the display, passthrough from the current audio route, and the bundled FFmpeg
- * audio decoders. Nothing is assumed; the server decides from this.
+ * the display and passthrough from the current audio route. Nothing is assumed; the
+ * server decides from this.
  */
 @OptIn(UnstableApi::class)
 object CapabilityProbe {
     private const val TAG = "CapabilityProbe"
 
-    fun probe(context: Context): Capabilities {
+    /** [ffmpegCodecs]: the audio the app's own FFmpeg build decodes, for an app that carries one. */
+    fun probe(context: Context, ffmpegCodecs: List<String>): Capabilities {
         val decoders = decoders()
         val display = context.getSystemService(DisplayManager::class.java)?.getDisplay(Display.DEFAULT_DISPLAY)
         val size = displaySize(context, display)
@@ -34,14 +34,11 @@ object CapabilityProbe {
             decoders = decoders,
             displayHdrTypes = displayHdrTypes(display),
             passthrough = passthrough(context),
-            ffmpegCodecs = ffmpegCodecs(),
+            ffmpegCodecs = ffmpegCodecs,
             displayWidth = size?.first,
             displayHeight = size?.second,
         )
     }
-
-    /** True when the bundled FFmpeg native library loaded. Shown in About. */
-    fun ffmpegVersion(): String? = if (FfmpegLibrary.isAvailable()) FfmpegLibrary.getVersion() else null
 
     private fun decoders(): List<DecoderInfo> {
         val out = mutableListOf<DecoderInfo>()
@@ -146,19 +143,5 @@ object CapabilityProbe {
             }
             channels?.let { Passthrough(codec, it) }
         }.groupBy { it.codec }.map { (codec, list) -> Passthrough(codec, list.maxOf { it.maxChannels }) }
-    }
-
-    private fun ffmpegCodecs(): List<String> {
-        if (!FfmpegLibrary.isAvailable()) {
-            Log.w(TAG, "FFmpeg extension not loaded; software audio fallback unavailable")
-            return emptyList()
-        }
-        val candidates = listOf(
-            MimeTypes.AUDIO_AAC, MimeTypes.AUDIO_MPEG, MimeTypes.AUDIO_AC3, MimeTypes.AUDIO_E_AC3,
-            MimeTypes.AUDIO_TRUEHD, MimeTypes.AUDIO_DTS, MimeTypes.AUDIO_DTS_HD, MimeTypes.AUDIO_VORBIS,
-            MimeTypes.AUDIO_OPUS, MimeTypes.AUDIO_FLAC, MimeTypes.AUDIO_ALAC, MimeTypes.AUDIO_MLAW,
-            MimeTypes.AUDIO_ALAW,
-        )
-        return candidates.filter { FfmpegLibrary.supportsFormat(it) }.mapNotNull { CodecNames.audioCodec(it) }.distinct()
     }
 }

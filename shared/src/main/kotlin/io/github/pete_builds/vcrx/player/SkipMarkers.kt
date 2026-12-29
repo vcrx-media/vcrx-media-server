@@ -1,4 +1,4 @@
-package io.github.pete_builds.vcrx.mobile.player
+package io.github.pete_builds.vcrx.player
 
 import io.github.pete_builds.vcrx.net.Marker
 import io.github.pete_builds.vcrx.net.PlaybackSettings

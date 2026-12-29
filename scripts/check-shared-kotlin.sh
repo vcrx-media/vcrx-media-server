@@ -5,12 +5,9 @@
 # scripts/check-shared-kotlin_test.sh proves it can fail.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
-# Copies left in place: the players keep their own files. Each is held the same in
-# both apps. Paths are below the app's package.
+# Copies left in place, paths below the app's package. Each is held the same in both
+# apps. None now, and a new one needs a reason here.
 known='
-player/ConvertedStreamTest.kt
-player/PlaybackReporter.kt
-player/PlaybackReporterTest.kt
 '
 files=()
 while IFS= read -r -d '' f; do
