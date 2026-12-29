@@ -220,7 +220,10 @@ Found while building or reviewing the items above. None loses data; most need an
 
 - Android Auto reads an audiobook or podcast list again for each page the car asks for. A kept list must not outlive a profile switch.
 - ~~Music albums and artists are still asked for once, 500 at most.~~ (fixed)
-- Phone: a film or show library lists 500 titles at most. The rest is reached by search only.
+- ~~Phone: a film or show library lists 500 titles at most. The rest is reached by search only.~~ (fixed)
+- TV: the grid of all movies or shows is not read again when you come back to it, so watched marks stay old, and a library that was taken away stays on screen until its next page is asked for.
+- Music, audiobook and podcast lists are read whole (`allPages`). A title removed between two pages of one read hides one other until the list is opened again. `PagedList` has the check for it.
+- TV: when a later page of a library fails, nothing says so. The next move up or down in the grid asks for it again.
 
 **Server**
 

@@ -450,8 +450,8 @@ class ServerApi(
         }
     }
 
-    private companion object {
-        val JSON = "application/json; charset=utf-8".toMediaType()
+    internal companion object {
+        private val JSON = "application/json; charset=utf-8".toMediaType()
         val EMPTY_BODY: RequestBody = ByteArray(0).toRequestBody(null)
     }
 }

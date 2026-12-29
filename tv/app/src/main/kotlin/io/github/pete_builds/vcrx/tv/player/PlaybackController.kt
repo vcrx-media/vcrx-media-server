@@ -63,6 +63,8 @@ class PlaybackController(
     private val dlna: DlnaVideo? = null,
     /** Set when the item is on a friend's server; [itemId] is its id there. */
     override val friend: Friend? = null,
+    /** Nothing follows it: see [io.github.pete_builds.vcrx.tv.ui.AppActions.alone]. */
+    private val alone: Boolean = false,
 ) : PlaybackRemote {
     override val playbackId: String = UUID.randomUUID().toString()
     private val graph = activity.graph
@@ -196,7 +198,7 @@ class PlaybackController(
                 }
                 val probed = async(Dispatchers.Default) { tvCapabilities(activity) }
                 details = item.await()
-                nextEpisode = details?.takeIf { it.kind == "episode" }?.nextEpisode
+                nextEpisode = PlaybackPolicy.following(details, alone)
                 val capabilities = CapabilityPolicy.apply(probed.await(), prefs)
                 if (released) return@launch
                 val saved = details?.watch?.takeIf { !it.played }?.positionMs?.takeIf { it > 0 }

@@ -19,9 +19,9 @@ object LoginRoute
 @Serializable
 object BrowseRoute
 
-/** [fromContinue]: opened from Continue Watching, so Details offers Remove even for a film not started yet (#198). */
+/** [fromContinue]: opened from Continue Watching, so Details offers Remove even for a film not started yet (#198). [alone]: see [AppActions.alone]. [episodeId]: the episode of a show that was picked, -1 for none. */
 @Serializable
-data class DetailsRoute(val itemId: Long, val fromContinue: Boolean = false)
+data class DetailsRoute(val itemId: Long, val fromContinue: Boolean = false, val alone: Boolean = false, val episodeId: Long = -1)
 
 @Serializable
 data class CollectionRoute(val collectionId: Long, val name: String)
@@ -45,12 +45,23 @@ object RewindRoute
 @Serializable
 data class FriendRoute(val peerId: Long, val itemId: Long, val peerName: String)
 
+/** "What should we watch?" */
+@Serializable
+object PicksRoute
+
 /** The IPTV guide grid, opening on [channelId]'s row; -1 for the first. */
 @Serializable
 data class GuideRoute(val channelId: Long = -1)
 
 /** Navigation any screen may need, without threading callbacks through every layer. */
-class AppActions(private val nav: NavController, private val activity: Activity) {
+class AppActions(private val nav: NavController, private val activity: Activity, private val alone: Boolean = false) {
+    /**
+     * For a title picked by stricter rules than those of the person signed in,
+     * such as one for kids: what plays, from here or from the title's own page,
+     * plays alone. No clip comes before it, and at its end the player closes: no next episode.
+     */
+    fun alone() = AppActions(nav, activity, alone = true)
+
     /** Connect on top of the current screen; Back returns to it. */
     fun openConnect() = nav.navigate(ConnectRoute) { launchSingleTop = true }
 
@@ -60,7 +71,8 @@ class AppActions(private val nav: NavController, private val activity: Activity)
         launchSingleTop = true
     }
 
-    fun openDetails(itemId: Long, fromContinue: Boolean = false) = nav.navigate(DetailsRoute(itemId, fromContinue))
+    fun openDetails(itemId: Long, fromContinue: Boolean = false, episodeId: Long? = null) =
+        nav.navigate(DetailsRoute(itemId, fromContinue, alone, episodeId ?: -1))
 
     fun openCollection(collectionId: Long, name: String) = nav.navigate(CollectionRoute(collectionId, name))
 
@@ -70,6 +82,8 @@ class AppActions(private val nav: NavController, private val activity: Activity)
     fun playFriend(friend: Friend, itemId: Long, versionId: Long?, title: String) {
         activity.startActivity(PlayerActivity.friendIntent(activity, friend, itemId, versionId, title))
     }
+
+    fun openPicks() = nav.navigate(PicksRoute) { launchSingleTop = true }
 
     fun openGuide(channelId: Long) = nav.navigate(GuideRoute(channelId)) { launchSingleTop = true }
 
@@ -85,9 +99,9 @@ class AppActions(private val nav: NavController, private val activity: Activity)
             resume -> StartRequest.Resume
             else -> StartRequest.Default
         }
-        val player = PlayerActivity.intent(activity, itemId, versionId, start, title)
+        val player = PlayerActivity.intent(activity, itemId, versionId, start, title, alone)
         // From the beginning: the profile's Before a movie clips first, if any.
-        activity.startActivity(if (BeforeMovie.asks(start, null)) BeforeMovieActivity.wrap(activity, player) else player)
+        activity.startActivity(if (BeforeMovie.asks(start, null, alone)) BeforeMovieActivity.wrap(activity, player) else player)
     }
 
     /** The profile picker on top of the current screen; Back returns to it. */
