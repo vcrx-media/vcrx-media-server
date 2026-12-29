@@ -19,7 +19,7 @@ import (
 
 var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
 
-func newDB(t *testing.T) *sql.DB {
+func newDB(t testing.TB) *sql.DB {
 	t.Helper()
 	conn, err := db.Open(filepath.Join(t.TempDir(), "vcrx.db"))
 	if err != nil {
@@ -32,7 +32,7 @@ func newDB(t *testing.T) *sql.DB {
 	return conn
 }
 
-func addLibrary(t *testing.T, conn *sql.DB, name, kind, root, grouping string) Library {
+func addLibrary(t testing.TB, conn *sql.DB, name, kind, root, grouping string) Library {
 	t.Helper()
 	now := time.Now().UnixMilli()
 	res, err := conn.Exec(`INSERT INTO libraries (name, kind, root_path, grouping, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)`,
@@ -46,7 +46,7 @@ func addLibrary(t *testing.T, conn *sql.DB, name, kind, root, grouping string) L
 
 // writeFiles creates files under root; a value is the content, and an empty
 // value writes a few bytes so the file is not mistaken for anything special.
-func writeFiles(t *testing.T, root string, files map[string]string) {
+func writeFiles(t testing.TB, root string, files map[string]string) {
 	t.Helper()
 	for rel, body := range files {
 		p := filepath.Join(root, filepath.FromSlash(rel))
@@ -135,7 +135,7 @@ func (c *clock) advance(d time.Duration) {
 }
 
 type env struct {
-	t     *testing.T
+	t     testing.TB
 	db    *sql.DB
 	root  string
 	lib   Library
@@ -144,7 +144,7 @@ type env struct {
 	sc    *Scanner
 }
 
-func newEnv(t *testing.T, kind, grouping string, files map[string]string) *env {
+func newEnv(t testing.TB, kind, grouping string, files map[string]string) *env {
 	t.Helper()
 	conn := newDB(t)
 	root := filepath.Join(t.TempDir(), "media")
