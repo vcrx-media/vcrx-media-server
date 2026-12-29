@@ -33,14 +33,14 @@ class ApiErrorTest {
 
     @Test
     fun aStoppedStreamShowsTheAdminsMessage() {
-        val body = """{"error": "session_terminated", "message": "Bedtime, finish tomorrow."}""".toByteArray()
+        val body = """{"error": "session_terminated", "message": "Bedtime, finish tomorrow."}""".encodeToByteArray()
         assertEquals("Playback was stopped on the server: Bedtime, finish tomorrow.", streamRefusal(410, body, ApiJson))
         assertEquals("The server refused the stream (HTTP 404).", streamRefusal(404, null, ApiJson))
     }
 
     @Test
     fun aFullServerSaysSoPlainly() {
-        val body = """{"error": "busy", "message": "The server is converting as many streams as it allows. Try again shortly."}""".toByteArray()
+        val body = """{"error": "busy", "message": "The server is converting as many streams as it allows. Try again shortly."}""".encodeToByteArray()
         assertEquals(BUSY_MESSAGE, streamRefusal(503, body, ApiJson))
         assertTrue(isBusy(httpError(503, body.toString(Charsets.UTF_8), ApiJson)))
         assertFalse(isBusy(httpError(503, """{"error": "not_ready", "message": "Starting."}""", ApiJson)))
