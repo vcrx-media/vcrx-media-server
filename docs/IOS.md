@@ -130,7 +130,9 @@ anybody.
 
 - **Allowed:** build the app in Xcode and install it on your own devices. Apple's limits are 3 devices, 3 apps on each
   and 10 app ids. All of them end after 7 days, and then the app has to be built and installed again
-  ([Apple](https://developer.apple.com/support/compare-memberships/)).
+  ([Apple](https://developer.apple.com/support/compare-memberships/)). Whether the 3 count for iPhone, iPad and Apple TV
+  together or for each is not clear: that page does not say so today, and an older version of it, seen only in a search
+  engine's copy, said "for each platform". One iPhone, one iPad and one Apple TV fit either way.
 - **Allowed:** "Background modes" and "Keychain sharing", by Apple's tables for
   [iPhone and iPad](https://developer.apple.com/help/account/reference/supported-capabilities-ios/) and for
   [Apple TV](https://developer.apple.com/help/account/reference/supported-capabilities-tvos/). Sound with the app in the
