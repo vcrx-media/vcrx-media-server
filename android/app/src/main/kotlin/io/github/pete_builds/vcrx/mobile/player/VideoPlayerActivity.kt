@@ -75,6 +75,7 @@ import io.github.pete_builds.vcrx.dlna.DlnaMediaSourceFactory
 import io.github.pete_builds.vcrx.dlna.DlnaUri
 import io.github.pete_builds.vcrx.mobile.graph
 import io.github.pete_builds.vcrx.mobile.ui.PlayOnTv
+import io.github.pete_builds.vcrx.mobile.ui.SendToTv
 import io.github.pete_builds.vcrx.mobile.ui.say
 import io.github.pete_builds.vcrx.net.ApiException
 import io.github.pete_builds.vcrx.net.Item
@@ -129,6 +130,9 @@ class VideoPlayerActivity : ComponentActivity() {
 
     /** Changes of the picture subtitle drawn in by the server, for the title on screen. */
     private var burn: BurnSwitch<PlaybackSession>? = null
+
+    /** Not the controls': they are taken away while a TV is still starting, and the film here must then stop all the same. */
+    private val sendToTv by lazy { SendToTv(RemoteController(app.api), lifecycleScope) { say(applicationContext, it) } }
 
     /** The text track to show (null: none) once a session without a drawn subtitle arrives. */
     private var textAfterSwitch: SubtitleSource? = null
@@ -720,7 +724,7 @@ class VideoPlayerActivity : ComponentActivity() {
                 }
                 val me by app.me.collectAsState()
                 if (mode == MODE_ITEM && session != null && me?.remote == true) {
-                    PlayOnTv(intent.getLongExtra(EXTRA_ITEM, 0), positionMs = ::pos, onPlaying = ::finish) { press ->
+                    PlayOnTv(sendToTv, intent.getLongExtra(EXTRA_ITEM, 0), positionMs = ::pos, onPlaying = ::finish) { press ->
                         IconButton(onClick = { press?.invoke() }, enabled = press != null) { Icon(painterResource(R.drawable.ic_tv), "Play on TV", tint = Color.White) }
                     }
                 }

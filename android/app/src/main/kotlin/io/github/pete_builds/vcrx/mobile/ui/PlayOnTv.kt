@@ -27,68 +27,92 @@ import io.github.pete_builds.vcrx.net.ApiException
 import io.github.pete_builds.vcrx.remote.RemoteController
 import io.github.pete_builds.vcrx.remote.RemoteDevice
 import io.github.pete_builds.vcrx.remote.RemoteType
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
 internal fun say(context: Context, message: String?) = Toast.makeText(context, message.orEmpty(), Toast.LENGTH_LONG).show()
 
 /**
- * Sends a title to a paired TV, asking which when several are on. [button] gets
- * what a press does, or null while one is on its way. [onPlaying] runs once the
- * title plays there: only then may this phone stop. Without [positionMs] the TV
- * resumes where its own profile left the title.
+ * Sends titles to a paired TV, asking which when several are on. It works in
+ * [scope], which must live as long as what plays here does, not as long as the
+ * button: a TV that starts after its button has gone still stops the film here.
  */
-@Composable
-fun PlayOnTv(itemId: Long, positionMs: () -> Long? = { null }, onPlaying: () -> Unit = {}, button: @Composable (press: (() -> Unit)?) -> Unit) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val controller = remember { RemoteController(context.graph.api) }
-    var busy by remember { mutableStateOf(false) }
-    var choices by remember { mutableStateOf<List<RemoteDevice>>(emptyList()) }
+class SendToTv(private val controller: RemoteController, private val scope: CoroutineScope, private val say: (String?) -> Unit) {
+    /** One is on its way. */
+    var busy by mutableStateOf(false)
+        private set
 
-    fun work(run: suspend () -> Unit) {
+    /** The TVs to choose from, while the viewer is asked. */
+    var choices by mutableStateOf<List<RemoteDevice>>(emptyList())
+        private set
+    private var chosen: suspend (RemoteDevice) -> Unit = {}
+
+    /** [onPlaying] runs once the title plays on the TV: only then may this phone stop. */
+    fun send(itemId: Long, positionMs: () -> Long?, onPlaying: () -> Unit) {
+        val play: suspend (RemoteDevice) -> Unit = { tv ->
+            say("Starting on ${tv.name}")
+            controller.open(tv.id, itemId, positionMs())
+            say("Playing on ${tv.name}")
+            onPlaying()
+        }
+        work {
+            val all = controller.refresh()
+            val ready = all.filter { RemoteType.OPEN in it.can }
+            when {
+                all.isEmpty() -> say("No TV is paired with this phone. Open Phone remote to pair one.")
+                ready.isEmpty() -> say("No paired TV is on. Open VCRX on the TV.")
+                ready.size == 1 -> play(ready.single())
+                else -> {
+                    chosen = play
+                    choices = ready
+                }
+            }
+        }
+    }
+
+    fun choose(tv: RemoteDevice) {
+        choices = emptyList()
+        work { chosen(tv) }
+    }
+
+    fun dismiss() {
+        choices = emptyList()
+    }
+
+    private fun work(run: suspend () -> Unit) {
+        if (busy) return
         busy = true
         scope.launch {
             try {
                 run()
             } catch (e: ApiException) {
-                say(context, e.message)
+                say(e.message)
             } finally {
                 busy = false
             }
         }
     }
+}
 
-    suspend fun play(tv: RemoteDevice) {
-        say(context, "Starting on ${tv.name}")
-        controller.open(tv.id, itemId, positionMs())
-        say(context, "Playing on ${tv.name}")
-        onPlaying()
-    }
+/** For a page where nothing plays, so nothing is left to stop when the page has gone. */
+@Composable
+fun rememberSendToTv(): SendToTv {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    return remember { SendToTv(RemoteController(context.graph.api), scope) { say(context, it) } }
+}
 
-    button(
-        if (busy) {
-            null
-        } else {
-            {
-                work {
-                    val all = controller.refresh()
-                    val ready = all.filter { RemoteType.OPEN in it.can }
-                    when {
-                        all.isEmpty() -> say(context, "No TV is paired with this phone. Open Phone remote to pair one.")
-                        ready.isEmpty() -> say(context, "No paired TV is on. Open VCRX on the TV.")
-                        ready.size == 1 -> play(ready.single())
-                        else -> choices = ready
-                    }
-                }
-            }
-        },
-    )
+/**
+ * The button for [sender]. [button] gets what a press does, or null while one is
+ * on its way. Without [positionMs] the TV resumes where its own profile left the
+ * title.
+ */
+@Composable
+fun PlayOnTv(sender: SendToTv, itemId: Long, positionMs: () -> Long? = { null }, onPlaying: () -> Unit = {}, button: @Composable (press: (() -> Unit)?) -> Unit) {
+    button(if (sender.busy) null else ({ sender.send(itemId, positionMs, onPlaying) }))
+    val choices = sender.choices
     if (choices.isNotEmpty()) {
-        ChooseDialog("Play on", choices.map { "${it.name}, ${it.profile}" }, onDismiss = { choices = emptyList() }) { i ->
-            val tv = choices[i]
-            choices = emptyList()
-            work { play(tv) }
-        }
+        ChooseDialog("Play on", choices.map { "${it.name}, ${it.profile}" }, onDismiss = sender::dismiss) { sender.choose(choices[it]) }
     }
 }
 

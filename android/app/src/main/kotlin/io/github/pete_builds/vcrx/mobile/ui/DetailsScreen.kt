@@ -117,7 +117,7 @@ private fun Details(item: Item, children: List<Item>, onItem: (Long) -> Unit) {
                             if (resume != null) QuietButton("From the start", onClick = { VideoPlayerActivity.playItem(context, item.id, versionId, fromStart = true, title = item.title) })
                         }
                         if (online && me?.remote == true) {
-                            PlayOnTv(item.id) { press -> QuietButton("Play on TV", onClick = { press?.invoke() }, enabled = press != null) }
+                            PlayOnTv(rememberSendToTv(), item.id) { press -> QuietButton("Play on TV", onClick = { press?.invoke() }, enabled = press != null) }
                         }
                         if (online && DownloadEligibility.canDownload(item, me, graph.tokens.isInvitedDevice) && key != null) {
                             when {
