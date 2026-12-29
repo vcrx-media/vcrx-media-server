@@ -248,11 +248,8 @@ private fun Notice(text: String) {
  */
 @Composable
 private fun Chrome(controller: PlaybackController) {
-    val controls = controller.controls.overlay == Overlay.Controls
-    val playFocus = remember { FocusRequester() }
-    val subtitlesFocus = remember { FocusRequester() }
     Column(Modifier.fillMaxSize()) {
-        if (controls) {
+        if (controller.controls.overlay == Overlay.Controls) {
             Row(
                 Modifier.fillMaxWidth().background(Black).padding(horizontal = 40.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -272,58 +269,71 @@ private fun Chrome(controller: PlaybackController) {
             }
         }
         Spacer(Modifier.weight(1f))
-        Column(
-            Modifier.fillMaxWidth().background(Black).padding(horizontal = 48.dp, vertical = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            val target = controller.controls.scrubTargetMs
-            val shown = target ?: controller.positionMs
-            Progress(controller.positionMs, target, controller.durationMs)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Label(formatTime(shown), style = MaterialTheme.typography.labelLarge)
-                Label(status(controller, target), style = MaterialTheme.typography.labelLarge)
-                Label(if (controller.durationMs > 0) formatTime(controller.durationMs) else "", style = MaterialTheme.typography.labelLarge)
-            }
-            if (controls) {
-                // Scrolls sideways if the buttons outgrow the screen; focus brings each into view.
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    BrandButton(
-                        if (controller.isPlaying) "Pause" else "Play",
-                        onClick = controller::togglePlayPause,
-                        icon = if (controller.isPlaying) AppIcons.Pause else Icons.Filled.PlayArrow,
-                        primary = true,
-                        modifier = Modifier.focusRequester(playFocus),
-                    )
-                    // Beside Play, where Down lands: one press turns subtitles on or
-                    // off; the next button picks the track.
-                    BrandButton(
-                        if (controller.subtitlesOn) "Subtitles on" else "Subtitles off",
-                        onClick = controller::toggleSubtitles,
-                        icon = AppIcons.Subtitles,
-                        modifier = Modifier.focusRequester(subtitlesFocus),
-                    )
-                    BrandButton("Subtitle track", onClick = { controller.controls.dialog = TrackKind.Subtitles })
-                    BrandButton("Back ${seconds(controller.skipBackMs)}", onClick = { controller.skip(-controller.skipBackMs) }, icon = AppIcons.Rewind)
-                    BrandButton("Forward ${seconds(controller.skipForwardMs)}", onClick = { controller.skip(controller.skipForwardMs) }, icon = AppIcons.Forward)
-                    BrandButton("Audio", onClick = { controller.controls.dialog = TrackKind.Audio }, icon = AppIcons.Audio)
-                }
+        BottomBar(controller, controller.controls, controller.skipBackMs, controller.skipForwardMs, status = { status(controller) })
+    }
+}
+
+/** The progress line with its times and, in controls mode, the buttons. */
+@Composable
+internal fun BottomBar(film: PlaybackRemote, bars: ControlsOverlay, skipBackMs: Long, skipForwardMs: Long, status: () -> String) {
+    val controls = bars.overlay == Overlay.Controls
+    val playFocus = remember { FocusRequester() }
+    val subtitlesFocus = remember { FocusRequester() }
+    Column(
+        Modifier.fillMaxWidth().background(Black).padding(horizontal = 48.dp, vertical = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Clock(film, bars, status)
+        if (controls) {
+            // Scrolls sideways if the buttons outgrow the screen; focus brings each into view.
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                BrandButton(
+                    if (film.isPlaying) "Pause" else "Play",
+                    onClick = film::togglePlayPause,
+                    icon = if (film.isPlaying) AppIcons.Pause else Icons.Filled.PlayArrow,
+                    primary = true,
+                    modifier = Modifier.focusRequester(playFocus),
+                )
+                // Beside Play, where Down lands: one press turns subtitles on or
+                // off; the next button picks the track.
+                BrandButton(
+                    if (film.subtitlesOn) "Subtitles on" else "Subtitles off",
+                    onClick = film::toggleSubtitles,
+                    icon = AppIcons.Subtitles,
+                    modifier = Modifier.focusRequester(subtitlesFocus),
+                )
+                BrandButton("Subtitle track", onClick = { bars.dialog = TrackKind.Subtitles })
+                BrandButton("Back ${seconds(skipBackMs)}", onClick = { film.skip(-skipBackMs) }, icon = AppIcons.Rewind)
+                BrandButton("Forward ${seconds(skipForwardMs)}", onClick = { film.skip(skipForwardMs) }, icon = AppIcons.Forward)
+                BrandButton("Audio", onClick = { bars.dialog = TrackKind.Audio }, icon = AppIcons.Audio)
             }
         }
     }
     if (controls) {
         LaunchedEffect(Unit) {
-            runCatching { (if (controller.controls.focus == ControlsFocus.Subtitles) subtitlesFocus else playFocus).requestFocus() }
+            runCatching { (if (bars.focus == ControlsFocus.Subtitles) subtitlesFocus else playFocus).requestFocus() }
         }
+    }
+}
+
+/** All of the bar that reads the clock, which moves twice a second: only this is drawn again then. */
+@Composable
+private fun Clock(film: PlaybackRemote, bars: ControlsOverlay, status: () -> String) {
+    val target = bars.scrubTargetMs
+    val shown = target ?: film.positionMs
+    Progress(film.positionMs, target, film.durationMs)
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Label(formatTime(shown), style = MaterialTheme.typography.labelLarge)
+        Label(if (target != null) seekStatus(target - film.positionMs) else status(), style = MaterialTheme.typography.labelLarge)
+        Label(if (film.durationMs > 0) formatTime(film.durationMs) else "", style = MaterialTheme.typography.labelLarge)
     }
 }
 
 private fun seconds(ms: Long): String = if (ms % 60_000 == 0L) "${ms / 60_000}m" else "${ms / 1000}s"
 
-private fun status(controller: PlaybackController, target: Long?): String = when {
-    target != null -> {
-        val delta = target - controller.positionMs
-        (if (delta >= 0) "Forward " else "Back ") + formatTime(kotlin.math.abs(delta))
-    }
+private fun seekStatus(byMs: Long): String = (if (byMs >= 0) "Forward " else "Back ") + formatTime(kotlin.math.abs(byMs))
+
+private fun status(controller: PlaybackController): String = when {
     controller.reloading -> "Loading"
     !controller.isPlaying && !controller.player.playWhenReady -> "Paused"
     // A converted stream says so whenever the bar is up; direct play shows nothing here.
@@ -357,9 +367,7 @@ private fun Progress(positionMs: Long, targetMs: Long?, durationMs: Long) {
 
 @Composable
 private fun TrackDialog(controller: PlaybackController, kind: TrackKind) {
-    val options = remember(kind) { controller.trackOptions(kind) }
     val focus = remember { FocusRequester() }
-    val focusIndex = options.indexOfFirst { it.selected }.coerceAtLeast(0)
     BrandDialog(
         if (kind == TrackKind.Audio) "Audio" else "Subtitles",
         onDismiss = {
@@ -367,31 +375,39 @@ private fun TrackDialog(controller: PlaybackController, kind: TrackKind) {
             controller.controls.touch()
         },
     ) {
-        if (options.isEmpty() || (kind == TrackKind.Subtitles && options.size == 1)) {
-            Label("No tracks in this file", style = MaterialTheme.typography.labelMedium)
-        }
-        if (kind == TrackKind.Subtitles && controller.subtitles.pictureUnavailable) {
-            // A converted stream has picture subtitles only drawn in by a server that can.
-            Label("Picture subtitles (PGS, VobSub) need direct play", style = MaterialTheme.typography.labelMedium)
-        }
-        options.forEachIndexed { index, option ->
-            BrandRow(
-                onClick = {
-                    if (option.supported) {
-                        option.apply()
-                        controller.controls.dialog = null
-                        controller.controls.touch()
-                    }
-                },
-                selected = option.selected,
-                modifier = if (index == focusIndex) Modifier.focusRequester(focus) else Modifier,
-            ) {
-                Column {
-                    Label(option.label)
-                    if (!option.supported) Label("Not supported on this device", style = MaterialTheme.typography.labelSmall)
+        TrackRows(controller, controller.controls, kind, focus, pictureUnavailable = { controller.subtitles.pictureUnavailable })
+    }
+    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+}
+
+/** What the track dialog lists; [focus] goes to the chosen track. */
+@Composable
+internal fun TrackRows(film: PlaybackRemote, bars: ControlsOverlay, kind: TrackKind, focus: FocusRequester, pictureUnavailable: () -> Boolean) {
+    val options = remember(kind) { film.trackOptions(kind) }
+    val focusIndex = options.indexOfFirst { it.selected }.coerceAtLeast(0)
+    if (options.isEmpty() || (kind == TrackKind.Subtitles && options.size == 1)) {
+        Label("No tracks in this file", style = MaterialTheme.typography.labelMedium)
+    }
+    if (kind == TrackKind.Subtitles && pictureUnavailable()) {
+        // A converted stream has picture subtitles only drawn in by a server that can.
+        Label("Picture subtitles (PGS, VobSub) need direct play", style = MaterialTheme.typography.labelMedium)
+    }
+    options.forEachIndexed { index, option ->
+        BrandRow(
+            onClick = {
+                if (option.supported) {
+                    option.apply()
+                    bars.dialog = null
+                    bars.touch()
                 }
+            },
+            selected = option.selected,
+            modifier = if (index == focusIndex) Modifier.focusRequester(focus) else Modifier,
+        ) {
+            Column {
+                Label(option.label)
+                if (!option.supported) Label("Not supported on this device", style = MaterialTheme.typography.labelSmall)
             }
         }
     }
-    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
 }

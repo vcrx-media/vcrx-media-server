@@ -3,6 +3,7 @@
 package io.github.pete_builds.vcrx.compose
 
 import android.content.ContextWrapper
+import android.content.res.Configuration
 import android.view.View
 import androidx.compose.runtime.AbstractApplier
 import androidx.compose.runtime.BroadcastFrameClock
@@ -16,6 +17,7 @@ import androidx.compose.runtime.Recomposer
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.graphics.GraphicsContext
 import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFontFamilyResolver
@@ -87,6 +89,7 @@ class CompositionCounter private constructor(private val scope: TestScope) {
         @Composable
         private fun Surroundings(content: @Composable () -> Unit) = CompositionLocalProvider(
             LocalContext provides Window,
+            LocalConfiguration provides Configuration(),
             LocalView provides View(Window),
             LocalViewConfiguration provides Window,
             LocalGraphicsContext provides Window,

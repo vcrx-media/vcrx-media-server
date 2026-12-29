@@ -704,29 +704,33 @@ class VideoPlayerActivity : ComponentActivity() {
                 }
                 if (!live) IconButton(onClick = { seekTo(pos() + 30_000) }) { Icon(painterResource(R.drawable.ic_forward), "Forward 30 seconds", tint = Color.White, modifier = Modifier.size(36.dp)) }
             }
-            if (!live) {
-                var dragging by remember { mutableStateOf(false) }
-                var dragValue by remember { mutableFloatStateOf(0f) }
-                Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-                    val fraction = if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
-                    Slider(
-                        value = if (dragging) dragValue else fraction,
-                        onValueChange = {
-                            dragging = true
-                            dragValue = it
-                        },
-                        onValueChangeFinished = {
-                            dragging = false
-                            seekTo((dragValue * durationMs).toLong())
-                        },
-                        colors = SliderDefaults.colors(thumbColor = Brand.Green, activeTrackColor = Brand.Green),
-                    )
-                    Row {
-                        Text(formatTime(if (dragging) (dragValue * durationMs).toLong() else positionMs), color = Color.White)
-                        Spacer(Modifier.weight(1f))
-                        Text(formatTime(durationMs), color = Color.White)
-                    }
-                }
+            if (!live) SeekBar(Modifier.align(Alignment.BottomCenter))
+        }
+    }
+
+    /** All of the controls that read the clock, which moves twice a second: only this is drawn again then. */
+    @Composable
+    private fun SeekBar(modifier: Modifier) {
+        var dragging by remember { mutableStateOf(false) }
+        var dragValue by remember { mutableFloatStateOf(0f) }
+        Column(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+            val fraction = if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
+            Slider(
+                value = if (dragging) dragValue else fraction,
+                onValueChange = {
+                    dragging = true
+                    dragValue = it
+                },
+                onValueChangeFinished = {
+                    dragging = false
+                    seekTo((dragValue * durationMs).toLong())
+                },
+                colors = SliderDefaults.colors(thumbColor = Brand.Green, activeTrackColor = Brand.Green),
+            )
+            Row {
+                Text(formatTime(if (dragging) (dragValue * durationMs).toLong() else positionMs), color = Color.White)
+                Spacer(Modifier.weight(1f))
+                Text(formatTime(durationMs), color = Color.White)
             }
         }
     }

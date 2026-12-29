@@ -40,8 +40,12 @@ Compose draws a screen again by running the functions whose data changed. When a
 | The server sends the same titles again (both) | nothing | |
 | Focus moves along a Home row (TV) | the hero | the hero and the list of rows |
 | An IPTV channel becomes a favorite (TV) | its 2 cards | all 14 cards |
+| The clock moves while the player's bar shows (TV) | the progress line and its times | |
+| The same, behind an open track list (TV) | nothing in the list | |
 
-Three of these were wrong on the TV until 2026-12-29 and are fixed: a Home card held its whole row, so one card's change redrew the row; Home's list of rows was built again on each press; and one new favorite redrew the whole IPTV lineup. The phone needed no change.
+Three of these were wrong on the TV until 2026-12-29 and are fixed: a Home card held its whole row, so one card's change redrew the row; Home's list of rows was built again on each press; and one new favorite redrew the whole IPTV lineup. The phone's cards needed no change.
+
+The player's clock moves twice a second. On both apps each move ran the function of the whole bar again; now it runs only the part with the progress and the times. Counted for one move that changes no digit: 18 composables before and 8 now on the TV, 30 and 19 on the phone. The buttons were left alone before too, so the gain is small. The phone's figures were counted once by hand, with plain colours for the icons, because its player cannot be composed in a unit test. `PlayerClockTest` reads the source instead.
 
 A lazy row makes its cards while the screen is measured, which does not happen in these tests: they call the cards one by one, as the row does.
 
@@ -121,8 +125,6 @@ A Macrobenchmark module was considered and left out. It needs a second app to in
 - Home asks about six questions for each next episode in Continue Watching. The row stops at 40 titles, so the cost has a ceiling.
 - `collection_items` has no index by title, so a film, show or episode page reads all of its key. That is a few thousand rows at most. An index needs a migration.
 - The jobs that keep franchises (every 30 minutes) and smart collections (every 15 minutes) up to date write their members again even when nothing changed. This was read in the code, not measured.
-
-- While the TV player's bar shows, each move of the clock runs all of the bar's function again, not only its time and progress. The rest of the player is left alone. The phone's player does the same twice a second (read in the code, not measured).
 
 ## Not measured
 
