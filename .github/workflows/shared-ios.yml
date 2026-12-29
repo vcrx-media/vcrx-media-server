@@ -1,5 +1,5 @@
-# The shared Kotlin module on Apple's platforms: its tests on the iPhone simulator,
-# and a build for a real iPhone and iPad. Only a Mac with Xcode can do this, so it
+# The shared Kotlin module on Apple's platforms: its tests on the iPhone and
+# Apple TV simulators, and a build for the real devices. Only a Mac with Xcode can do this, so it
 # is not in the Docker builds. The android and tv workflows test the same module
 # for Android.
 name: shared-ios
@@ -30,7 +30,7 @@ permissions:
 
 jobs:
   check:
-    name: simulator tests, device build
+    name: simulator tests, device builds
     # Xcode 26, which Kotlin 2.4 supports. A standard runner: free for a public repo.
     runs-on: macos-26
     timeout-minutes: 45
@@ -40,9 +40,11 @@ jobs:
           persist-credentials: false
 
       # The phone app's Gradle build, as the module has none of its own.
-      - name: Test on the simulator, link for a device
+      - name: Test on the simulators, link for the devices
         run: |
           export JAVA_HOME="$JAVA_HOME_21_arm64"
           xcodebuild -version
-          ./gradlew --no-daemon :shared:iosSimulatorArm64Test :shared:linkDebugTestIosArm64
+          ./gradlew --no-daemon --continue \
+            :shared:iosSimulatorArm64Test :shared:linkDebugTestIosArm64 \
+            :shared:tvosSimulatorArm64Test :shared:linkDebugTestTvosArm64
         working-directory: android
