@@ -7,6 +7,7 @@
 import { api, ApiError } from "../api.js";
 import { h, errorBox } from "../dom.js";
 import { isSafari } from "../caps.js";
+import { go } from "../app.js";
 
 export const NO_CHANNELS = "No channels. An admin adds an IPTV provider in Settings, IPTV, and grants IPTV in Settings, Users.";
 
@@ -70,11 +71,19 @@ export async function liveView() {
   return { el, title: "IPTV", cleanup: () => clearInterval(timer) };
 }
 
+// The guide says that the next player opens on top of it, so that the player's
+// Back goes back to it. A new entry in the history instead would leave the
+// player under the guide, and the browser's Back would play the channel again.
+let fromGuide = false;
+export const openingFromGuide = () => { fromGuide = true; };
+
 export async function livePlayerView({ match, params }) {
   const id = Number(match[1]);
   // Opened from the guide: back to it, on this channel, in the same group.
   const group = params.get("guide");
   const home = group ? `/live/guide?channel=${id}&group=${encodeURIComponent(group)}` : "/live";
+  if (group && fromGuide) history.replaceState({ guide: true }, "");
+  fromGuide = false;
   const channels = (await api("/live/channels")).channels || [];
   const idx = channels.findIndex((c) => c.id === id);
   if (idx < 0) throw new ApiError(404, "not_found", "No such channel.");
@@ -85,7 +94,22 @@ export async function livePlayerView({ match, params }) {
   const back = h("a", { class: "btn", href: "#" + home, "aria-label": group ? "Back to the guide" : "Back to the channels" }, "Back");
   const step = (d) => {
     const next = channels[(idx + d + channels.length) % channels.length];
-    location.hash = `/live/${next.id}` + (group ? `?guide=${encodeURIComponent(group)}` : "");
+    replace(`/live/${next.id}` + (group ? `?guide=${encodeURIComponent(group)}` : ""));
+  };
+  // In the place of this page in the history, however often the channel changes.
+  const replace = (to) => {
+    history.replaceState(history.state, "", "#" + to);
+    go(to);
+  };
+  const leave = (e) => {
+    if (e) e.preventDefault();
+    if (history.state?.guide) history.back();
+    else replace(home);
+  };
+  back.addEventListener("click", leave);
+  // By either Back, the guide opens on the channel watched last.
+  const onPop = () => {
+    if (group && location.hash.startsWith("#/live/guide")) history.replaceState(history.state, "", "#" + home);
   };
   const up = h("button", { class: "btn", type: "button", title: "Channel up (Up arrow)" }, "Ch +");
   const down = h("button", { class: "btn", type: "button", title: "Channel down (Down arrow)" }, "Ch −");
@@ -105,20 +129,22 @@ export async function livePlayerView({ match, params }) {
   } catch (err) {
     const busy = err instanceof ApiError && err.code === "streams_busy";
     el.replaceChildren(el.firstChild, errorBox(busy ? "All streams in use" : "This channel will not play", err.message || "Try another channel.",
-      h("a", { class: "btn", href: "#" + home }, group ? "Guide" : "Channels")));
+      h("a", { class: "btn", href: "#" + home, onclick: leave }, group ? "Guide" : "Channels")));
   }
   const onKey = (e) => {
     if (e.target instanceof HTMLInputElement) return;
     if (e.key === "ArrowUp" || e.key === "PageUp") { e.preventDefault(); step(1); }
     else if (e.key === "ArrowDown" || e.key === "PageDown") { e.preventDefault(); step(-1); }
-    else if (e.key === "Escape") location.hash = home;
+    else if (e.key === "Escape") leave();
   };
   document.addEventListener("keydown", onKey);
+  window.addEventListener("popstate", onPop);
   return {
     el, title: c.name,
     cleanup: () => {
       alive = false;
       document.removeEventListener("keydown", onKey);
+      window.removeEventListener("popstate", onPop);
       // Stop downloading at once; the server stops the pull a minute after the last request.
       video.removeAttribute("src");
       video.load();

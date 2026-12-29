@@ -9,7 +9,7 @@
 
 import { api } from "../api.js";
 import { h, loadBar } from "../dom.js";
-import { NO_CHANNELS, logoUrl, timeOfDay } from "./live.js";
+import { NO_CHANNELS, logoUrl, openingFromGuide, timeOfDay } from "./live.js";
 import { AHEAD, CHUNK, SLOT, GuideCache, action, dayName, focused, groupsOf, lit, move, settle, slot, startsDay } from "../guide.js";
 
 const KEYS = { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right", PageUp: "pageup", PageDown: "pagedown", Home: "now" };
@@ -30,10 +30,12 @@ export async function guideView({ params }) {
 
   const groups = groupsOf(all, favourites, recent);
   const cache = new GuideCache();
-  let group = groups.find((g) => g.id === params.get("group")) || groups[0];
+  const opened = Number(params.get("channel"));
+  // The player may have gone on to a channel outside the group: then all of them.
+  let group = groups.find((g) => g.id === params.get("group") && (!opened || g.channels.some((c) => c.id === opened))) || groups[0];
   let now = Date.now();
   let origin = slot(now); // the time at the left end
-  const startRow = group.channels.findIndex((c) => c.id === Number(params.get("channel")));
+  const startRow = group.channels.findIndex((c) => c.id === opened);
   let cursor = settle({ row: startRow, at: now }, group.channels.length, now);
   let size = null; // {slot, row, col, head} in pixels, once the page is laid out
   const drawn = new Map(); // row number to its element
@@ -61,6 +63,7 @@ export async function guideView({ params }) {
 
   // ---- Where things are
 
+  const limit = () => origin + AHEAD + SLOT; // the right end: nothing is drawn or read past it
   const x = (ms) => ((ms - origin) / SLOT) * size.slot;
   const view = () => origin + (grid.scrollLeft / size.slot) * SLOT;
   const span = () => ((grid.clientWidth - size.col) / size.slot) * SLOT;
@@ -80,14 +83,15 @@ export async function guideView({ params }) {
     if (first) {
       grid.focus({ preventScroll: true });
       read();
-    }
+    } else rest();
     draw();
   }
 
   function layOut() {
     for (const row of drawn.values()) row.remove();
     drawn.clear();
-    grid.firstChild.style.width = body.style.width = `${size.col + ((AHEAD + SLOT) / SLOT) * size.slot}px`;
+    ticks.hours = null;
+    grid.firstChild.style.width = body.style.width = `${size.col + x(limit())}px`;
     body.style.height = `${group.channels.length * size.row}px`;
     grid.setAttribute("aria-rowcount", group.channels.length);
   }
@@ -101,7 +105,7 @@ export async function guideView({ params }) {
     const width = Math.ceil(span() / SLOT) * SLOT;
     const screen = Math.floor((view() - origin) / width);
     const from = origin + Math.max(0, screen - 1) * width;
-    const to = origin + (screen + 2) * width;
+    const to = Math.min(limit(), origin + (screen + 2) * width);
     const top = Math.floor(grid.scrollTop / size.row);
     const first = Math.max(0, top - SPARE_ROWS);
     const end = Math.min(group.channels.length, top + rows() + 1 + SPARE_ROWS);
@@ -177,7 +181,7 @@ export async function guideView({ params }) {
     if (b) {
       const [from, to] = lit(b, cursor.at);
       const left = Math.max(0, x(from));
-      Object.assign(marker.style, { top: `${cursor.row * size.row}px`, left: `${size.col + left}px`, width: `${x(to) - left}px` });
+      Object.assign(marker.style, { top: `${cursor.row * size.row}px`, left: `${size.col + left}px`, width: `${x(Math.min(to, limit())) - left}px` });
     }
     const cell = drawn.get(cursor.row)?.cells.find((e) => cursor.at >= e.block.start && cursor.at < e.block.stop);
     body.querySelector(".guide-cell.at")?.classList.remove("at");
@@ -213,6 +217,7 @@ export async function guideView({ params }) {
     if (gone || !size) return;
     const ids = group.channels.map((c) => c.id);
     for (const r of cache.wanted(ids, Math.floor(grid.scrollTop / size.row), rows(), view(), span(), Date.now())) {
+      if (r.from >= limit()) continue;
       cache.begin(r);
       loadBar.show();
       api(`/live/guide?from=${r.from}&to=${r.from + CHUNK}&channels=${r.channels.join(",")}`)
@@ -266,7 +271,10 @@ export async function guideView({ params }) {
 
   const watchHref = (c) => `#/live/${c.id}?guide=${encodeURIComponent(group.id)}`;
   // Back returns to this channel in this group.
-  const remember = (c) => history.replaceState(history.state, "", guideHref(c.id, group.id));
+  const remember = (c) => {
+    history.replaceState(history.state, "", guideHref(c.id, group.id));
+    openingFromGuide();
+  };
 
   function act(c, b) {
     const what = action(b, now);
@@ -345,7 +353,6 @@ export async function guideView({ params }) {
       const at = Math.max(view(), slot(now));
       origin = slot(now);
       layOut();
-      ticks.hours = null;
       grid.scrollLeft = x(at);
     }
     draw();

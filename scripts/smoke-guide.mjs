@@ -43,8 +43,9 @@ const RULES = `
   same("a screen of channels", [press(start, "pagedown").row, press(start, "pagedown", "pagedown").row, press(start, "pagedown", "pageup").row], [2, 2, 0]);
   same("the guide's end", press(start, ...Array(20).fill("dayforward")).at, now + g.AHEAD);
   const act = (c) => g.action(g.focused(c, now, line), now);
-  same("choosing", [act(start), act(press(start, "right")), act({ row: 2, at: now }), act(press(start, "down", "right")), g.action({ kind: "failed", start: now }, now)],
-    ["watch", "details", "watch", "none", "retry"]);
+  same("choosing", [act(start), act(press(start, "right")), act({ row: 2, at: now }), act(press(start, "down", "right")), g.action({ kind: "failed", start: now }, now),
+    ...["programme", "gap"].map((kind) => g.action({ kind, start: now - 2, stop: now - 1, program: kind === "gap" ? undefined : { start: now - 2 } }, now))],
+    ["watch", "details", "watch", "none", "retry", "details", "none"]);
   same("the lit half hour", g.lit({ start: now, stop: t("2027-05-10T23:00"), kind: "gap" }, now).map(clock), ["20:10", "20:30"]);
 
   // The clocks: 01:00 to 02:00 is missing on 28 March 2027 and comes twice on 31 October.
@@ -125,10 +126,17 @@ export async function guideChecks({ s, base, evaluate, press, fail, net, onEvent
   try {
     source = await api("POST", "/admin/live/sources", { name: "Smoke guide", playlist: `${url}/list.m3u`, guide: `${url}/guide.xml` });
     if (source.last_error || source.guide_error) return bad(`the provider was not read: ${source.last_error || source.guide_error}`);
+    // Between 23:00 and midnight, whenever this runs: the next programmes are tomorrow's.
+    const ahead = 23 - new Date().getUTCHours();
+    await s("Emulation.setTimezoneOverride", { timezoneId: `Etc/GMT${ahead > 14 ? `+${24 - ahead}` : -ahead}` });
     await page();
     await clocks();
   } finally {
+    await s("Emulation.setTimezoneOverride", { timezoneId: "" });
+    await s("Page.navigate", { url: "about:blank" }); // a new document, with its own clock
     await s("Page.navigate", { url: `${base}/#/live` });
+    const off = Math.abs(await evaluate("return Date.now();") - Date.now());
+    if (off > 60000) bad(`the checks after the guide run ${off} ms off the clock`);
     if (source) await api("DELETE", `/admin/live/sources/${source.id}`);
     server.close();
   }
@@ -183,6 +191,7 @@ export async function guideChecks({ s, base, evaluate, press, fail, net, onEvent
     await key("ArrowDown", 40);
     now = await state(wait(`document.querySelector(".guide-info").innerText.includes("Short 41")`));
     expect("Down scrolls and reads on", now.at.startsWith("Short 41,") && now.top > 0 && now.rows < 30, now);
+    await key("Home");
     await key("ArrowRight", 1, true);
     now = await state(wait(`document.querySelector(".guide-corner").textContent === "Tomorrow"`));
     expect("Shift and Right goes a day on", now.day === "Tomorrow" && now.left > 0, now);
@@ -203,6 +212,55 @@ export async function guideChecks({ s, base, evaluate, press, fail, net, onEvent
     await key("Escape");
     now = await state(`${ready} ${wait(`document.querySelector(".guide-info")?.innerText.includes("Evening Film")`)}`);
     expect("the player's Back and Escape return to the same channel", now.at.startsWith("Evening Film 41,") && back === now.hash, { back, now });
+
+    now = await state(`history.back(); ${wait(`location.hash === "#/live"`)}`);
+    expect("Back from the guide leaves it, and does not play the channel again", now.hash === "#/live", now.hash);
+    await state(`history.forward(); ${ready}`);
+
+    // Another channel from the player, outside the group the guide is on.
+    await evaluate(`[...document.querySelectorAll(".guide-group")].find((b) => b.textContent === "Odd").click(); ${grid}.focus();`);
+    await key("Home");
+    await key("Enter");
+    await evaluate(wait(`document.querySelector(".player .error-box")`));
+    const was = await evaluate("return location.hash;");
+    await key("ArrowDown");
+    await evaluate(`${wait(`location.hash !== ${JSON.stringify(was)} && document.querySelector(".player .error-box")`)}`);
+    const watched = await evaluate(`return document.querySelector(".ptitle").textContent.trim().split(/ +/).slice(0, 3).join(" ");`);
+    await key("Escape");
+    now = await state(`${ready}`);
+    expect("the guide opens on the channel that was changed to", watched !== "" && now.about.replace(/ +/g, " ").startsWith(watched), { watched, about: now.about });
+    now = await state(`history.back(); ${wait(`location.hash === "#/live"`)}`);
+    expect("Back leaves the guide after a change of channel too", now.hash === "#/live", now.hash);
+    await freshGuide();
+    await evaluate(ready);
+
+    // The end, 14 days on: the grid grows no wider, and nothing after it is read.
+    const end = await evaluate(`const g = ${grid}, wide = g.scrollWidth;
+      const asked = [], real = window.fetch;
+      window.fetch = (u, o) => { const q = new URL(u, location.href); if (q.pathname.endsWith("/live/guide")) asked.push(Number(q.searchParams.get("from"))); return real(u, o); };
+      for (let i = 0; i < 4; i++) { g.scrollLeft = 1e9; await new Promise((r) => setTimeout(r, 400)); }
+      window.fetch = real;
+      return { wide, now: g.scrollWidth, late: asked.filter((t) => t > Date.now() + 14 * 24 * ${HOUR} + ${SLOT}).length, asked: asked.length };`);
+    expect("the guide ends after 14 days", end.now === end.wide && end.late === 0 && end.asked > 0, end);
+
+    // Another size, as when a phone is turned: the times stay over their programmes, and what comes into sight is read.
+    const size = async (width, height) => {
+      await s("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+      await sleep(900);
+      return evaluate(`const g = ${grid}, ticks = [...document.querySelectorAll(".guide-ticks span")].map((e) => parseFloat(e.style.left));
+        const px = (n) => parseFloat(getComputedStyle(g).getPropertyValue(n));
+        return { ticks: ticks.slice(0, 2), want: [px("--guide-col"), px("--guide-col") + px("--guide-slot")], loading: document.querySelectorAll(".guide-cell.loading").length };`);
+    };
+    await s("Emulation.setDeviceMetricsOverride", { width: 700, height: 500, deviceScaleFactor: 1, mobile: false });
+    await freshGuide();
+    await evaluate(ready);
+    await sleep(600);
+    const tall = await size(1800, 3000), narrow = await size(700, 500);
+    expect("the times stay over their programmes at another size", [tall, narrow].every((t) => String(t.ticks) === String(t.want)), { tall, narrow });
+    expect("what a larger window shows is read", tall.loading === 0, tall);
+    await s("Emulation.clearDeviceMetricsOverride");
+    await freshGuide();
+    await evaluate(ready);
 
     // The groups.
     await key("Home");
