@@ -97,7 +97,7 @@ class AppGraph(private val context: Context) {
     /** Emits when a request gets a 401; the UI returns to sign in. */
     val signedOut: SharedFlow<Unit> = signedOutEvents.asSharedFlow()
 
-    val api: ServerApi = ServerApi(httpClient, { settings.serverUrl }, ApiJson, tokens::token) {
+    val api: ServerApi = ServerApi(httpClient, { settings.serverUrl }, ApiJson, tokens::token, clientName = "android") {
         tokens.clear()
         gate.bump()
         // A refresh cut short by this cannot publish, so what it knew must not stay.

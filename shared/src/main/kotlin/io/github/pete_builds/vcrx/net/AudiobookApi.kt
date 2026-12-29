@@ -5,14 +5,16 @@ import okhttp3.RequestBody.Companion.toRequestBody
 
 // The audiobook routes, as extensions so the audiobook screens live in their
 // own files. Same transport, errors and 401 handling as every other call.
-// Ported from the TV's net/AudiobookApi.kt.
 
-suspend fun ServerApi.audiobooks(libraryId: Long, sort: String = "title", limit: Int = 500, offset: Int = 0): AudiobookPage =
-    get("/api/v1/audiobooks/libraries/$libraryId/books?sort=$sort&limit=$limit&offset=$offset", AudiobookPage.serializer())
+/** [facets]: also send the library's author and series lists, which the server counts for each answer. */
+suspend fun ServerApi.audiobooks(libraryId: Long, sort: String = "title", limit: Int = 500, offset: Int = 0, facets: Boolean = true): AudiobookPage {
+    val without = if (facets) "" else "&facets=0"
+    return get("/api/v1/audiobooks/libraries/$libraryId/books?sort=$sort&limit=$limit&offset=$offset$without", AudiobookPage.serializer())
+}
 
-/** Every book of the library: the server gives at most 500 at a time. */
+/** Every book of the library: the server gives at most 500 at a time. Only the books, so it asks without the author and series lists. */
 suspend fun ServerApi.allAudiobooks(libraryId: Long, sort: String = "title", keepRead: Boolean = false): List<AudiobookBook> =
-    allPages({ it.id }, keepRead) { offset -> audiobooks(libraryId, sort, offset = offset).let { it.books to it.total } }
+    allPages({ it.id }, keepRead) { offset -> audiobooks(libraryId, sort, offset = offset, facets = false).let { it.books to it.total } }
 
 /**
  * A library's books by one author or in one series, as many as a dashboard row holds.
