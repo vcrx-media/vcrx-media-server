@@ -31,6 +31,9 @@ class FakeCastDevice(private val server: ServerSocket = ServerSocket(0, 5, InetA
     /** Its player is open, with nothing in it. */
     @Volatile var nothingOn = false
 
+    /** The number of what it plays. */
+    @Volatile var media = 7
+
     @Volatile private var volume = "0.5"
 
     /** Where the last load or move put it. */
@@ -76,7 +79,7 @@ class FakeCastDevice(private val server: ServerSocket = ServerSocket(0, 5, InetA
                 volume = (body["volume"] as JsonObject).text("level")!!
                 status(id)
             }
-            "PAUSE" -> playing("PAUSED", id)
+            "PAUSE" -> playing("PAUSED", id, at = place)
             else -> {
                 body["currentTime"]?.let { place = it.toString() }
                 playing("PLAYING", id, at = place)
@@ -89,7 +92,7 @@ class FakeCastDevice(private val server: ServerSocket = ServerSocket(0, 5, InetA
         say("""{"type":"RECEIVER_STATUS","requestId":$id,"status":{"applications":[$apps],"volume":{"level":$volume}}}""", "receiver")
     }
 
-    fun playing(state: String, id: String = "0", at: String = "12.5", media: Int = 7, reason: String? = null) {
+    fun playing(state: String, id: String = "0", at: String = "12.5", media: Int = this.media, reason: String? = null) {
         val why = reason?.let { ""","idleReason":"$it"""" }.orEmpty()
         say("""{"type":"MEDIA_STATUS","requestId":$id,"status":[{"mediaSessionId":$media,"playerState":"$state","currentTime":$at$why}]}""", "media", "t-$session")
     }

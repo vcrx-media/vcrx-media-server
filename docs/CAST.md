@@ -65,9 +65,13 @@ Containers are MP4, WebM, MPEG-TS, MP3, OGG and WAV. MKV is not among them, so a
 
 The code is in `android/app/src/main/kotlin/io/github/pete_builds/vcrx/mobile/cast`. It opens Google's default player on the device, gives it the ticket's address, and then sends play, pause, seek, subtitles, volume and stop.
 
-**Limits it keeps.** It connects only to an address on the home network that is not the phone's own, and checks that again just before it connects. A message may be 64 KiB at most. An answer may take 10 seconds, opening the player 30, and a device that says nothing for 15 seconds is given up. It reads only the fields it uses.
+**Limits it keeps.** It connects only to an address on the home network that is not the phone's own, and checks that again just before it connects. It leaves out IPv6 addresses that work on one link only (`fe80::`). A message may be 64 KiB at most. Sending a request and its answer may take 10 seconds together, opening the player 30, and a device that says nothing for 15 seconds is given up. It reads only the fields it uses, and takes an answer only from where the question went.
 
 **What the device is asked to play.** H.264 up to 1080p at 30 pictures a second with stereo AAC, unless the device names a model that is known to do more. Surround sound is converted to stereo for every model. HEVC is asked for in 8 bits only, so 10-bit HEVC, which HDR films use, is converted to normal colour for every model too: the phone cannot see whether the TV behind the device shows HDR. The names that models give themselves were not found in Google's pages, so the list of names needs a check by hand; a name that is not in the list gets the safe form.
+
+**Another phone on the same device.** It may join the same player and put its own film there. The phone knows its own film by the number the device gave when it took it. When another film plays, casting ends here: its place is never saved as ours, and nothing sent from here acts on it.
+
+**A long pause.** The server lets go of a converted stream two minutes after it was last read, and a paused device reads nothing. After a pause of more than 90 seconds the device must be given the stream again, from the same place, as the web player does. The phone does that when the person plays on, here or with the TV's own remote. A film that the device plays from the file itself just plays on.
 
 **What that costs.** A 4K HDR film is converted on the server, also for a device that could play it as it is. On a server that converts on its processor this may be too slow to watch. It has not been measured yet. The way out later is to ask for 10-bit HEVC on the models that take it, once it is known what each of them does on a TV without HDR.
 

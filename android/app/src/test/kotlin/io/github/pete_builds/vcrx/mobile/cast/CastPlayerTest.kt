@@ -47,7 +47,7 @@ class CastPlayerTest {
     private var connects = 0
 
     /** What a rejoin finds, in place of the fake device. */
-    private var rejoined: (session: String?) -> CastDevice? = { null }
+    private var rejoined: (left: CastLeft?) -> CastDevice? = { null }
 
     /** The sessions opened, by item, and what was reported on each. */
     private val opened = CopyOnWriteArrayList<Long>()
@@ -91,7 +91,7 @@ class CastPlayerTest {
         val scope = CoroutineScope(coroutineContext + Job())
         val player = CastPlayer(
             scope,
-            connect = { _, session -> connects++; if (unreachable) throw CastException("The Cast device could not be reached.") else rejoined(session) ?: CastConnection.over({ clock }, session, CastConnection.Times(answerMs = 20_000, openMs = 20_000, silenceMs = 20_000)) { device.connect() } },
+            connect = { _, left -> connects++; if (unreachable) throw CastException("The Cast device could not be reached.") else rejoined(left) ?: CastConnection.over({ clock }, left, CastConnection.Times(answerMs = 20_000, openMs = 20_000, silenceMs = 20_000)) { device.connect() } },
             open = { item, _, from -> openSession(item, from) },
             nextOf = { id -> episode(id + 1).takeIf { id < 9 } },
             countdown = { countdown },
@@ -445,6 +445,70 @@ class CastPlayerTest {
         }
     }
 
+    /** The server lets go of a converted stream that a paused device does not read. */
+    @Test
+    fun afterALongPauseTheStreamIsAskedForAgain() {
+        fun plays() = device.got.count { it.text!!.contains("\"PLAY\"") }
+
+        /** Loads and plays that follow a pause of [ms]. */
+        fun after(ms: Long, resume: suspend (CastPlayer) -> Unit): Pair<Int, Int> {
+            var asked = 0 to 0
+            sent.clear()
+            run { p ->
+                p.start(found, episode(4), fromMs = 20_000)
+                p.playing(4)
+                if (converted) p.chooseAudio(2)
+                p.playing(4)
+                p.pause()
+                p.now.first { it!!.state.phase == Phase.Paused }
+                val place = p.now.value!!.positionAt(clock)
+                val (loads, plays) = loads() to plays()
+                clock += ms
+                resume(p)
+                p.now.first { it!!.state.phase == Phase.Playing }
+                settle()
+                p.playing(4)
+                assertEquals("from the same place", place, p.now.value!!.positionAt(clock))
+                asked = loads() - loads to plays() - plays
+                assertEquals("one session, not ended", emptyList<Long>(), stops("p4"))
+                assertEquals("not a move by the person", 0, sent.count { it.second == "seek" })
+            }
+            return asked
+        }
+        converted = true
+        assertEquals("a short one plays on", 0 to 1, after(60_000) { it.play() })
+        assertEquals("a long one loads it again", 1 to 0, after(91_000) { it.play() })
+        assertEquals("with the same audio", 2, audios.last())
+        assertEquals("also from the TV's own remote", 1 to 0, after(91_000) {
+            val before = loads()
+            device.playing("PLAYING", at = "1")
+            while (loads() == before) delay(5)
+        })
+        assertEquals("a short one from there", 0 to 0, after(60_000) { device.playing("PLAYING", at = "1") })
+        converted = false
+        assertEquals("the file itself is always there", 0 to 1, after(91_000) { it.play() })
+    }
+
+    /** Somebody played it on from the TV while the phone was away: its stream is there, and it is not disturbed. */
+    @Test
+    fun aFilmThatPlaysWhenThePhoneIsBackIsNotLoadedAgain() {
+        converted = true
+        run { p ->
+            p.start(found, episode(4))
+            p.playing(4)
+            p.pause()
+            p.now.first { it!!.state.phase == Phase.Paused }
+            val before = loads()
+            device.hangUp()
+            p.now.first { it!!.away }
+            clock += 91_000
+            p.now.first { !it!!.away && it.state.phase == Phase.Playing }
+            settle()
+            delay(100)
+            assertEquals(before, loads())
+        }
+    }
+
     /** One that hangs up at every load is not tried for ever. */
     @Test
     fun aDeviceThatAlwaysHangsUpIsLeftAlone() {
@@ -583,7 +647,7 @@ class CastPlayerTest {
     /** Answers nothing and does nothing. */
     private object NoDevice : CastDevice {
         override val state = MutableStateFlow(CastState())
-        override val session = "s-1"
+        override val left = CastLeft("s-1", 7)
 
         override suspend fun load(media: CastMedia) = Unit
 

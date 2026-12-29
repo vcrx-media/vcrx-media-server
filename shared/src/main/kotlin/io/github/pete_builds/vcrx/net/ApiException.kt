@@ -1,6 +1,8 @@
 package io.github.pete_builds.vcrx.net
 
 import java.io.IOException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.json.Json
 
 /** Every failure the UI distinguishes. Screens map these to their error states. */
@@ -71,3 +73,14 @@ const val BUSY = "busy"
 /** Shown for [BUSY], on the app's own terms: nothing is wrong, the server is full. */
 const val BUSY_MESSAGE =
     "The server is converting as many streams as it allows right now. Try again in a minute, or stop playback on another screen."
+
+/**
+ * What a request that broke off throws. A cancelled one ends as cancelled instead:
+ * the read of a body goes on after the cancel, and its failure is not news to
+ * whoever has asked for something else since. Every catch of an IOException in the
+ * API client goes through here.
+ */
+internal suspend fun unreachable(cause: IOException): ApiException.Unreachable {
+    currentCoroutineContext().ensureActive()
+    return ApiException.Unreachable(cause)
+}

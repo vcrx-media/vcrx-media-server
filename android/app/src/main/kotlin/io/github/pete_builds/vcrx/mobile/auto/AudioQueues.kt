@@ -37,6 +37,8 @@ data class AudioEntry(
     val episodeId: Long = 0,
     /** Where a converted book file's stream begins, which the player's position does not include. */
     val convertedStartMs: Long = 0,
+    /** A home network file the service allowed ([AudioItems.homeNetworkQueue]); never set for what the server answers. */
+    val homeNetwork: Boolean = false,
     /** A home network file whose server takes no byte ranges. */
     val noSeek: Boolean = false,
 ) {
@@ -113,10 +115,12 @@ class AudioQueues(
     }
 
     private suspend fun album(albumId: Long, fromTrackId: Long?): AudioQueue {
-        val entries = playable(api.musicQueue(MusicQueueRequest(albumId = albumId, capabilities = capabilities())))
+        val tracks = api.musicQueue(MusicQueueRequest(albumId = albumId, capabilities = capabilities()))
         runCatching { api.musicAlbum(albumId) }.getOrNull()?.let {
             playedAlbum(MusicAlbum(id = it.id, title = it.title, artistId = it.artistId, artistName = it.artistName, year = it.year, hasCover = it.hasCover))
         }
+        // Last, so a download that finished while the album was asked for counts.
+        val entries = playable(tracks)
         val at = if (fromTrackId == null) 0 else entries.indexOfFirst { it.trackId == fromTrackId }
         return AudioQueue(entries, at.coerceAtLeast(0))
     }

@@ -8,8 +8,8 @@ import kotlinx.coroutines.flow.StateFlow
 interface CastDevice {
     val state: StateFlow<CastState>
 
-    /** The player opened on the device, for taking it up again after the connection is lost. */
-    val session: String?
+    /** What is left on the device, for taking it up again after the connection is lost. */
+    val left: CastLeft?
 
     /** Starts [media], in place of whatever the device plays. */
     suspend fun load(media: CastMedia)
@@ -109,7 +109,10 @@ object FoundCastDevices : FoundKind<FoundCastDevice> {
 
     override fun lost(list: List<FoundCastDevice>, serviceName: String): List<FoundCastDevice> = list.filter { it.serviceName != serviceName }
 
-    fun mayConnect(host: String): Boolean = LanHosts.isLanAddress(host) && !LanHosts.isOwnAddress(host)
+    fun mayConnect(host: String): Boolean = LanHosts.isLanAddress(host) && !LanHosts.isOwnAddress(host) && !ofOneLink(host)
+
+    /** An IPv6 address that means nothing without the interface it was heard on (fe80::/10). A socket needs both, and only the address is kept. */
+    private fun ofOneLink(host: String): Boolean = LanHosts.ipv6(host)?.let { it[0] == 0xfe && (it[1] and 0xc0) == 0x80 } ?: false
 
     private fun clean(s: String?): String = s.orEmpty().filterNot { it.isISOControl() }.trim().take(64).trim()
 }

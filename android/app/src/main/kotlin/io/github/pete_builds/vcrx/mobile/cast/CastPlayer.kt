@@ -32,7 +32,7 @@ import kotlinx.coroutines.withContext
 class CastPlayer(
     private val scope: CoroutineScope,
     /** Connects to a device, or takes up the player left there. */
-    private val connect: suspend (FoundCastDevice, session: String?) -> CastDevice,
+    private val connect: suspend (FoundCastDevice, left: CastLeft?) -> CastDevice,
     /** Opens a session for a title ([CastStart.of]). */
     private val open: suspend (Item, model: String, fromMs: Long?) -> CastStart,
     /** The episode the server puts after this one, if any. */
@@ -220,16 +220,17 @@ class CastPlayer(
         val d = c.device!!
         c.following?.cancel()
         c.following = c.work.launch {
-            t.reports.follow(d.state, t.start.session.heartbeatIntervalMs, { on(c, t, it) }, clock)
+            t.reports.follow(d.state, t.start.session.heartbeatIntervalMs, { state, gone -> on(c, t, state, gone) }, clock)
             // Its end is known already: the player going away changes nothing.
             if (t.ended) return@launch
             if (c.lost) reconnect(c, t) else leave(c)
         }
     }
 
-    private fun on(c: Casting, t: Title, state: CastState) {
+    private fun on(c: Casting, t: Title, state: CastState, gone: Boolean) {
         // A new connection knows no place yet: what was known stays.
         if (!c.live || t.ended || state.phase == CastState.Phase.Connecting) return
+        val wasPaused = current.value?.state?.phase == CastState.Phase.Paused
         t.ending.on(state)
         current.update { it?.copy(state = state, away = state.phase == CastState.Phase.Lost) }
         when (state.phase) {
@@ -243,6 +244,8 @@ class CastPlayer(
             CastState.Phase.Ready -> leave(c)
             else -> Unit
         }
+        // Played on from the TV's own remote.
+        if (gone && wasPaused && state.phase in listOf(CastState.Phase.Playing, CastState.Phase.Buffering)) c.work.launch { tried { c.own { again(c, t) } } }
     }
 
     /** Once for each title, whatever the device repeats. */
@@ -271,12 +274,19 @@ class CastPlayer(
         val next = current.value?.upNext?.next ?: return
         // A second press finds nothing to play.
         current.update { it?.copy(upNext = null) }
-        try {
+        tried {
             c.own {
                 c.waiting?.cancel()
                 c.following?.cancel()
                 begin(c, next, null)
             }
+        }
+    }
+
+    /** For what nobody waits for: why it failed is a [problem]. */
+    private suspend fun tried(what: suspend () -> Unit) {
+        try {
+            what()
         } catch (e: CastException) {
             problems.value = e.message
         } catch (e: ApiException) {
@@ -284,7 +294,16 @@ class CastPlayer(
         }
     }
 
-    suspend fun play() = asked { it.play() }
+    suspend fun play() {
+        val c = casting ?: return
+        val t = c.title ?: return
+        if (t.start.from != null && t.reports.streamMayBeGone(clock())) c.own { again(c, t) } else asked { it.play() }
+    }
+
+    /** Gives the device its converted stream again, from the same place: the server lets go of one that is not read. */
+    private suspend fun again(c: Casting, t: Title) {
+        if (c.title === t && t.start.from != null) move(c, null, t.audio)
+    }
 
     suspend fun pause() = asked { it.pause() }
 
@@ -362,9 +381,9 @@ class CastPlayer(
     /** False when it is worth trying again. */
     private suspend fun rejoin(c: Casting, t: Title): Boolean {
         if (c.title !== t || t.ended || !c.lost) return true
-        val session = c.device?.session ?: return true
+        val left = c.device?.left ?: return true
         try {
-            c.device = connect(c.found, session)
+            c.device = connect(c.found, left)
             current.update { it?.copy(away = false) }
             if (t.toLoad) reload(c, t) else follow(c, t)
         } catch (e: CastException) {
