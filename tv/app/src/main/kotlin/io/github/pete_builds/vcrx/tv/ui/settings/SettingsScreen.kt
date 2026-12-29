@@ -84,6 +84,7 @@ enum class SettingsPage(val title: String) {
     Audio("Audio"),
     Video("Video"),
     Home("Home screen"),
+    PhoneRemote("Phone remote"),
     Account("Account and server"),
     About("About and diagnostics"),
 }
@@ -96,6 +97,7 @@ fun SettingsScreen(page: String) {
         SettingsPage.Audio -> AudioSettings()
         SettingsPage.Video -> VideoSettings()
         SettingsPage.Home -> HomeSettings()
+        SettingsPage.PhoneRemote -> PhoneRemoteSettings()
         SettingsPage.Account -> AccountSettings()
         SettingsPage.About -> AboutScreen()
     }
@@ -117,7 +119,7 @@ private val deviceLanguage: String get() = Locale.getDefault().language
  * takes focus when the page opens. The TV screen is 960dp wide; [width] leaves room.
  */
 @Composable
-private fun SettingsPageFrame(
+internal fun SettingsPageFrame(
     title: String,
     modifier: Modifier = Modifier,
     width: Dp = 760.dp,
@@ -617,6 +619,7 @@ fun summary(page: SettingsPage, prefs: Preferences): String = when (page) {
         else -> "HDR off, Dolby Vision on"
     }
     SettingsPage.Home -> if (prefs.home.hidden.isEmpty()) "All rows shown" else "${prefs.home.hidden.size} hidden"
+    SettingsPage.PhoneRemote -> ""
     SettingsPage.Account -> ""
     SettingsPage.About -> ""
 }
@@ -628,6 +631,7 @@ fun pageHelp(page: SettingsPage): String = when (page) {
     SettingsPage.Audio -> "Audio language and passthrough to a receiver."
     SettingsPage.Video -> "HDR and Dolby Vision, for a TV that shows them badly."
     SettingsPage.Home -> "Which rows Home shows, and in what order."
+    SettingsPage.PhoneRemote -> "Control this TV from a phone or a browser: pair one, see which are paired, or turn it off."
     SettingsPage.Account -> "Who is signed in, switch user, change the server."
     SettingsPage.About -> "Versions, what this TV decodes, speed test, image cache."
 }

@@ -2,7 +2,7 @@
 
 A phone, or any browser, controls a VCRX TV, and playback moves between devices. This page is the design, the security rules and the protocol the apps follow. The API is in [openapi.yaml](../server/api/openapi.yaml) under `/api/v1/remote`.
 
-Built so far: the server and the browser remote (`#/remote` in the web app). The TV app's side and the phone app's remote follow. Until then, `node scripts/fake-tv.mjs` is a pretend TV to try it with against `scripts/dev-server.sh`.
+The server, the browser remote (`#/remote` in the web app) and the TV app's side are built. The phone app's own remote follows; until then a phone uses its browser. `node scripts/fake-tv.mjs` is a pretend TV to try the remote with against `scripts/dev-server.sh`.
 
 ## How it works
 
@@ -123,6 +123,16 @@ Ignore events and fields you do not know. If nothing at all arrives for 30 secon
 **Pairing screen.** `POST /api/v1/remote/tv/code` gives `code`, `url`, `qr_png` and `expires_in`. Ask for a new one shortly before it runs out, and after a reconnect, since a restarted server has forgotten it. `DELETE /api/v1/remote/tv/code` when the screen closes. `DELETE /api/v1/remote/tv/phones/{id}` removes a phone.
 
 **Turning it off.** `DELETE /api/v1/remote/tv`, and do not open the stream again until it is turned on. Pairings are kept.
+
+#### In the VCRX TV app
+
+- **On by default,** for the TV and not per profile, in Settings, Phone remote. Nothing can control the TV before a phone is paired there. The page shows the code, a QR code and the paired phones, each with Remove.
+- **In front only.** The stream is open while VCRX is on the screen and closes when it leaves it. A phone cannot start the app.
+- **Never past "Who's watching?".** On the sign-in and profile screens a TV shows at start, a phone has the direction buttons and nothing else: no titles, no search, no Home. A PIN is asked for as always.
+- **Search** opens the TV's search page with the words typed in. It is not offered while a film is on, so a slip on the phone does not close it.
+- **A title sent from a phone** starts at once, without the resume question and without what plays before a movie. It replaces a film that is on, which stops first: if the new title then cannot play, the TV says why and the old one does not come back.
+- **Music, audiobooks, podcasts and live TV** show as nothing playing. The direction buttons still work there.
+- **Volume** is offered only when Android lets the app set it. Many TVs with a soundbar do not.
 
 ### The controller
 

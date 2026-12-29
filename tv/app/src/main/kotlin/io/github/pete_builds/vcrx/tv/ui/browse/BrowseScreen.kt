@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -40,6 +41,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -57,6 +59,8 @@ import androidx.tv.material3.Surface
 import io.github.pete_builds.vcrx.tv.AppGraph
 import io.github.pete_builds.vcrx.net.ApiException
 import io.github.pete_builds.vcrx.net.Library
+import io.github.pete_builds.vcrx.tv.graph
+import io.github.pete_builds.vcrx.tv.remote.RemoteWant
 import io.github.pete_builds.vcrx.tv.ui.components.AppIcons
 import io.github.pete_builds.vcrx.tv.ui.components.Label
 import io.github.pete_builds.vcrx.tv.ui.components.LoadState
@@ -134,6 +138,10 @@ class BrowseViewModel(private val graph: AppGraph) : ViewModel() {
     var homeNetwork by mutableStateOf(false)
         private set
 
+    /** Phone remote in Settings: the server has it and this session may use it. */
+    var phoneRemote by mutableStateOf(false)
+        private set
+
     init {
         loadLibraries()
         viewModelScope.launch { graph.homeNetworkRefused.collect { homeNetwork = false } }
@@ -146,6 +154,7 @@ class BrowseViewModel(private val graph: AppGraph) : ViewModel() {
             isAdmin = me?.isAdmin ?: false
             liveTv = me?.liveTv ?: false
             podcasts = me?.podcasts ?: false
+            phoneRemote = me?.remote ?: false
             liveMusic = me?.liveMusicArchive ?: false
             // Unknown (no answer, or the profile list unreadable) is no: see HomeNetworkAccess.
             homeNetwork = me != null && graph.confirmHomeNetwork(me) == true
@@ -213,6 +222,17 @@ private val RAIL_FADE = 200.dp
 fun BrowseScreen() {
     val vm = graphViewModel { BrowseViewModel(it) }
     val railRequester = remember { FocusRequester() }
+    val remote = LocalContext.current.graph.phoneRemote
+    val want by remote.want.collectAsState()
+    LaunchedEffect(want) {
+        val section = if (want is RemoteWant.Search) SEARCH else if (want == RemoteWant.Home) HOME else return@LaunchedEffect
+        if (vm.section != section) {
+            vm.section = section
+            vm.focus.toContent = true
+        }
+        // The search page takes the words itself.
+        if (section == HOME) remote.want.value = null
+    }
     var railHasFocus by remember { mutableStateOf(false) }
     var anyFocus by remember { mutableStateOf(false) }
 
@@ -258,7 +278,7 @@ fun BrowseScreen() {
             when {
                 section == HOME -> HomeSection(vm.focus, onRetry = vm::loadLibraries)
                 section == SEARCH -> SearchSection(vm.focus)
-                section == SETTINGS -> SettingsSection(vm.focus)
+                section == SETTINGS -> SettingsSection(vm.focus, vm.phoneRemote)
                 section == ACTIVITY -> ActivitySection(vm.focus)
                 section == LIVE -> LiveSection(vm.focus)
                 section == PODCASTS -> PodcastsSection(vm.focus)
