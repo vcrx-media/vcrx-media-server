@@ -467,7 +467,9 @@ export async function playerView({ match, params }) {
     sendBtn = h("button", { class: "btn btn-small", type: "button", title: "Play on TV", "aria-label": "Play on TV" }, icon("tv"));
     sendBtn.addEventListener("click", async () => {
       sendBtn.disabled = true;
-      if (await playOnTV(item, place()) && shell.isConnected) back();
+      const sent = await playOnTV(item, () => (shell.isConnected ? place() : null));
+      // Not back: the page before this may be the player of another episode.
+      if (sent && shell.isConnected) location.replace(itemHash);
       sendBtn.disabled = false;
     });
   }

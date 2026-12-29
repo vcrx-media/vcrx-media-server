@@ -22,7 +22,8 @@ let onRewind = () => {};
 export function whenRewound(fn) { onRewind = fn; }
 
 // raw, {type, data}, sends data as it is instead of a JSON body (an OPML file).
-export async function api(path, { method = "GET", body, raw, signal, keepalive } = {}) {
+// only is the one status that means it was done, where another 2xx does not.
+export async function api(path, { method = "GET", body, raw, signal, keepalive, only } = {}) {
   const opts = { method, headers: { ...CLIENT_HEADER }, credentials: "same-origin", signal, keepalive };
   if (raw) {
     opts.headers["Content-Type"] = raw.type;
@@ -32,6 +33,7 @@ export async function api(path, { method = "GET", body, raw, signal, keepalive }
     opts.body = JSON.stringify(body);
   }
   const r = await fetch("/api/v1" + path, opts);
+  if (r.ok && only && r.status !== only) throw new ApiError(r.status, "unconfirmed", "The server did not say whether it was done.");
   if (r.status === 204) return null;
   const isJSON = (r.headers.get("content-type") || "").includes("json");
   const data = isJSON ? await r.json().catch(() => null) : null;
