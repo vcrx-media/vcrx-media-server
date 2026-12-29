@@ -99,9 +99,24 @@ type Device struct {
 	ID, Name, Model, Platform, Client, ClientVersion string
 }
 
+// SessionKey tells one sign-in from every other there ever was. Session.ID does
+// not: the database gives a deleted session's id to a later one. So anything
+// kept in memory about a sign-in goes by this. It is the token's hash, and
+// prints and encodes as nothing useful so that it stays out of logs and answers.
+type SessionKey [sha256.Size]byte
+
+func (SessionKey) String() string { return "[session]" }
+
+// GoString is String for %#v.
+func (SessionKey) GoString() string { return "[session]" }
+
+// MarshalText is String for JSON and structured logs.
+func (SessionKey) MarshalText() ([]byte, error) { return []byte("[session]"), nil }
+
 // Session is an authenticated request's identity.
 type Session struct {
 	ID        int64
+	Key       SessionKey
 	User      User
 	Device    Device
 	ExpiresAt int64
@@ -363,7 +378,7 @@ func (s *Store) issue(ctx context.Context, u User, dev Device, ip string) (strin
 		return "", Session{}, err
 	}
 	id, _ := res.LastInsertId()
-	return token, Session{ID: id, User: u, Device: dev, ExpiresAt: exp}, nil
+	return token, Session{ID: id, Key: sum, User: u, Device: dev, ExpiresAt: exp}, nil
 }
 
 // Authenticate resolves a bearer token. Sliding expiry: each use within the last
@@ -373,7 +388,7 @@ func (s *Store) Authenticate(ctx context.Context, token, ip string) (Session, er
 		return Session{}, ErrInvalidToken
 	}
 	sum := sha256.Sum256([]byte(token))
-	found, err := s.session(ctx, `s.token_hash = ?`, sum[:])
+	found, err := s.session(ctx, sum)
 	if err != nil {
 		return Session{}, err
 	}
@@ -395,10 +410,10 @@ func (s *Store) Authenticate(ctx context.Context, token, ip string) (Session, er
 	return sess, nil
 }
 
-// ByID is Authenticate for something that acts for a session without its token
+// ByKey is Authenticate for something that acts for a session without its token
 // (a Cast ticket). It leaves the session's expiry, address and last use alone.
-func (s *Store) ByID(ctx context.Context, id int64) (Session, error) {
-	found, err := s.session(ctx, `s.id = ?`, id)
+func (s *Store) ByKey(ctx context.Context, key SessionKey) (Session, error) {
+	found, err := s.session(ctx, key)
 	return found.Session, err
 }
 
@@ -408,10 +423,10 @@ type seen struct {
 	lastSeen, tokenExpires int64
 }
 
-// session loads the session where matches, or fails with ErrInvalidToken when
-// there is none or it may no longer be used.
-func (s *Store) session(ctx context.Context, where string, arg any) (seen, error) {
-	var out seen
+// session loads the session key names, or fails with ErrInvalidToken when there
+// is none or it may no longer be used.
+func (s *Store) session(ctx context.Context, key SessionKey) (seen, error) {
+	out := seen{Session: Session{Key: key}}
 	sess := &out.Session
 	var dn, devID, devName, devModel, platform, client, clientVer sql.NullString
 	var isToken bool
@@ -423,7 +438,7 @@ func (s *Store) session(ctx context.Context, where string, arg any) (seen, error
 			s.client, s.client_version, u.id, u.username, u.display_name, u.is_admin, u.disabled, u.created_at, u.managed,
 			u.device_token, dt.id, dt.expires_at, dt.revoked_at, dt.peer, dt.bandwidth_kbps
 		FROM auth_sessions s JOIN users u ON u.id = s.user_id LEFT JOIN device_tokens dt ON dt.user_id = u.id
-		WHERE `+where, arg).Scan(
+		WHERE s.token_hash = ?`, key[:]).Scan(
 		&sess.ID, &sess.ExpiresAt, &out.lastSeen, &devID, &devName, &devModel, &platform, &client, &clientVer,
 		&sess.User.ID, &sess.User.Username, &dn, &sess.User.IsAdmin, &sess.User.Disabled, &sess.User.CreatedAt, &sess.User.Managed,
 		&isToken, &tokenID, &tokenExpires, &tokenRevoked, &tokenPeer, &tokenKbps)

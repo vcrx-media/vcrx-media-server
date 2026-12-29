@@ -9,8 +9,8 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -42,7 +42,7 @@ const castRecheck = 30 * time.Second
 type castTicket struct {
 	session string // the playback session
 	user    int64
-	signIn  int64 // the auth session that started it and asked for the ticket
+	signIn  auth.SessionKey // started it and asked for the ticket
 	expires time.Time
 }
 
@@ -63,7 +63,7 @@ func (c *castTickets) clock() time.Time {
 
 // issue makes a ticket and forgets the expired ones and, beyond
 // castTicketsPerSession, the session's oldest.
-func (c *castTickets) issue(session string, user, signIn int64) (string, time.Time) {
+func (c *castTickets) issue(session string, user int64, signIn auth.SessionKey) (string, time.Time) {
 	b := make([]byte, 32)
 	_, _ = rand.Read(b)
 	secret := base64.RawURLEncoding.EncodeToString(b)
@@ -128,7 +128,7 @@ func (s *Server) startCast(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "session_ended", "That playback session has already ended. Start a new one.")
 		return
 	}
-	secret, expires := s.casts.issue(id, ri.Session.User.ID, ri.Session.ID)
+	secret, expires := s.casts.issue(id, ri.Session.User.ID, ri.Session.Key)
 	writeJSON(w, http.StatusCreated, map[string]any{"base_url": castPrefix + secret, "expires_at": expires.UnixMilli()})
 }
 
@@ -138,7 +138,7 @@ var errCastEnded = errors.New("the ticket has ended")
 // castCheck asks everything a ticket depends on again.
 func (s *Server) castCheck(ctx context.Context, t castTicket) (auth.Session, policy.Policy, playback.StreamSession, error) {
 	var ss playback.StreamSession
-	sess, err := s.Auth.ByID(ctx, t.signIn)
+	sess, err := s.Auth.ByKey(ctx, t.signIn)
 	if errors.Is(err, auth.ErrInvalidToken) || (err == nil && sess.User.ID != t.user) {
 		return sess, policy.Policy{}, ss, errCastEnded
 	}
@@ -150,9 +150,7 @@ func (s *Server) castCheck(ctx context.Context, t castTicket) (auth.Session, pol
 		return sess, pol, ss, err
 	}
 	ss, err = s.Playback.ForStream(ctx, t.user, t.session)
-	// The playback session loses its sign-in when that is deleted. The id alone
-	// proves nothing: the database may give it to the next sign-in.
-	if errors.Is(err, playback.ErrSessionNotFound) || (err == nil && (ss.Ended || ss.AuthSessionID != t.signIn)) {
+	if errors.Is(err, playback.ErrSessionNotFound) || (err == nil && ss.Ended) {
 		return sess, pol, ss, errCastEnded
 	}
 	if err != nil {
@@ -309,18 +307,25 @@ func (s *Server) castArtwork(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	r.SetPathValue("item_id", strconv.FormatInt(ss.ItemID, 10))
+	item := ss.ItemID
+	if ss.ExtraID != 0 {
+		// A trailer's session names no title: its pictures are its film's.
+		x, err := s.Catalog.ExtraForPlayback(r.Context(), info(r).Policy, ss.ExtraID)
+		if err != nil {
+			s.notFoundOr(w, r, err)
+			return
+		}
+		item = x.ItemID
+	}
+	r.SetPathValue("item_id", strconv.FormatInt(item, 10))
 	s.artwork(w, r)
 }
 
-// logPath is a request's path as it may be logged: without a Cast ticket.
-func logPath(r *http.Request) string {
-	rest, ok := strings.CutPrefix(r.URL.Path, castPrefix)
-	if !ok {
-		return r.URL.Path
-	}
-	if _, what, ok := strings.Cut(rest, "/"); ok {
-		return castPrefix + "-/" + what
-	}
-	return castPrefix + "-"
-}
+// castSecret is the shape of a ticket.
+var castSecret = regexp.MustCompile(`[A-Za-z0-9_-]{43,}`)
+
+// logPath is a request's path as it may be logged. A ticket is left out by its
+// shape and wherever it stands, not by the route: a path with a double slash or
+// a dot segment is answered with a redirect to the route, so it holds a ticket
+// that works too.
+func logPath(r *http.Request) string { return castSecret.ReplaceAllString(r.URL.Path, "-") }

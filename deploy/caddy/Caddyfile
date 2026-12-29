@@ -78,8 +78,9 @@
 	# Never reachable from the internet, whatever VCRX itself would answer:
 	# admin (LAN only in VCRX as well), the Radarr and Sonarr webhook (its
 	# token travels in the query string), and inbound server links from
-	# friends' servers (federation stays off at the edge until it is wanted).
-	@blocked path /api/v1/admin /api/v1/admin/* /api/v1/hooks/* /api/v1/federation/*
+	# friends' servers (federation stays off at the edge until it is wanted),
+	# and what a Cast device plays with (home network only in VCRX as well).
+	@blocked path /api/v1/admin /api/v1/admin/* /api/v1/hooks/* /api/v1/federation/* /api/v1/cast/*
 	respond @blocked "Not available from the internet." 403
 
 	# Caddy's own access log redacts Cookie and Authorization by default.

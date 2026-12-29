@@ -116,6 +116,7 @@ func serve() error {
 	if err := s.setupUpdates(ctx); err != nil {
 		return err
 	}
+	s.setupRemote()
 
 	s.expireDevices(ctx)
 	s.warnNoUsers(ctx)

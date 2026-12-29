@@ -116,6 +116,7 @@ Adding users, backups, updates, building from source and the optional services (
 | [Security and privacy](docs/SECURITY-AND-PRIVACY.md) | Sign-in, invites, linked servers, and exactly what leaves your network |
 | [Internet access](docs/INTERNET-ACCESS.md) | Reaching VCRX from outside your home through Caddy |
 | [Playback compatibility](docs/PLAYBACK-COMPATIBILITY.md) | What happens to each kind of file on each kind of client, and what has been tested |
+| [Phone remote](docs/REMOTE-CONTROL.md) | Controlling a TV from a phone or browser: pairing, who may control what, and the protocol |
 | [TV app](tv/README.md) | Building, installing and using the Google TV app |
 | [Android app](android/README.md) | Building and sideloading the phone and tablet app, downloads, Android Auto |
 | [Google Cast](docs/CAST.md) | How a Cast device is let in, what Google requires, and what is not built yet |

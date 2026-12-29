@@ -17,7 +17,7 @@ A ticket:
 - works only on the home network. Addresses outside it, and Tailscale's, are refused.
 - ends after 12 hours, or when playback stops, an admin stops it, the person signs out, or the account is disabled or may no longer see the title. The server asks again on every request, and every 30 seconds during a long one.
 - is kept in the server's memory as a hash. A restart ends it, and the phone must ask for a new one.
-- is left out of the server's log.
+- is left out of the server's log. A proxy in front of the server keeps a log of its own. The Caddy file that VCRX offers for internet access refuses these addresses, so a Cast device must use the server's home address.
 
 Anyone on the home network who gets hold of the address can watch that one title until the ticket ends. On a server without HTTPS the address crosses the home network unencrypted, as all of VCRX does there.
 

@@ -4,12 +4,15 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"image"
+	"image/jpeg"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"os"
 	osexec "os/exec"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -264,7 +267,16 @@ func TestCastCORS(t *testing.T) {
 		}
 		p := routeParam.ReplaceAllString(rt.Path, "1")
 		for _, m := range []string{"OPTIONS", "GET"} {
-			if r := f.do(m, p, f.friendTok, nil, "Origin", castOrigin); allowed(r) != "" {
+			// A route of live events answers until its caller goes.
+			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+			req := httptest.NewRequestWithContext(ctx, m, p, nil)
+			req.RemoteAddr = "192.168.1.50:40000"
+			req.Header.Set("Authorization", "Bearer "+f.friendTok)
+			req.Header.Set("Origin", castOrigin)
+			rec := httptest.NewRecorder()
+			f.h.ServeHTTP(rec, req)
+			cancel()
+			if rec.Header().Get("Access-Control-Allow-Origin") != "" {
 				t.Errorf("%s %s lets another site read it", m, rt.Path)
 			}
 		}
@@ -280,8 +292,27 @@ func TestCastTicketIsNeverLogged(t *testing.T) {
 	if err := os.Remove(f.path(f.v1080)); err != nil {
 		t.Fatal(err)
 	}
+	secret := strings.TrimPrefix(base, castPrefix)
+	for _, p := range []string{"/" + base + "/file", "/api//v1/cast/" + secret + "/file", castPrefix + "/" + secret + "/file",
+		"/api/v1/x/../cast/" + secret + "/file", "/api/v1/./cast/" + secret + "/file", "/x/.." + base + "/file",
+		castPrefix + "x/../" + secret + "/file", base + "//file", "/%61pi/v1/cast/" + secret + "/file", "/api/v1/cast%2F" + secret + "/file",
+		"/api/v1/cast/%" + fmt.Sprintf("%02X", secret[0]) + secret[1:] + "/file", "/api/v1/%2563ast/" + secret + "/file",
+		"/%2E%2E" + base + "/file", base, "/api/v1/CAST/" + secret, "/" + secret} {
+		before := logged.Len()
+		r := f.do("GET", p, "", nil)
+		line := logged.String()[before:]
+		if !strings.Contains(line, "path=") {
+			t.Errorf("%s logged nothing, so this proves nothing", p)
+		}
+		if strings.Contains(line, secret[1:]) {
+			t.Errorf("%s (answer %d, Location %q) is logged with the ticket: %s", p, r.code, r.hdr.Get("Location"), line)
+		}
+	}
+	// Control: such a path does lead to the ticket's route.
+	if r := f.do("GET", "/"+base+"/file", "", nil); r.code/100 != 3 || r.hdr.Get("Location") != base+"/file" {
+		t.Errorf("a double slash: %d %v", r.code, r.hdr)
+	}
 	f.do("GET", base+"/file", "", nil)
-	f.do("GET", base, "", nil)
 	f.do("OPTIONS", base+"/file", "", nil)
 	// A database that fails makes the handler log the request too.
 	_ = f.db.Close()
@@ -433,5 +464,41 @@ func TestCastHLS(t *testing.T) {
 		if r.code != 200 || !strings.HasPrefix(r.hdr.Get("Content-Type"), "text/vtt") || !strings.Contains(string(r.body), want) {
 			t.Errorf("subtitles from %s ms: %d %s, want %s", start, r.code, r.body, want)
 		}
+	}
+}
+
+// A trailer's session names no title: its ticket shows its film's pictures, to
+// someone who may see the film.
+func TestCastArtworkOfATrailer(t *testing.T) {
+	t.Parallel()
+	f := newExtraFixture(t)
+	src := filepath.Join(f.root, "poster.jpg")
+	out, err := os.Create(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := jpeg.Encode(out, image.NewRGBA(image.Rect(0, 0, 60, 90)), nil); err != nil {
+		t.Fatal(err)
+	}
+	_ = out.Close()
+	if _, err := f.db.Exec(`INSERT INTO artwork (item_id, kind, source, source_path, updated_at) VALUES (?, 'poster', 'local', ?, 0)`, f.movieID, src); err != nil {
+		t.Fatal(err)
+	}
+	c := &castFixture{fixture: f.fixture}
+	c.session = c.open(c.friendTok, c.movieID, c.v1080)
+	var s hlsSession
+	f.do("POST", "/api/v1/playback/sessions", f.friendTok, map[string]any{"extra_id": f.trailer, "capabilities": tclCaps()}).json(t, &s)
+	film := c.ticket(c.session, c.friendTok)
+	trailer, _ := c.mint(s.SessionID, c.friendTok)
+	for what, base := range map[string]string{"the film": film, "its trailer": trailer} {
+		if r := f.do("GET", base+"/artwork/poster", "", nil); r.code != 200 || len(r.body) == 0 {
+			t.Errorf("%s: %d %.80s", what, r.code, r.body)
+		}
+	}
+	if _, err := f.db.Exec(`UPDATE item_extras SET missing_since = 1 WHERE id = ?`, f.trailer); err != nil {
+		t.Fatal(err)
+	}
+	if r := f.do("GET", trailer+"/artwork/poster", "", nil); r.code != 404 {
+		t.Errorf("a trailer that is gone: %d", r.code)
 	}
 }
