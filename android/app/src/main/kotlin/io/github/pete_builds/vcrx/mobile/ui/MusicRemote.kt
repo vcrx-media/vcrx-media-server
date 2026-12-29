@@ -43,7 +43,10 @@ data class NowPlaying(
     val sleepAt: Long = 0L,
     /** False for a home network file whose server cannot seek in it. */
     val seekable: Boolean = true,
-)
+) {
+    /** What the slider spans: a whole book, else the one item. */
+    val spanId: String get() = book?.let { "book ${it.bookId}" } ?: mediaId
+}
 
 /** Where the listener is in the book playing, from what the service publishes. */
 data class BookNow(
