@@ -16,10 +16,13 @@ import android.view.View
 import androidx.activity.ComponentActivity
 import io.github.pete_builds.vcrx.net.ApiException
 import io.github.pete_builds.vcrx.net.ServerApi
+import io.github.pete_builds.vcrx.net.tvCode
+import io.github.pete_builds.vcrx.net.tvDropCode
 import io.github.pete_builds.vcrx.net.tvRemoteOff
 import io.github.pete_builds.vcrx.remote.RemotePhone
 import io.github.pete_builds.vcrx.remote.RemoteReceiver
 import io.github.pete_builds.vcrx.remote.RemoteVolume
+import io.github.pete_builds.vcrx.remote.TvCode
 import io.github.pete_builds.vcrx.tv.player.PlaybackRemote
 import io.github.pete_builds.vcrx.tv.player.PlayerActivity
 import io.github.pete_builds.vcrx.tv.ui.MainActivity
@@ -37,6 +40,8 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /** Where a phone asked the TV to go; Browse takes it from [TvRemote.want]. */
 sealed interface RemoteWant {
@@ -67,6 +72,10 @@ class TvRemote(
     private val turnedOn = MutableStateFlow(prefs.getBoolean(KEY_ON, true))
     private val overlays = mutableListOf<Overlay>()
     private var front: Activity? = null
+
+    /** Codes are made and dropped one after the other: a drop that came late would take the next page's code. */
+    private val codeTurn = Mutex()
+    private var codeAsked = false
 
     /** For this TV, whoever is signed in. On by default: nothing controls it before a phone is paired. */
     val on: StateFlow<Boolean> get() = turnedOn
@@ -104,6 +113,23 @@ class TvRemote(
         turnedOn.value = on
         // Closing the stream is enough; this only spares the wait for the server to notice.
         if (!on) scope.launch { try { api.tvRemoteOff() } catch (_: ApiException) { } }
+    }
+
+    /** A new pairing code. The page that shows it calls [dropCode] when it goes. */
+    suspend fun newCode(): TvCode = codeTurn.withLock {
+        codeAsked = true
+        api.tvCode()
+    }
+
+    /** Also for a code that was asked for and has not come. Outlives the page. */
+    fun dropCode() {
+        scope.launch {
+            codeTurn.withLock {
+                if (!codeAsked) return@launch
+                codeAsked = false
+                try { api.tvDropCode() } catch (_: ApiException) { }
+            }
+        }
     }
 
     /** See [TvRemoteTarget.awaits]. */

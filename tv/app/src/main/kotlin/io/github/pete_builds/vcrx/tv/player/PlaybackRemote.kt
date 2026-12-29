@@ -34,6 +34,9 @@ interface PlaybackRemote {
     val isPlaying: Boolean
     val buffering: Boolean
 
+    /** The player has the picture at its place: it plays, or would at once. */
+    val ready: Boolean
+
     /** The viewer paused it, or it is to open paused. */
     val paused: Boolean
     val positionMs: Long

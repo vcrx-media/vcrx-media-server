@@ -11,8 +11,6 @@ import io.github.pete_builds.vcrx.tv.ui.PageInWindow
 import io.github.pete_builds.vcrx.tv.ui.text
 import java.time.Duration
 import java.util.concurrent.CountDownLatch
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -43,7 +41,7 @@ class PhoneRemotePageTest {
         }
     }
     private val remote = TvRemote(RuntimeEnvironment.getApplication(), server.api, { true }, MutableStateFlow(null)).apply { start() }
-    private val vm = PhoneRemoteViewModel(remote, server.api, CoroutineScope(Dispatchers.IO))
+    private var vm by mutableStateOf(PhoneRemoteViewModel(remote, server.api))
     private var open by mutableStateOf(false)
     private val page = PageInWindow({ null }) {
         if (open) PhoneRemoteSettings(vm)
@@ -82,6 +80,19 @@ class PhoneRemotePageTest {
         assertEquals("the code somebody saw still pairs", listOf("POST", "DELETE"), asked())
         page.activity.restart().start().resume()
         connect()
+        assertEquals("the drop would take the new one", listOf("POST", "DELETE"), asked())
+        dropped.countDown()
+        page.settle()
+        assertTrue(shows("BCDF-GHJ2"))
+        assertEquals(listOf("POST", "DELETE", "POST"), asked())
+    }
+
+    /** Another page then, that knows nothing of the first one's code. */
+    @Test
+    fun aPageOpenedAgainKeepsItsCode() {
+        connect()
+        vm = PhoneRemoteViewModel(remote, server.api)
+        page.settle()
         assertEquals("the drop would take the new one", listOf("POST", "DELETE"), asked())
         dropped.countDown()
         page.settle()

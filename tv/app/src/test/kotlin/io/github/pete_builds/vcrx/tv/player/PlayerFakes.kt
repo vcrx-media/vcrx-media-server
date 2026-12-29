@@ -19,6 +19,7 @@ class FakeRemote(override var phase: Phase = Phase.Playing) : PlaybackRemote {
     override var sessionId: String? = "s1"
     override var isPlaying by mutableStateOf(true)
     override var buffering = false
+    override var ready = true
     override var paused = false
     override val playbackId = UUID.randomUUID().toString()
     override var positionMs = 0L
