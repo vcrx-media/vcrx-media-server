@@ -14,8 +14,8 @@ usage() { echo "usage: app-perf.sh <device from adb devices> [tv|phone] [starts]
 device="${1:-}" app="${2:-tv}" starts="${3:-10}"
 [ -n "$device" ] || usage
 case "$app" in
-  tv) pkg=io.github.pete_builds.vcrx.tv ;;
-  phone) pkg=io.github.pete_builds.vcrx.mobile ;;
+  tv) pkg=io.github.pete_builds.vcrx.tv launcher=LEANBACK_LAUNCHER ;;
+  phone) pkg=io.github.pete_builds.vcrx.mobile launcher=LAUNCHER ;;
   *) usage ;;
 esac
 case "$starts" in '' | *[!0-9]* | 0) usage ;; esac
@@ -31,16 +31,31 @@ times=""
 for _ in $(seq 1 "$starts"); do
   on shell am force-stop "$pkg"
   sleep 2
-  out="$(on shell am start -W -n "$pkg/$pkg.ui.MainActivity" | tr -d '\r')"
+  out="$(on shell am start -W -a android.intent.action.MAIN -c "android.intent.category.$launcher" -n "$pkg/$pkg.ui.MainActivity" | tr -d '\r')"
   ms="$(sed -n 's/^TotalTime: //p' <<< "$out")"
   [ -n "$ms" ] || { echo "app-perf: the app did not start: $out" >&2; exit 1; }
   times+="$ms"$'\n'
   sleep 3
 done
 sorted="$(printf '%s' "$times" | sort -n)"
-echo "cold start to first frame, $starts times: median $(sed -n "$(((starts + 1) / 2))p" <<< "$sorted") ms, slowest $(tail -1 <<< "$sorted") ms"
+# The middle one, or the mean of the two in the middle.
+low="$(sed -n "$(((starts + 1) / 2))p" <<< "$sorted")" high="$(sed -n "$((starts / 2 + 1))p" <<< "$sorted")"
+echo "cold start to first frame, $starts times: median $(((low + high) / 2)) ms, slowest $(tail -1 <<< "$sorted") ms"
 
-# Home has loaded by now. Frames are counted from here.
+# Home, with rows to move along: not the profile picker, not still loading, no error.
+home_shows() {
+  local screen
+  screen="$(on exec-out uiautomator dump /dev/tty 2> /dev/null)" || return 1
+  grep -qE '(text|content-desc)="Home"' <<< "$screen" && grep -qF 'scrollable="true"' <<< "$screen" &&
+    ! grep -qE 'text="Who[^"]*s watching\?"|content-desc="Loading"' <<< "$screen"
+}
+tries=0
+until home_shows; do
+  tries=$((tries + 1))
+  [ "$tries" -lt 30 ] || { echo "app-perf: Home did not show with rows on it. Is the app signed in, past the profile picker, with titles on Home?" >&2; exit 1; }
+  sleep 1
+done
+# Its pictures come after it. Frames are counted from here.
 sleep 5
 if [ "$app" = tv ]; then
   on shell dumpsys gfxinfo "$pkg" reset > /dev/null

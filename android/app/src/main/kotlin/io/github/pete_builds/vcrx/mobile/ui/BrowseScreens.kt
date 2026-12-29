@@ -39,6 +39,7 @@ import io.github.pete_builds.vcrx.mobile.graph
 import io.github.pete_builds.vcrx.net.ApiException
 import io.github.pete_builds.vcrx.net.Item
 import io.github.pete_builds.vcrx.net.ServerApi
+import io.github.pete_builds.vcrx.net.keeping
 import kotlinx.coroutines.delay
 
 fun ServerApi.cardArt(item: Item, width: Int = 342): String? = when {
@@ -159,7 +160,7 @@ fun SearchScreen(onItem: (Long) -> Unit) {
         }
         delay(350)
         try {
-            results = graph.api.search(query.trim())
+            results = graph.api.search(query.trim()).keeping(results)
             error = null
         } catch (e: ApiException) {
             error = e.message

@@ -18,7 +18,13 @@ case "$*" in
   "shell getprop ro.product.model") printf 'Test TV\r\n' ;;
   "shell getprop ro.build.version.release") printf '14\r\n' ;;
   "shell dumpsys package"*) [ -n "${ABSENT:-}" ] || printf '    versionName=1.2.3\r\n' ;;
+  "exec-out uiautomator dump"*)
+    n="$(grep -c 'uiautomator dump' "$ADB_LOG")"
+    [ "$n" -ge "${HOME_AT:-1}" ] || { cat "$SCREEN"; exit 0; }
+    printf '<node text="" content-desc="Home" scrollable="false" /><node text="Home" content-desc="" scrollable="true" />' ;;
   "shell am start"*)
+    # Started any other way than from the launcher, Android gives the app another task.
+    [ "$*" = "shell am start -W -a android.intent.action.MAIN -c android.intent.category.${LAUNCHER:-LEANBACK_LAUNCHER} -n $APP/$APP.ui.MainActivity" ] || { echo "Error: $*"; exit 0; }
     n="$(grep -c 'am start' "$ADB_LOG")"
     printf 'Status: ok\r\nLaunchState: COLD\r\nTotalTime: %s\r\nWaitTime: 9999\r\nComplete\r\n' "$((400 + n * 100))" ;;
   *"gfxinfo"*reset) ;;
@@ -28,7 +34,7 @@ esac
 ADB
 printf '#!/bin/sh\n' > "$tmp/sleep"
 chmod +x "$tmp/adb" "$tmp/sleep"
-export PATH="$tmp:$PATH" ADB_LOG="$tmp/log"
+export PATH="$tmp:$PATH" ADB_LOG="$tmp/log" SCREEN="$tmp/screen" APP=io.github.pete_builds.vcrx.tv
 
 : > "$ADB_LOG"
 out="$("$here/app-perf.sh" 192.168.1.50:5555 tv 3)"
@@ -37,6 +43,26 @@ for want in "Test TV, Android 14, tv app 1.2.3" "3 times: median 600 ms, slowest
   grep -qF "$want" <<< "$out" || fail "no \"$want\" in: $out"
 done
 if grep -q legacy <<< "$out"; then fail "the older jank count is shown as well"; fi
+
+: > "$ADB_LOG"
+out="$("$here/app-perf.sh" 192.168.1.50:5555 tv 4)"
+grep -qF "4 times: median 650 ms, slowest 800 ms" <<< "$out" || fail "the middle of an even count is wrong in: $out"
+: > "$ADB_LOG"
+APP=io.github.pete_builds.vcrx.mobile LAUNCHER=LAUNCHER "$here/app-perf.sh" 192.168.1.50:5555 phone 1 > /dev/null || fail "the phone app did not start from its launcher"
+
+# Nothing is counted until Home is there: not on the profile picker, not while it loads, not after an error.
+for screen in '<node text="Who&apos;s watching?" /><node text="Home" scrollable="true" />' \
+  '<node content-desc="Home" /><node content-desc="Loading" /><node scrollable="true" />' \
+  '<node content-desc="Home" /><node text="Try again" />' 'ERROR: could not get idle state.'; do
+  printf '%s' "$screen" > "$SCREEN"
+  : > "$ADB_LOG"
+  HOME_AT=4 "$here/app-perf.sh" 192.168.1.50:5555 tv 1 > /dev/null || fail "did not wait for Home behind: $screen"
+  [ "$(grep -n 'uiautomator' "$ADB_LOG" | tail -1 | cut -d: -f1)" -lt "$(grep -n 'gfxinfo.*reset' "$ADB_LOG" | cut -d: -f1)" ] || fail "counted frames before Home"
+  : > "$ADB_LOG"
+  if out="$(HOME_AT=9999 "$here/app-perf.sh" 192.168.1.50:5555 tv 1 2>&1)"; then fail "measured without Home: $screen"; fi
+  grep -qF "Home did not show" <<< "$out" || fail "does not say that Home is missing: $out"
+  if grep -q "keyevent\|gfxinfo\|meminfo" "$ADB_LOG"; then fail "pressed or counted without Home: $screen"; fi
+done
 
 : > "$ADB_LOG"
 if "$here/app-perf.sh" 2> /dev/null; then fail "ran without a device"; fi

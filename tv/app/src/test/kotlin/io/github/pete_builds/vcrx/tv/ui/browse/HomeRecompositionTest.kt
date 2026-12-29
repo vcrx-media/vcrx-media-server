@@ -9,6 +9,8 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.github.pete_builds.vcrx.compose.CompositionCounter
+import io.github.pete_builds.vcrx.net.ApiJson
+import io.github.pete_builds.vcrx.net.HomeResponse
 import io.github.pete_builds.vcrx.net.HomeRow
 import io.github.pete_builds.vcrx.net.Item
 import io.github.pete_builds.vcrx.net.WatchState
@@ -26,25 +28,34 @@ import org.junit.Test
  */
 @OptIn(ExperimentalFoundationApi::class)
 class HomeRecompositionTest {
-    private val tapes = List(12) { Item(id = it + 1L, kind = "movie", title = "Tape ${it + 1}", runtimeMs = 6_000_000) }
-    private var shown by mutableStateOf(tapes)
+    private val tapes = List(12) { Item(id = it + 1L, kind = "movie", title = "Tape ${it + 1}", genres = listOf("Drama"), runtimeMs = 6_000_000) }
+    private var shown by mutableStateOf(answer(tapes))
     private var hero by mutableStateOf<Item?>(tapes[0])
     private val focus = BrowseFocus().apply { toContent = false }
 
-    private fun change(id: Long, watch: WatchState) {
-        shown = shown.map { if (it.id == id) it.copy(watch = watch) else it }
+    /** What Home's request gives: every row and title is a new object each time, changed or not. */
+    private fun answer(items: List<Item>): List<HomeRow> {
+        val sent = ApiJson.encodeToString(HomeResponse(listOf(HomeRow("recent", "Recently added", items = items))))
+        return ApiJson.decodeFromString<HomeResponse>(sent).rows
     }
+
+    /** As the view model does after playback. */
+    private fun refresh(change: (Item) -> Item = { it }) {
+        shown = HomeRows.toShow(answer(shown.single().items.map(change)), shown)
+    }
+
+    private fun watch(id: Long, watch: WatchState) = refresh { if (it.id == id) it.copy(watch = watch) else it }
 
     /** One film's progress, then watched, then the same answer from the server again. */
     private fun CompositionCounter.cardsDrawn(): List<Int> = listOf(
-        during { change(5, WatchState(positionMs = 1_200_000)) },
-        during { change(5, WatchState(played = true)) },
-        during { shown = shown.map { it.copy() } },
+        during { watch(5, WatchState(positionMs = 1_200_000)) },
+        during { watch(5, WatchState(played = true)) },
+        during { refresh() },
     ).map { it["ItemCard"] ?: 0 }
 
     @Test
     fun aHomeRowRedrawsOnlyTheCardThatChanged() = countInBrowse({
-        val row = HomeRow("recent", "Recently added", items = shown)
+        val row = shown.single()
         row.items.forEachIndexed { i, item -> key(item.id) { HomeCard(row.id, item, CardShape.Poster, focus, i == 0, {}, testActions) } }
     }) {
         assertEquals(listOf(1, 1, 0), cardsDrawn())
@@ -52,17 +63,29 @@ class HomeRecompositionTest {
 
     @Test
     fun controlACardThatHoldsItsRowIsRedrawnWithEveryOther() = countInBrowse({
-        val row = HomeRow("recent", "Recently added", items = shown)
+        val row = shown.single()
         row.items.forEach { item -> key(item.id) { ItemCard(item, onClick = { focus.restoreRowId = row.id }) } }
     }) {
         assertEquals(listOf(12, 12, 0), cardsDrawn())
     }
 
+    /** The control: the answer as it is decoded, with none of the objects on screen kept. */
     @Test
-    fun aPosterGridRedrawsOnlyTheCardThatChanged() = countInBrowse({
-        shown.forEachIndexed { i, item -> key(item.id) { GridCard(item, i, focus) } }
+    fun controlNewObjectsForTheSameTitlesRedrawEveryCard() = countInBrowse({
+        val row = shown.single()
+        row.items.forEachIndexed { i, item -> key(item.id) { HomeCard(row.id, item, CardShape.Poster, focus, i == 0, {}, testActions) } }
     }) {
-        assertEquals(listOf(1, 1, 0), cardsDrawn())
+        val watched = tapes.map { if (it.id == 5L) it.copy(watch = WatchState(played = true)) else it }
+        assertEquals(12, during { shown = answer(watched) }["ItemCard"])
+    }
+
+    @Test
+    fun theNextPageOfAGridDrawsItsOwnCardsOnly() {
+        var items by mutableStateOf(tapes)
+        countInBrowse({ items.forEachIndexed { i, item -> key(item.id) { GridCard(item, i, focus) } } }) {
+            // As the library's view model adds a page.
+            assertEquals(12, during { items = items + tapes.map { it.copy(id = it.id + 12) } }["ItemCard"])
+        }
     }
 
     /** Five presses along a row: the hero follows, the rows stay as they are. */

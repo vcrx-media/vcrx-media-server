@@ -2,6 +2,7 @@ package io.github.pete_builds.vcrx.tv.ui.browse
 
 import io.github.pete_builds.vcrx.net.HomeRow
 import io.github.pete_builds.vcrx.net.Item
+import io.github.pete_builds.vcrx.net.keepingRows
 
 /**
  * What Home draws from the server's rows, kept free of Compose so it can be
@@ -11,14 +12,15 @@ import io.github.pete_builds.vcrx.net.Item
  * keys, are dropped after their first appearance.
  */
 object HomeRows {
-    fun toShow(rows: List<HomeRow>): List<HomeRow> {
+    /** [shown] is on screen now; its unchanged titles stay the same objects, so their cards are not drawn again. */
+    fun toShow(rows: List<HomeRow>, shown: List<HomeRow>): List<HomeRow> {
         val seenRows = HashSet<String>()
         return rows.mapNotNull { row ->
             if (!seenRows.add(row.id)) return@mapNotNull null
             val seenItems = HashSet<Long>()
             val items = row.items.filter { seenItems.add(it.id) }
             if (items.isEmpty()) null else if (items.size == row.items.size) row else row.copy(items = items)
-        }
+        }.keepingRows(shown)
     }
 
     /**
