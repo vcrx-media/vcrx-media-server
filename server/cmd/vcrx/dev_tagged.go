@@ -183,6 +183,7 @@ func devFeeds(dir, addr string) error {
 	mux.Handle("/", http.FileServer(http.Dir(dir)))
 	devArchive(mux, filepath.Join(dir, "lma"))
 	devDirectory(mux, dir)
+	devReleases(mux)
 	srv := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 	return srv.ListenAndServe()
 }

@@ -1,0 +1,156 @@
+import { api } from "../api.js";
+import { h, size, when, toast, errorBox } from "../dom.js";
+
+// Updates: a new server version, and the versions this server offers the TV
+// and phone apps. Admin only; the server enforces it. It only tells: the web
+// app cannot update the server or touch the computer it runs on.
+
+const docs = "https://github.com/vcrx-media/vcrx-media-server/blob/main/docs/";
+const link = (href, text) => h("a", { href, target: "_blank", rel: "noreferrer" }, text);
+
+// How to update, by how the server was installed. v is the new version.
+const installs = {
+  docker: { name: "Docker Compose", guide: "INSTALL.md", steps: () => [
+    ["If the image line in your compose file names a version, change it to the new one."],
+    ["In the folder that holds the compose file, run:", "docker compose pull && docker compose up -d"]] },
+  clone: { name: "A clone with deploy.sh", guide: "INSTALL.md", steps: (v) => [["In the clone, run:", `deploy/deploy.sh --release v${v}`]] },
+  synology: { name: "Synology", guide: "SYNOLOGY.md#update", steps: (v) => [
+    ["In Container Manager, stop the vcrx project."],
+    ["In File Station, copy docker/vcrx/config somewhere safe."],
+    [`Under YAML Configuration, change the version on the image line to ${v}, save, and build.`]] },
+  linux: { name: "Linux download", guide: "INSTALL-LINUX.md#update", steps: () => [
+    ["Download the new version and SHA256SUMS.txt from the release page, then check and unpack it as the guide shows."],
+    ["In the unpacked folder, run:", "sudo ./install.sh"]] },
+  homebrew: { name: "Homebrew on a Mac", guide: "INSTALL-MAC.md#update", steps: () => [
+    ["In Terminal, run:", "brew update\nbrew upgrade vcrx-media/vcrx/vcrx\nbrew services restart vcrx-media/vcrx/vcrx"]] },
+};
+
+const intervals = [[24, "every day"], [72, "every 3 days"], [168, "every week"], [720, "every 30 days"]];
+const apps = [["tv", "TV app"], ["phone", "Phone app"]];
+
+export async function updatesTab(body) {
+  let st, timer, gone = false;
+  try {
+    st = await api("/admin/updates");
+  } catch (e) {
+    body.replaceChildren(errorBox("Could not load the update settings", e.message));
+    return null;
+  }
+  // Which steps are shown; what the server's packaging says, until picked.
+  let install = st.install;
+
+  // While a check runs, ask how it went until it ends or the page is left.
+  // The part with the form is left alone, so nothing being typed is lost.
+  const follow = () => {
+    clearTimeout(timer);
+    if (!st.checking || gone) return;
+    timer = setTimeout(async () => {
+      try {
+        st = await api("/admin/updates");
+      } catch {
+        // The next try may work; what is shown stays.
+      }
+      if (!gone) drawState();
+    }, 1000);
+  };
+
+  const state = h("div", {});
+  const drawState = () => {
+    state.replaceChildren(...[status(), st.server === "available" ? serverUpdate() : null].filter(Boolean));
+    follow();
+  };
+
+  const status = () => {
+    const check = h("button", { class: "btn updates-check", type: "button", disabled: !st.enabled || st.checking }, st.checking ? "Checking" : "Check now");
+    check.addEventListener("click", async () => {
+      check.disabled = true;
+      try {
+        st = await api("/admin/updates/check", { method: "POST" });
+      } catch (e) {
+        toast(e.message);
+      }
+      drawState();
+    });
+    const newest = !st.enabled ? "Not checked: checks are off"
+      : !st.latest ? (st.last_checked ? "No release found" : "Not checked yet")
+        : [link(st.latest.url, st.latest.version), st.latest.prerelease ? " (test release)" : "",
+          st.server === "current" ? ", and this server is up to date" : "",
+          st.server === "unknown" ? ". This server runs a build of its own, so the two cannot be compared" : ""];
+    return h("div", { class: "updates-status" },
+      st.error ? h("p", { class: "notice updates-error", role: "alert" }, "The last check did not finish. ", st.error) : null,
+      h("dl", {},
+        h("dt", {}, "This server"), h("dd", {}, st.installed),
+        h("dt", {}, "Newest release"), h("dd", { class: "updates-latest" }, newest),
+        h("dt", {}, "Last checked"), h("dd", {}, st.last_checked ? when(st.last_checked) : "Never"),
+        apps.map(([platform, name]) => {
+          const a = st.apps.find((x) => x.platform === platform);
+          return [h("dt", {}, name), h("dd", { class: `updates-app-${platform}` }, a
+            ? `${a.version} ready for the app (${size(a.size)}, ${a.source === "folder" ? "from the folder below" : "downloaded"})`
+            : "None on this server")];
+        })),
+      st.apps_pending ? h("p", { class: "muted" }, `The apps for ${st.latest.version} are not on its release page yet. They are often added a little later.`) : null,
+      h("div", {}, check));
+  };
+
+  const serverUpdate = () => {
+    const steps = h("div", {});
+    const pick = h("select", { name: "install", "aria-label": "How this server was installed" },
+      h("option", { value: "" }, "Choose"),
+      Object.entries(installs).map(([k, v]) => h("option", { value: k, selected: k === install }, v.name)));
+    const drawSteps = () => {
+      const how = installs[install];
+      steps.replaceChildren(how
+        ? h("div", {},
+          h("ol", { class: "updates-steps" }, how.steps(st.latest.version).map(([text, command]) => h("li", {}, text, command ? h("pre", {}, command) : null))),
+          h("p", { class: "muted" }, "Anything playing stops while the server restarts. It copies its database before it changes the format. ",
+            link(docs + how.guide, "The whole guide"), "."))
+        : h("p", { class: "muted" }, "Choose how you installed VCRX to see the steps."));
+    };
+    pick.addEventListener("change", () => { install = pick.value; drawSteps(); });
+    drawSteps();
+    return h("section", { class: "section updates-available" },
+      h("h2", {}, `VCRX ${st.latest.version} is out`),
+      h("p", { class: "muted" }, "Released ", when(st.latest.published_at), ". ", link(st.latest.url, "Release page"), "."),
+      // The notes are someone's text from the internet: shown as it is, never as markup.
+      st.latest.notes ? h("details", { class: "updates-notes" }, h("summary", {}, "What is new"), h("pre", {}, st.latest.notes)) : null,
+      h("h3", {}, "Update this server"),
+      h("label", { class: "updates-how" }, "Installed with ", pick),
+      steps);
+  };
+
+  const enabled = h("input", { type: "checkbox", name: "enabled", checked: st.enabled });
+  const prerelease = h("input", { type: "checkbox", name: "prerelease", checked: st.prerelease });
+  // An interval from vcrx.yaml that is not in the list stays a choice.
+  const choices = intervals.some(([n]) => n === st.interval_hours) ? intervals : [[st.interval_hours, `every ${st.interval_hours} hours`], ...intervals];
+  const interval = h("select", { name: "interval" }, choices.map(([n, label]) => h("option", { value: n, selected: n === st.interval_hours }, label)));
+  const form = h("form", { class: "updates-form" },
+    h("label", { class: "check" }, enabled, "Look for new versions on GitHub"),
+    h("label", {}, "Look ", interval),
+    h("label", { class: "check" }, prerelease, "Include test releases, which may not work well"),
+    h("div", {}, h("button", { class: "btn btn-primary", type: "submit" }, "Save")));
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      st = await api("/admin/updates", { method: "PUT",
+        body: { enabled: enabled.checked, prerelease: prerelease.checked, interval_hours: Number(interval.value) } });
+      toast(st.enabled ? "Update checks on" : "Update checks off");
+    } catch (err) {
+      toast(err.message);
+    }
+    drawState();
+  });
+
+  drawState();
+  body.replaceChildren(h("div", { class: "updates" },
+    h("section", { class: "section" },
+      h("h2", {}, "Updates"),
+      h("p", { class: "notice" }, "Off, this server never looks for updates. On, it reads the VCRX release page on GitHub and downloads the newest TV and phone apps, ",
+        "so your apps can get them from this server. GitHub sees this server's internet address and that it runs VCRX, and nothing about your library or who uses it."),
+      form, state),
+    h("section", { class: "section updates-folder" },
+      h("h2", {}, "Without the internet"),
+      h("p", { class: "muted" }, "Put the app files from a release page and its SHA256SUMS.txt in this folder on the server. They are offered to your apps with checks on or off."),
+      h("p", {}, h("code", {}, st.folder)),
+      st.problems.length ? h("ul", { class: "notice updates-problems", role: "alert" }, st.problems.map((p) => h("li", {}, p))) : null)));
+  return () => { gone = true; clearTimeout(timer); };
+}

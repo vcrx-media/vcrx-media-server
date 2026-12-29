@@ -247,6 +247,7 @@ async function main() {
     ["/settings/dlna", ".dlna-form .dlna-libraries input[type=checkbox]"],
     // Discovery: off on the dev server (mdns.enabled: false), following that default.
     ["/settings/discovery", ".discovery-form input[name=enabled]"],
+    ["/settings/updates", ".updates-form input[name=enabled]"],
     // IPTV providers: none on the dev server, so the list says so above the add form.
     ["/settings/iptv", ".iptv-add input[name=playlist]"],
     // Music: artists, albums, live shows, an album's tracklist, an artist, and
@@ -1355,6 +1356,7 @@ async function main() {
     if (!del.ok) fail("subtitles delete", del.why);
   }
   await dlnaSettings(s, evaluate);
+  await updateSettings(s, evaluate);
   await profilePicker(s, evaluate, () => exceptions, (v) => { exceptions = v; });
   await inviteLoop(s, evaluate, () => exceptions, (v) => { exceptions = v; });
   await invitedListening(s, evaluate, ids);
@@ -2475,6 +2477,45 @@ async function hlsMSE(evaluate, ids) {
     return { ok: v.currentTime > 1.5, t: v.currentTime, total, duration: v.duration, err: v.error && v.error.code };`);
   if (!res.ok) fail("play HLS (MSE)", `video did not advance (t=${res.t}, media error ${res.err}) ${res.why || ""}`);
   if (!(Math.abs(res.total - 90) < 1 && Math.abs(res.duration - 90) < 1)) fail("play HLS (MSE)", `playlist ${res.total} s, media ${res.duration} s, want 90`);
+}
+
+// Settings, Updates: off, nothing is checked; on, the invented release "vcrx
+// dev-feeds" answers with is shown, its notes as plain text, with the steps
+// for how the server was installed and the apps ready to be offered.
+async function updateSettings(s, evaluate) {
+  console.log("settings: Updates finds a release, shows its notes as text and turns off again");
+  await s("Page.navigate", { url: `${base}/#/settings/updates` });
+  const r = await evaluate(`
+    const wait = async (fn, n = 100) => { for (let i = 0; i < n; i++) { const v = fn(); if (v) return v; await new Promise((r) => setTimeout(r, 100)); } return null; };
+    const $ = (sel) => document.querySelector(sel);
+    const put = (enabled) => fetch("/api/v1/admin/updates", { method: "PUT", headers: { "Content-Type": "application/json", "X-VCRX-Client": "web" },
+      body: JSON.stringify({ enabled, prerelease: false, interval_hours: 24 }) });
+    await put(false); // whatever an earlier run left
+    location.hash = "#/settings/home";
+    await wait(() => !$(".updates-form"));
+    location.hash = "#/settings/updates";
+    if (!(await wait(() => $(".updates-form")))) return { why: "no form" };
+    if (!$(".updates-check").disabled || $(".updates-available")) return { why: "off, yet it can check or shows a release" };
+    $(".updates-form input[name=enabled]").click();
+    $(".updates-form button[type=submit]").click();
+    if (!(await wait(() => $(".updates-available")))) return { why: "no release shown after turning checks on: " + $(".updates-status")?.textContent };
+    const ready = await wait(() => /9\\.9\\.9 ready/.test($(".updates-app-tv").textContent) && /9\\.9\\.9 ready/.test($(".updates-app-phone").textContent));
+    const pre = $(".updates-notes pre");
+    const pick = $(".updates-available select");
+    const before = !!$(".updates-steps");
+    pick.value = "synology";
+    pick.dispatchEvent(new Event("change", { bubbles: true }));
+    const out = { ready: !!ready, notes: pre.textContent, markup: pre.children.length, before, steps: $(".updates-steps")?.textContent || "" };
+    $(".updates-form input[name=enabled]").click();
+    $(".updates-form button[type=submit]").click();
+    out.off = !!(await wait(() => !$(".updates-available") && $(".updates-check").disabled));
+    return out;`);
+  if (r.why) return fail("updates", r.why);
+  if (!r.ready) fail("updates", "the apps were not ready after the check");
+  if (r.markup || !r.notes.includes("<b>")) fail("updates", `the notes were read as markup: ${r.notes}`);
+  if (r.before) fail("updates", "steps shown before anyone said how the server was installed");
+  if (!r.steps.includes("9.9.9")) fail("updates", `Synology steps: ${r.steps}`);
+  if (!r.off) fail("updates", "the release is still shown after turning checks off");
 }
 
 // "Who's watching?" on a phone: a kid's profile with a PIN refuses a wrong
