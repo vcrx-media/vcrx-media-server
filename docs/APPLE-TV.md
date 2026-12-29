@@ -11,6 +11,10 @@ work it?
    one, and a simulator shows none of them.
 3. **Subtitles in the server's HLS** (item 21 in [BACKLOG.md](BACKLOG.md)) before Apple's own player is used.
 
+**On hold since 2026-12-29,** like the iPhone app: the owner has not decided on Apple yet. A free Apple account allows
+the check on an own Apple TV, and [IOS.md](IOS.md#what-a-free-apple-account-allows) says within which limits. What stays
+unknown until then is under "[What a simulator cannot show](#what-a-simulator-cannot-show)".
+
 `ios/VCRXTV/` is a small app that signs in, lists films and plays one. It uses the iPhone trial's player and server
 code, in the target `VCRXCore`.
 
@@ -114,10 +118,9 @@ By hand on a real Apple TV, once an app can be installed on it (the same choices
 6. Pull the network cable for ten seconds. Restart the server.
 7. Put the TV to sleep in mid film and wake it.
 
-## The next slices
+## The next slices, if the owner decides to go on
 
-1. **On a real Apple TV,** together with the iPhone app's first slice: the same membership and signing, and the list
-   above.
+1. **On a real Apple TV,** together with the iPhone app's first slice: the same free account, and the list above.
 2. **Finding the server by itself** on the home network, and the films with posters: home, libraries, search.
 3. **Apple's own player** once the server has item 21, with its info panel, scrubbing and choices. The app also
    needs its layered icon and a top shelf picture then; it has neither now.
