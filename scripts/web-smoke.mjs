@@ -47,6 +47,7 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { guideChecks } from "./smoke-guide.mjs";
 
 const base = (process.argv[2] || "http://127.0.0.1:3751").replace(/\/$/, "");
 const peer = (process.env.VCRX_SMOKE_PEER || "").replace(/\/$/, "");
@@ -819,6 +820,9 @@ async function main() {
   await audiobookDashboard(s, evaluate, ids, { reset: () => { exceptions = []; }, first: () => exceptions[0] }, net);
   await podcasts(s, evaluate, ids, { reset: () => { exceptions = []; }, first: () => exceptions[0] });
   await podcastDashboard(s, evaluate, ids, { reset: () => { exceptions = []; }, first: () => exceptions[0] }, net);
+  exceptions = [];
+  await guideChecks({ s, base, evaluate, press, fail, net, album: ids.liveAlbum, exceptions: () => exceptions,
+    onEvent: (fn) => listeners.push((m) => { if (m.sessionId === sessionId) fn(m); }) });
   await liveMusicArchive(s, evaluate, ids, { reset: () => { exceptions = []; }, first: () => exceptions[0] });
   // Extras: Harbor Lights has a -trailer file and two extras folders, and Quiet
   // Street a theme.mp3 (scripts/dev-server.sh). None may become a title of its

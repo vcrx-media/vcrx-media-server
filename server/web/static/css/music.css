@@ -1,7 +1,8 @@
 /* Music: square covers, round artists, a tracklist, and the player bar along
    the bottom of the window. */
 
-:root { --music-bar-h: 84px; }
+/* The player bar's height, for all that must stay above it: 0 while there is no bar. */
+body.has-music-bar { --music-bar-h: 84px; }
 
 /* Covers are square; artists are round. */
 .music-card .art, .music-art { aspect-ratio: 1 / 1; }
@@ -137,7 +138,7 @@ body.has-music-bar .toast { bottom: calc(var(--music-bar-h) + var(--tabbar-h) + 
 /* Phones: now playing and the main buttons on one row, the seek bar and
    the rest below. */
 @media (max-width: 720px) {
-  :root { --music-bar-h: 124px; }
+  body.has-music-bar { --music-bar-h: 124px; }
   .music-head { flex-direction: column; align-items: flex-start; }
   .music-head > .art { width: min(220px, 60vw); }
   .mb-row { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "now side" "main main"; gap: 6px 10px; }
