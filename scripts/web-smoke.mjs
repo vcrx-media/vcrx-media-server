@@ -48,6 +48,7 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { picksGuards } from "./smoke-picks.mjs";
 
 const base = (process.argv[2] || "http://127.0.0.1:3751").replace(/\/$/, "");
 const peer = (process.env.VCRX_SMOKE_PEER || "").replace(/\/$/, "");
@@ -1396,6 +1397,8 @@ async function main() {
   await dlnaSettings(s, evaluate);
   await profilePicker(s, evaluate, () => exceptions, (v) => { exceptions = v; });
   await watchTogether(s, evaluate, () => exceptions, (v) => { exceptions = v; });
+  exceptions = [];
+  await picksGuards({ s, base, evaluate, fail, helpers: picksHelpers, exceptions: () => exceptions });
   await inviteLoop(s, evaluate, () => exceptions, (v) => { exceptions = v; });
   await invitedListening(s, evaluate, ids);
   if (peer) await friendsLoop(s, evaluate, () => exceptions, (v) => { exceptions = v; });

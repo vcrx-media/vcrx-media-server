@@ -9,7 +9,10 @@ import (
 type picksAnswer struct {
 	Seed  int64
 	Picks []struct {
-		Item    struct{ Title string }
+		Item struct {
+			ID    int64
+			Title string
+		}
 		Episode *struct{ ID int64 }
 		Reasons []struct{ Text string }
 	}
@@ -83,6 +86,16 @@ func TestSharedPicksAreOptIn(t *testing.T) {
 	}
 	if got := f.askPicks(f.adminTok, with(f.robin)).titles(); got != "The Film" {
 		t.Errorf("with Robin (PG): %q, want only The Film", got)
+	}
+
+	// Kept picks asked about again go by the rules as they are now.
+	kept := with(f.robin)
+	kept["only"] = []int64{}
+	for _, p := range f.askPicks(f.adminTok, with()).Picks {
+		kept["only"] = append(kept["only"].([]int64), p.Item.ID)
+	}
+	if got := f.askPicks(f.adminTok, kept).titles(); got != "The Film" {
+		t.Errorf("asked again with Robin: %q, want only The Film", got)
 	}
 
 	samTok := tokenOf(t, f.switchTo(f.adminTok, f.sam, map[string]any{"pin": "2468"}))

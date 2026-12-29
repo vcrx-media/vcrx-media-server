@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"strconv"
@@ -404,7 +405,9 @@ func (p *picker) load(chosen []*pickTitle) ([]Pick, error) {
 		pick := Pick{Overview: plots[t.id], Genres: append([]string{}, t.genres...),
 			Confidence: []string{"high", "medium", "low", "low"}[t.unknowns()], Reasons: p.reasons(t, common[t.id])}
 		item := byID[t.id]
+		rating := p.opened[t.id].rating
 		if ep := p.opened[t.id].ep; ep != nil {
+			rating = cmp.Or(ep.rating, rating)
 			if pick.Episode = byID[ep.id]; pick.Episode == nil {
 				continue // gone since it was opened
 			}
@@ -413,6 +416,9 @@ func (p *picker) load(chosen []*pickTitle) ([]Pick, error) {
 			continue
 		}
 		pick.Item = *item
+		if rating != "" {
+			pick.ContentRating = &rating
+		}
 		out = append(out, pick)
 	}
 	return out, nil

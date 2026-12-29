@@ -14,7 +14,7 @@ export async function homeView() {
   const customize = h("p", { class: "home-foot" }, h("a", { class: "btn btn-small", href: "#/settings/home" }, "Customize Home"));
   if (!rows.length) {
     const empty = h("div", { class: "empty" }, "Nothing here yet. Once a library has been scanned, its titles show up here.");
-    const list = h("div", { class: "rows" }, empty);
+    const list = h("div", { class: "rows" }, picksEntry(), empty);
     friendsRow(list, () => empty.remove());
     return { el: h("div", { class: "home" }, list, customize), title: "Home" };
   }
