@@ -143,8 +143,8 @@ private fun PickCard(vm: PicksViewModel, pick: Pick) {
             val main = remember { FocusRequester() }
             Row(Modifier.padding(top = 6.dp).focusRestorer(main).focusGroup(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 BrandButton(listOfNotNull(if (pick.resumes) "Resume" else "Play", code).joinToString(" "), {
-                    // From the beginning, as on its own page, so the profile's trailers come first.
-                    actions.play(play.id, playTitle(play), fromStart = !pick.resumes, resume = pick.resumes)
+                    // A film from the beginning, as on its own page, so the profile's trailers come first.
+                    actions.play(play.id, playTitle(play), fromStart = play.kind == "movie" && !pick.resumes, resume = pick.resumes)
                 }, vm.focus.target(PicksFocus.play(item.id), main), primary = true, icon = Icons.Filled.PlayArrow)
                 BrandButton("Details", { actions.openDetails(item.id, episodeId = pick.episode?.id) }, vm.focus.target("details-${item.id}"), icon = Icons.Filled.Info)
                 BrandButton("Not this", {

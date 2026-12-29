@@ -27,12 +27,13 @@ import org.robolectric.annotation.Config
 class PicksPageTest {
     @Volatile private var films: List<Int>? = listOf(1, 2, 3)
     @Volatile private var restricted = false
+    @Volatile private var episode = "null"
 
     private val page = PageInWindow({ path ->
         when (path) {
             "/api/v1/picks/options" -> """{"genres":[],"decades":[],"people":[],"sharing":null}"""
             "/api/v1/picks/dismissed" -> """{"items":[{"id":9,"kind":"movie","title":"Film 9"}]}"""
-            "/api/v1/picks" -> films?.joinToString(",") { """{"item":{"id":$it,"kind":"movie","title":"Film $it"},"overview":"$ABOUT","reasons":[$WHY,$WHY,$WHY]}""" }
+            "/api/v1/picks" -> films?.joinToString(",") { """{"item":{"id":$it,"kind":"movie","title":"Film $it"},"episode":$episode,"overview":"$ABOUT","reasons":[$WHY,$WHY,$WHY]}""" }
                 ?.let { """{"seed":7,"restricted":$restricted,"more":true,"picks":[$it]}""" }
             else -> null
         }
@@ -135,6 +136,15 @@ class PicksPageTest {
     @Test
     fun aFilmPickedForKidsHasNoTrailers() {
         restricted = true
+        find()
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        assertEquals(PlayerActivity::class.java.name, started())
+    }
+
+    /** Nothing comes before an episode, so the player opens without asking. */
+    @Test
+    fun anEpisodeGoesStraightToThePlayer() {
+        episode = """{"id":50,"kind":"episode","title":"Part one"}"""
         find()
         press(KeyEvent.KEYCODE_DPAD_CENTER)
         assertEquals(PlayerActivity::class.java.name, started())

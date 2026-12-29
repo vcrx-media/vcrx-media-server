@@ -11,6 +11,7 @@ import io.github.pete_builds.vcrx.net.ServerApi
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
@@ -85,10 +86,13 @@ class PicksTest {
     private fun PicksModel.held(ask: PicksModel.() -> Unit, meanwhile: PicksModel.() -> Unit) {
         val held = CountDownLatch(1)
         slow.set(held)
-        ask()
-        while (slow.get() != null) Thread.sleep(5)
-        meanwhile()
-        held.countDown()
+        try {
+            ask()
+            runBlocking { withTimeout(5_000) { while (slow.get() != null) delay(5) } }
+            meanwhile()
+        } finally {
+            held.countDown()
+        }
         runBlocking { withTimeout(5_000) { while (scope.coroutineContext.job.children.any()) scope.coroutineContext.job.children.toList().forEach { it.join() } } }
     }
 
@@ -218,11 +222,51 @@ class PicksTest {
         m.find()
         m.settle { it.failed != null }
         answers[OPTIONS] = """{"genres":[],"decades":[],"people":[],"sharing":null}"""
-        m.change()
+        // Until the people are read again there is no page to press Find on.
+        m.held({ change() }) { assertTrue(state.value.asking) }
         val back = m.settle { it.notice != null }
         assertNull(back.failed)
+        assertNull(back.answer)
         assertEquals(emptyList<Long>(), back.want.with)
         assertEquals(emptyList<PicksPerson>(), back.options?.people)
+    }
+
+    /** The way on when the people cannot be read either: the choices, with nobody included. */
+    @Test
+    fun aRefusedGroupIsNeverLeftChosen() {
+        val m = model()
+        m.include(5, true)
+        refused[PICKS] = "not_sharing"
+        m.find()
+        m.settle { it.failed != null }
+        answers[OPTIONS] = null
+        m.change()
+        assertTrue(m.settle { it.failed is ApiException.Unreachable }.want.with == listOf(5L))
+        m.change()
+        assertNull(m.state.value.failed)
+        assertFalse(m.state.value.asking)
+        assertEquals(emptyList<Long>(), m.state.value.want.with)
+        assertTrue(m.state.value.notice.orEmpty().contains("not sharing"))
+    }
+
+    /** The people change under a question that failed: Retry still asks for the group it was asked for. */
+    @Test
+    fun retryAsksForTheSameGroup() {
+        val m = model()
+        m.include(5, true)
+        refused[PICKS] = "not_sharing"
+        m.find()
+        m.settle { it.failed != null }
+        val first = lastAsked()
+        answers[OPTIONS] = """{"genres":[],"decades":[],"people":[],"sharing":null}"""
+        m.lookAgain()
+        m.settle { it.want.with.isEmpty() }
+        refused.clear()
+        answer(1)
+        m.retry()
+        val after = m.settle { it.answer != null }
+        assertEquals(first, lastAsked())
+        assertEquals("and the page says so", listOf(5L), after.want.with)
     }
 
     @Test
@@ -347,13 +391,8 @@ class PicksTest {
         m.settle { it.options?.sharing?.on == true }
         assertEquals("""PUT /me/shared-picks {"shared":true}""", sent.last())
         // Two at once could reach the server in the other order.
-        val held = CountDownLatch(1)
-        slow.set(held)
-        m.setSharing(false)
-        while (slow.get() != null) Thread.sleep(5)
-        m.setSharing(true)
-        held.countDown()
-        m.settle { it.options?.sharing?.on == false }
+        m.held({ setSharing(false) }) { setSharing(true) }
+        assertEquals(false, m.state.value.options?.sharing?.on)
         assertEquals(3, sent.count { it.startsWith("PUT /me/shared-picks") })
     }
 
@@ -361,15 +400,11 @@ class PicksTest {
     fun optionsFromBeforeAChangeOfSharingDoNotUndoIt() {
         val m = model()
         answers["PUT /me/shared-picks"] = "{}"
-        val held = CountDownLatch(1)
-        slow.set(held)
-        m.lookAgain()
-        while (slow.get() != null) Thread.sleep(5)
-        m.setSharing(true)
-        m.settle { it.options?.sharing?.on == true }
-        answers[OPTIONS] = answers[OPTIONS]!!.replace(""""on":false""", """"on":true""")
-        held.countDown()
-        runBlocking { withTimeout(5_000) { scope.coroutineContext.job.children.toList().forEach { it.join() } } }
+        m.held({ lookAgain() }) {
+            setSharing(true)
+            settle { it.options?.sharing?.on == true }
+            answers[OPTIONS] = answers[OPTIONS]!!.replace(""""on":false""", """"on":true""")
+        }
         assertEquals(true, m.state.value.options?.sharing?.on)
     }
 
@@ -426,14 +461,8 @@ class PicksTest {
     fun aLateAnswerNeverReplacesWhatCameAfterIt() {
         val m = model()
         fun late(after: () -> Unit) {
-            val held = CountDownLatch(1)
-            slow.set(held)
             answer(1)
-            m.find()
-            while (slow.get() != null) Thread.sleep(5)
-            after()
-            held.countDown()
-            runBlocking { withTimeout(5_000) { scope.coroutineContext.job.children.toList().forEach { it.join() } } }
+            m.held({ find() }) { after() }
         }
         late {
             answer(2)

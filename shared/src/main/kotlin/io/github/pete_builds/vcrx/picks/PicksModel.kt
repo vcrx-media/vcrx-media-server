@@ -84,6 +84,9 @@ class PicksModel(private val api: ServerApi, private val scope: CoroutineScope) 
     private var listing: Job? = null
     private var last: () -> Unit = ::load
 
+    /** Someone chosen was refused, and who still shares has not been read since. */
+    private var regroup = false
+
     /** Asks what can be chosen. */
     private fun load() = ask(::load) {
         val options = api.picksOptions()
@@ -104,11 +107,11 @@ class PicksModel(private val api: ServerApi, private val scope: CoroutineScope) 
             val mood = if (surprise) PicksChoices.SURPRISE else it.want.mood.takeIf { m -> m != PicksChoices.SURPRISE }.orEmpty()
             it.copy(want = it.want.copy(mood = mood), shown = emptyList())
         }
-        send(null)
+        send(_state.value.want)
     }
 
     /** The same question again, without what was shown. */
-    fun others() = send(_state.value.answer?.seed)
+    fun others() = _state.value.let { send(it.want.copy(seed = it.answer?.seed, exclude = it.shown)) }
 
     /** After running out: the same question from the beginning. */
     fun startAgain() = find(surprise = _state.value.want.mood == PicksChoices.SURPRISE)
@@ -143,6 +146,7 @@ class PicksModel(private val api: ServerApi, private val scope: CoroutineScope) 
             change?.join()
             options = api.picksOptions()
         } while (saving !== change)
+        regroup = false
         val with = _state.value.want.with.filter { id -> options.people.any { it.id == id } }
         val same = with == _state.value.want.with
         _state.update {
@@ -163,12 +167,27 @@ class PicksModel(private val api: ServerApi, private val scope: CoroutineScope) 
         }
     }
 
-    /** Back to the choices, as they were; without whoever does not share any more, when that was refused. */
+    /**
+     * Back to the choices, as they were. When someone chosen was refused, the people
+     * are read again first; if that fails too, the choices come with nobody included.
+     */
     fun change() {
         job?.cancel()
-        val refused = (_state.value.failed as? ApiException.Http)?.code == NOT_SHARING
-        _state.update { it.copy(answer = null, asking = false, failed = null, notice = null) }
-        if (refused) small { readOptions() }
+        if ((_state.value.failed as? ApiException.Http)?.code == NOT_SHARING) return readPeople()
+        val alone = regroup
+        regroup = false
+        _state.update {
+            it.copy(
+                want = if (alone) it.want.copy(with = emptyList()) else it.want,
+                answer = null, asking = false, failed = null, notice = if (alone) STOPPED_SHARING else null,
+            )
+        }
+    }
+
+    private fun readPeople() {
+        regroup = true
+        _state.update { it.copy(answer = null) }
+        ask(::readPeople) { readOptions() }
     }
 
     fun dismiss(pick: Pick) {
@@ -204,9 +223,15 @@ class PicksModel(private val api: ServerApi, private val scope: CoroutineScope) 
         }
     }
 
-    private fun send(seed: Long?): Unit = ask({ send(seed) }) {
-        val answer = api.picks(_state.value.want.copy(seed = seed, exclude = _state.value.shown))
-        _state.update { it.copy(answer = answer, shown = it.shown + answer.picks.map { p -> p.item.id }, dismissed = emptySet()) }
+    /** Asks [request], and again just as it is on Retry: the choices kept for the page can have changed since. */
+    private fun send(request: PicksRequest): Unit = ask({ send(request) }) {
+        val answer = api.picks(request)
+        _state.update {
+            it.copy(
+                want = request.copy(seed = null, exclude = emptyList()),
+                answer = answer, shown = it.shown + answer.picks.map { p -> p.item.id }, dismissed = emptySet(),
+            )
+        }
     }
 
     /** One question at a time: a later one gives the earlier up. */
