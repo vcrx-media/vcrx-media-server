@@ -4307,7 +4307,7 @@ paths:
       summary: >-
         Move what this TV plays to another paired TV. The other starts where this one last said it was, and only
         when it plays does this one stop. When it does not start, this one is left playing and the answer is the
-        same as for a failed open command.
+        same as for a failed open command. A TV that does not report stop in can is refused with 409 not_supported.
       parameters: [{ $ref: "#/components/parameters/PairingID" }]
       requestBody:
         required: true
@@ -4331,7 +4331,7 @@ paths:
                 required: [position_ms, source_stopped]
                 properties:
                   position_ms: { type: integer }
-                  source_stopped: { type: boolean, description: "False when the first TV had gone or moved on by itself, or no longer lets the caller control it." }
+                  source_stopped: { type: boolean, description: "True once the first TV has reported that it no longer plays this. False when it did not say so within three seconds, or no longer lets the caller control it: it may still be playing, so tell the viewer." }
         "400": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }

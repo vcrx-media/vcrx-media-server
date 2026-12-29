@@ -66,9 +66,16 @@ func (c *Codes) New(tv TVIdentity) (string, error) {
 	return plain, nil
 }
 
-// Use spends a typed code and says whose TV shows it. Every live code is
-// compared, in constant time, whether or not one has matched already.
-func (c *Codes) Use(typed string) (TVIdentity, error) {
+// Look says whose TV shows a typed code and leaves the code as it is, so that
+// a phone that may not pair does not use up the code on someone else's TV.
+func (c *Codes) Look(typed string) (TVIdentity, error) { return c.find(typed, false) }
+
+// Use spends a typed code and says whose TV shows it.
+func (c *Codes) Use(typed string) (TVIdentity, error) { return c.find(typed, true) }
+
+// find compares every live code, in constant time, whether or not one has
+// matched already.
+func (c *Codes) find(typed string, spend bool) (TVIdentity, error) {
 	h := sha256.Sum256([]byte(invites.NormalizeCode(typed)))
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -82,7 +89,9 @@ func (c *Codes) Use(typed string) (TVIdentity, error) {
 	if found == nil {
 		return TVIdentity{}, ErrBadCode
 	}
-	delete(c.m, found.Session)
+	if spend {
+		delete(c.m, found.Session)
+	}
 	return *found, nil
 }
 
