@@ -157,11 +157,13 @@ fun BrandIconButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     on: Boolean = false,
+    enabled: Boolean = true,
 ) {
     val shape = Shapes.Circle
     Button(
         onClick = onClick,
         modifier = modifier.size(44.dp),
+        enabled = enabled,
         shape = ButtonDefaults.shape(shape, shape, shape, shape, shape),
         colors = ButtonDefaults.colors(
             containerColor = Surfaces.WashStrong,
