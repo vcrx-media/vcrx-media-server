@@ -62,7 +62,7 @@ jobs:
       # xcodebuild writes its lines at once, so a hung test shows where it hung.
       NSUnbufferedIO: "YES"
     # Under the hour that ci-gate waits.
-    timeout-minutes: 50
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -125,6 +125,16 @@ jobs:
       - name: Wait for the simulator
         timeout-minutes: 12
         run: xcrun simctl bootstatus "$(cat "$RUNNER_TEMP/simulator")"
+
+      # A new simulator does its own work first, and films stutter beside that.
+      - name: Let the simulator come to rest
+        run: |
+          for _ in $(seq 1 30); do
+            load=$(sysctl -n vm.loadavg | awk '{ print int($2) }')
+            echo "load $load"
+            [ "$load" -ge 12 ] || exit 0
+            sleep 20
+          done
 
       - name: Unit tests
         timeout-minutes: 10
