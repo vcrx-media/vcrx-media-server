@@ -27,10 +27,12 @@ import (
 	"github.com/pete-builds/vcrx-media-server/server/internal/collections"
 	"github.com/pete-builds/vcrx-media-server/server/internal/db"
 	"github.com/pete-builds/vcrx-media-server/server/internal/federation"
+	"github.com/pete-builds/vcrx-media-server/server/internal/household"
 	"github.com/pete-builds/vcrx-media-server/server/internal/invites"
 	"github.com/pete-builds/vcrx-media-server/server/internal/loans"
 	"github.com/pete-builds/vcrx-media-server/server/internal/notify"
 	"github.com/pete-builds/vcrx-media-server/server/internal/playback"
+	"github.com/pete-builds/vcrx-media-server/server/internal/remote"
 	"github.com/pete-builds/vcrx-media-server/server/internal/remux"
 	"github.com/pete-builds/vcrx-media-server/server/internal/subtitles"
 )
@@ -163,6 +165,8 @@ func newFixture(t *testing.T) *fixture {
 		Activity: &activity.Service{DB: conn}}
 	// Invited devices and TV pairing, as main wires them.
 	f.srv.Invites, f.srv.Pairings, f.srv.PairLimiter = &invites.Store{DB: conn}, &invites.Pairings{}, auth.NewLimiter(10, 15*time.Minute)
+	f.srv.Household = &household.Store{DB: conn}
+	f.srv.Remotes, f.srv.RemoteCodes, f.srv.RemoteHub = &remote.Store{DB: conn}, &remote.Codes{}, &remote.Hub{}
 	f.srv.Loans = &loans.Store{DB: conn, Invites: f.srv.Invites}
 	// Friends' servers. Tests run both servers on loopback.
 	f.srv.SetUpFederation(federation.Guard{AllowLoopback: true}, filepath.Join(dir, federation.TokenKeyFile))

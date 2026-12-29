@@ -36,7 +36,7 @@ func TestEpisodeQueriesStartFromTheShow(t *testing.T) {
 			t.Errorf("%s reads episodes by library, not by show:\n%s", name, all)
 		}
 	}
-	plan("show episode count", episodeCountSQL("show", cond), 1, 1)
-	plan("season episode count", episodeCountSQL("season", cond), 1, 1)
+	plan("show episode count", episodeCountSQL("show", 2, cond), 1, 1, 2)
+	plan("season episode count", episodeCountSQL("season", 2, cond), 1, 1, 2)
 	plan("following episode", followingSQL(" AND s.season_number > 0", cond), 1, 1, 1, 1)
 }
