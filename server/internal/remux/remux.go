@@ -99,6 +99,8 @@ type Service struct {
 	// hw converts video on the graphics chip; nil is the CPU. ProbeHardware
 	// sets it.
 	hw *hardware
+	// stuckAfter is the constant of that name; tests shorten it.
+	stuckAfter time.Duration
 }
 
 // New allows up to maxStreams concurrent converted streams that copy the
@@ -113,7 +115,7 @@ func New(ffmpeg, ffprobe string, maxStreams int, log *slog.Logger) *Service {
 	return &Service{FFmpeg: ffmpeg, FFprobe: ffprobe, Log: log, sem: make(chan struct{}, maxStreams),
 		tsem: make(chan struct{}, DefaultMaxTranscodes), asem: make(chan struct{}, DefaultMaxAudio),
 		isem:      make(chan struct{}, inspections),
-		maxHeight: DefaultMaxTranscodeHeight}
+		maxHeight: DefaultMaxTranscodeHeight, stuckAfter: stuckAfter}
 }
 
 // SetMaxTranscodeHeight changes the cap on a transcode's output: the picture
@@ -546,14 +548,33 @@ const (
 	cpuRetry  = "the graphics chip could not start this conversion; starting it again on the processor"
 )
 
-// run writes one ffmpeg's conversion to w.
+// run writes one conversion to w, starting ffmpeg again if it sticks.
 func (s *Service) run(ctx context.Context, w io.Writer, o Options) error {
+	for try := 1; ; try++ {
+		sw := &startWatch{w: w}
+		err := s.runOnce(ctx, sw, o, s.startLimit(o, try))
+		if err == nil || ctx.Err() != nil || !sw.stuck() {
+			return err
+		}
+		s.Log.Warn(stuckRetry, "err", err)
+	}
+}
+
+// runOnce runs one ffmpeg, which sw kills if it writes nothing for limit.
+func (s *Service) runOnce(ctx context.Context, sw *startWatch, o Options, limit time.Duration) error {
 	cmd := exec.CommandContext(ctx, s.FFmpeg, s.args(o)...)
-	cmd.Stdout = w
+	cmd.Stdout = sw
 	var stderr strings.Builder
 	cmd.Stderr = &limited{w: &stderr, n: 2000}
 	started := time.Now()
-	err := cmd.Run()
+	err := cmd.Start()
+	if err == nil {
+		if limit > 0 {
+			sw.watch(cmd.Process, limit, nil)
+			defer sw.stuck()
+		}
+		err = cmd.Wait()
+	}
 	// The client leaving or the stream being stopped is not a failure.
 	if err != nil && ctx.Err() == nil {
 		return fmt.Errorf("ffmpeg after %s: %w: %s", time.Since(started).Round(time.Second), err, strings.TrimSpace(stderr.String()))
