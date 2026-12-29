@@ -125,6 +125,7 @@ private object Routes {
     const val PROFILES = "profiles"
     const val INVITE = "invite"
     const val HOME = "home"
+    const val PICKS = "picks"
     const val SEARCH = "search"
     const val LIBRARIES = "libraries"
     const val MUSIC = "music"
@@ -352,7 +353,8 @@ private fun App(openRequest: String?, consumed: () -> Unit) {
                 }
                 composable(Routes.PROFILES) { ProfilesScreen(onSignedIn = { nav.reset(Routes.HOME) }, onPassword = { nav.navigate(Routes.LOGIN) }) }
                 composable(Routes.INVITE) { InviteScreen(onSignedIn = { nav.reset(Routes.HOME) }, onBack = { nav.popBackStack() }) }
-                composable(Routes.HOME) { HomeScreen(onItem = { nav.navigate("item/$it") }) }
+                composable(Routes.HOME) { HomeScreen(onItem = { nav.navigate("item/$it") }, onPicks = { nav.navigate(Routes.PICKS) }) }
+                composable(Routes.PICKS) { PicksScreen(onItem = { nav.navigate("item/$it") }) }
                 composable(Routes.SEARCH) { SearchScreen(onItem = { nav.navigate("item/$it") }) }
                 composable(Routes.LIBRARIES) {
                     var other by remember { mutableStateOf<String?>(null) }
@@ -470,6 +472,7 @@ private fun dlnaFolderRoute(udn: String, objectId: String, title: String) =
 
 private fun titleFor(route: String?, tabs: List<Tab>): String = when (route) {
     Routes.SETTINGS -> "Settings"
+    Routes.PICKS -> "What should we watch?"
     Routes.NOW_PLAYING -> "Now playing"
     Routes.REMOTE -> "Phone remote"
     Routes.PODCAST_ADD -> "Add a podcast"

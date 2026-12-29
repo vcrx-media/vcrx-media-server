@@ -44,13 +44,13 @@ class HomeStartsOverTest {
     private val activity = Robolectric.buildActivity(ComponentActivity::class.java).also { it.get().setTheme(android.R.style.Theme_Black_NoTitleBar_Fullscreen) }.setup().get()
     private val rows = List(8) { r -> HomeRow("row$r", "Row $r", items = List(14) { Item(id = r * 100L + it, kind = "movie", title = "Row $r tape $it") }) }
 
-    private fun show(rows: List<HomeRow> = this.rows, friends: PeersHome? = null) {
+    private fun show(rows: List<HomeRow> = this.rows, friends: PeersHome? = null, picks: Boolean = false) {
         activity.setContent {
             BrandTheme {
                 CompositionLocalProvider(LocalAppActions provides testActions) {
                     // As the app's navigation keeps a page that is behind another.
                     val pages = rememberSaveableStateHolder()
-                    if (!details) pages.SaveableStateProvider("home") { HomeRowList(rows, friends, focus, underHero = false, {}, {}) }
+                    if (!details) pages.SaveableStateProvider("home") { HomeRowList(rows, friends, focus, picks, underHero = false, {}, {}) }
                 }
             }
         }
@@ -113,9 +113,26 @@ class HomeStartsOverTest {
         assertFalse(focus.toContent)
     }
 
+    private val friends = PeersHome(items = List(14) { PeerTitle(it + 1L, "movie", "Friend tape $it", peerId = 1, peerName = "Harbor") })
+
+    /** "What should we watch?" comes after the first row, and is first only where there is none. */
+    @Test
+    fun withTheButtonThatPicksATitle() {
+        show(picks = true)
+        press(KeyEvent.KEYCODE_DPAD_DOWN, 5)
+        home()
+        assertEquals("Row 0 tape 0", focused())
+        show(emptyList(), friends, picks = true)
+        press(KeyEvent.KEYCODE_DPAD_DOWN, 1)
+        assertEquals("Friend tape 0", focused())
+        home()
+        assertEquals("What should we watch?", focused())
+        assertFalse(focus.toContent)
+    }
+
     @Test
     fun withOnlyTheFriendsRow() {
-        show(emptyList(), PeersHome(items = List(14) { PeerTitle(it + 1L, "movie", "Friend tape $it", peerId = 1, peerName = "Harbor") }))
+        show(emptyList(), friends)
         press(KeyEvent.KEYCODE_DPAD_RIGHT, 12)
         home()
         assertEquals("Friend tape 0", focused())

@@ -95,6 +95,7 @@ class TvRemote(
     fun sessionChanged() {
         // Words typed for one profile must not be searched for as the next.
         want.value = null
+        receiver.forget()
         session.update { it + 1 }
     }
 
@@ -107,6 +108,9 @@ class TvRemote(
 
     /** See [TvRemoteTarget.awaits]. */
     fun awaits(ticket: Long): Boolean = target.awaits(ticket)
+
+    /** See [TvRemoteTarget.opened]. */
+    fun opened(ticket: Long, player: PlaybackRemote) = target.opened(ticket, player)
 
     private suspend fun receive() = coroutineScope {
         val watch = launch {
@@ -177,7 +181,8 @@ class TvRemote(
         var used = false
         for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
             val event = KeyEvent(down, SystemClock.uptimeMillis(), action, code, 0, 0, KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, InputDevice.SOURCE_DPAD)
-            used = view?.dispatchKeyEvent(event) ?: activity.dispatchKeyEvent(event)
+            // As the system does it: first before the keyboard, where a dialog's dark screen hears its keys.
+            used = view?.run { dispatchKeyEventPreIme(event) || dispatchKeyEvent(event) } ?: activity.dispatchKeyEvent(event)
         }
         return used
     }

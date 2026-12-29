@@ -26,7 +26,7 @@ import okhttp3.OkHttpClient
 
 /**
  * The Media3 player for films: its decoders, audio output and sources, and the
- * three kinds of thing it opens. [http] carries the sign-in; [dlnaHttp] does not.
+ * three kinds of thing it opens. Whether it plays is left as it is. [http] carries the sign-in; [dlnaHttp] does not.
  */
 @OptIn(UnstableApi::class)
 class FilmPlayer(context: Context, http: OkHttpClient, dlnaHttp: OkHttpClient, audio: AudioPrefs, deviceLanguage: String) {
@@ -100,7 +100,6 @@ class FilmPlayer(context: Context, http: OkHttpClient, dlnaHttp: OkHttpClient, a
             .build()
         player.setMediaItem(item, created.resumePositionMs)
         player.prepare()
-        player.playWhenReady = true
     }
 
     /** Plays a home network file from [uri], marked as one ([io.github.pete_builds.vcrx.dlna.DlnaUri]). */
@@ -112,10 +111,9 @@ class FilmPlayer(context: Context, http: OkHttpClient, dlnaHttp: OkHttpClient, a
             .build()
         player.setMediaItem(item, startMs)
         player.prepare()
-        player.playWhenReady = true
     }
 
-    /** Opens one of a converted session's streams. Whether it plays is left as it is. */
+    /** Opens one of a converted session's streams. */
     fun openConverted(sessionId: String, uri: String) {
         val item = MediaItem.Builder()
             .setUri(uri)

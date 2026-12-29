@@ -237,12 +237,7 @@ fun DlnaFolderScreen(udn: String, objectId: String, title: String, remote: Music
                     }
                 }
                 if (!model.complete) {
-                    item(key = "more") {
-                        Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
-                            val err = model.error
-                            if (err != null) QuietButton("$err Try again", onClick = model::loadMore) else CircularProgressIndicator(color = Brand.Green, modifier = Modifier.size(24.dp))
-                        }
-                    }
+                    item(key = "more") { MoreToCome(model.error, onRetry = model::loadMore) }
                 }
             }
         }

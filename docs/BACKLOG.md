@@ -212,23 +212,24 @@ Found while building or reviewing the items above. None loses data; most need an
 - ~~Phone: a text subtitle picked before the first stream opens is replaced by the forced one.~~ (fixed)
 - ~~Phone: a drag on the music slider is not reset when the song changes under it.~~ (fixed)
 - A drawn-in picture subtitle on a narrow phone video is small; nobody has looked at one.
-- TV: the screen does not go black while a dialog is open, so one left open for hours of music is a still picture.
+- ~~TV: the screen does not go black while a dialog is open, so one left open for hours of music is a still picture.~~ (fixed)
 - ~~TV: the IPTV guide's cache should drop what was used longest ago.~~ (fixed)
-- TV: a season page asks for its episodes again after playback, and its strip then draws every card on screen again, not only the one that changed. `loadEpisodes` (`DetailsScreen.kt`) puts the decoded list in place as it is, and `EpisodeStrip` (`ShowDetails.kt`) hands each card new objects. Read in the code, not measured. `keeping` (shared) is what Home uses for this.
+- ~~TV: a season page draws every still on screen again after playback, not only the one that changed.~~ (fixed)
 
 **Lists**
 
 - Android Auto reads an audiobook or podcast list again for each page the car asks for. A kept list must not outlive a profile switch.
 - ~~Music albums and artists are still asked for once, 500 at most.~~ (fixed)
-- Phone: a film or show library lists 500 titles at most. The rest is reached by search only.
+- ~~Phone: a film or show library lists 500 titles at most. The rest is reached by search only.~~ (fixed)
+- TV: the grid of all movies or shows is not read again when you come back to it, so watched marks stay old, and a library that was taken away stays on screen until its next page is asked for.
+- Music, audiobook and podcast lists are read whole (`allPages`). A title removed between two pages of one read hides one other until the list is opened again. `PagedList` has the check for it.
+- TV: when a later page of a library fails, nothing says so. The next move up or down in the grid asks for it again.
 
 **Server**
 
 - ~~Automatic subtitles: two refused files in one pass pause it for a day even when a download between them worked. Count again from zero after one that works, and test that the second refusal pauses.~~ (fixed)
 - ~~Automatic subtitles: a used-up quota is logged on every pass, not once.~~ (fixed)
 - ~~A failed ffmpeg run keeps its size guess for ten minutes.~~ (fixed)
-- Starting a playback (films, extras, music and audiobooks) stores the number of the sign-in it read a moment earlier in `playback_sessions.auth_session_id`. The database gives the number of a sign-in that ended to the next one, so if this one ends in that moment, the playback could be stored under another sign-in. Go by the token's hash, as #367 does for sign-out.
-- The list of live TV viewers (`viewer()` in `server/internal/api/live.go`) is kept by that number too, so a new sign-in could be taken for one that has ended.
 
 **Code**
 
