@@ -192,8 +192,8 @@ func TestPicksRelaxOnlyWhatIsInTheWay(t *testing.T) {
 	// The decade goes first and does not help, so it comes back.
 	p = f.picks(f.friend, PicksQuery{Mood: "suspenseful", Decade: 1990})
 	f.wantPicks("suspenseful from the 1990s", p, "Old Laugh")
-	if got := relaxedOf(p); !slices.Equal(got, []string{"mood"}) {
-		t.Errorf("dropped %v, want only the mood", got)
+	if got := relaxedOf(p); !slices.Equal(got, []string{"mood"}) || p.Relaxed[0].Text != "Nothing suspenseful fits, so these are for any mood." {
+		t.Errorf("dropped %v, want only the mood", p.Relaxed)
 	}
 	next := f.picks(f.friend, PicksQuery{Mood: "suspenseful", Decade: 1990, Exclude: []int64{f.ids["Old Laugh"]}})
 	if next.Empty != "ran_out" {
@@ -226,6 +226,9 @@ func TestPicksForKids(t *testing.T) {
 		for _, x := range p.Picks {
 			if x.Item.Title == "Cartoon" && x.Episode.ID != eps[0][1] {
 				t.Errorf("user %d: episode %d, want the second: the first is TV-MA", pol.UserID, x.Episode.ID)
+			}
+			if r := reasonsOf(p, "Cartoon"); strings.Contains(r, "first episode") || !strings.Contains(r, "You have not watched it") {
+				t.Errorf("the second episode's reasons: %q", r)
 			}
 		}
 		if !strings.Contains(reasonsOf(p, "Kind"), "Rated PG") {
@@ -558,5 +561,160 @@ func TestPicksQueryCount(t *testing.T) {
 	}
 	if n, r := counted.queries.Load(), counted.rankings.Load(); n > 12 || r > 0 {
 		t.Errorf("a second press took %d queries and ranked %d times, want at most 12 and none", n, r)
+	}
+}
+
+// The limits that are never dropped are held to what the database says now,
+// not to titles cached up to two minutes ago.
+func TestPicksHoldLimitsToCurrentFacts(t *testing.T) {
+	f := newHomeFx(t)
+	rated := f.movie("Rated Since", mo{})
+	longer := f.movie("Longer Since", mo{})
+	sh, _ := f.show("Show Rated Since", mo{}, []int{1}, []time.Duration{day})
+	ask := func(w PicksQuery) []string {
+		t.Helper()
+		p, err := f.c.Picks(context.Background(), f.admin, f.adminID, nil, w)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return pickTitlesOf(p)
+	}
+	family, short := PicksQuery{Audience: "family"}, PicksQuery{MaxMinutes: 120, Kind: "movie"}
+	if a, b := ask(family), ask(short); len(a) != 3 || len(b) != 2 {
+		t.Fatalf("control: %q and %q", a, b)
+	}
+	f.exec(`UPDATE items SET content_rating = 'R' WHERE id = ?`, rated)
+	f.exec(`UPDATE items SET content_rating = 'TV-MA' WHERE id = ?`, sh)
+	f.runs(longer, 150)
+	if got := ask(family); !slices.Equal(got, []string{"Longer Since"}) {
+		t.Errorf("family, with the titles still cached: %q", got)
+	}
+	if got := ask(short); !slices.Equal(got, []string{"Rated Since"}) {
+		t.Errorf("under two hours, with the titles still cached: %q", got)
+	}
+}
+
+// For kids, an episode with a rating of its own needs a known mild one; one
+// with none goes by its show's.
+func TestPicksForKidsByTheEpisodesOwnRating(t *testing.T) {
+	f := newHomeFx(t)
+	sh, eps := f.show("Cartoon", mo{}, []int{3}, []time.Duration{day})
+	f.exec(`UPDATE items SET content_rating = 'TV-PG' WHERE id = ?`, sh)
+	f.exec(`UPDATE items SET content_rating = 'NR' WHERE id = ?`, eps[0][0])
+	f.exec(`UPDATE items SET content_rating = 'Unrated' WHERE id = ?`, eps[0][1])
+	if p := f.picks(f.admin, PicksQuery{Audience: "kids"}); len(p.Picks) != 1 || p.Picks[0].Episode.ID != eps[0][2] {
+		t.Errorf("picks %+v, want the third episode, the only one without a rating of its own", p.Picks)
+	}
+	f.exec(`UPDATE items SET content_rating = 'NR' WHERE id = ?`, eps[0][2])
+	if p := f.picks(f.admin, PicksQuery{Audience: "kids"}); p.Empty != "audience" {
+		t.Errorf("only NR episodes: %q, empty %q", pickTitlesOf(p), p.Empty)
+	}
+	if p := f.picks(f.admin, PicksQuery{}); len(p.Picks) != 1 || p.Picks[0].Episode.ID != eps[0][0] {
+		t.Errorf("control: without the kids audience, picks %+v", p.Picks)
+	}
+}
+
+// What was watched in one copy of a show counts in the other.
+func TestPicksCountProgressInAnotherCopy(t *testing.T) {
+	f := newHomeFx(t)
+	a, first := f.show("Serial", mo{}, []int{3}, []time.Duration{day})
+	b, second := f.show("Serial, Again", mo{}, []int{3}, []time.Duration{day})
+	f.exec(`UPDATE items SET tmdb_id = 9 WHERE id IN (?, ?)`, a, b)
+	next := func(copyID int64) int64 {
+		t.Helper()
+		// Leave the other copy out by hiding it.
+		other := a + b - copyID
+		f.exec(`UPDATE items SET missing_since = 1 WHERE id = ?`, other)
+		defer f.exec(`UPDATE items SET missing_since = NULL WHERE id = ?`, other)
+		p := f.picks(f.friend, PicksQuery{Seen: "unwatched"})
+		if len(p.Picks) != 1 || len(p.Relaxed) != 0 {
+			return 0
+		}
+		return p.Picks[0].Episode.ID
+	}
+	if got := next(b); got != second[0][0] {
+		t.Fatalf("control: before anything is watched, episode %d", got)
+	}
+	f.watched(f.friendID, first[0][0], 3*day)
+	if got := next(b); got != second[0][1] {
+		t.Errorf("the first episode watched in one copy: the other offers %d, want its second, %d", got, second[0][1])
+	}
+	f.watched(f.friendID, second[0][1], 2*day)
+	if got := next(a); got != first[0][2] {
+		t.Errorf("and the second in the other: %d, want the third, %d", got, first[0][2])
+	}
+	f.watched(f.friendID, first[0][2], day)
+	if got := next(b); got != 0 {
+		t.Errorf("all three watched, in one copy or the other: still offers %d as not watched", got)
+	}
+}
+
+// A dismissal belongs to the title: when the copy it was made on is hidden, the
+// list shows another copy, and taking that one back works.
+func TestDismissedPicksThroughAnotherCopy(t *testing.T) {
+	f := newHomeFx(t)
+	gone := f.movie("Twice", mo{tmdb: 5})
+	other := f.movie("Twice, Other Copy", mo{tmdb: 5})
+	ctx := context.Background()
+	if err := f.c.DismissPick(ctx, f.friend, f.friendID, gone, true); err != nil {
+		t.Fatal(err)
+	}
+	f.exec(`UPDATE items SET missing_since = 1 WHERE id = ?`, gone)
+	items, err := f.c.DismissedPicks(ctx, f.friend, f.friendID)
+	if err != nil || len(items) != 1 || items[0].ID != other {
+		t.Fatalf("dismissed list %+v, %v, want the copy still there", items, err)
+	}
+	if err := f.c.DismissPick(ctx, f.friend, f.friendID, other, false); err != nil {
+		t.Fatal(err)
+	}
+	f.wantPicks("taken back", f.picks(f.friend, PicksQuery{}), "Twice, Other Copy")
+	// Both copies dismissed are one title in the list.
+	f.exec(`UPDATE items SET missing_since = NULL WHERE id = ?`, gone)
+	for _, id := range []int64{gone, other} {
+		if err := f.c.DismissPick(ctx, f.friend, f.friendID, id, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if items, err := f.c.DismissedPicks(ctx, f.friend, f.friendID); err != nil || len(items) != 1 {
+		t.Errorf("both copies dismissed: %d in the list, %v", len(items), err)
+	}
+}
+
+// Marking a film watched keeps when it was last played, which may be long ago:
+// it is still something watched lately.
+func TestPicksHideAFilmMarkedWatchedToday(t *testing.T) {
+	f := newHomeFx(t)
+	paused := f.movie("Paused Long Ago", mo{})
+	f.movie("Other", mo{})
+	at := f.now.Add(-200 * day).UnixMilli()
+	f.exec(`INSERT INTO watch_state (user_id, item_id, position_ms, played, play_count, last_played_at, updated_at) VALUES (?, ?, 900000, 0, 0, ?, ?)`,
+		f.friendID, paused, at, at)
+	f.wantPicks("control: paused 200 days ago", f.picks(f.friend, PicksQuery{HideRecent: true}), "Other", "Paused Long Ago")
+	if err := f.c.SetWatched(context.Background(), f.friend, f.friendID, paused, true, f.now.UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	f.wantPicks("marked watched today", f.picks(f.friend, PicksQuery{HideRecent: true}), "Other")
+}
+
+// Episodes whose length only the metadata knows keep a show inside a limit.
+func TestPicksKnowAnEpisodesListedLength(t *testing.T) {
+	f := newHomeFx(t)
+	sh, eps := f.show("Unprobed", mo{}, []int{1}, []time.Duration{day})
+	f.exec(`UPDATE media_versions SET duration_ms = NULL WHERE item_id = ?`, eps[0][0])
+	if p := f.picks(f.friend, PicksQuery{MaxMinutes: 30}); p.Empty != "time" {
+		t.Fatalf("control: no length known: %q", pickTitlesOf(p))
+	}
+	f.exec(`UPDATE items SET runtime_ms = 1500000 WHERE id = ?`, eps[0][0])
+	f.wantPicks(fmt.Sprintf("show %d with a listed 25 minutes", sh), f.picks(f.friend, PicksQuery{MaxMinutes: 30}), "Unprobed")
+}
+
+// A pick always says why, also a film that was only started.
+func TestPicksAlwaysHaveAReason(t *testing.T) {
+	f := newHomeFx(t)
+	started := f.movie("Half Seen", mo{genres: []string{"Western"}, imdb: 5})
+	f.exec(`INSERT INTO watch_state (user_id, item_id, position_ms, played, play_count, last_played_at, updated_at) VALUES (?, ?, 900000, 0, 0, 1, 1)`,
+		f.friendID, started)
+	if r := reasonsOf(f.picks(f.friend, PicksQuery{}), "Half Seen"); r != "You have started it before" {
+		t.Errorf("reasons %q", r)
 	}
 }

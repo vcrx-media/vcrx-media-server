@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"math/rand/v2"
@@ -271,33 +272,88 @@ func visibleChoices[K comparable](q *homeQuery, titles map[K][]int64) ([]K, erro
 }
 
 // DismissPick keeps a movie or show out of the caller's picks, or with dismiss
-// false lets it back in. An item the caller cannot see is ErrNotFound.
+// false lets it back in, whichever copy of it was dismissed. An item the caller
+// cannot see is ErrNotFound.
 func (c *Catalog) DismissPick(ctx context.Context, pol policy.Policy, userID, itemID int64, dismiss bool) error {
 	cond, args := pol.ItemCond("i")
-	ids, err := c.queryIDs(ctx, `SELECT i.id FROM items i WHERE i.id = ? AND i.kind IN ('movie', 'show') AND `+cond, append([]any{itemID}, args...)...)
+	var f filmID
+	err := c.DB.QueryRowContext(ctx, `SELECT i.kind, i.title, i.year, i.tmdb_id, COALESCE(i.imdb_id, '') FROM items i
+		WHERE i.id = ? AND i.kind IN ('movie', 'show') AND `+cond, append([]any{itemID}, args...)...).Scan(&f.kind, &f.title, &f.year, &f.tmdb, &f.imdb)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	}
 	if err != nil {
 		return err
-	}
-	if len(ids) == 0 {
-		return ErrNotFound
 	}
 	if dismiss {
 		_, err = c.DB.ExecContext(ctx, `INSERT INTO picks_dismissed (user_id, item_id, dismissed_at) VALUES (?, ?, ?)
 			ON CONFLICT (user_id, item_id) DO UPDATE SET dismissed_at = excluded.dismissed_at`, userID, itemID, c.now().UnixMilli())
 		return err
 	}
-	_, err = c.DB.ExecContext(ctx, `DELETE FROM picks_dismissed WHERE user_id = ? AND item_id = ?`, userID, itemID)
+	f.title = strings.ToLower(f.title)
+	var back filmSet
+	back.add(f)
+	dismissed, err := c.dismissedFilms(ctx, userID)
+	if err != nil {
+		return err
+	}
+	ids := []int64{itemID}
+	for _, d := range dismissed {
+		if back.has(d.film) {
+			ids = append(ids, d.id)
+		}
+	}
+	_, err = c.DB.ExecContext(ctx, `DELETE FROM picks_dismissed WHERE user_id = ? AND item_id IN (`+placeholders(len(ids))+`)`,
+		append([]any{userID}, int64Args(ids)...)...)
 	return err
 }
 
-// DismissedPicks lists what the caller has dismissed, newest first, leaving out
-// what they may no longer see.
+// maxDismissed is how many titles the dismissed list shows.
+const maxDismissed = 200
+
+// DismissedPicks lists the titles the caller has dismissed, newest first: each
+// once, by a copy they may see, and left out when there is none.
 func (c *Catalog) DismissedPicks(ctx context.Context, pol policy.Policy, userID int64) ([]ItemSummary, error) {
-	cond, args := pol.ItemCond("i")
-	ids, err := c.queryIDs(ctx, `SELECT i.id FROM picks_dismissed d JOIN items i ON i.id = d.item_id
-		WHERE d.user_id = ? AND `+cond+` ORDER BY d.dismissed_at DESC, i.id LIMIT 200`, append([]any{userID}, args...)...)
+	dismissed, err := c.dismissedFilms(ctx, userID)
+	if err != nil || len(dismissed) == 0 {
+		return []ItemSummary{}, err
+	}
+	q := c.newHomeQuery(ctx, pol, userID, 0)
+	titles, err := c.pickTitles(q, []policy.Policy{pol})
 	if err != nil {
 		return nil, err
 	}
-	return c.Summaries(ctx, pol, userID, ids)
+	var listed filmSet
+	var copies [][]int64 // each title's, the dismissed one first
+	var ask []int64
+	for _, d := range dismissed {
+		if len(copies) == maxDismissed {
+			break
+		}
+		if listed.has(d.film) {
+			continue
+		}
+		listed.add(d.film)
+		var self filmSet
+		self.add(d.film)
+		ids := []int64{d.id}
+		for i := range titles {
+			if titles[i].id != d.id && self.has(titles[i].film) {
+				ids = append(ids, titles[i].id)
+			}
+		}
+		copies = append(copies, ids)
+		ask = append(ask, ids...)
+	}
+	ok, err := q.visibleSet(ask)
+	if err != nil {
+		return nil, err
+	}
+	var show []int64
+	for _, ids := range copies {
+		if i := slices.IndexFunc(ids, func(id int64) bool { return ok[id] }); i >= 0 {
+			show = append(show, ids[i])
+		}
+	}
+	return c.Summaries(ctx, pol, userID, show)
 }

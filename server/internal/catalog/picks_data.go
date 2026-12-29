@@ -21,8 +21,14 @@ type pickHistory struct {
 	touched   filmSet // started or finished
 	recent    filmSet
 	dismissed filmSet
-	series    map[int64]bool  // film series with a finished film
-	last      map[int64]int64 // when a movie was last finished, by item
+	series    map[int64]bool // film series with a finished film
+	shows     []itemFilm     // the ones touched, each copy on its own
+}
+
+// itemFilm is an item and the title it is a copy of.
+type itemFilm struct {
+	id   int64
+	film filmID
 }
 
 // likeness is a title's best alikeCTE score, and the title it is with: one the
@@ -95,15 +101,17 @@ func (c *Catalog) newPicker(ctx context.Context, pol policy.Policy, userID int64
 
 // pickHistory reads the caller's own watch state, plays and dismissed titles.
 func (q *homeQuery) pickHistory() (pickHistory, error) {
-	h := pickHistory{series: map[int64]bool{}, last: map[int64]int64{}}
+	h := pickHistory{series: map[int64]bool{}}
+	// A played row's updated_at counts too: marking a title watched changes
+	// nothing else, and last_played_at may be when it was paused, long before.
 	rows, err := q.c.DB.QueryContext(q.ctx, `WITH past AS (
-			SELECT item_id, played, COALESCE(last_played_at, 0) AS at FROM watch_state
+			SELECT item_id, played, MAX(COALESCE(last_played_at, 0), played * updated_at) AS at FROM watch_state
 				WHERE user_id = ? AND (played = 1 OR position_ms > 0 OR play_count > 0)
 			UNION ALL
 			SELECT item_id, 0, MAX(started_at) FROM playback_sessions
 				WHERE user_id = ? AND played_ms > 0 AND item_id IS NOT NULL GROUP BY item_id)
 		SELECT tp.id, tp.kind, tp.title, tp.year, tp.tmdb_id, COALESCE(tp.imdb_id, ''), COALESCE(tp.tmdb_collection_id, 0),
-			MAX(past.played), MAX(past.at), MAX(past.played * past.at)
+			MAX(past.played), MAX(past.at)
 		FROM past JOIN items ti ON ti.id = past.item_id
 			LEFT JOIN items se ON se.id = ti.parent_id AND ti.kind = 'episode'
 			JOIN items tp ON tp.id = COALESCE(se.parent_id, ti.id)
@@ -114,9 +122,9 @@ func (q *homeQuery) pickHistory() (pickHistory, error) {
 	cutoff := q.now.Add(-recentlyWatched).UnixMilli()
 	err = each(rows, func() error {
 		var f filmID
-		var id, series, at, finishedAt int64
+		var id, series, at int64
 		var played bool
-		if err := rows.Scan(&id, &f.kind, &f.title, &f.year, &f.tmdb, &f.imdb, &series, &played, &at, &finishedAt); err != nil {
+		if err := rows.Scan(&id, &f.kind, &f.title, &f.year, &f.tmdb, &f.imdb, &series, &played, &at); err != nil {
 			return err
 		}
 		f.title = strings.ToLower(f.title)
@@ -124,9 +132,11 @@ func (q *homeQuery) pickHistory() (pickHistory, error) {
 		if at >= cutoff {
 			h.recent.add(f)
 		}
+		if f.kind == "show" {
+			h.shows = append(h.shows, itemFilm{id, f})
+		}
 		if played && f.kind == "movie" {
 			h.finished.add(f)
-			h.last[id] = finishedAt
 			if series != 0 {
 				h.series[series] = true
 			}
@@ -136,20 +146,31 @@ func (q *homeQuery) pickHistory() (pickHistory, error) {
 	if err != nil {
 		return h, err
 	}
-	rows, err = q.c.DB.QueryContext(q.ctx, `SELECT i.kind, i.title, i.year, i.tmdb_id, COALESCE(i.imdb_id, '')
-		FROM picks_dismissed d JOIN items i ON i.id = d.item_id WHERE d.user_id = ?`, q.user)
-	if err != nil {
-		return h, err
+	dismissed, err := q.c.dismissedFilms(q.ctx, q.user)
+	for _, d := range dismissed {
+		h.dismissed.add(d.film)
 	}
-	return h, each(rows, func() error {
-		var f filmID
-		if err := rows.Scan(&f.kind, &f.title, &f.year, &f.tmdb, &f.imdb); err != nil {
+	return h, err
+}
+
+// dismissedFilms are the titles a person has dismissed, newest first.
+func (c *Catalog) dismissedFilms(ctx context.Context, userID int64) ([]itemFilm, error) {
+	rows, err := c.DB.QueryContext(ctx, `SELECT i.id, i.kind, i.title, i.year, i.tmdb_id, COALESCE(i.imdb_id, '')
+		FROM picks_dismissed d JOIN items i ON i.id = d.item_id WHERE d.user_id = ? ORDER BY d.dismissed_at DESC, i.id`, userID)
+	if err != nil {
+		return nil, err
+	}
+	var out []itemFilm
+	err = each(rows, func() error {
+		var d itemFilm
+		if err := rows.Scan(&d.id, &d.film.kind, &d.film.title, &d.film.year, &d.film.tmdb, &d.film.imdb); err != nil {
 			return err
 		}
-		f.title = strings.ToLower(f.title)
-		h.dismissed.add(f)
+		d.film.title = strings.ToLower(d.film.title)
+		out = append(out, d)
 		return nil
 	})
+	return out, err
 }
 
 // loadLikeness scores every title against those the caller finished most
@@ -257,7 +278,9 @@ func (p *picker) open(titles []*pickTitle) error {
 		return nil
 	}
 	loan, largs := p.q.pol.LoanCond("i")
-	rows, err := p.q.c.DB.QueryContext(p.q.ctx, `SELECT i.id, i.kind FROM items i WHERE i.id IN (`+placeholders(len(ids))+`) AND `+p.q.cond+` AND `+loan,
+	rows, err := p.q.c.DB.QueryContext(p.q.ctx, `SELECT i.id, i.kind, COALESCE(i.content_rating, ''),
+			MAX(COALESCE(i.runtime_ms, 0), COALESCE((SELECT MAX(v.duration_ms) FROM media_versions v WHERE v.item_id = i.id AND v.missing_since IS NULL), 0))
+		FROM items i WHERE i.id IN (`+placeholders(len(ids))+`) AND `+p.q.cond+` AND `+loan,
 		append(append(int64Args(ids), p.q.args...), largs...)...)
 	if err != nil {
 		return err
@@ -266,10 +289,11 @@ func (p *picker) open(titles []*pickTitle) error {
 	err = each(rows, func() error {
 		var id int64
 		var kind string
-		if err := rows.Scan(&id, &kind); err != nil {
+		o := opening{ok: true}
+		if err := rows.Scan(&id, &kind, &o.rating, &o.runtimeMs); err != nil {
 			return err
 		}
-		p.opened[id] = opening{ok: true}
+		p.opened[id] = o
 		if kind == "show" {
 			shows = append(shows, id)
 		}
@@ -282,12 +306,17 @@ func (p *picker) open(titles []*pickTitle) error {
 }
 
 // nextEpisodes finds, for each show, the episode Play would start for the
-// caller among the ones everyone here may see (pickNext). Specials count only
-// for a show that has nothing else.
+// caller among the ones everyone here may see (pickNext). What they watched of
+// another copy of the show counts. Specials count only for a show that has
+// nothing else.
 func (p *picker) nextEpisodes(shows []int64) error {
+	elsewhere, err := p.watchedElsewhere(shows)
+	if err != nil {
+		return err
+	}
 	// everyone's condition is on the alias i, so the episode is i here. CROSS
 	// JOIN starts from the shows, as in followingSQL.
-	rows, err := p.q.c.DB.QueryContext(p.q.ctx, `SELECT s.parent_id, i.id, COALESCE(s.season_number = 0, 0), COALESCE(w.played, 0),
+	rows, err := p.q.c.DB.QueryContext(p.q.ctx, `SELECT s.parent_id, i.id, COALESCE(s.season_number, -1), COALESCE(i.episode_number, -1), COALESCE(w.played, 0),
 			COALESCE(w.position_ms, 0), COALESCE(w.last_played_at, 0), COALESCE(i.content_rating, ''),
 			MAX(COALESCE(i.runtime_ms, 0), COALESCE((SELECT MAX(v.duration_ms) FROM media_versions v WHERE v.item_id = i.id AND v.missing_since IS NULL), 0))
 		FROM items s CROSS JOIN items i ON i.parent_id = s.id LEFT JOIN watch_state w ON w.item_id = i.id AND w.user_id = ?
@@ -305,11 +334,24 @@ func (p *picker) nextEpisodes(shows []int64) error {
 	found := map[int64]*show{}
 	err = each(rows, func() error {
 		var id int64
-		var special bool
+		var no episodeNo
 		var st episodeState
 		var ep nextEpisode
-		if err := rows.Scan(&id, &st.id, &special, &st.played, &st.pos, &st.lastAt, &ep.rating, &ep.runtimeMs); err != nil {
+		if err := rows.Scan(&id, &st.id, &no.season, &no.episode, &st.played, &st.pos, &st.lastAt, &ep.rating, &ep.runtimeMs); err != nil {
 			return err
+		}
+		// An episode's own rating that is not a known one, such as NR, is not
+		// for kids. One with none of its own goes by its show's, which the
+		// policy has checked.
+		if own := strings.TrimSpace(ep.rating); p.want.Audience == "kids" && own != "" && policy.ContentRatingRank(own) < 0 {
+			return nil
+		}
+		special := no.season == 0
+		if copied, ok := elsewhere[id][no]; ok {
+			st.played = st.played || copied.played
+			if copied.lastAt > st.lastAt {
+				st.pos, st.lastAt = copied.pos, copied.lastAt
+			}
 		}
 		s := found[id]
 		if s == nil {
@@ -319,7 +361,7 @@ func (p *picker) nextEpisodes(shows []int64) error {
 		if special && !s.specials {
 			return nil
 		}
-		ep.id, ep.played, ep.first = st.id, st.played, len(s.states) == 0 && !special
+		ep.id, ep.played, ep.first = st.id, st.played, no == episodeNo{1, 1}
 		s.states = append(s.states, st)
 		s.eps[st.id] = ep
 		return nil
@@ -329,9 +371,62 @@ func (p *picker) nextEpisodes(shows []int64) error {
 	}
 	for id, s := range found {
 		ep := s.eps[pickNext(s.states)]
-		p.opened[id] = opening{ok: true, ep: &ep}
+		o := p.opened[id]
+		o.ep = &ep
+		p.opened[id] = o
 	}
 	return nil
+}
+
+type episodeNo struct{ season, episode int64 }
+
+// watchedElsewhere is the caller's own progress in the other copies of each
+// show, by episode number.
+func (p *picker) watchedElsewhere(shows []int64) (map[int64]map[episodeNo]episodeState, error) {
+	copyOf := map[int64][]int64{}
+	var copies []int64
+	for _, t := range p.all {
+		if t.kind != "show" || !slices.Contains(shows, t.id) || !p.past.touched.has(t.film) {
+			continue
+		}
+		var self filmSet
+		self.add(t.film)
+		for _, s := range p.past.shows {
+			if s.id != t.id && self.has(s.film) {
+				copyOf[s.id] = append(copyOf[s.id], t.id)
+				copies = append(copies, s.id)
+			}
+		}
+	}
+	out := map[int64]map[episodeNo]episodeState{}
+	if len(copies) == 0 {
+		return out, nil
+	}
+	rows, err := p.q.c.DB.QueryContext(p.q.ctx, `SELECT s.parent_id, s.season_number, e.episode_number, w.played, w.position_ms, COALESCE(w.last_played_at, 0)
+		FROM items s CROSS JOIN items e ON e.parent_id = s.id JOIN watch_state w ON w.item_id = e.id AND w.user_id = ?
+		WHERE s.parent_id IN (`+placeholders(len(copies))+`) AND e.kind = 'episode' AND s.season_number IS NOT NULL AND e.episode_number IS NOT NULL
+		ORDER BY COALESCE(w.last_played_at, 0), e.id`, append([]any{p.q.user}, int64Args(copies)...)...)
+	if err != nil {
+		return nil, err
+	}
+	return out, each(rows, func() error {
+		var from int64
+		var no episodeNo
+		var st episodeState
+		if err := rows.Scan(&from, &no.season, &no.episode, &st.played, &st.pos, &st.lastAt); err != nil {
+			return err
+		}
+		for _, show := range copyOf[from] {
+			if out[show] == nil {
+				out[show] = map[episodeNo]episodeState{}
+			}
+			// The latest progress, and played if any copy was.
+			merged := st
+			merged.played = st.played || out[show][no].played
+			out[show][no] = merged
+		}
+		return nil
+	})
 }
 
 // load turns chosen titles into picks, with their reasons.

@@ -11,7 +11,7 @@ Everything is optional. With nothing chosen, you get three titles.
 | Choice | What it does |
 |---|---|
 | Mood | Funny, relaxing, exciting, emotional, suspenseful, thought-provoking: titles with a genre that suits it. Nostalgic: at least 20 years old. Surprise me: anything, shuffled much more. |
-| Audience | Kids: only titles and episodes rated PG or milder, for every account, an admin's too. One with no rating is left out. Family: nothing rated above PG-13 or TV-14; one with no rating may appear. Two people and friends: a small push for a few genres. |
+| Audience | Kids: only titles rated PG or milder, for every account, an admin's too. A title with no rating, or one such as NR or Unrated, is left out. An episode with no rating of its own goes by its show's. An episode with one of its own needs it to be PG or milder, so an NR episode of a TV-PG show is left out. Family: nothing rated above PG-13 or TV-14; one with no rating may appear. Two people and friends: a small push for a few genres. |
 | Time | Under 30, 60, 90 or 120 minutes. Every pick is shorter than the limit. A title whose length is not known is left out. |
 | Seen | Not watched by you, or finished by you before. |
 | Movies or TV episodes | One or the other. |
@@ -19,7 +19,7 @@ Everything is optional. With nothing chosen, you get three titles.
 | Hide recently watched | Leaves out what you watched in the last 30 days. |
 | Continue something unfinished | The next film of a series you started, or the next episode of a show you started. |
 
-For a show, the pick is your next episode: the one Play would start. The time limit, the rating limit and "not watched" are held to that episode.
+For a show, the pick is your next episode: the one Play would start. If the library holds two copies of the show, what you watched of either counts. The time limit, the rating limit and "not watched" are held to that episode.
 
 ## How it chooses
 
@@ -71,7 +71,7 @@ Invited devices, linked servers and accounts outside the household get picks fro
 
 ## Speed
 
-Titles and their facts are read once and kept for two minutes, so a film added to the library can take that long to appear. Access, history and dismissed titles are read on every request.
+Titles and their facts are read once and kept for two minutes, so a film added to the library, or a changed genre or score, can take that long to count. Access, age ratings, running times, history and dismissed titles are checked against the database on every request.
 
 `VCRX_HOME_PERF=1 go test ./internal/catalog -run HomePerformance -v` measures it on a generated library of 5,000 films and 500 shows. On an Apple silicon Mac mini, with other work running (2026-12-29), the server's part took:
 

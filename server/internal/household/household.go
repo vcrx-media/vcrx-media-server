@@ -117,7 +117,13 @@ func (s *Store) list(ctx context.Context, where string) ([]Profile, error) {
 // Get reads one user, household member or not. An invited device is not
 // found, so it can never be added to the household or switched to.
 func (s *Store) Get(ctx context.Context, id int64) (Profile, error) {
-	p, err := scanProfile(s.DB.QueryRowContext(ctx, `SELECT `+profileCols+profileFrom+` WHERE u.id = ? AND u.device_token = 0`, id))
+	return getProfile(ctx, s.DB, id)
+}
+
+func getProfile(ctx context.Context, q interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, id int64) (Profile, error) {
+	p, err := scanProfile(q.QueryRowContext(ctx, `SELECT `+profileCols+profileFrom+` WHERE u.id = ? AND u.device_token = 0`, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Profile{}, ErrNotFound
 	}
@@ -165,10 +171,23 @@ type Update struct {
 	SharedPicks *bool `json:"shared_picks"`
 }
 
-// SetSharedPicks saves whether other members may include this profile in
-// their picks.
+// ErrNotYours is a choice this profile may not make for itself: it is a kid's,
+// disabled, or not in the household.
+var ErrNotYours = errors.New("this is not this profile's to decide")
+
+// SetSharedPicks saves a profile's own choice to be included in other members'
+// picks. The write itself checks who may choose, so an admin who changes the
+// profile at the same moment has the last word.
 func (s *Store) SetSharedPicks(ctx context.Context, id int64, on bool) error {
-	return s.update(ctx, id, `shared_picks = ?`, on)
+	res, err := s.DB.ExecContext(ctx, `UPDATE users SET shared_picks = ?, updated_at = ?
+		WHERE id = ? AND household = 1 AND kid = 0 AND disabled = 0`, on, db.NowMs(), id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotYours
+	}
+	return nil
 }
 
 // audioKinds are the library kinds a kid's profile gets only when an admin
@@ -180,20 +199,6 @@ const audioKinds = `('music', 'audiobook')`
 // and takes away its audio libraries. Sharing picks goes back to off whenever
 // who decides it changes, or the profile leaves the household.
 func (s *Store) Apply(ctx context.Context, id int64, u Update) error {
-	p, err := s.Get(ctx, id)
-	if err != nil {
-		return err
-	}
-	if u.Kid != nil && *u.Kid && p.IsAdmin {
-		return errors.New("an admin cannot be a kid's profile")
-	}
-	kid := p.Kid
-	if u.Kid != nil {
-		kid = *u.Kid
-	}
-	if u.SharedPicks != nil && !kid {
-		return errors.New("only a kid's profile has this set for it; anyone else decides for themselves")
-	}
 	if u.MaxContentRating != nil {
 		if err := validRating(*u.MaxContentRating); err != nil {
 			return err
@@ -204,36 +209,38 @@ func (s *Store) Apply(ctx context.Context, id int64, u Update) error {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	now := db.NowMs()
-	if u.Household != nil {
-		if _, err := tx.ExecContext(ctx, `UPDATE users SET household = ?, updated_at = ? WHERE id = ?`, *u.Household, now, id); err != nil {
-			return err
-		}
+	// Read inside the transaction: another edit may be changing it.
+	p, err := getProfile(ctx, tx, id)
+	if err != nil {
+		return err
 	}
-	wasKid := p.Kid
+	if u.Kid != nil && *u.Kid && p.IsAdmin {
+		return errors.New("an admin cannot be a kid's profile")
+	}
+	kid, member, shared := p.Kid, p.Household, p.SharedPicks
 	if u.Kid != nil {
-		// Read again inside the transaction: another edit may have changed it.
-		if err := tx.QueryRowContext(ctx, `SELECT kid FROM users WHERE id = ?`, id).Scan(&wasKid); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `UPDATE users SET kid = ?, updated_at = ? WHERE id = ?`, *u.Kid, now, id); err != nil {
-			return err
-		}
+		kid = *u.Kid
 	}
-	if u.Kid != nil && *u.Kid && !wasKid {
+	if u.Household != nil {
+		member = *u.Household
+	}
+	if kid != p.Kid {
+		shared = false
+	}
+	if u.SharedPicks != nil {
+		if !kid {
+			return errors.New("only a kid's profile has this set for it; anyone else decides for themselves")
+		}
+		shared = *u.SharedPicks
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE users SET household = ?, kid = ?, shared_picks = ?, updated_at = ? WHERE id = ?`,
+		member, kid, shared && member, db.NowMs(), id); err != nil {
+		return err
+	}
+	if kid && !p.Kid {
 		// As a new kid's profile: no audio until an admin ticks it.
 		if _, err := tx.ExecContext(ctx, `DELETE FROM library_grants WHERE user_id = ?
 			AND library_id IN (SELECT id FROM libraries WHERE kind IN `+audioKinds+`)`, id); err != nil {
-			return err
-		}
-	}
-	if (u.Kid != nil && *u.Kid != wasKid) || (u.Household != nil && !*u.Household) {
-		if _, err := tx.ExecContext(ctx, `UPDATE users SET shared_picks = 0 WHERE id = ?`, id); err != nil {
-			return err
-		}
-	}
-	if u.SharedPicks != nil {
-		if _, err := tx.ExecContext(ctx, `UPDATE users SET shared_picks = ?, updated_at = ? WHERE id = ?`, *u.SharedPicks, now, id); err != nil {
 			return err
 		}
 	}
