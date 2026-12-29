@@ -163,7 +163,7 @@ While `state` is `playing`, the position now is `position_ms` plus the server's 
 - **Order:** send the next command after the last one is answered, and the TV gets them in that order. `open` is the exception, since it answers only when the title plays. While a finger drags the scrubber, keep only the newest `seek`.
 - 202 means it is on its way; the next `devices` event shows what came of it. `open` answers 204 when the title plays, 409 `tv_failed`, or 504 `no_answer` after 20 seconds.
 
-Nothing is stored for a TV that is away. A command for it is refused with 409 `tv_offline`, and one still on its way when the TV's stream breaks is dropped, never sent again.
+Nothing is stored for a TV that is away. A command for it is refused with 409 `tv_offline`, and one still on its way when the TV's stream breaks is dropped, never sent again. So is one that waited for a slow TV while its pairing ended: whether the phone may still control the TV is asked again just before the command is written.
 
 **Say what is meant, and look again before sending.** The TV goes on while someone holds a slider or reads a list. So:
 
@@ -174,7 +174,7 @@ Nothing is stored for a TV that is away. A command for it is refused with 409 `t
 
 ### Moving playback
 
-- **TV to TV:** `POST /api/v1/remote/devices/{id}/transfer` with `playback_id` and `to`, the other pairing. The server takes the position from the first TV's last report, starts the second, and stops the first only when the second plays. It checks again at that point that this phone may still control the first TV; if not, the first plays on and the answer says `"source_stopped":false`, which the viewer should be told. If the second fails or does not answer, the first plays on. A TV that does not offer `stop` cannot be moved from (409 `not_supported`), so show no way to.
+- **TV to TV:** `POST /api/v1/remote/devices/{id}/transfer` with `playback_id` and `to`, the other pairing. The server takes the position from the first TV's last report, starts the second, and stops the first only when the second plays. It checks again at that point that this phone may still control the first TV; if not, the first plays on. `"source_stopped":true` means the first TV itself has reported that it no longer plays this. It is `false` when the TV did not say so within three seconds or may no longer be controlled: it may still be playing, which the viewer should be told. If the second fails or does not answer, the first plays on. A TV that does not offer `stop` cannot be moved from (409 `not_supported`), so show no way to.
 - **This device to a TV:** send `open` with your own position. Stop only on 204, not on any other 2xx. If no TV is paired, say so and keep playing.
 - **A TV to this device:** start here at the TV's position. When it plays, send `stop` with the TV's `playback_id`.
 

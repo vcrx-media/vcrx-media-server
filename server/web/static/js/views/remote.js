@@ -207,7 +207,7 @@ function controls(id) {
     toast(`Starting on ${name}`);
     try {
       const out = await moveTo(id, meant, to);
-      toast(out.source_stopped ? `Playing on ${name}` : `Playing on ${name}. ${from} did not answer.`);
+      toast(out.source_stopped ? `Playing on ${name}` : `Playing on ${name}. ${from} may still be playing.`);
       lastTV = to;
     } catch (e) { said(e); }
   });
@@ -225,6 +225,9 @@ function controls(id) {
     bar.setAttribute("aria-valuetext", `${clock(ms)} of ${clock(p.duration_ms)}`);
   };
   let grabbed = null; // the same, until the slider says where it was let go
+  // Taken when the finger comes down: a slider says nothing until it moves, and
+  // the next episode may have started by then. A keyboard has only the move.
+  bar.addEventListener("pointerdown", () => { dragging = grabbed = current(); });
   bar.addEventListener("input", () => {
     if (!dragging) dragging = grabbed = current();
     drawTime();
