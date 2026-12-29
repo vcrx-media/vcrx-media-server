@@ -137,7 +137,9 @@ final class PlaybackTests: PlaybackTestCase {
         for title in [direct, converted] {
             try await open(title)
             try plays(from: 0)
-            pause(3)
+            // By now the server has listed all of the converted film. AVPlayer does not ask
+            // for the list again, and has to notice that the pieces are gone.
+            try reaches(20, wait: 120)
             // Answers once the server is up again.
             try await server.ask("restart")
             let after = place
@@ -186,7 +188,10 @@ final class PlaybackTests: PlaybackTestCase {
 
     private func tapFilm(_ title: String) throws {
         let film = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
-        try must(film.waitForExistence(timeout: 60), "\(title) is not in the list")
+        try must(app.navigationBars["Films"].waitForExistence(timeout: 60), "no list")
+        // A phone shows part of the list, and the rest does not exist until it is scrolled to.
+        for _ in 0..<8 where !film.waitForExistence(timeout: 5) { app.swipeUp() }
+        try must(film.exists, "\(title) is not in the list")
         for _ in 0..<8 where !film.isHittable { app.swipeUp() }
         film.tap()
         try must(app.staticTexts["position"].waitForExistence(timeout: 30), "the player did not open")

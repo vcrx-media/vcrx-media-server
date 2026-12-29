@@ -60,6 +60,8 @@ request (#332) says which test passed in which run.
 - **HEVC marked `hev1` plays as sound over a black picture.** ffmpeg writes that mark unless told otherwise, so such
   files are common. The app asks AVFoundation whether the picture can be decoded, and if not asks the server again,
   which repackages the film without converting it. It costs one more question at the start.
+- **AVPlayer does not say when pieces of a stream are gone,** as after a server restart. It skips them, and its clock
+  ran on over a still picture once. The app reads AVPlayer's own error log, and opens the stream again.
 - **Picture subtitles** (Blu-ray, DVD) make the server convert the film. The test film's picture subtitle is empty:
   the switch was seen, a drawn subtitle was not.
 - **Choice of audio.** The app has one since the Apple TV trial ([APPLE-TV.md](APPLE-TV.md)). It was tested there, not on
