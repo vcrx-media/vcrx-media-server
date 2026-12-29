@@ -61,21 +61,41 @@ private struct TopBar: View {
 
     var body: some View {
         HStack {
-            Button("Close", systemImage: "xmark") { close() }.accessibilityIdentifier("close")
+            Button(action: close) { Sign("xmark") }.accessibilityLabel("Close").accessibilityIdentifier("close")
             Text(film.title).lineLimit(1)
             Spacer()
             // How the server sends it, which is what this trial is about.
             Text(model.decision).font(.caption).foregroundStyle(.secondary).accessibilityIdentifier("decision")
-            Menu("Subtitles", systemImage: "captions.bubble") {
+            Menu {
                 Button("Off") { model.choose(nil) }
                 ForEach(model.subtitles) { choice in
                     Button(choice.name, systemImage: choice.id == model.subtitle ? "checkmark" : "") { model.choose(choice.id) }
                 }
+            } label: {
+                Sign("captions.bubble")
             }
+            .accessibilityLabel("Subtitles")
             .accessibilityIdentifier("subtitles")
         }
-        .labelStyle(.iconOnly)
         .font(.title3)
+    }
+}
+
+/// A sign to tap. Its whole square takes the touch. Without that only the drawn
+/// lines do: a tap between the two bars of the pause sign did nothing, and on an
+/// iPad neither did a tap on the thin X that closes the player.
+private struct Sign: View {
+    let name: String
+    let width, height: CGFloat
+
+    init(_ name: String, width: CGFloat = 44, height: CGFloat = 44) {
+        self.name = name
+        self.width = width
+        self.height = height
+    }
+
+    var body: some View {
+        Image(systemName: name).frame(width: width, height: height).contentShape(.rect)
     }
 }
 
@@ -121,14 +141,10 @@ private struct Controls: View {
         .foregroundStyle(.white)
     }
 
-    /// The whole square takes the touch. Without that only the drawn sign does, and
-    /// a tap between the two bars of the pause sign does nothing.
     private func button(_ name: String, _ sign: String, id: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: sign).frame(width: 64, height: 56).contentShape(.rect)
-        }
-        .accessibilityLabel(name)
-        .accessibilityIdentifier(id)
+        Button(action: action) { Sign(sign, width: 64, height: 56) }
+            .accessibilityLabel(name)
+            .accessibilityIdentifier(id)
     }
 
     private var shown: Int { dragged.map(Int.init) ?? model.positionMs }
