@@ -314,7 +314,7 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if err := s.Auth.Logout(r.Context(), info(r).Session.ID); err != nil {
+	if err := s.Auth.Logout(r.Context(), info(r).Session.Key); err != nil {
 		s.internal(w, r, err)
 		return
 	}

@@ -346,7 +346,7 @@ func (s *Store) SignInDevice(ctx context.Context, userID, tokenID, expiresAt int
 		return "", Session{}, err
 	}
 	if expiresAt < sess.ExpiresAt {
-		if _, err := s.DB.ExecContext(ctx, `UPDATE auth_sessions SET expires_at = ? WHERE id = ?`, expiresAt, sess.ID); err != nil {
+		if _, err := s.DB.ExecContext(ctx, `UPDATE auth_sessions SET expires_at = ? WHERE token_hash = ?`, expiresAt, sess.Key[:]); err != nil {
 			return "", Session{}, err
 		}
 		sess.ExpiresAt = expiresAt
@@ -436,15 +436,17 @@ func (s *Store) Authenticate(ctx context.Context, token, ip string) (Session, er
 			exp = min(exp, tokenExpires.Int64)
 			_, _ = s.DB.ExecContext(ctx, `UPDATE device_tokens SET last_seen_at = ?, last_ip = ? WHERE id = ?`, now.UnixMilli(), ip, sess.TokenID)
 		}
-		_, _ = s.DB.ExecContext(ctx, `UPDATE auth_sessions SET last_seen_at = ?, expires_at = ?, ip = ? WHERE id = ?`,
-			now.UnixMilli(), exp, ip, sess.ID)
+		_, _ = s.DB.ExecContext(ctx, `UPDATE auth_sessions SET last_seen_at = ?, expires_at = ?, ip = ? WHERE token_hash = ?`,
+			now.UnixMilli(), exp, ip, sess.Key[:])
 		sess.ExpiresAt = exp
 	}
 	return sess, nil
 }
 
-func (s *Store) Logout(ctx context.Context, sessionID int64) error {
-	_, err := s.DB.ExecContext(ctx, `DELETE FROM auth_sessions WHERE id = ?`, sessionID)
+// Logout ends a sign-in, found by its key as every write to one is: by now its
+// id may be another's.
+func (s *Store) Logout(ctx context.Context, session SessionKey) error {
+	_, err := s.DB.ExecContext(ctx, `DELETE FROM auth_sessions WHERE token_hash = ?`, session[:])
 	return err
 }
 
