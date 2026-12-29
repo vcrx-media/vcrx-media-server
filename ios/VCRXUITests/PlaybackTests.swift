@@ -56,6 +56,7 @@ final class PlaybackTests: PlaybackTestCase {
 
         let last = place
         app.buttons["close"].tap()
+        try must(app.staticTexts["position"].waitForNonExistence(timeout: 20), "the player does not close")
         let saved = try await placeSaved(for: title) { abs($0 - last) <= 3 }
         XCTAssertEqual(Double(saved), Double(last), accuracy: 3)
 
