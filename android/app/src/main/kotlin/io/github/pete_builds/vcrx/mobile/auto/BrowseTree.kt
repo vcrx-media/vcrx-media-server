@@ -1,7 +1,7 @@
 package io.github.pete_builds.vcrx.mobile.auto
 
 import io.github.pete_builds.vcrx.dlna.LanHosts
-import io.github.pete_builds.vcrx.mobile.music.ListenSessions
+import io.github.pete_builds.vcrx.music.ListenSessions
 import io.github.pete_builds.vcrx.net.AudiobookBook
 import io.github.pete_builds.vcrx.net.AudiobookChapter
 import io.github.pete_builds.vcrx.net.Library

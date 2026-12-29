@@ -47,7 +47,7 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import coil3.compose.AsyncImage
 import io.github.pete_builds.vcrx.tv.AppGraph
-import io.github.pete_builds.vcrx.data.DeviceInfo
+import io.github.pete_builds.vcrx.tv.DeviceInfo
 import io.github.pete_builds.vcrx.tv.graph
 import io.github.pete_builds.vcrx.net.ApiException
 import io.github.pete_builds.vcrx.net.Profile

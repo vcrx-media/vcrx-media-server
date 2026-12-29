@@ -1,5 +1,6 @@
 package io.github.pete_builds.vcrx.tv.player
 
+import io.github.pete_builds.vcrx.player.StreamTimeline
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
