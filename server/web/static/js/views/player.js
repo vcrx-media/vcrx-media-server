@@ -142,6 +142,9 @@ export async function playerView({ match, params }) {
     status.hidden = loading || !msg;
   }
 
+  // An answer that comes after the viewer left is not said on the next page.
+  const say = (msg) => { if (shell.isConnected) toast(msg); };
+
   // Subtitles: fetched only when chosen, so an embedded track is not read out
   // of a large file unless someone wants it. Cues are kept and re-timed when a
   // converted stream restarts somewhere else.
@@ -254,7 +257,7 @@ export async function playerView({ match, params }) {
     } catch (e) {
       if (token === subToken) {
         showStatus("");
-        toast(e.message || "Subtitles could not be loaded.");
+        say(e.message || "Subtitles could not be loaded.");
         subSel.value = subChoice = "";
         timing.el.hidden = true;
       }
@@ -316,7 +319,7 @@ export async function playerView({ match, params }) {
       made = await api(`${base}/playback/sessions`, { method: "POST", body: next });
     } catch (e) {
       switching = null;
-      toast(e.message || "Subtitles could not be turned on.");
+      say(e.message || "Subtitles could not be turned on.");
       return false;
     }
     if (!shell.isConnected || cut) {
@@ -457,7 +460,7 @@ export async function playerView({ match, params }) {
     audioSel.value = audioIndex === null ? "" : String(audioIndex);
     audioSel.addEventListener("change", () => {
       audioIndex = audioSel.value === "" ? null : Number(audioSel.value);
-      loadAt(pos()).catch((e) => toast(e.message));
+      loadAt(pos()).catch((e) => say(e.message));
     });
   }
 
@@ -489,7 +492,7 @@ export async function playerView({ match, params }) {
   // again where it stopped.
   let pausedAt = 0;
   video.addEventListener("play", () => {
-    if (hls && pausedAt && Date.now() - pausedAt > 90000) loadAt(pos()).catch((e) => toast(e.message));
+    if (hls && pausedAt && Date.now() - pausedAt > 90000) loadAt(pos()).catch((e) => say(e.message));
     pausedAt = 0;
   });
   let recoveries = 0;
@@ -499,6 +502,7 @@ export async function playerView({ match, params }) {
       if (shown.seq === loadSeq) wanted = null;
     }
     recoveries = 0;
+    if (!ended) overlay.hidden = true; // "Playback failed", and then a seek worked
     showStatus("");
     if (!started) { started = true; report("start"); startedHere(itemId); }
     else if (paused) { paused = false; report("resume"); }

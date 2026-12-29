@@ -92,13 +92,20 @@ func (s *Service) RunAuto(ctx context.Context, interval time.Duration) {
 		case <-s.kick:
 		case <-t.C:
 		}
-		// A pause is logged once, when it starts.
-		if n, err := s.AutoPass(ctx); err != nil && !s.now().Before(s.pauseUntil) {
-			s.Log.Info("automatic subtitle fetch paused", "fetched", n, "why", err.Error())
-		} else if n > 0 {
-			s.Log.Info("automatic subtitle fetch", "fetched", n)
-		}
+		_, _ = s.autoRound(ctx)
 	}
+}
+
+// autoRound is one pass and what the log says of it. A pause is logged once,
+// when it starts.
+func (s *Service) autoRound(ctx context.Context) (int, error) {
+	n, err := s.AutoPass(ctx)
+	if err != nil && !s.now().Before(s.pauseUntil) {
+		s.Log.Info("automatic subtitle fetch paused", "fetched", n, "why", err.Error())
+	} else if n > 0 {
+		s.Log.Info("automatic subtitle fetch", "fetched", n)
+	}
+	return n, err
 }
 
 type candidate struct {
@@ -115,11 +122,13 @@ func (s *Service) AutoPass(ctx context.Context) (int, error) {
 	if !s.CanDownload() {
 		return 0, ErrOff
 	}
-	if q := s.Provider.LastQuota(); q.Known && q.Remaining <= 0 && q.ResetAt.After(s.now()) {
-		return 0, &opensubtitles.QuotaError{Quota: q}
-	}
 	if s.now().Before(s.pauseUntil) {
 		return 0, s.pauseWhy
+	}
+	if q := s.Provider.LastQuota(); q.Known && q.Remaining <= 0 && q.ResetAt.After(s.now()) {
+		err := &opensubtitles.QuotaError{Quota: q}
+		s.pause(err)
+		return 0, err
 	}
 	var after int64
 	var v string
@@ -166,7 +175,7 @@ func (s *Service) AutoPass(ctx context.Context) (int, error) {
 		}
 		if errors.Is(err, opensubtitles.ErrDownloadRefused) {
 			// The search and the login worked, so this may be about the one
-			// file. A second one in the same pass is about the account.
+			// file. A second one with no download between is about the account.
 			if refused++; refused > 1 {
 				s.pause(err)
 				return fetched, err
@@ -185,8 +194,14 @@ func (s *Service) AutoPass(ctx context.Context) (int, error) {
 			s.Log.Warn("automatic subtitle fetch failed", "version", c.version, "language", c.lang, "err", err)
 			result = "error"
 		}
-		if result == "downloaded" {
+		switch result {
+		case "downloaded":
 			fetched++
+			refused = 0
+		case "existing":
+			// Someone fetched it after the list was made: done, but it says
+			// nothing about whether the provider still gives this account files.
+			result = "downloaded"
 		}
 		if err := s.recordAttempt(ctx, c, result); err != nil {
 			return fetched, err
@@ -266,8 +281,12 @@ func (s *Service) autoOne(ctx context.Context, c candidate) (string, error) {
 	if len(hits) == 0 {
 		return "none", nil
 	}
-	if _, err := s.download(ctx, c.version, hits[0], 0); err != nil {
+	d, err := s.download(ctx, c.version, hits[0], 0)
+	if err != nil {
 		return "", err
+	}
+	if d.Existing {
+		return "existing", nil
 	}
 	return "downloaded", nil
 }
