@@ -81,6 +81,7 @@ import io.github.pete_builds.vcrx.tv.AppGraph
 import io.github.pete_builds.vcrx.tv.graph
 import io.github.pete_builds.vcrx.details.Fact
 import io.github.pete_builds.vcrx.net.ApiException
+import io.github.pete_builds.vcrx.net.keeping
 import io.github.pete_builds.vcrx.net.relatedItems
 import io.github.pete_builds.vcrx.net.Item
 import io.github.pete_builds.vcrx.net.Version
@@ -196,7 +197,9 @@ class DetailsViewModel(private val graph: AppGraph, private val itemId: Long, pr
         seasonId = id
         if (!quiet) episodes = LoadState.Loading
         episodes = try {
-            LoadState.Ready(graph.api.children(id))
+            val answer = graph.api.children(id)
+            // After playback one still changed; the others stay as they are (SeasonPageTest).
+            LoadState.Ready(answer.keeping((episodes as? LoadState.Ready)?.value.orEmpty()))
         } catch (e: ApiException) {
             if (quiet && episodes is LoadState.Ready) episodes else LoadState.Failed(e)
         }

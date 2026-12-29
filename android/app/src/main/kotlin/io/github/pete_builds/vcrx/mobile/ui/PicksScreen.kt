@@ -119,8 +119,7 @@ private fun Choices(model: PicksModel, state: PicksState, options: PicksOptions)
             }
             item(key = "dismissed") {
                 QuietButton("Dismissed titles", onClick = model::loadDismissed)
-                val line = state.notice ?: "You have not dismissed anything.".takeIf { state.dismissedBefore?.isEmpty() == true }
-                if (line != null) Text(line, color = Brand.Muted)
+                if (state.dismissedBefore?.isEmpty() == true) Text("You have not dismissed anything.", color = Brand.Muted)
             }
             items(state.dismissedBefore.orEmpty(), key = { "dismissed-${it.id}" }) { item ->
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -130,6 +129,7 @@ private fun Choices(model: PicksModel, state: PicksState, options: PicksOptions)
             }
         }
         // Always in reach, whatever the choices are scrolled to.
+        state.notice?.let { Text(it, Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) }
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             BrandButton("Find something", onClick = { model.find() }, modifier = Modifier.weight(1f))
             QuietButton("Surprise me", onClick = { model.find(surprise = true) }, modifier = Modifier.weight(1f))

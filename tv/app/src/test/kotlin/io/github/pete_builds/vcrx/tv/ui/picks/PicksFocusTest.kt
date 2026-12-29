@@ -21,9 +21,9 @@ class PicksFocusTest {
 
     @Test
     fun aControlThatWentMeanwhileLeavesTheRemoteOnTheFirst() {
-        assertEquals("its title may not show any more", FIRST_PICK, back("details-27", picks))
+        assertEquals("its title may not show any more", "play-7", back("details-27", picks))
         assertEquals("no picks are left", FIRST_PICK, back(FOOT, emptyList()))
         assertEquals("the choices show instead", FIND, back("details-17", null))
-        assertEquals("a new question", FIRST_PICK, back(FIND, picks, wanted = FIRST_PICK))
+        assertEquals("a new question", "play-7", back(FIND, picks, wanted = FIRST_PICK))
     }
 }

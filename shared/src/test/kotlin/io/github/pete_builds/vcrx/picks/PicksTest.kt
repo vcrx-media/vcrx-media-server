@@ -2,6 +2,8 @@ package io.github.pete_builds.vcrx.picks
 
 import io.github.pete_builds.vcrx.net.ApiException
 import io.github.pete_builds.vcrx.net.ApiJson
+import io.github.pete_builds.vcrx.net.Item
+import io.github.pete_builds.vcrx.net.Pick
 import io.github.pete_builds.vcrx.net.PicksOptions
 import io.github.pete_builds.vcrx.net.PicksPerson
 import io.github.pete_builds.vcrx.net.PicksRequest
@@ -39,6 +41,9 @@ class PicksTest {
     private val answers = HashMap<String, String?>()
     private val scope = CoroutineScope(Dispatchers.Unconfined)
 
+    /** Requests refused with a 403 and this code. */
+    private val refused = HashMap<String, String>()
+
     /** Set, it keeps the next answer on its way until released. */
     private val slow = AtomicReference<CountDownLatch?>()
 
@@ -48,9 +53,10 @@ class PicksTest {
             val key = "${request.method} ${request.url.encodedPath.removePrefix("/api/v1")}"
             sent += "$key ${Buffer().also { request.body?.writeTo(it) }.readUtf8()}".trim()
             val body = if (key in answers) answers[key] ?: throw IOException("down") else null
+            val code = refused[key]
             slow.getAndSet(null)?.await(5, TimeUnit.SECONDS)
-            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(if (body == null) 404 else 200).message("answer")
-                .body((body ?: """{"error":"not_found","message":"Not found."}""").toResponseBody("application/json".toMediaType())).build()
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(if (code != null) 403 else if (body == null) 404 else 200).message("answer")
+                .body((body.takeIf { code == null } ?: """{"error":"${code ?: "not_found"}","message":"Not this time."}""").toResponseBody("application/json".toMediaType())).build()
         }.build(),
         { "http://192.168.1.20:3750" }, ApiJson, { null },
     ) {}
@@ -69,7 +75,21 @@ class PicksTest {
 
     private fun model(): PicksModel {
         answers[OPTIONS] = """{"genres":["Drama"],"decades":[1990],"people":[{"id":5,"name":"Sam","kid":false,"color":"#112233","avatar_url":null}],"sharing":{"on":false,"can_change":true}}"""
-        return PicksModel(api, scope).also { m -> m.settle { it.options != null } }
+        return opened().also { m -> m.settle { it.options != null } }
+    }
+
+    /** As a screen does each time it comes to the front, the first time included. */
+    private fun opened() = PicksModel(api, scope).also { it.lookAgain() }
+
+    /** Holds the next answer on its way while [meanwhile] happens, then lets everything come in. */
+    private fun PicksModel.held(ask: PicksModel.() -> Unit, meanwhile: PicksModel.() -> Unit) {
+        val held = CountDownLatch(1)
+        slow.set(held)
+        ask()
+        while (slow.get() != null) Thread.sleep(5)
+        meanwhile()
+        held.countDown()
+        runBlocking { withTimeout(5_000) { while (scope.coroutineContext.job.children.any()) scope.coroutineContext.job.children.toList().forEach { it.join() } } }
     }
 
     private fun lastAsked(): PicksRequest = ApiJson.decodeFromString(PicksRequest.serializer(), sent.last { it.startsWith(PICKS) }.removePrefix(PICKS).trim())
@@ -146,6 +166,85 @@ class PicksTest {
         m.lookAgain()
         m.settle { it.answer?.picks?.isEmpty() == true }
         assertEquals(asked, sent.count { it.startsWith(PICKS) })
+    }
+
+    /** Away while a question is out: its answer goes by the access and sharing of before. */
+    @Test
+    fun aQuestionStillOutOnTheWayBackIsAskedAgain() {
+        val m = model()
+        m.include(5, true)
+        answer(1, 2)
+        val asked = sent.size
+        m.held({ find() }) {
+            answer(2)
+            lookAgain()
+        }
+        assertEquals(listOf(2L), m.state.value.answer?.picks?.map { it.item.id })
+        assertEquals("the same question, twice", listOf(sent.last(), sent.last()), sent.drop(asked))
+        // The same for a check that was still out, and for the choices.
+        m.held({ lookAgain() }) {
+            answer(7)
+            lookAgain()
+        }
+        assertEquals(listOf(7L), m.state.value.answer?.picks?.map { it.item.id })
+        answers[OPTIONS] = """{"genres":["Drama"],"decades":[],"people":[],"sharing":null}"""
+        val fresh = PicksModel(api, scope)
+        fresh.held({ lookAgain() }) {
+            answers[OPTIONS] = """{"genres":["Western"],"decades":[],"people":[],"sharing":null}"""
+            lookAgain()
+        }
+        assertEquals(listOf("Western"), fresh.state.value.options?.genres)
+    }
+
+    /** Titles dismissed before can be in a library that has closed since. */
+    @Test
+    fun theDismissedListIsNotKeptForAnotherVisit() {
+        val m = model()
+        answers[DISMISSED] = """{"items":[{"id":1,"kind":"movie","title":"Film 1"}]}"""
+        m.loadDismissed()
+        m.settle { it.dismissedBefore?.size == 1 }
+        answers[OPTIONS] = null
+        m.lookAgain()
+        assertNull(m.settle { it.notice != null }.dismissedBefore)
+        m.held({ loadDismissed() }) { lookAgain() }
+        assertNull("one still on its way", m.state.value.dismissedBefore)
+    }
+
+    @Test
+    fun aRefusalBecauseSomeoneStoppedSharingLeadsBackToTheChoices() {
+        val m = model()
+        m.include(5, true)
+        refused[PICKS] = "not_sharing"
+        m.find()
+        m.settle { it.failed != null }
+        answers[OPTIONS] = """{"genres":[],"decades":[],"people":[],"sharing":null}"""
+        m.change()
+        val back = m.settle { it.notice != null }
+        assertNull(back.failed)
+        assertEquals(emptyList<Long>(), back.want.with)
+        assertEquals(emptyList<PicksPerson>(), back.options?.people)
+    }
+
+    @Test
+    fun noMorePeopleThanTheServerTakes() {
+        val m = model()
+        for (id in 1L..11L) m.include(id, true)
+        assertEquals((1L..10L).toList(), m.state.value.want.with)
+        assertTrue(m.state.value.notice.orEmpty().contains("ten"))
+        m.include(3, false)
+        assertNull(m.state.value.notice)
+        m.include(11, true)
+        assertEquals(10, m.state.value.want.with.size)
+        assertNull(m.state.value.notice)
+    }
+
+    /** As the server's reasons do, so one card never says two lengths. */
+    @Test
+    fun aRunningTimeNeverReadsShorterThanItIs() {
+        fun length(ms: Long) = PicksChoices.facts(Pick(Item(id = 1, kind = "movie", title = "Film", runtimeMs = ms))).single()
+        assertEquals("30 min", length(29 * 60_000L + 45_000))
+        assertEquals("30 min", length(30 * 60_000L))
+        assertEquals("31 min", length(30 * 60_000L + 1))
     }
 
     @Test
@@ -295,7 +394,7 @@ class PicksTest {
 
     @Test
     fun anOlderServerIsAFailureTheScreenCanShow() {
-        val m = PicksModel(api, scope)
+        val m = opened()
         assertEquals(404, (m.settle { it.failed != null }.failed as ApiException.Http).status)
         assertNull(m.state.value.options)
     }
@@ -349,5 +448,6 @@ class PicksTest {
     private companion object {
         const val OPTIONS = "GET /picks/options"
         const val PICKS = "POST /picks"
+        const val DISMISSED = "GET /picks/dismissed"
     }
 }

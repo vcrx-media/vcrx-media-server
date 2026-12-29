@@ -59,10 +59,11 @@ fun EmptyView(title: String, detail: String? = null, modifier: Modifier = Modifi
 
 /**
  * A failure with a way out. Unreachable servers get Retry and Change server, since
- * the address may simply be wrong or the server down; anything else gets Retry.
+ * the address may simply be wrong or the server down; anything else gets Retry
+ * and, where the page has one, [another] way out.
  */
 @Composable
-fun ErrorView(error: Throwable, onRetry: () -> Unit, modifier: Modifier = Modifier) {
+fun ErrorView(error: Throwable, onRetry: () -> Unit, modifier: Modifier = Modifier, another: Pair<String, () -> Unit>? = null) {
     val actions = LocalAppActions.current
     if (error is ApiException.Unreachable) {
         MessageView(
@@ -78,6 +79,7 @@ fun ErrorView(error: Throwable, onRetry: () -> Unit, modifier: Modifier = Modifi
             detail = error.message ?: error.javaClass.simpleName,
             modifier = modifier,
             primary = "Retry" to onRetry,
+            secondary = another,
         )
     }
 }

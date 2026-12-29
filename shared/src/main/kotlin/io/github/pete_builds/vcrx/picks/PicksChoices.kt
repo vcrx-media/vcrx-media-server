@@ -74,7 +74,7 @@ object PicksChoices {
         return listOfNotNull(
             pick.item.year?.toString(),
             pick.contentRating,
-            play.runtimeMs?.let { "${it / 60_000} min" },
+            play.runtimeMs?.let { "${(it + 59_999) / 60_000} min" }, // up, as in the server's reasons
             pick.genres.take(3).joinToString(", "),
         ).filter { it.isNotBlank() }
     }

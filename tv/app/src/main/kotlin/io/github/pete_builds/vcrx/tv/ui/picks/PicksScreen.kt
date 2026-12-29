@@ -78,8 +78,24 @@ class PicksFocus {
         val name = wanted ?: last
         wanted = when {
             picks == null -> name.takeIf { it == DISMISSED } ?: FIND
-            name == FOOT || name == CHANGE -> name.takeIf { picks.isNotEmpty() } ?: FIRST_PICK
-            else -> name?.takeIf { picks.any { p -> name.endsWith("-${p.item.id}") } } ?: FIRST_PICK
+            name != null && name != FIRST_PICK && rowOf(name, picks) != null -> name
+            else -> picks.firstOrNull()?.let { play(it.item.id) } ?: FIRST_PICK
+        }
+    }
+
+    /** The list of dismissed titles goes, and with it a button of its that had the remote. */
+    fun leaveDismissed() {
+        if (last?.startsWith(TAKE_BACK) == true) wanted = DISMISSED
+    }
+
+    companion object {
+        /** The Play button of a pick, wherever the pick stands. */
+        fun play(itemId: Long) = "play-$itemId"
+
+        /** Where the control [name] is in the list of [picks]: the heading is with the first one, the buttons follow the last. */
+        fun rowOf(name: String, picks: List<Pick>): Int? = when (name) {
+            FIRST_PICK, FOOT, CHANGE -> (picks.size + 1).takeIf { picks.isEmpty() == (name == FIRST_PICK) }
+            else -> picks.indexOfFirst { name.endsWith("-${it.item.id}") }.takeIf { it >= 0 }?.let { if (it == 0) 0 else it + 1 }
         }
     }
 }
@@ -97,8 +113,10 @@ internal fun PicksFocus.target(name: String, requester: FocusRequester = remembe
 internal const val FIND = "find"
 internal const val FOOT = "foot"
 internal const val CHANGE = "change"
+internal const val CHANGE_CHOICES = "Change choices"
 private const val MORE = "more"
 private const val DISMISSED = "dismissed"
+private const val TAKE_BACK = "take-back-"
 
 /** "What should we watch?": one press for a few picks, or choices first. Back leaves from anywhere on it. */
 @Composable
@@ -108,19 +126,24 @@ fun PicksScreen() {
     // Back from the player, Details or a new visit: the picks are asked about again.
     var looked by remember { mutableStateOf(false) }
     LifecycleResumeEffect(vm) {
+        vm.focus.leaveDismissed()
         vm.model.lookAgain()
         looked = true
         onPauseOrDispose { }
     }
     // Once the page is drawn again, the control that had the remote takes it.
-    LaunchedEffect(state.asking) { if (!state.asking) vm.focus.comeBack(state.answer?.picks) }
+    LaunchedEffect(state.asking, state.answer) { if (!state.asking) vm.focus.comeBack(state.answer?.picks) }
     Box(Modifier.fillMaxSize().background(Black)) {
         val options = state.options
         val failed = state.failed
         val answer = state.answer
         when {
             state.asking || (answer != null && !looked) -> LoadingView()
-            failed != null -> ErrorView(failed, onRetry = { vm.focus.wanted = if (options == null) FIND else FIRST_PICK; vm.model.retry() })
+            failed != null -> ErrorView(
+                failed,
+                onRetry = { vm.focus.wanted = if (options == null) FIND else FIRST_PICK; vm.model.retry() },
+                another = if (options == null) null else CHANGE_CHOICES to { vm.focus.wanted = FIND; vm.model.change() },
+            )
             options == null -> LoadingView()
             answer != null -> PicksResults(vm, state, options, answer)
             else -> Choices(vm, state, options)
@@ -146,6 +169,7 @@ private fun Choices(vm: PicksViewModel, state: PicksState, options: PicksOptions
                 BrandButton("Find something", { find(false) }, focus.target(FIND), primary = true, icon = Icons.Filled.Search)
                 BrandButton("Surprise me", { find(true) }, icon = Icons.Filled.Star)
             }
+            state.notice?.let { Text(it, style = MaterialTheme.typography.bodyLarge, color = White) }
         }
         // A focused row near the bottom keeps clear of the screen's edge, its ring whole.
         CompositionLocalProvider(LocalBringIntoViewSpec provides remember(density) { revealWithMargin(with(density) { 48.dp.toPx() }) }) {
@@ -194,8 +218,7 @@ private fun LazyListScope.dismissed(vm: PicksViewModel, state: PicksState) {
     item(key = DISMISSED) {
         Column(Modifier.padding(horizontal = 48.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             BrandButton("Dismissed titles", { vm.model.loadDismissed() }, vm.focus.target(DISMISSED))
-            val line = state.notice ?: "You have not dismissed anything.".takeIf { state.dismissedBefore?.isEmpty() == true }
-            if (line != null) Text(line, style = MaterialTheme.typography.bodyMedium, color = Gray)
+            if (state.dismissedBefore?.isEmpty() == true) Text("You have not dismissed anything.", style = MaterialTheme.typography.bodyMedium, color = Gray)
         }
     }
     items(state.dismissedBefore.orEmpty(), key = { "dismissed-${it.id}" }) { item ->
@@ -203,7 +226,7 @@ private fun LazyListScope.dismissed(vm: PicksViewModel, state: PicksState) {
             // The button goes with its title, so focus moves off it first.
             vm.focus.wanted = DISMISSED
             vm.model.undo(item.id)
-        }, Modifier.padding(start = 48.dp))
+        }, Modifier.padding(start = 48.dp).then(vm.focus.target("$TAKE_BACK${item.id}")))
     }
 }
 

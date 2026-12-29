@@ -81,11 +81,8 @@ class PicksModel(private val api: ServerApi, private val scope: CoroutineScope) 
 
     private var saving: Job? = null
     private var job: Job? = null
+    private var listing: Job? = null
     private var last: () -> Unit = ::load
-
-    init {
-        load()
-    }
 
     /** Asks what can be chosen. */
     private fun load() = ask(::load) {
@@ -96,7 +93,9 @@ class PicksModel(private val api: ServerApi, private val scope: CoroutineScope) 
     fun choose(choice: PicksChoice) = _state.update { it.copy(want = choice.choose(it.want)) }
 
     fun include(personId: Long, on: Boolean) = _state.update {
-        it.copy(want = it.want.copy(with = if (on) it.want.with - personId + personId else it.want.with - personId))
+        val others = it.want.with - personId
+        if (on && others.size >= MAX_WITH) it.copy(notice = TOO_MANY)
+        else it.copy(want = it.want.copy(with = if (on) others + personId else others), notice = null)
     }
 
     /** A new question, with a new shuffle. Surprise me asks for any mood. */
@@ -117,15 +116,23 @@ class PicksModel(private val api: ServerApi, private val scope: CoroutineScope) 
     fun retry() = last()
 
     /**
-     * The page is in front again, after the player, another page or the TV's
-     * sleep. What may show can have changed since, and so has the place to
-     * resume from: no pick shows until the server has answered for it.
+     * The page is in front: for the first time, or again after the player, another
+     * page or the TV's sleep. What may show can have changed since, and so has the
+     * place to resume from: no pick shows until the server has answered for it. A
+     * question still out is asked again, since its answer can be from before.
      */
     fun lookAgain() {
+        listing?.cancel()
+        _state.update { it.copy(dismissedBefore = null) }
         val before = _state.value
-        if (before.options == null || before.asking) return
-        if (before.answer == null) small { readOptions() } else ask(::lookAgain) { if (readOptions()) askAboutPicks() }
+        when {
+            before.options == null || before.asking -> last()
+            before.answer == null -> small { readOptions() }
+            else -> checkPicks()
+        }
     }
+
+    private fun checkPicks(): Unit = ask(::checkPicks) { if (readOptions()) askAboutPicks() }
 
     /** False when someone included no longer shares, which ends the picks made together. */
     private suspend fun readOptions(): Boolean {
@@ -156,10 +163,12 @@ class PicksModel(private val api: ServerApi, private val scope: CoroutineScope) 
         }
     }
 
-    /** Back to the choices, as they were. */
+    /** Back to the choices, as they were; without whoever does not share any more, when that was refused. */
     fun change() {
         job?.cancel()
+        val refused = (_state.value.failed as? ApiException.Http)?.code == NOT_SHARING
         _state.update { it.copy(answer = null, asking = false, failed = null, notice = null) }
+        if (refused) small { readOptions() }
     }
 
     fun dismiss(pick: Pick) {
@@ -179,7 +188,8 @@ class PicksModel(private val api: ServerApi, private val scope: CoroutineScope) 
     }
 
     fun loadDismissed() {
-        small {
+        listing?.cancel()
+        listing = small {
             val items = api.dismissedPicks()
             _state.update { it.copy(dismissedBefore = items) }
         }
@@ -225,6 +235,10 @@ class PicksModel(private val api: ServerApi, private val scope: CoroutineScope) 
     }
 
     private companion object {
+        /** The most other people the server takes. */
+        const val MAX_WITH = 10
+        const val TOO_MANY = "You can include ten other people at most."
+        const val NOT_SHARING = "not_sharing"
         const val STOPPED_SHARING = "Someone you picked is not sharing picks any more. Choose who is watching again."
     }
 }

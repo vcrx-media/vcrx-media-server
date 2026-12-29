@@ -55,7 +55,7 @@ import io.github.pete_builds.vcrx.tv.ui.theme.Gray
 import io.github.pete_builds.vcrx.tv.ui.theme.White
 import kotlinx.coroutines.launch
 
-/** The first pick's Play, or with no picks the first button. */
+/** The first pick's Play, or with no picks the first button: [PicksFocus.comeBack] says which. */
 internal const val FIRST_PICK = "first"
 
 /** The picks, large, one under the other; the one the remote is on sits at the top. */
@@ -68,6 +68,9 @@ internal fun PicksResults(vm: PicksViewModel, state: PicksState, options: PicksO
     val snap = { at: Int -> Modifier.onFocusChanged { if (it.hasFocus) scope.launch { list.animateScrollToItem(at) } } }
     // A dismissal that did not work leaves its button, and focus, where they were.
     LaunchedEffect(state.notice) { if (state.notice != null) focus.wanted = null }
+    // A row out of sight is not there to take the remote: the list goes to it first.
+    val row = focus.wanted?.let { PicksFocus.rowOf(it, answer.picks) }
+    LaunchedEffect(row) { if (row != null) list.scrollToItem(row) }
     val actions = LocalAppActions.current
     CompositionLocalProvider(
         LocalBringIntoViewSpec provides RowsSnapThemselves,
@@ -86,7 +89,7 @@ internal fun PicksResults(vm: PicksViewModel, state: PicksState, options: PicksO
             itemsIndexed(answer.picks, key = { _, pick -> pick.item.id }) { i, pick ->
                 // With the first pick the heading, and what had to be dropped, stay in sight.
                 Box(snap(if (i == 0) 0 else i + 1)) {
-                    if (pick.item.id in state.dismissed) Dismissed(vm, pick, first = i == 0) else PickCard(vm, pick, first = i == 0)
+                    if (pick.item.id in state.dismissed) Dismissed(vm, pick) else PickCard(vm, pick)
                 }
             }
             item(key = "foot") {
@@ -103,7 +106,7 @@ internal fun PicksResults(vm: PicksViewModel, state: PicksState, options: PicksO
                                 if (state.more) vm.model.others() else vm.model.startAgain()
                             }, first, primary = true)
                         }
-                        BrandButton("Change choices", {
+                        BrandButton(CHANGE_CHOICES, {
                             focus.wanted = FIND
                             vm.model.change()
                         }, (if (asks) focus.target(CHANGE) else first).focusProperties { right = FocusRequester.Cancel })
@@ -115,12 +118,11 @@ internal fun PicksResults(vm: PicksViewModel, state: PicksState, options: PicksO
 }
 
 @Composable
-private fun PickCard(vm: PicksViewModel, pick: Pick, first: Boolean) {
+private fun PickCard(vm: PicksViewModel, pick: Pick) {
     val actions = LocalAppActions.current
     val item = pick.item
     val play = pick.episode ?: item
     val code = pick.episode?.let(::episodeCode)
-    val name = if (first) FIRST_PICK else "play-${item.id}"
     Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
         Box(Modifier.width(360.dp).aspectRatio(16f / 9f)) {
             Artwork(item.id, if (item.hasBackdrop) "backdrop" else "poster", item.hasBackdrop || item.hasPoster, item.title, 960)
@@ -141,8 +143,9 @@ private fun PickCard(vm: PicksViewModel, pick: Pick, first: Boolean) {
             val main = remember { FocusRequester() }
             Row(Modifier.padding(top = 6.dp).focusRestorer(main).focusGroup(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 BrandButton(listOfNotNull(if (pick.resumes) "Resume" else "Play", code).joinToString(" "), {
-                    actions.play(play.id, playTitle(play), resume = pick.resumes)
-                }, vm.focus.target(name, main), primary = true, icon = Icons.Filled.PlayArrow)
+                    // From the beginning, as on its own page, so the profile's trailers come first.
+                    actions.play(play.id, playTitle(play), fromStart = !pick.resumes, resume = pick.resumes)
+                }, vm.focus.target(PicksFocus.play(item.id), main), primary = true, icon = Icons.Filled.PlayArrow)
                 BrandButton("Details", { actions.openDetails(item.id, episodeId = pick.episode?.id) }, vm.focus.target("details-${item.id}"), icon = Icons.Filled.Info)
                 BrandButton("Not this", {
                     vm.focus.wanted = "undo-${item.id}"
@@ -154,12 +157,12 @@ private fun PickCard(vm: PicksViewModel, pick: Pick, first: Boolean) {
 }
 
 @Composable
-private fun Dismissed(vm: PicksViewModel, pick: Pick, first: Boolean) {
+private fun Dismissed(vm: PicksViewModel, pick: Pick) {
     val id = pick.item.id
     Row(horizontalArrangement = Arrangement.spacedBy(24.dp), verticalAlignment = Alignment.CenterVertically) {
         Text("${pick.item.title} will not be picked for you again.", style = MaterialTheme.typography.bodyLarge, color = White)
         BrandButton("Undo", {
-            vm.focus.wanted = if (first) FIRST_PICK else "play-$id"
+            vm.focus.wanted = PicksFocus.play(id)
             vm.model.undo(id)
         }, vm.focus.target("undo-$id"))
     }
