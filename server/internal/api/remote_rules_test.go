@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/pete-builds/vcrx-media-server/server/internal/admin"
+	"github.com/pete-builds/vcrx-media-server/server/internal/auth"
 	"github.com/pete-builds/vcrx-media-server/server/internal/remote"
 )
 
@@ -322,4 +324,55 @@ func TestRemoteOffKeepsWhatTheTVControls(t *testing.T) {
 	}
 	both.ev.ends("remote control was turned off")
 	f.refused("the same press again", f.call("POST", path, both.tok, press), 409, "duplicate_command")
+}
+
+// A switch whose new sign-in ends before the phones have moved: SQLite gives its
+// row id to the next sign-in, which is some other device.
+func TestRemotePairingsNeverMoveToAnotherSignIn(t *testing.T) {
+	t.Parallel()
+	f := newRemoteFixture(t)
+	ctx := context.Background()
+	tv := f.tv("pete", "Den TV")
+	phone := f.signIn("pete", "Phone")
+	id := tv.pair(phone)
+	old, err := f.srv.Auth.Authenticate(ctx, tv.tok, "192.168.1.9")
+	if err != nil {
+		t.Fatal(err)
+	}
+	newSignIn := func(device string) auth.Session {
+		_, s, err := f.srv.Auth.SignInAs(ctx, "pete", deviceJSON{Name: device}.device(), "192.168.1.9")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	onTV := func() string {
+		p, err := f.srv.Remotes.Get(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p.TV.Device
+	}
+
+	gone := newSignIn("Den TV, switched")
+	if err := f.srv.Auth.Logout(ctx, gone.ID); err != nil {
+		t.Fatal(err)
+	}
+	if other := newSignIn("Study laptop"); other.ID != gone.ID {
+		t.Fatalf("the row id was not used again (%d, then %d), so this proves nothing", gone.ID, other.ID)
+	}
+	f.srv.carryRemotes(ctx, old.Key, gone)
+	if on := onTV(); on != "Den TV" {
+		t.Errorf("the phone now controls %q", on)
+	}
+	// Nor to a sign-in that is another person's.
+	wrong := newSignIn("Den TV, switched again")
+	wrong.User.ID = f.userID("friend")
+	if err := f.srv.Remotes.Move(ctx, id, remote.TVIdentity{Session: wrong.Key, UserID: wrong.User.ID}); !errors.Is(err, remote.ErrNotPaired) {
+		t.Errorf("moved to another person's sign-in: %v", err)
+	}
+	f.srv.carryRemotes(ctx, old.Key, newSignIn("Den TV, at last"))
+	if on := onTV(); on != "Den TV, at last" {
+		t.Errorf("control: after a switch the phone controls %q", on)
+	}
 }
