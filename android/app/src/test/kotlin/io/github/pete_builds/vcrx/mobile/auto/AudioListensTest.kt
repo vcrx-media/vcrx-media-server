@@ -146,6 +146,30 @@ class AudioListensTest {
         assertEquals(listOf("t3 stop 0"), sent)
     }
 
+    /** The next queue may hold the same track, and by then the server may have ended the old listen. */
+    @Test(timeout = 10_000)
+    fun anInvitedDevicesLateAnswerIsClosedWhenItsQueueIsGone() {
+        listens.streamOnly(true)
+        startSlowly {
+            listens.end(200, 0)
+            listens.closeUnplayed()
+        }
+        assertEquals(listOf("t3 stop 0"), sent)
+        listens.closeUnplayed()
+        assertEquals("closed once", listOf("t3 stop 0"), sent)
+        start(AudioKind.Music, 3)
+        assertEquals("the new queue asks again", 2, server.asked.size)
+    }
+
+    @Test(timeout = 10_000)
+    fun anInvitedDevicesLateAnswerServesTheWayBackInTheSameQueue() {
+        listens.streamOnly(true)
+        startSlowly { listens.end(200, 0) }
+        start(AudioKind.Music, 3)
+        assertEquals(listOf("t3 start 0"), sent)
+        assertEquals(1, server.asked.size)
+    }
+
     /** The stream began ten minutes into the file, and the player counts from there. */
     @Test
     fun aConvertedBookFileReportsProgressFromTheStartOfTheFile() {

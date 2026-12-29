@@ -24,6 +24,7 @@ services:
       - /tmp:size=64m
     environment:
       VCRX_PORT: "3750"
+      VCRX_INSTALL: synology # Settings shows the update steps for a Synology
       TZ: America/New_York # CHANGE
     volumes:
       - /volume1/docker/vcrx/config:/config

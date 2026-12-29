@@ -41,6 +41,7 @@ const (
 var ratedCTE = `rated AS (SELECT r.item_id AS id,
 		COALESCE(MAX(CASE WHEN r.source = 'imdb' AND r.votes >= ` + strconv.Itoa(imdbMinVotes) + ` THEN r.value END),
 			MAX(CASE WHEN r.source = 'tmdb' AND r.votes >= ` + strconv.Itoa(tmdbMinVotes) + ` THEN r.value END)) AS score,
+		CASE WHEN MAX(r.source = 'imdb' AND r.votes >= ` + strconv.Itoa(imdbMinVotes) + `) THEN 'IMDb' ELSE 'TMDb' END AS source,
 		MAX(COALESCE(r.votes, 0)) AS votes
 	FROM item_ratings r WHERE r.source IN ('imdb', 'tmdb') GROUP BY r.item_id)`
 

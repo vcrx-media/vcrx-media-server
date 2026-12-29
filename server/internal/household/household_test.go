@@ -284,3 +284,58 @@ func TestAvatar(t *testing.T) {
 		t.Fatal("avatar version kept after delete")
 	}
 }
+
+// Only an adult's profile in the household shares its own picks, by the write
+// itself, and leaving the household always ends sharing.
+func TestSharedPicksFollowTheProfile(t *testing.T) {
+	s, a := newStore(t)
+	ctx := context.Background()
+	u, err := a.CreateUser(ctx, "friend", "friendpass1", "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	yes, no := true, false
+	apply := func(up Update) {
+		t.Helper()
+		if err := s.Apply(ctx, u.ID, up); err != nil {
+			t.Fatal(err)
+		}
+	}
+	shared := func(what string, want bool) {
+		t.Helper()
+		p, err := s.Get(ctx, u.ID)
+		if err != nil || p.SharedPicks != want {
+			t.Errorf("%s: shared %v, %v, want %v", what, p.SharedPicks, err, want)
+		}
+	}
+	refused := func(what string) {
+		t.Helper()
+		if err := s.SetSharedPicks(ctx, u.ID, true); !errors.Is(err, ErrNotYours) {
+			t.Errorf("%s: %v, want ErrNotYours", what, err)
+		}
+		shared(what, false)
+	}
+	refused("outside the household")
+	apply(Update{Household: &yes, Kid: &yes})
+	refused("a kid's")
+	apply(Update{Kid: &no})
+	if _, err := s.DB.ExecContext(ctx, `UPDATE users SET disabled = 1 WHERE id = ?`, u.ID); err != nil {
+		t.Fatal(err)
+	}
+	refused("disabled")
+	if _, err := s.DB.ExecContext(ctx, `UPDATE users SET disabled = 0 WHERE id = ?`, u.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetSharedPicks(ctx, u.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	shared("an adult member", true)
+	apply(Update{Kid: &yes})
+	shared("now a kid's", false)
+	apply(Update{SharedPicks: &yes})
+	shared("an admin's yes for a kid", true)
+	apply(Update{Household: &no, SharedPicks: &yes})
+	shared("leaving with a yes in the same change", false)
+	apply(Update{Household: &yes})
+	shared("back in the household", false)
+}
