@@ -143,7 +143,7 @@ private fun PickCard(vm: PicksViewModel, pick: Pick, first: Boolean) {
                 BrandButton(listOfNotNull(if (pick.resumes) "Resume" else "Play", code).joinToString(" "), {
                     actions.play(play.id, playTitle(play), resume = pick.resumes)
                 }, vm.focus.target(name, main), primary = true, icon = Icons.Filled.PlayArrow)
-                BrandButton("Details", { actions.openDetails(item.id) }, vm.focus.target("details-${item.id}"), icon = Icons.Filled.Info)
+                BrandButton("Details", { actions.openDetails(item.id, episodeId = pick.episode?.id) }, vm.focus.target("details-${item.id}"), icon = Icons.Filled.Info)
                 BrandButton("Not this", {
                     vm.focus.wanted = "undo-${item.id}"
                     vm.model.dismiss(pick)

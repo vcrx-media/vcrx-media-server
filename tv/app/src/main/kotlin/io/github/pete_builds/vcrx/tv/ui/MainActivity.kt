@@ -184,7 +184,7 @@ class MainActivity : ComponentActivity() {
                 composable<DetailsRoute> { entry ->
                     val route = entry.toRoute<DetailsRoute>()
                     CompositionLocalProvider(LocalAppActions provides if (route.alone) actions.alone() else actions) {
-                        DetailsScreen(route.itemId, route.fromContinue)
+                        DetailsScreen(route.itemId, route.fromContinue, route.episodeId.takeIf { it >= 0 })
                     }
                 }
                 composable<CollectionRoute> { entry ->

@@ -79,7 +79,7 @@ A trailer before a film, and the next episode after one, go by the rules of the 
 
 The address of the player carries this (`just=1`), and so does the pick's own page, for the Play buttons on it. For a show that page also carries the episode that was picked (`episode=`), so Play there starts the episode that is open to everyone. The show's usual next episode goes by the rules of the person signed in alone. A title opened in another way, such as from Home, plays as usual.
 
-The TV app keeps to the same rule, for the pick and for its Details page. The phone app plays no trailers and no next episode by itself.
+The TV app keeps to the same rule, for the pick and for its Details page, which opens on the picked episode of a show. The phone app plays no trailers and no next episode by itself.
 
 ## Speed
 

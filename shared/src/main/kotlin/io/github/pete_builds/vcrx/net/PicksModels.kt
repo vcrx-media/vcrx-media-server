@@ -23,8 +23,8 @@ data class PicksRequest(
     val seed: Long? = null,
     /** Titles already shown. */
     val exclude: List<Long> = emptyList(),
-    /** Set, it asks only which of these picks from before may still show, as they are now. */
-    val only: List<Long> = emptyList(),
+    /** Set, it asks only which of these picks from before may still show, as they are now; empty asks about none. */
+    val only: List<Long>? = null,
 )
 
 @Serializable

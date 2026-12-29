@@ -259,6 +259,41 @@ class PicksTest {
     }
 
     @Test
+    fun optionsFromBeforeAChangeOfSharingDoNotUndoIt() {
+        val m = model()
+        answers["PUT /me/shared-picks"] = "{}"
+        val held = CountDownLatch(1)
+        slow.set(held)
+        m.lookAgain()
+        while (slow.get() != null) Thread.sleep(5)
+        m.setSharing(true)
+        m.settle { it.options?.sharing?.on == true }
+        answers[OPTIONS] = answers[OPTIONS]!!.replace(""""on":false""", """"on":true""")
+        held.countDown()
+        runBlocking { withTimeout(5_000) { scope.coroutineContext.job.children.toList().forEach { it.join() } } }
+        assertEquals(true, m.state.value.options?.sharing?.on)
+    }
+
+    @Test
+    fun thePageOfAPickedShowStartsAtTheEpisodePicked() = runBlocking {
+        answers["GET /items/9"] = """{"id":9,"kind":"show","title":"A Show","next_episode":{"id":92,"kind":"episode","title":"For adults"}}"""
+        answers["GET /items/91"] = """{"id":91,"kind":"episode","title":"For everyone","parent_id":90}"""
+        assertEquals(91L, api.itemWithPick(9, 91).nextEpisode?.id)
+        assertEquals("not from a pick: the show's own", 92L, api.itemWithPick(9, null).nextEpisode?.id)
+        answers.remove("GET /items/91")
+        assertTrue("gone: never the show's own instead", runCatching { api.itemWithPick(9, 91) }.exceptionOrNull() is ApiException.Http)
+    }
+
+    @Test
+    fun aNewQuestionDoesNotAskAboutNone() {
+        val m = model()
+        answer(1)
+        m.find()
+        m.settle { it.answer != null }
+        assertFalse(sent.last { it.startsWith(PICKS) }.contains("only"))
+    }
+
+    @Test
     fun anOlderServerIsAFailureTheScreenCanShow() {
         val m = PicksModel(api, scope)
         assertEquals(404, (m.settle { it.failed != null }.failed as ApiException.Http).status)

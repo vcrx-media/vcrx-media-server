@@ -62,6 +62,14 @@ data class PicksState(
 }
 
 /**
+ * A title for its own page. Opened from a pick of a show, its next episode is the
+ * one picked, which everyone there may see; the show's own goes by the rules of
+ * the person signed in alone. Fails when that episode is gone, never falling back.
+ */
+suspend fun ServerApi.itemWithPick(id: Long, episodeId: Long?): Item =
+    item(id).let { if (episodeId == null) it else it.copy(nextEpisode = item(episodeId)) }
+
+/**
  * "What should we watch?" for both apps: what is chosen, the server's answer, and
  * what happens to it. The server picks; the only thing kept here for "Show me
  * others" is the seed and the titles already shown. Picks shown before are asked
@@ -121,8 +129,13 @@ class PicksModel(private val api: ServerApi, private val scope: CoroutineScope) 
 
     /** False when someone included no longer shares, which ends the picks made together. */
     private suspend fun readOptions(): Boolean {
-        saving?.join()
-        val options = api.picksOptions()
+        var options: PicksOptions
+        do {
+            // A change of sharing made meanwhile: these options may be from before it.
+            val change = saving
+            change?.join()
+            options = api.picksOptions()
+        } while (saving !== change)
         val with = _state.value.want.with.filter { id -> options.people.any { it.id == id } }
         val same = with == _state.value.want.with
         _state.update {
@@ -136,7 +149,7 @@ class PicksModel(private val api: ServerApi, private val scope: CoroutineScope) 
         val state = _state.value
         val answer = state.answer ?: return
         val ids = answer.picks.map { it.item.id } - state.dismissed
-        // With no ids it would be a new question.
+        // No need to ask about none.
         val now = if (ids.isEmpty()) answer.copy(picks = emptyList()) else api.picks(state.want.copy(seed = answer.seed, only = ids))
         _state.update {
             it.copy(answer = answer.copy(picks = now.picks, restricted = now.restricted, empty = now.empty, message = now.message), dismissed = emptySet())

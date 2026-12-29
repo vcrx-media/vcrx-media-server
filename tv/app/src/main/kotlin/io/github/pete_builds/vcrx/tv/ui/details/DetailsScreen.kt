@@ -84,6 +84,7 @@ import io.github.pete_builds.vcrx.net.ApiException
 import io.github.pete_builds.vcrx.net.relatedItems
 import io.github.pete_builds.vcrx.net.Item
 import io.github.pete_builds.vcrx.net.Version
+import io.github.pete_builds.vcrx.picks.itemWithPick
 import io.github.pete_builds.vcrx.tv.settings.ResumeMode
 import io.github.pete_builds.vcrx.tv.ui.LocalAppActions
 import io.github.pete_builds.vcrx.tv.ui.components.BrandButton
@@ -104,7 +105,7 @@ import io.github.pete_builds.vcrx.tv.ui.theme.White
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-class DetailsViewModel(private val graph: AppGraph, private val itemId: Long) : ViewModel() {
+class DetailsViewModel(private val graph: AppGraph, private val itemId: Long, private val episodeId: Long?) : ViewModel() {
     /** Settings > Playback > Resume, which orders the play buttons. */
     val resumeMode: ResumeMode get() = graph.preferences.current.playback.resume
 
@@ -145,7 +146,7 @@ class DetailsViewModel(private val graph: AppGraph, private val itemId: Long) : 
         if (!quiet) state = LoadState.Loading
         viewModelScope.launch {
             try {
-                val item = graph.api.item(itemId)
+                val item = graph.api.itemWithPick(itemId, episodeId)
                 when (item.kind) {
                     "show" -> {
                         seasons = graph.api.children(item.id)
@@ -234,8 +235,8 @@ class DetailsViewModel(private val graph: AppGraph, private val itemId: Long) : 
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun DetailsScreen(itemId: Long, fromContinue: Boolean = false) {
-    val vm = graphViewModel(key = "details:$itemId") { DetailsViewModel(it, itemId) }
+fun DetailsScreen(itemId: Long, fromContinue: Boolean = false, episodeId: Long? = null) {
+    val vm = graphViewModel(key = "details:$itemId") { DetailsViewModel(it, itemId, episodeId) }
     // The resume position changes during playback, which runs in its own activity.
     LifecycleResumeEffect(vm) {
         vm.refreshIfStale()
