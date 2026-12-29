@@ -180,20 +180,21 @@ const (
 // these bound it: how long one look may take, how many run at once, and how
 // long a request waits for its turn.
 const (
-	canvasTries     = 5 * time.Second
-	inspections     = 2
-	inspectWait     = 15 * time.Second
-	startTries      = 10 * time.Second
-	unsureFor       = 10 * time.Minute
-	headerFailedFor = time.Minute
-	factsEntries    = 1000
+	canvasTries  = 5 * time.Second
+	inspections  = 2
+	inspectWait  = 15 * time.Second
+	startTries   = 10 * time.Second
+	unsureFor    = 10 * time.Minute
+	failedFor    = time.Minute
+	factsEntries = 1000
 )
 
 // subtitleFacts is what a look at one stream found: a subtitle sidecar's first
 // cue, and as w and h the canvas size or the video's sample aspect ratio, 0
 // when unknown. A look that found no size may only
 // have run out of time (a disk waking up), so it is kept until until and no
-// longer; zero is for good.
+// longer; zero is for good. A run that failed says nothing about the track and
+// is kept only for failedFor.
 type subtitleFacts struct {
 	start float64
 	w, h  int
@@ -219,7 +220,7 @@ func (s *Service) InspectSubtitle(ctx context.Context, o Options) error {
 		var err error
 		if f.w, f.h, err = s.pixelShape(ctx, o.Path); err != nil {
 			// Reading a header is cheap: ask again soon.
-			f.until = time.Now().Add(headerFailedFor)
+			f.until = time.Now().Add(failedFor)
 		}
 		return f, ctx.Err()
 	})
@@ -310,6 +311,7 @@ func (s *Service) knownFacts(key string) (subtitleFacts, bool) {
 
 func (s *Service) lookAt(ctx context.Context, t *Subtitle, file, sel string) (subtitleFacts, error) {
 	var f subtitleFacts
+	var failed error
 	if t.Sidecar != "" {
 		c, cancel := context.WithTimeout(ctx, startTries)
 		start, err := s.startTime(c, append(t.sidecarArgs(), file)...)
@@ -321,7 +323,7 @@ func (s *Service) lookAt(ctx context.Context, t *Subtitle, file, sel string) (su
 	}
 	switch {
 	case t.Codec != pgsCodec:
-		f.w, f.h = s.streamSize(ctx, t, file, sel)
+		f.w, f.h, failed = s.streamSize(ctx, t, file, sel)
 	case t.Sidecar != "":
 		in, err := os.Open(file)
 		if err != nil {
@@ -330,27 +332,41 @@ func (s *Service) lookAt(ctx context.Context, t *Subtitle, file, sel string) (su
 		defer func() { _ = in.Close() }()
 		f.w, f.h = readCanvas(in)
 	default:
-		f.w, f.h = s.trackCanvas(ctx, file, sel)
+		f.w, f.h, failed = s.trackCanvas(ctx, file, sel)
+	}
+	if failed != nil {
+		f.until = time.Now().Add(failedFor)
 	}
 	// A look cut short by the request says nothing about the track.
 	return f, ctx.Err()
 }
 
 // trackCanvas reads a PGS track inside a media file up to the first packet
-// that states the canvas size, 0, 0 if none comes in time.
-func (s *Service) trackCanvas(ctx context.Context, file, sel string) (int, int) {
+// that states the canvas size, 0, 0 if none comes in time. An error means the
+// run failed, not that the track has no size.
+func (s *Service) trackCanvas(ctx context.Context, file, sel string) (int, int, error) {
 	ctx, cancel := context.WithTimeout(ctx, canvasTries)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, s.FFmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-i", file,
 		"-map", "0:"+sel, "-c", "copy", "-flush_packets", "1", "-f", "sup", "pipe:1")
 	out, err := cmd.StdoutPipe()
-	if err != nil || cmd.Start() != nil {
-		return 0, 0
+	if err != nil {
+		return 0, 0, err
+	}
+	if err := cmd.Start(); err != nil {
+		return 0, 0, err
 	}
 	w, h := readCanvas(out)
-	cancel() // the rest of the track is not wanted
-	_ = cmd.Wait()
-	return w, h
+	if w > 0 {
+		cancel() // the rest of the track is not wanted
+		_ = cmd.Wait()
+		return w, h, nil
+	}
+	_, _ = io.Copy(io.Discard, out) // to its end, or the time limit
+	if err := cmd.Wait(); err != nil && ctx.Err() == nil {
+		return 0, 0, err
+	}
+	return 0, 0, nil
 }
 
 // readCanvas reads .sup data until it states a canvas size.
@@ -390,8 +406,9 @@ func pgsCanvas(b []byte) (w, h int, ok bool) {
 	return 0, 0, false
 }
 
-// streamSize is the size a VobSub or DVB track declares, 0, 0 when it does not.
-func (s *Service) streamSize(ctx context.Context, t *Subtitle, file, sel string) (int, int) {
+// streamSize is the size a VobSub or DVB track declares, 0, 0 when it does not
+// or runs out of time. An error means the run failed.
+func (s *Service) streamSize(ctx context.Context, t *Subtitle, file, sel string) (int, int, error) {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	args := []string{"-v", "error"}
@@ -401,14 +418,17 @@ func (s *Service) streamSize(ctx context.Context, t *Subtitle, file, sel string)
 	args = append(args, "-select_streams", sel, "-show_entries", "stream=width,height", "-of", "csv=p=0", file)
 	out, err := exec.CommandContext(ctx, s.FFprobe, args...).Output()
 	if err != nil {
-		return 0, 0
+		if ctx.Err() != nil {
+			return 0, 0, nil
+		}
+		return 0, 0, err
 	}
 	line, _, _ := strings.Cut(strings.TrimSpace(string(out)), "\n")
 	ws, hs, _ := strings.Cut(line, ",")
 	w, errW := strconv.Atoi(ws)
 	h, errH := strconv.Atoi(strings.TrimSuffix(hs, ","))
 	if errors.Join(errW, errH) != nil {
-		return 0, 0
+		return 0, 0, nil
 	}
-	return w, h
+	return w, h, nil
 }

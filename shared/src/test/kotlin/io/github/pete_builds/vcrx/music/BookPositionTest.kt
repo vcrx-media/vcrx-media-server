@@ -43,4 +43,11 @@ class BookPositionTest {
         assertEquals(0.8f, BookPosition.nextSpeed(2.5f), 0f)
         assertEquals(1f, BookPosition.nextSpeed(0.8f), 0f)
     }
+
+    @Test
+    fun aConvertedStreamsPlaceCountsFromTheStartOfItsFile() {
+        assertEquals(605_000L, BookPosition.inFile(600_000, 5_000))
+        assertEquals(600_000L, BookPosition.inFile(600_000, -1))
+        assertEquals(5_000L, BookPosition.inFile(0, 5_000))
+    }
 }

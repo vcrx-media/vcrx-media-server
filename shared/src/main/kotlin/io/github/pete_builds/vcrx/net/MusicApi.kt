@@ -19,6 +19,14 @@ suspend fun ServerApi.musicAlbums(libraryId: Long, sort: String, live: Boolean?,
     return send(Request.Builder().url(url).build(), MusicAlbumPage.serializer())
 }
 
+/** Every artist of the library: the server gives at most 500 at a time. */
+suspend fun ServerApi.allMusicArtists(libraryId: Long, keepRead: Boolean = false): List<MusicArtist> =
+    allPages({ it.id }, keepRead) { offset -> musicArtists(libraryId, limit = 500, offset = offset).let { it.artists to it.total } }
+
+/** Every album of the library by title, live shows among them. */
+suspend fun ServerApi.allMusicAlbums(libraryId: Long, keepRead: Boolean = false): List<MusicAlbum> =
+    allPages({ it.id }, keepRead) { offset -> musicAlbums(libraryId, "title", null, limit = 500, offset = offset).let { it.albums to it.total } }
+
 suspend fun ServerApi.musicArtist(artistId: Long): MusicArtistDetail =
     get("/api/v1/music/artists/$artistId", MusicArtistDetail.serializer())
 

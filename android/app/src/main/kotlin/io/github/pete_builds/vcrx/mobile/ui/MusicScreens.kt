@@ -59,12 +59,13 @@ import io.github.pete_builds.vcrx.mobile.music.SleepTimer
 import io.github.pete_builds.vcrx.music.PodcastPlayback
 import io.github.pete_builds.vcrx.net.MusicAlbum
 import io.github.pete_builds.vcrx.net.albumCoverUrl
+import io.github.pete_builds.vcrx.net.allMusicAlbums
+import io.github.pete_builds.vcrx.net.allMusicArtists
 import io.github.pete_builds.vcrx.net.artistImageUrl
 import io.github.pete_builds.vcrx.net.line
 import io.github.pete_builds.vcrx.net.musicAlbum
 import io.github.pete_builds.vcrx.net.musicAlbums
 import io.github.pete_builds.vcrx.net.musicArtist
-import io.github.pete_builds.vcrx.net.musicArtists
 import io.github.pete_builds.vcrx.mobile.offline.DownloadKeys
 
 /** Music: recently added albums, every album, and artists, from the first music library. */
@@ -87,8 +88,8 @@ fun MusicScreen(onAlbum: (Long) -> Unit, onArtist: (Long) -> Unit) {
         }
         when (tab) {
             0 -> Loadable("recent${lib.id}", { graph.api.musicAlbums(lib.id, "added", null, limit = 100).albums }) { AlbumGrid(it, onAlbum) }
-            1 -> Loadable("albums${lib.id}", { graph.api.musicAlbums(lib.id, "title", null, limit = 500).albums }) { AlbumGrid(it, onAlbum) }
-            else -> Loadable("artists${lib.id}", { graph.api.musicArtists(lib.id, limit = 500).artists }) { artists ->
+            1 -> Loadable("albums${lib.id}", { graph.api.allMusicAlbums(lib.id) }) { AlbumGrid(it, onAlbum) }
+            else -> Loadable("artists${lib.id}", { graph.api.allMusicArtists(lib.id) }) { artists ->
                 LazyColumn(Modifier.fillMaxSize()) {
                     items(artists, key = { it.id }) { a ->
                         Row(
@@ -264,20 +265,21 @@ fun NowPlayingScreen(remote: MusicRemote?) {
         // A book's slider spans the whole book; music and episodes the one item.
         val at = if (book != null) (book.positionS * 1000).toLong() else position
         val length = if (book != null) (book.durationS * 1000).toLong() else remote.durationMs
-        var drag by remember { mutableStateOf<Float?>(null) }
+        val drag = remember { SliderDrag() }
+        val held = drag.at(now.spanId)
         Slider(
             enabled = now.seekable,
-            value = drag ?: if (length > 0) (at.toFloat() / length).coerceIn(0f, 1f) else 0f,
-            onValueChange = { drag = it },
+            value = held ?: if (length > 0) (at.toFloat() / length).coerceIn(0f, 1f) else 0f,
+            onValueChange = { drag.move(now.spanId, it) },
             onValueChangeFinished = {
-                drag?.let { f -> if (book != null) remote.seekBook(f * book.durationS) else remote.seekTo((f * length).toLong()) }
-                drag = null
+                // Asked again: this screen can be half a second behind the player.
+                drag.end(remote.now()?.spanId)?.let { f -> if (book != null) remote.seekBook(f * book.durationS) else remote.seekTo((f * length).toLong()) }
             },
             colors = SliderDefaults.colors(thumbColor = Brand.Green, activeTrackColor = Brand.Green),
             modifier = Modifier.widthIn(max = 480.dp),
         )
         Row(Modifier.widthIn(max = 480.dp).fillMaxWidth()) {
-            Text(formatTime(drag?.let { (it * length).toLong() } ?: at), color = Brand.Muted)
+            Text(formatTime(held?.let { (it * length).toLong() } ?: at), color = Brand.Muted)
             Spacer(Modifier.weight(1f))
             Text(if (spoken && length > 0) "-" + formatTime(length - at) else formatTime(length), color = Brand.Muted)
         }
