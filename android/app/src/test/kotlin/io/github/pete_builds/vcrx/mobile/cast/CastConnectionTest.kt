@@ -39,7 +39,9 @@ import org.junit.Test
 class CastConnectionTest {
     private val device = FakeCastDevice()
     private var now = 1_000L
-    private val quick = CastConnection.Times(answerMs = 400, openMs = 400, pingMs = 50, silenceMs = 5_000)
+
+    /** Long waits: on a busy machine nothing here may run out by itself. A test of a limit shortens that one. */
+    private val quick = CastConnection.Times(answerMs = 20_000, openMs = 20_000, pingMs = 50, silenceMs = 20_000)
     private val open = mutableListOf<CastConnection>()
 
     @After
@@ -53,7 +55,7 @@ class CastConnectionTest {
 
     private fun media(at: Long = 0) = CastMedia("http://192.168.1.20:3750/api/v1/cast/tk/file", "video/mp4", false, 0, at, 60_000, "Glass Harbour", null, "http://192.168.1.20:3750/p", emptyList())
 
-    private suspend fun CastConnection.await(phase: Phase) = withTimeout(5_000) { state.first { it.phase == phase } }
+    private suspend fun CastConnection.await(phase: Phase) = withTimeout(20_000) { state.first { it.phase == phase } }
 
     /** Returns once the phone has read everything sent so far: it answers in order. */
     private fun allRead() {
@@ -122,7 +124,7 @@ class CastConnectionTest {
         insteadOf("LAUNCH", """{"responseType":"LAUNCH_ERROR","requestId":#,"reason":"NOT_FOUND"}""", "receiver", "receiver-0")
         assertTrue(refused("a player that cannot open") { connect() }.contains("needs the internet"))
         device.instead = { it.text("type") == "LAUNCH" }
-        assertEquals("The Cast device did not answer.", refused("no answer") { connect() })
+        assertEquals("The Cast device did not answer.", refused("no answer") { connect(times = quick.copy(openMs = 300)) })
         device.instead = { false }
 
         val c = connect()
@@ -135,8 +137,12 @@ class CastConnectionTest {
         insteadOf("PAUSE", """{"type":"INVALID_REQUEST","requestId":#}""")
         assertEquals("The Cast device refused that.", refused("a refusal") { c.pause() })
         // A future device that answers in words of its own.
+        device.instead = { false }
+        c.close() // the fake device talks to one phone at a time
+        val short = connect(times = quick.copy(answerMs = 3_000))
+        short.load(media())
         insteadOf("PAUSE", """{"type":"SOMETHING_NEW","requestId":#}""")
-        assertEquals("The Cast device did not answer.", refused("an unknown answer") { c.pause() })
+        assertEquals("The Cast device did not answer.", refused("an unknown answer") { short.pause() })
     }
 
     @Test
@@ -213,15 +219,15 @@ class CastConnectionTest {
         val c = connect(times = quick.copy(answerMs = 60_000))
         c.load(media())
         device.instead = { (it.text("type") == "PAUSE").also { hit -> if (hit) device.hangUp() } }
-        withTimeout(5_000) { assertEquals("The connection to the Cast device was lost.", refused("a pause") { c.pause() }) }
+        withTimeout(20_000) { assertEquals("The connection to the Cast device was lost.", refused("a pause") { c.pause() }) }
     }
 
     @Test
     fun aDeviceThatFallsSilentIsGivenUp() = runBlocking {
-        val times = quick.copy(silenceMs = 300)
+        val times = quick.copy(silenceMs = 2_000)
         val c = connect(times = times)
         // Control: its answers to the pings keep the connection.
-        Thread.sleep(700)
+        Thread.sleep(3_000)
         assertEquals(Phase.Ready, c.state.value.phase)
         device.answersPings = false
         assertEquals("The connection to the Cast device was lost.", c.await(Phase.Lost).message)
@@ -310,6 +316,10 @@ class CastConnectionTest {
         val c = connect()
         c.load(CastMedia("http://192.168.1.20:3750/x", "video/mp4", true, 18_000, 0, null, "Glass Harbour", null, "http://192.168.1.20:3750/p", emptyList()))
         val following = async(Dispatchers.IO) { reports.follow(c.state, 40) { now } }
+        fun count(type: String) = asked.count { it.second.text("type") == type }
+        // A state may pass before the reports see it, so each step waits for what it must cause.
+        suspend fun until(what: () -> Boolean) = withTimeout(20_000) { while (!what()) delay(5) }
+        until { count("start") == 1 }
         // Every kind of message, with the names of other things in it, and places far outside the film.
         val others = """"session_id":"p2","sessionId":"p2","item_id":99,"url":"/api/v1/admin/users","position_ms":999999999,"duration_ms":999999999"""
         for (type in listOf("LAUNCH", "LOAD", "STOP", "QUEUE_UPDATE", "PLAY", "SEEK", "RECEIVER_STATUS", "ERROR", "start", "stop")) {
@@ -320,25 +330,26 @@ class CastConnectionTest {
                 """{"type":"MEDIA_STATUS",$others,"status":[{"mediaSessionId":7,"playerState":"$state","currentTime":$at,"media":{"contentId":"/api/v1/x","duration":1e9}}]}""")))
             allRead()
             assertTrue("a place no film has", c.state.value.positionMs in 0..1_000_000_000)
-            delay(60)
+            val before = count("progress")
+            if (state == "PLAYING") until { count("progress") > before }
         }
         device.playing("IDLE", at = "1e300", reason = "FINISHED")
         c.await(Phase.Finished)
-        withTimeout(5_000) { while (asked.none { it.second.text("type") == "stop" }) delay(10) }
+        until { count("stop") == 1 }
         // Nor does it start again once it has ended.
         device.playing("PLAYING", at = "3")
         c.await(Phase.Playing)
         delay(200)
         device.hangUp()
-        withTimeout(5_000) { following.await() }
-        assertTrue("progress was reported, or this proves nothing", asked.count { it.second.text("type") == "progress" } > 1)
+        withTimeout(20_000) { following.await() }
+        assertTrue("progress was reported, or this proves nothing", count("progress") > 1)
         for ((what, body) in asked) {
             assertEquals("POST /api/v1/playback/sessions/p1/events", what)
             assertTrue("$body", body.text("position_ms")!!.toLong() in 0..60_000 && body.text("duration_ms") == "60000")
         }
         assertEquals("stop", asked.last().second.text("type"))
-        assertEquals(1, asked.count { it.second.text("type") == "stop" })
-        assertEquals(1, asked.count { it.second.text("type") == "start" })
+        assertEquals(1, count("stop"))
+        assertEquals(1, count("start"))
     }
 
     /** The one way to it that is private: TLS with a certificate nobody else signed. */

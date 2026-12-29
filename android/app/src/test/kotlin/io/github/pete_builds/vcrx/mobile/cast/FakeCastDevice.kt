@@ -90,7 +90,7 @@ class FakeCastDevice(private val server: ServerSocket = ServerSocket(0, 5, InetA
     /** The next message of [type] the phone sent. */
     fun next(type: String): Pair<CastMessage, JsonObject> {
         while (true) {
-            val m = got.poll(5, TimeUnit.SECONDS) ?: throw AssertionError("the phone never sent $type")
+            val m = got.poll(20, TimeUnit.SECONDS) ?: throw AssertionError("the phone never sent $type")
             val body = ApiJson.parseToJsonElement(m.text!!) as JsonObject
             if (body.text("type") == type) return m to body
         }
