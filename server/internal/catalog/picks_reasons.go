@@ -33,13 +33,13 @@ func (p *picker) reasons(t *pickTitle, who person) []PickReason {
 	switch {
 	case ep != nil && ep.played:
 		add(90, "again", "You have watched every episode")
-	case ep != nil && touched:
+	case ep != nil && p.started(t):
 		add(90, "next", "The next episode of a show you started")
 	case ep == nil && p.isNextFilm(t):
 		add(90, "next", "The next film in a series you started")
 	case ep == nil && p.past.finished.has(t.film):
 		add(90, "again", "You have finished it before")
-	case ep == nil && touched:
+	case touched:
 		add(30, "started", "You have started it before")
 	}
 	rule := moods[w.Mood]

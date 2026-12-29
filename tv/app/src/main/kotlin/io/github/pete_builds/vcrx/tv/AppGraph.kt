@@ -34,6 +34,7 @@ import okhttp3.Request
 import io.github.pete_builds.vcrx.tv.live.LiveRequests
 import io.github.pete_builds.vcrx.tv.music.AudiobookPlayer
 import io.github.pete_builds.vcrx.tv.music.MusicPlayer
+import io.github.pete_builds.vcrx.tv.player.PlaybackRemote
 import io.github.pete_builds.vcrx.net.AuthInterceptor
 import io.github.pete_builds.vcrx.net.ServerApi
 import io.github.pete_builds.vcrx.net.friendImageClient
@@ -127,7 +128,7 @@ class AppGraph(context: Context) {
         val user = me ?: api.me()
         val allowed = !user.contentLimited && api.profiles().let { r ->
             val kid = HomeNetworkAccess.kidOf(r.profiles.associate { it.id to it.kid }, r.currentId, user.id)
-            HomeNetworkAccess.allowed(known = true, invited = user.kind == "token", kid = kid, limited = false)
+            HomeNetworkAccess.allowed(known = true, invited = user.isInvitedDevice, kid = kid, limited = false)
         }
         if (!allowed) {
             MusicPlayer.stopHomeNetwork()
@@ -189,6 +190,9 @@ class AppGraph(context: Context) {
         // The server has the new place by now.
         onStopSent = { updateHomeScreen() }
     }
+
+    /** The film on screen, for what controls it without a key; null when the player is closed. */
+    val playback = MutableStateFlow<PlaybackRemote?>(null)
 
     /** A card pressed on the home screen, waiting for the app to open it. */
     val cardInbox = CardInbox(SystemClock::elapsedRealtime)

@@ -298,12 +298,7 @@ func TestPicksFromHistory(t *testing.T) {
 // that episode and not to another one that happens to be shorter.
 func TestPicksTheRightEpisode(t *testing.T) {
 	f := newHomeFx(t)
-	sh, eps := f.show("Serial", mo{}, []int{2, 2}, []time.Duration{day, day})
-	special := f.exec(`INSERT INTO items (library_id, kind, parent_id, group_key, title, sort_title, season_number, added_at, updated_at)
-		VALUES (?, 'season', ?, '0', 'Specials', 'Specials', 0, 1, 1)`, f.tv, sh)
-	sp := f.exec(`INSERT INTO items (library_id, kind, parent_id, group_key, title, sort_title, season_number, episode_number, added_at, updated_at)
-		VALUES (?, 'episode', ?, '1', 'Special', 'Special', 0, 1, 1, 1)`, f.tv, special)
-	f.version(sp, f.tv, "1080p", 1)
+	_, eps := f.show("Serial", mo{}, []int{2, 2}, []time.Duration{day, day})
 	episode := func(what string, w PicksQuery, want int64) string {
 		t.Helper()
 		p := f.picks(f.friend, w)
@@ -327,7 +322,7 @@ func TestPicksTheRightEpisode(t *testing.T) {
 	f.watched(f.friendID, eps[1][0], day)
 	f.watched(f.friendID, eps[1][1], day)
 	if p := f.picks(f.friend, PicksQuery{Seen: "unwatched"}); !slices.Equal(relaxedOf(p), []string{"seen"}) {
-		t.Errorf("a finished show as unwatched (its special is not the next episode): dropped %v", relaxedOf(p))
+		t.Errorf("a finished show as unwatched: dropped %v", relaxedOf(p))
 	}
 	if r := episode("again", PicksQuery{Seen: "again"}, eps[0][0]); !strings.Contains(r, "every episode") {
 		t.Errorf("finished show: %q", r)
@@ -614,39 +609,116 @@ func TestPicksForKidsByTheEpisodesOwnRating(t *testing.T) {
 	}
 }
 
-// What was watched in one copy of a show counts in the other.
-func TestPicksCountProgressInAnotherCopy(t *testing.T) {
+// Of a show's copies, the pick is the one watched last that can be opened, and
+// the episode is always the one that copy's Play button starts.
+func TestPicksGoOnWithTheCopyWatchedLast(t *testing.T) {
 	f := newHomeFx(t)
-	a, first := f.show("Serial", mo{}, []int{3}, []time.Duration{day})
+	a, first := f.show("Serial", mo{genres: []string{"Drama"}}, []int{3}, []time.Duration{day})
 	b, second := f.show("Serial, Again", mo{}, []int{3}, []time.Duration{day})
 	f.exec(`UPDATE items SET tmdb_id = 9 WHERE id IN (?, ?)`, a, b)
-	next := func(copyID int64) int64 {
+	// The first copy's opening file holds two episodes.
+	f.exec(`UPDATE items SET episode_number_end = 2 WHERE id = ?`, first[0][0])
+	f.exec(`UPDATE items SET episode_number = episode_number + 1 WHERE id IN (?, ?)`, first[0][1], first[0][2])
+	want := func(what string, w PicksQuery, show, episode int64, reason string) {
 		t.Helper()
-		// Leave the other copy out by hiding it.
-		other := a + b - copyID
-		f.exec(`UPDATE items SET missing_since = 1 WHERE id = ?`, other)
-		defer f.exec(`UPDATE items SET missing_since = NULL WHERE id = ?`, other)
-		p := f.picks(f.friend, PicksQuery{Seen: "unwatched"})
-		if len(p.Picks) != 1 || len(p.Relaxed) != 0 {
-			return 0
+		// Whatever the shuffle.
+		for seed := range int64(12) {
+			w.Seed = &seed
+			p := f.picks(f.friend, w)
+			if len(p.Picks) != 1 || p.Picks[0].Item.ID != show || p.Picks[0].Episode.ID != episode {
+				t.Fatalf("%s, seed %d: %+v, want show %d, episode %d", what, seed, p.Picks, show, episode)
+			}
+			next, err := f.c.NextEpisode(context.Background(), f.friend, f.friendID, show, "show")
+			if err != nil || next.ID != episode {
+				t.Fatalf("%s: Play starts %+v, %v, not the pick's episode %d", what, next, err, episode)
+			}
+			if r := reasonsOf(p, p.Picks[0].Item.Title); !strings.Contains(r, reason) {
+				t.Errorf("%s: reasons %q, want %q", what, r, reason)
+			}
 		}
-		return p.Picks[0].Episode.ID
 	}
-	if got := next(b); got != second[0][0] {
-		t.Fatalf("control: before anything is watched, episode %d", got)
+	const started = "The next episode of a show you started"
+	f.watched(f.friendID, first[0][0], 5*day)
+	want("one copy started", PicksQuery{Seen: "unwatched"}, a, first[0][1], started)
+	want("and asked for", PicksQuery{Unfinished: true}, a, first[0][1], started)
+	f.watched(f.friendID, second[0][0], 2*day)
+	want("then the other", PicksQuery{Seen: "unwatched"}, b, second[0][1], started)
+	// The copy watched last has no genres: the older one, which has, does not
+	// step in for it.
+	want("which does not match a choice", PicksQuery{Genre: "Drama"}, b, second[0][1], started)
+	f.exec(`UPDATE items SET missing_since = 1 WHERE id = ?`, b)
+	want("which is gone", PicksQuery{Seen: "unwatched"}, a, first[0][1], started)
+	// A finished copy is not offered as new through the other.
+	f.exec(`UPDATE items SET missing_since = NULL WHERE id = ?`, b)
+	f.watched(f.friendID, second[0][1], day)
+	f.watched(f.friendID, second[0][2], day)
+	if p := f.picks(f.friend, PicksQuery{Seen: "unwatched"}); !slices.Equal(relaxedOf(p), []string{"seen"}) {
+		t.Errorf("the copy watched last is finished: picks %+v, dropped %v", p.Picks, relaxedOf(p))
 	}
-	f.watched(f.friendID, first[0][0], 3*day)
-	if got := next(b); got != second[0][1] {
-		t.Errorf("the first episode watched in one copy: the other offers %d, want its second, %d", got, second[0][1])
+	// Nothing watched in any copy that can be opened: a fresh start, and not
+	// said to be the next one.
+	f.exec(`DELETE FROM watch_state WHERE item_id IN (?, ?, ?)`, second[0][0], second[0][1], second[0][2])
+	f.exec(`UPDATE items SET missing_since = 1 WHERE id = ?`, a)
+	want("the started copy is gone", PicksQuery{}, b, second[0][0], "You have started it before")
+}
+
+// After the last ordinary episode Play goes on to the specials, and so does a
+// pick.
+func TestPicksFollowPlayIntoTheSpecials(t *testing.T) {
+	f := newHomeFx(t)
+	sh, eps := f.show("Serial", mo{}, []int{1}, []time.Duration{day})
+	season := f.exec(`INSERT INTO items (library_id, kind, parent_id, group_key, title, sort_title, season_number, added_at, updated_at)
+		VALUES (?, 'season', ?, '0', 'Specials', 'Specials', 0, 1, 1)`, f.tv, sh)
+	special := f.exec(`INSERT INTO items (library_id, kind, parent_id, group_key, title, sort_title, season_number, episode_number, added_at, updated_at)
+		VALUES (?, 'episode', ?, '1', 'Special', 'Special', 0, 1, 1, 1)`, f.tv, season)
+	f.version(special, f.tv, "1080p", 1)
+	f.watched(f.friendID, eps[0][0], day)
+	next, err := f.c.NextEpisode(context.Background(), f.friend, f.friendID, sh, "show")
+	if err != nil || next.ID != special {
+		t.Fatalf("control: Play starts %+v, %v", next, err)
 	}
-	f.watched(f.friendID, second[0][1], 2*day)
-	if got := next(a); got != first[0][2] {
-		t.Errorf("and the second in the other: %d, want the third, %d", got, first[0][2])
+	if p := f.picks(f.friend, PicksQuery{Seen: "unwatched"}); len(p.Picks) != 1 || p.Picks[0].Episode.ID != special {
+		t.Errorf("picks %+v, want the special Play starts", p.Picks)
 	}
-	f.watched(f.friendID, first[0][2], day)
-	if got := next(b); got != 0 {
-		t.Errorf("all three watched, in one copy or the other: still offers %d as not watched", got)
+}
+
+// Titles the caller may no longer see never push others off the dismissed list.
+func TestDismissedPicksLimitCountsWhatIsVisible(t *testing.T) {
+	f := newHomeFx(t)
+	old := f.movie("Dismissed Long Ago", mo{})
+	f.exec(`INSERT INTO picks_dismissed (user_id, item_id, dismissed_at) VALUES (?, ?, 1)`, f.friendID, old)
+	for i := range maxDismissed + 5 {
+		id := f.movie(fmt.Sprintf("Hidden %03d", i), mo{labels: []string{"secret"}})
+		f.exec(`INSERT INTO picks_dismissed (user_id, item_id, dismissed_at) VALUES (?, ?, 2)`, f.friendID, id)
 	}
+	items, err := f.c.DismissedPicks(context.Background(), f.friend, f.friendID)
+	if err != nil || len(items) != 1 || items[0].ID != old {
+		t.Errorf("%d in the list, %v, want the one that can be seen", len(items), err)
+	}
+	if items, err := f.c.DismissedPicks(context.Background(), f.admin, f.friendID); err != nil || len(items) != maxDismissed {
+		t.Errorf("control: with all of them visible, %d in the list, %v", len(items), err)
+	}
+}
+
+// A show's cached length never rules it out: its next episode's length now does.
+func TestPicksCheckAShowsLengthNow(t *testing.T) {
+	f := newHomeFx(t)
+	_, eps := f.show("Serial", mo{}, []int{1}, []time.Duration{day})
+	f.version(eps[0][0], f.tv, "720p", 1)
+	f.exec(`UPDATE media_versions SET duration_ms = CASE resolution WHEN '720p' THEN 3600000 ELSE 1200000 END WHERE item_id = ?`, eps[0][0])
+	ask := func() Picks {
+		t.Helper()
+		p, err := f.c.Picks(context.Background(), f.friend, f.friendID, nil, PicksQuery{MaxMinutes: 30})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	if p := ask(); p.Empty != "time" {
+		t.Fatalf("control: with an hour long version, %q", pickTitlesOf(p))
+	}
+	f.exec(`UPDATE media_versions SET missing_since = 1 WHERE resolution = '720p' AND item_id = ?`, eps[0][0])
+	f.wantPicks("with only the 20 minute one left, and the titles still cached", ask(), "Serial")
 }
 
 // A dismissal belongs to the title: when the copy it was made on is hidden, the
@@ -699,13 +771,17 @@ func TestPicksHideAFilmMarkedWatchedToday(t *testing.T) {
 // Episodes whose length only the metadata knows keep a show inside a limit.
 func TestPicksKnowAnEpisodesListedLength(t *testing.T) {
 	f := newHomeFx(t)
-	sh, eps := f.show("Unprobed", mo{}, []int{1}, []time.Duration{day})
+	_, eps := f.show("Unprobed", mo{genres: []string{"Drama"}, imdb: 7}, []int{1}, []time.Duration{day})
 	f.exec(`UPDATE media_versions SET duration_ms = NULL WHERE item_id = ?`, eps[0][0])
 	if p := f.picks(f.friend, PicksQuery{MaxMinutes: 30}); p.Empty != "time" {
 		t.Fatalf("control: no length known: %q", pickTitlesOf(p))
 	}
 	f.exec(`UPDATE items SET runtime_ms = 1500000 WHERE id = ?`, eps[0][0])
-	f.wantPicks(fmt.Sprintf("show %d with a listed 25 minutes", sh), f.picks(f.friend, PicksQuery{MaxMinutes: 30}), "Unprobed")
+	p := f.picks(f.friend, PicksQuery{MaxMinutes: 30})
+	f.wantPicks("with a listed 25 minutes", p, "Unprobed")
+	if len(p.Picks) == 1 && p.Picks[0].Confidence != "high" {
+		t.Errorf("confidence %q, with genres, rating and length all known", p.Picks[0].Confidence)
+	}
 }
 
 // A pick always says why, also a film that was only started.

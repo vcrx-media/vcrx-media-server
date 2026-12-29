@@ -19,7 +19,7 @@ Everything is optional. With nothing chosen, you get three titles.
 | Hide recently watched | Leaves out what you watched in the last 30 days. |
 | Continue something unfinished | The next film of a series you started, or the next episode of a show you started. |
 
-For a show, the pick is your next episode: the one Play would start. If the library holds two copies of the show, what you watched of either counts. The time limit, the rating limit and "not watched" are held to that episode.
+For a show, the pick is your next episode: the one Play would start. If the library holds two copies of the show, it is the copy you watched last, among those everyone may open. An untouched copy is offered only when you have watched none of those. The time limit, the rating limit and "not watched" are held to that episode.
 
 ## How it chooses
 
@@ -71,15 +71,16 @@ Invited devices, linked servers and accounts outside the household get picks fro
 
 ## Speed
 
-Titles and their facts are read once and kept for two minutes, so a film added to the library, or a changed genre or score, can take that long to count. Access, age ratings, running times, history and dismissed titles are checked against the database on every request.
+Titles and their facts are read once and kept for two minutes, so a film added to the library, or a changed genre or score, can take that long to count. So can a film that has become short enough, or mild enough. Nothing that has become too long, or is now rated too high, gets through meanwhile: access, age ratings, running times, history and dismissed titles are checked against the database before a title is picked.
 
 `VCRX_HOME_PERF=1 go test ./internal/catalog -run HomePerformance -v` measures it on a generated library of 5,000 films and 500 shows. On an Apple silicon Mac mini, with other work running (2026-12-29), the server's part took:
 
 | Request | First press | Later presses, median | Database queries, later presses |
 |---|---|---|---|
-| Anything, as an admin | 70 ms | 22 ms | 18 |
-| Not watched, not recent | 88 ms | 36 ms | 19 |
-| Four choices that nothing fits | 84 ms | 42 ms | 21 |
-| A kid's profile where no title has a rating, so all are checked | 201 ms | 153 ms | 36 |
+| Anything, as an admin | 77 ms | 25 ms | 18 |
+| Not watched, not recent | 94 ms | 42 ms | 19 |
+| Four choices that nothing fits | 93 ms | 39 ms | 21 |
+| Under five minutes, which nothing fits, so every show is checked | 187 ms | 124 ms | 20 |
+| A kid's profile where no title has a rating, so all are checked | 216 ms | 171 ms | 36 |
 
 These are times inside the server's code. Network time, a small home server, phones and TVs were not measured.

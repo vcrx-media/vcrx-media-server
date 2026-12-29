@@ -99,7 +99,8 @@ func (p *picker) allowed(t *pickTitle) bool {
 			return false
 		}
 	}
-	return p.underLimit(t.runtimeMs) && !p.past.dismissed.has(t.film)
+	// A show's length here is its shortest episode's; the one to play decides.
+	return (t.kind == "show" || p.underLimit(t.runtimeMs)) && !p.past.dismissed.has(t.film)
 }
 
 // matches reports whether a title fits the choices not dropped, by the cached
@@ -123,9 +124,16 @@ func (p *picker) matches(t *pickTitle, dropped map[string]bool) bool {
 		if movie {
 			return p.past.series[t.series] && !p.past.finished.has(t.film)
 		}
-		return p.past.touched.has(t.film)
+		return p.started(t)
 	}
 	return true
+}
+
+// started: the caller has watched some of this copy of the show, which is the
+// one Play goes on with.
+func (p *picker) started(t *pickTitle) bool {
+	_, ok := p.past.shows[t.id]
+	return ok
 }
 
 func (p *picker) suitsMood(t *pickTitle) bool {
@@ -160,6 +168,11 @@ func (p *picker) fits(t *pickTitle, dropped map[string]bool) bool {
 		return p.underLimit(o.runtimeMs) && (!unfinished || p.isNextFilm(t))
 	}
 	if o.ep == nil || !p.underLimit(o.ep.runtimeMs) {
+		return false
+	}
+	// Of a show's copies, only the one watched last, among those everyone here
+	// may open.
+	if slices.ContainsFunc(p.laterCopies(t), func(id int64) bool { return p.opened[id].ep != nil }) {
 		return false
 	}
 	if w.Audience == "family" && policy.ContentRatingRank(o.ep.rating) > familyTier {
@@ -209,7 +222,7 @@ func (p *picker) score(t *pickTitle) int {
 	n += ptsAlike * min(p.likeness[t.id].score, maxAlike)
 	switch {
 	case t.kind == "show":
-		if p.past.touched.has(t.film) {
+		if p.started(t) {
 			n += ptsNextOne
 		}
 	case p.past.finished.has(t.film):
