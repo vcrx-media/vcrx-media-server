@@ -30,7 +30,7 @@ class NavTabsTest {
     /** Each label's letters and its width in dp at 12 sp, from the app's inter_medium.ttf. */
     private val labels = mapOf(
         "home" to (4 to 33.9), "search" to (6 to 40.4), "libraries" to (7 to 40.2), "music" to (5 to 34.6),
-        NavTabs.MORE to (4 to 29.9), "downloads" to (9 to 64.0),
+        "podcasts" to (8 to 53.1), "iptv" to (4 to 27.3), NavTabs.MORE to (4 to 29.9), "downloads" to (9 to 64.0),
     )
     private val style = TextStyle(fontSize = 12.sp, letterSpacing = 0.5.sp)
 
@@ -72,6 +72,19 @@ class NavTabsTest {
     @Test
     fun aLargeFontTradesATabForLargerLabels() {
         assertEquals(listOf(5, 5, 4), listOf(1.15, 1.3, 2.0).map { fitted(360, it).bar.size })
+    }
+
+    /** Measuring text takes time while the screen draws, so no size is measured that could not be picked, and none twice. */
+    @Test
+    fun onlySizesThatCouldBePickedAreMeasured() {
+        for (count in 3..routes.size) for (phone in listOf(320, 360, 411)) for (font in listOf(1.0, 2.0)) {
+            val measured = mutableListOf<Pair<Int, TextStyle>>()
+            val some = routes.take(count - 1) + "downloads"
+            NavTabs.fit(some, style, { room(phone, it) }) { bar, label -> measured += bar.size to label; widest(bar, label, font) }
+            val name = "$count tabs, $phone dp, font $font"
+            assertEquals("$name: too small to pick", emptyList<Any>(), measured.filter { (bar, label) -> bar > 4 && label.fontSize.value < 9 })
+            assertEquals("$name: measured twice", measured.distinct(), measured)
+        }
     }
 
     @Test
