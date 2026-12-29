@@ -28,7 +28,12 @@ object CastProfiles {
     private fun h264(width: Int, height: Int, fps: Double) =
         VideoCodecCapability("h264", listOf("constrained baseline", "main", "high"), maxBitDepth = 8, maxWidth = width, maxHeight = height, maxFps = fps)
 
-    private val hevc = VideoCodecCapability("hevc", listOf("main", "main 10"), maxBitDepth = 10, maxWidth = 3840, maxHeight = 2160, maxFps = 60.0)
+    /**
+     * 8-bit only, though these models play 10-bit too: the phone cannot see whether the TV
+     * behind the device shows HDR, and HDR on one that does not has washed-out colours. The
+     * server converts what is left out (what that costs: docs/CAST.md).
+     */
+    private val hevc = VideoCodecCapability("hevc", listOf("main"), maxBitDepth = 8, maxWidth = 3840, maxHeight = 2160, maxFps = 60.0)
 
     private fun profile(width: Int, height: Int, vararg video: VideoCodecCapability) = Capabilities(
         containers = listOf("mp4"),

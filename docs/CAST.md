@@ -67,7 +67,9 @@ The code is in `android/app/src/main/kotlin/io/github/pete_builds/vcrx/mobile/ca
 
 **Limits it keeps.** It connects only to an address on the home network that is not the phone's own, and checks that again just before it connects. A message may be 64 KiB at most. An answer may take 10 seconds, opening the player 30, and a device that says nothing for 15 seconds is given up. It reads only the fields it uses.
 
-**What the device is asked to play.** H.264 up to 1080p at 30 pictures a second with stereo AAC, unless the device names a model that is known to do more. HDR is converted to normal colour and surround sound to stereo, for every model. The names that models give themselves were not found in Google's pages, so the list of names needs a check by hand; a name that is not in the list gets the safe form.
+**What the device is asked to play.** H.264 up to 1080p at 30 pictures a second with stereo AAC, unless the device names a model that is known to do more. Surround sound is converted to stereo for every model. HEVC is asked for in 8 bits only, so 10-bit HEVC, which HDR films use, is converted to normal colour for every model too: the phone cannot see whether the TV behind the device shows HDR. The names that models give themselves were not found in Google's pages, so the list of names needs a check by hand; a name that is not in the list gets the safe form.
+
+**What that costs.** A 4K HDR film is converted on the server, also for a device that could play it as it is. On a server that converts on its processor this may be too slow to watch. It has not been measured yet. The way out later is to ask for 10-bit HEVC on the models that take it, once it is known what each of them does on a TV without HDR.
 
 **Progress.** The phone reports the place in the film while it is connected. When it loses the device or is closed, the device plays on, and what it plays until the phone is back is not reported. The place then stays where the phone last saw it.
 
