@@ -306,6 +306,7 @@ private fun Scrubber(controller: RemoteController, playback: RemotePlayback, ena
                 }
             },
             enabled = enabled,
+            modifier = Modifier.takes(drag, playback.id),
         )
         Row {
             Text(formatTime(shown), color = Brand.Muted)
@@ -386,8 +387,8 @@ private fun MoveButton(controller: RemoteController, tv: RemoteDevice, playback:
     }
 }
 
-/** What to say after a move: both may play when the first TV was not [stopped]. */
-internal fun moved(from: String, to: String, stopped: Boolean) = if (stopped) "Playing on $to" else "Playing on $to. $from did not stop."
+/** What to say after a move: the first TV may play on when it has not said that it [stopped]. */
+internal fun moved(from: String, to: String, stopped: Boolean) = if (stopped) "Playing on $to" else "Playing on $to. $from may still be playing."
 
 /** The TV's volume, and the phone's volume keys for it while this is on screen. */
 @Composable

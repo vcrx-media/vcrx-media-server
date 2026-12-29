@@ -116,6 +116,6 @@ class SendToTvTest {
     @Test
     fun aMoveSaysWhenTheFirstTvMayStillPlay() {
         assertEquals("Playing on Attic TV", moved("Den TV", "Attic TV", stopped = true))
-        assertEquals("Playing on Attic TV. Den TV did not stop.", moved("Den TV", "Attic TV", stopped = false))
+        assertEquals("Playing on Attic TV. Den TV may still be playing.", moved("Den TV", "Attic TV", stopped = false))
     }
 }

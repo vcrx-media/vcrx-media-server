@@ -276,7 +276,7 @@ fun NowPlayingScreen(remote: MusicRemote?) {
                 drag.end(remote.now()?.spanId)?.let { f -> if (book != null) remote.seekBook(f * book.durationS) else remote.seekTo((f * length).toLong()) }
             },
             colors = SliderDefaults.colors(thumbColor = Brand.Green, activeTrackColor = Brand.Green),
-            modifier = Modifier.widthIn(max = 480.dp),
+            modifier = Modifier.widthIn(max = 480.dp).takes(drag, now.spanId),
         )
         Row(Modifier.widthIn(max = 480.dp).fillMaxWidth()) {
             Text(formatTime(held?.let { (it * length).toLong() } ?: at), color = Brand.Muted)

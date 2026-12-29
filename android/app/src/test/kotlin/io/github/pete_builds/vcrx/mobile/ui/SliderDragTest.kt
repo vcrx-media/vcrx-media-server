@@ -28,6 +28,20 @@ class SliderDragTest {
         assertEquals("a new touch", 0.1f, drag.end("two"))
     }
 
+    /** A slider says nothing until the finger moves, and the next song may have begun by then. */
+    @Test
+    fun aFingerThatOnlyRestedBelongsToTheSongItCameDownIn() {
+        drag.touch("one")
+        drag.move("two", 0.6f)
+        assertNull(drag.at("two"))
+        assertNull(drag.end("two"))
+        drag.touch("two")
+        drag.move("two", 0.1f)
+        assertEquals("a new touch", 0.1f, drag.end("two"))
+        drag.move("three", 0.3f)
+        assertEquals("a keyboard or a screen reader touches nothing", 0.3f, drag.end("three"))
+    }
+
     @Test
     fun nothingIsSoughtWhenThePlayerIsEmpty() {
         drag.move("one", 0.5f)
