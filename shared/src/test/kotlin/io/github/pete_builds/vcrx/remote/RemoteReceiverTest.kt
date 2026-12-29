@@ -1,10 +1,14 @@
 package io.github.pete_builds.vcrx.remote
 
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -20,6 +24,9 @@ class RemoteReceiverTest {
     private val opened = CopyOnWriteArrayList<Pair<Long, Long?>>()
     private val gaveUp = CopyOnWriteArrayList<Long>()
 
+    /** All that happened on the TV, in order. */
+    private val done = CopyOnWriteArrayList<String>()
+
     @Volatile
     private var status = TvStatus(listOf("open", "key", "pause"), playback = TvPlayback("p1", "s1", positionMs = 5))
     private var starts = CompletableDeferred(true)
@@ -32,14 +39,19 @@ class RemoteReceiverTest {
         override val playbackId get() = status.playback?.id
         override fun obey(command: RemoteCommand) {
             obeyed += command
+            done += "obeyed ${command.id}"
         }
         override suspend fun open(itemId: Long, positionMs: Long?): Boolean {
             opened += itemId to positionMs
+            done += "opening $itemId"
             var ended = false
             try {
                 return starts.await().also { ended = true }
             } finally {
-                if (!ended) gaveUp += itemId
+                if (!ended) {
+                    gaveUp += itemId
+                    done += "gave up $itemId"
+                }
             }
         }
     }
@@ -179,9 +191,70 @@ class RemoteReceiverTest {
         until("not opened") { opened.size == 1 }
         stream.command("o2", """"type":"open","item_id":8""")
         until("the first was not given up") { gaveUp.toList() == listOf(7L) && opened.size == 2 }
+        assertEquals("the first lets go of the player before the second takes it", listOf("opening 7", "gave up 7", "opening 8"), done)
         starts.complete(true)
         until("no answer") { sentTo("/results").isNotEmpty() }
         assertEquals("""{"id":"o2","ok":true}""", sentTo("/results").single())
+    }
+
+    /** The server told the phone at once that it failed, and the film there plays on. */
+    @Test
+    fun aTitleStillStartingIsGivenUpWithTheConnection() = running {
+        starts = CompletableDeferred()
+        val stream = server.stream()
+        stream.hello("c1")
+        stream.command("o1", """"type":"open","item_id":7""", expiresAt = NOW + 20_000)
+        until("not opened") { opened.size == 1 }
+        stream.end()
+        until("the title still starts") { gaveUp.toList() == listOf(7L) }
+        server.stream().hello("c2")
+        until("not back") { receiver.live.value }
+        assertTrue(sentTo("/results").isEmpty())
+    }
+
+    /** Both arrive while the one thread the TV app has is busy. */
+    @Test
+    fun aPressAfterATitleIsNotCarriedOutBeforeIt() = runBlocking {
+        starts = CompletableDeferred()
+        val executor = Executors.newSingleThreadExecutor()
+        val job = CoroutineScope(executor.asCoroutineDispatcher()).launch { receiver.run() }
+        try {
+            val stream = server.stream()
+            stream.hello("c1")
+            until("no report") { sentTo("/state").size == 1 }
+            val busy = CountDownLatch(1)
+            executor.execute { busy.await(10, TimeUnit.SECONDS) }
+            stream.command("o1", """"type":"open","item_id":7""")
+            stream.command("k1", """"type":"key","key":"back"""")
+            delay(300)
+            busy.countDown()
+            until("not both") { done.size == 2 }
+            assertEquals(listOf("opening 7", "obeyed k1"), done)
+        } finally {
+            job.cancel()
+            executor.shutdown()
+        }
+    }
+
+    /** The old connection looks open from here, for as long as its silence goes unnoticed. */
+    @Test
+    fun aConnectionTheServerForgotIsMadeAgain() = running {
+        server.answer = { if (it.body.contains("c1")) 409 to """{"error":"not_connected","message":"x"}""" else 204 to "" }
+        val first = server.stream()
+        first.hello("c1")
+        server.stream().hello("c2")
+        until("the old connection is still held") { first.closed }
+        until("no report on the new connection") { sentTo("/state").last().startsWith("""{"connection":"c2","seq":1,""") }
+    }
+
+    @Test
+    fun aSlowAnswerDoesNotMakeTheNextReportLate() = running {
+        server.answer = {
+            if (server.calls.size == 1) now += 14_500
+            204 to ""
+        }
+        server.stream().hello("c1")
+        until("the next report waits for 15 s after the answer") { sentTo("/state").size == 2 }
     }
 
     private companion object {
