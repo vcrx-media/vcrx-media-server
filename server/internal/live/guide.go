@@ -314,7 +314,10 @@ func (r *Refresher) open(ctx context.Context, loc, what string, confined bool) (
 	return resp.Body, nil
 }
 
-// NowNext adds each channel's programme on now and the one after it.
+// NowNext adds each channel's programme on now and the one after it. It asks
+// channel by channel, through programs_by_channel, so of a guide of two weeks
+// it reads only what has ended and is still kept, about a day, and the two
+// programmes after that.
 func (s *Store) NowNext(ctx context.Context, channels []Channel) error {
 	if len(channels) == 0 {
 		return nil
@@ -323,17 +326,19 @@ func (s *Store) NowNext(ctx context.Context, channels []Channel) error {
 	for i := range channels {
 		byID[channels[i].ID] = &channels[i]
 	}
-	rows, err := s.DB.QueryContext(ctx, `SELECT channel_id, rn, start_ms, stop_ms, title, sub_title, description, categories, episode,
-			icon_url IS NOT NULL FROM (
-			SELECT p.*, ROW_NUMBER() OVER (PARTITION BY p.channel_id ORDER BY p.start_ms) AS rn
-			FROM programs p JOIN channels c ON c.id = p.channel_id
-			WHERE c.enabled = 1 AND c.gone = 0 AND p.stop_ms > ?)
-		WHERE rn <= 2 ORDER BY channel_id, rn`, s.now())
+	now := s.now()
+	// CROSS JOIN keeps channels first: SQLite would else be free to read every
+	// programme and look its channel up.
+	rows, err := s.DB.QueryContext(ctx, `SELECT p.channel_id, 0, p.start_ms, p.stop_ms, p.title, p.sub_title, p.description, p.categories, p.episode,
+			p.icon_url IS NOT NULL
+		FROM channels c CROSS JOIN programs p ON p.id IN (
+			SELECT id FROM programs WHERE channel_id = c.id AND stop_ms > ? ORDER BY start_ms, id LIMIT 2)
+		WHERE c.enabled = 1 AND c.gone = 0
+		ORDER BY p.channel_id, p.start_ms, p.id`, now)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = rows.Close() }()
-	now := s.now()
 	for rows.Next() {
 		var chID int64
 		var rn int
@@ -342,17 +347,13 @@ func (s *Store) NowNext(ctx context.Context, channels []Channel) error {
 			return err
 		}
 		c := byID[chID]
-		if c == nil {
-			continue
-		}
 		switch {
-		case rn == 1 && p.Start <= now:
+		case c == nil:
+		case c.Now == nil && c.Next == nil && p.Start <= now:
 			c.Now = &p
-		case c.Now != nil || rn == 1:
+		case c.Next == nil:
 			// The first programme still ahead (nothing on now) is next.
-			if c.Next == nil {
-				c.Next = &p
-			}
+			c.Next = &p
 		}
 	}
 	return rows.Err()
