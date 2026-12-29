@@ -34,20 +34,20 @@ final class PlaybackTests: XCTestCase {
         XCTAssertTrue(decisions.contains(decision), "sent as \(decision)")
         try showsPicture()
 
-        choose(subtitle: "English")
+        try choose(subtitle: "English")
         for _ in 0..<4 {
             try subtitleMatchesPlace()
             pause(1.3)
         }
         shot("\(title), subtitle on")
-        choose(subtitle: "Off")
+        try choose(subtitle: "Off")
         pause(1)
         XCTAssertFalse(app.staticTexts["subtitle"].exists, "the subtitle stays after Off")
 
         let before = place
         app.buttons["forward"].tap()
         try plays(from: before + 30, within: 8)
-        choose(subtitle: "English")
+        try choose(subtitle: "English")
         pause(1)
         try subtitleMatchesPlace()
         let after = place
@@ -56,7 +56,7 @@ final class PlaybackTests: XCTestCase {
         XCTAssertLessThan(place, after + 5)
         try subtitleMatchesPlace()
 
-        let still = pauseFilm()
+        let still = try pauseFilm()
         pause(4)
         XCTAssertEqual(place, still, "the film moves while it is paused")
         app.buttons["play-pause"].tap()
@@ -77,7 +77,7 @@ final class PlaybackTests: XCTestCase {
         // The app was closed: it is still signed in, and starts the film there.
         app.terminate()
         app.launch()
-        tapFilm(title)
+        try tapFilm(title)
         try plays(from: saved, within: 4)
         shot("\(title), resumed")
     }
@@ -111,8 +111,8 @@ final class PlaybackTests: XCTestCase {
         shot("Blue Cinder, sent as \(decision)")
         XCTAssertNotEqual(decision, "direct_play")
         try showsPicture()
-        choose(subtitle: "English")
-        XCTAssertTrue(app.staticTexts["subtitle"].waitForExistence(timeout: 20), "no subtitle")
+        try choose(subtitle: "English")
+        try must(app.staticTexts["subtitle"].waitForExistence(timeout: 20), "no subtitle")
         XCTAssertEqual(app.staticTexts["subtitle"].label, "Styled line at the top")
         shot("Blue Cinder, a styled subtitle")
     }
@@ -122,9 +122,9 @@ final class PlaybackTests: XCTestCase {
         try plays(from: 0)
         XCTAssertNotEqual(decision, "transcode")
         let before = place
-        choose(subtitle: "French (picture)")
+        try choose(subtitle: "French (picture)")
         try plays(from: before, within: 8, wait: 40) { self.decision == "transcode" }
-        choose(subtitle: "Off")
+        try choose(subtitle: "Off")
         try plays(from: before, within: 20, wait: 40) { self.decision != "transcode" }
     }
 
@@ -172,7 +172,7 @@ final class PlaybackTests: XCTestCase {
     func testLongPause() async throws {
         try await open(converted)
         try plays(from: 0)
-        let still = pauseFilm()
+        let still = try pauseFilm()
         pause(150)
         XCTAssertEqual(place, still, "the film moves while it is paused")
         app.buttons["play-pause"].tap()
@@ -188,7 +188,7 @@ final class PlaybackTests: XCTestCase {
         try await server.forgetPlace(of: title)
         app.launch()
         if app.textFields["address"].waitForExistence(timeout: 5) { signIn() }
-        tapFilm(title)
+        try tapFilm(title)
     }
 
     private func signIn() {
@@ -200,27 +200,27 @@ final class PlaybackTests: XCTestCase {
         app.buttons["sign-in"].tap()
     }
 
-    private func tapFilm(_ title: String) {
+    private func tapFilm(_ title: String) throws {
         let film = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
-        XCTAssertTrue(film.waitForExistence(timeout: 20), "\(title) is not in the list")
+        try must(film.waitForExistence(timeout: 20), "\(title) is not in the list")
         for _ in 0..<8 where !film.isHittable { app.swipeUp() }
         film.tap()
-        XCTAssertTrue(app.staticTexts["position"].waitForExistence(timeout: 10), "the player did not open")
+        try must(app.staticTexts["position"].waitForExistence(timeout: 10), "the player did not open")
     }
 
     /// Taps pause and answers where the film stands.
-    private func pauseFilm() -> Int {
+    private func pauseFilm() throws -> Int {
         app.buttons["play-pause"].tap()
         for _ in 0..<50 where state != "paused" { pause(0.2) }
-        XCTAssertEqual(state, "paused")
+        try must(state == "paused", "it is \(state) after a tap on pause")
         return place
     }
 
-    private func choose(subtitle: String) {
+    private func choose(subtitle: String) throws {
         say("subtitle \(subtitle)")
         app.buttons["subtitles"].firstMatch.tap()
         let choice = app.buttons[subtitle].firstMatch
-        XCTAssertTrue(choice.waitForExistence(timeout: 5), "no subtitle \(subtitle)")
+        try must(choice.waitForExistence(timeout: 5), "no subtitle \(subtitle)")
         choice.tap()
     }
 
@@ -237,7 +237,7 @@ final class PlaybackTests: XCTestCase {
     private func plays(from start: Int, within: Int = 5, wait: TimeInterval = 30, and rule: () -> Bool = { true }) throws {
         let end = Date.now + wait
         while !(state == "playing" && rule()) {
-            guard Date.now < end else { return XCTFail("after \(Int(wait)) s it is \(state) at \(place)") }
+            guard Date.now < end else { throw Failure("after \(Int(wait)) s it is \(state) at \(place)") }
             pause(0.2)
         }
         let first = place
@@ -247,10 +247,21 @@ final class PlaybackTests: XCTestCase {
         try reaches(first + 2, wait: 10)
     }
 
+    /// In an async test a failed XCTAssert does not end the test, and what follows
+    /// waits minutes for a screen that will not come. This does.
+    private func must(_ held: Bool, _ otherwise: String) throws {
+        if !held { throw Failure(otherwise) }
+    }
+
+    private struct Failure: Error, CustomStringConvertible {
+        let description: String
+        init(_ description: String) { self.description = description }
+    }
+
     private func reaches(_ goal: Int, wait: TimeInterval) throws {
         let end = Date.now + wait
         while place < goal {
-            guard Date.now < end else { return XCTFail("after \(Int(wait)) s it is \(state) at \(place), not \(goal)") }
+            guard Date.now < end else { throw Failure("after \(Int(wait)) s it is \(state) at \(place), not \(goal)") }
             pause(0.2)
         }
     }
@@ -258,7 +269,7 @@ final class PlaybackTests: XCTestCase {
     /// The trial's subtitles say the second they belong to, one for every two seconds.
     private func subtitleMatchesPlace() throws {
         let line = app.staticTexts["subtitle"]
-        XCTAssertTrue(line.waitForExistence(timeout: 10), "no subtitle")
+        try must(line.waitForExistence(timeout: 10), "no subtitle")
         let second = try XCTUnwrap(line.label.split(separator: " ").last.flatMap { Int($0) }, line.label)
         XCTAssertEqual(Double(second), Double(place), accuracy: 3, "the subtitle is for another place")
     }

@@ -130,15 +130,16 @@ jobs:
 
       - name: Screenshots and logs
         if: ${{ !cancelled() }}
+        timeout-minutes: 8
         run: |
           out="$RUNNER_TEMP/evidence"
           mkdir -p "$out"
-          xcrun simctl io "$(cat "$RUNNER_TEMP/simulator")" screenshot "$out/simulator-at-the-end.png" || true
-          [ ! -d "$RUNNER_TEMP/play.xcresult" ] ||
-            xcrun xcresulttool export attachments --path "$RUNNER_TEMP/play.xcresult" --output-path "$out/screens" || true
           for log in gate.log unit.log play.log trial/server.log; do
             [ ! -f "$RUNNER_TEMP/$log" ] || cp "$RUNNER_TEMP/$log" "$out/"
           done
+          [ ! -d "$RUNNER_TEMP/play.xcresult" ] ||
+            xcrun xcresulttool export attachments --path "$RUNNER_TEMP/play.xcresult" --output-path "$out/screens" || true
+          xcrun simctl io "$(cat "$RUNNER_TEMP/simulator")" screenshot "$out/simulator-at-the-end.png" || true
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
