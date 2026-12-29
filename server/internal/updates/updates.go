@@ -96,6 +96,8 @@ type state struct {
 	// apps attached yet.
 	Latest      *Release `json:"latest"`
 	AppsPending bool     `json:"apps_pending"`
+	// Finished is the newest that is not a test release.
+	Finished *Release `json:"finished"`
 	// Apps is each platform's downloaded app.
 	Apps map[string]download `json:"apps"`
 }
@@ -282,7 +284,7 @@ func (s *Service) checkIfDue(ctx context.Context) {
 // check asks GitHub and downloads what is new. When the list of releases
 // cannot be read, nothing changes. Otherwise, for each platform:
 //
-//   - the newest of the last lookBack releases that has the app is offered;
+//   - the newest of the releases lookAt picks that has the app is offered;
 //   - an app that is offered already stays until a newer one is here, for as
 //     long as its release is published, also when that release's files are
 //     missing for a while or a download fails;
@@ -293,13 +295,17 @@ func (s *Service) check(ctx context.Context, prerelease bool, st *state) error {
 		return err
 	}
 	st.LastChecked = st.LastAttempt
-	st.Latest, st.AppsPending = nil, false
+	st.Latest, st.Finished, st.AppsPending = nil, nil, false
 	old := st.Apps
 	st.Apps = map[string]download{}
 	if len(rels) == 0 {
 		return nil
 	}
 	st.Latest = &rels[0]
+	if i := slices.IndexFunc(rels, func(r Release) bool { return !r.Prerelease }); i >= 0 {
+		st.Finished = &rels[i]
+	}
+	look := lookAt(rels)
 	var errs []error
 	for _, p := range Platforms {
 		if d, ok := old[p]; ok && s.cached(p, d) != nil {
@@ -307,7 +313,10 @@ func (s *Service) check(ctx context.Context, prerelease bool, st *state) error {
 				st.Apps[p] = download{rels[i], d.SHA256}
 			}
 		}
-		for i, r := range rels[:min(len(rels), lookBack)] {
+		for i, r := range look {
+			if d, ok := st.Apps[p]; ok && r.v.compare(d.v) < 0 {
+				break // what is offered is newer, also when look does not have it
+			}
 			sum, err := s.fetch(ctx, p, r)
 			if err != nil {
 				errs = append(errs, err)
@@ -318,12 +327,28 @@ func (s *Service) check(ctx context.Context, prerelease bool, st *state) error {
 				break
 			}
 			if st.Apps[p].Version == r.Version {
-				break // the releases after this one are older than what is offered
+				break // it is offered already, and its files are only missing for now
 			}
 			st.AppsPending = st.AppsPending || i == 0
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// lookAt is the newest lookBack releases, and the newest lookBack finished
+// ones, so that test releases without apps do not hide a finished one's.
+func lookAt(rels []Release) []Release {
+	var out []Release
+	finished := 0
+	for i, r := range rels {
+		if i < lookBack || (!r.Prerelease && finished < lookBack) {
+			out = append(out, r)
+		}
+		if !r.Prerelease {
+			finished++
+		}
+	}
+	return out
 }
 
 // fetch makes sure the cache holds r's app for platform, and returns its
@@ -501,6 +526,9 @@ type Status struct {
 	// build whose version is not a release's.
 	Server string   `json:"server"`
 	Latest *Release `json:"latest"`
+	// Update is the finished release to update this server to: the newest one,
+	// when it is newer than what runs. A test release has no server to install.
+	Update *Release `json:"update"`
 
 	AppsPending bool `json:"apps_pending"`
 	// Apps are the apps offered now. Folder is the admin's folder and
@@ -519,11 +547,16 @@ func (s *Service) Status() Status {
 	out.LastChecked, out.Error = st.LastChecked, st.Error
 	out.Installed, out.Install, out.Folder = s.opt.Version, s.opt.Install, s.opt.Folder
 	out.Server, out.Apps, out.Problems = "unknown", []App{}, []string{}
+	have, known := parseInstalled(s.opt.Version)
+	if set.Enabled && known && st.Finished != nil {
+		if v, ok := parseVersion(st.Finished.Version); ok && v.compare(have) > 0 {
+			out.Update = st.Finished
+		}
+	}
 	// Turned off, or on another channel, the last check's release is not news.
 	if set.Enabled && st.Latest != nil && (set.Prerelease || !st.Latest.Prerelease) {
 		out.Latest, out.AppsPending = st.Latest, st.AppsPending
-		latest, ok := parseVersion(st.Latest.Version)
-		if have, known := parseInstalled(s.opt.Version); ok && known {
+		if latest, ok := parseVersion(st.Latest.Version); ok && known {
 			out.Server = "current"
 			if latest.compare(have) > 0 {
 				out.Server = "available"
