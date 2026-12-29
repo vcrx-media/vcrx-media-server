@@ -291,6 +291,7 @@ final class PlaybackTests: XCTestCase {
 }
 
 /// What the test asks the server itself, and the gate, not through the app.
+@MainActor
 private final class Server {
     private let base = "http://127.0.0.1:3802/api/v1"
     private var token = ""
