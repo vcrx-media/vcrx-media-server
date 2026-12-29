@@ -1,7 +1,9 @@
 # iPhone, iPad and Apple TV playback trial: builds ios/ and plays real films in a simulator,
 # from a real VCRX dev server with invented films on the same machine (docs/IOS.md).
-# iPhone runs on the current iOS and iPad on the one before. Both runners are
-# GitHub's standard ones; a label that ends in -large or -xlarge costs money.
+# The films play on iOS 26. For iOS 27 the app is only built: a simulator on GitHub's
+# xcode-27 machines never comes to rest (actions/runner-images#15553). Once that is
+# closed, move one device there. All runners are GitHub's standard ones; a label that
+# ends in -large or -xlarge costs money.
 name: ios
 
 # As tv.yml: a pull request runs this once, a push only on main.
@@ -28,22 +30,39 @@ permissions:
   contents: read
 
 jobs:
+  current:
+    name: build with the current Xcode
+    runs-on: xcode-27
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build
+        run: |
+          set -o pipefail
+          xcodebuild -version
+          for app in "VCRX iOS" "VCRXTV tvOS"; do
+            xcodebuild build-for-testing -project ios/VCRX.xcodeproj -scheme "${app% *}" \
+              -destination "generic/platform=${app#* } Simulator" ARCHS=arm64 \
+              -derivedDataPath "$RUNNER_TEMP/build" CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- \
+              | xcbeautify --renderer github-actions
+          done
+
   play:
     name: build and play on ${{ matrix.device }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - runner: xcode-27
-            platform: iOS
+          - platform: iOS
             device: iPhone 17
-          - runner: macos-26
-            platform: iOS
+          - platform: iOS
             device: iPad (A16)
-          - runner: macos-26
-            platform: tvOS
+          - platform: tvOS
             device: Apple TV 4K (3rd generation)
-    runs-on: ${{ matrix.runner }}
+    runs-on: macos-26
     env:
       DEVICE: ${{ matrix.device }}
       PLATFORM: ${{ matrix.platform }}
@@ -115,7 +134,7 @@ jobs:
         timeout-minutes: 12
         run: xcrun simctl bootstatus "$(cat "$RUNNER_TEMP/simulator")"
 
-      # They test the code both apps share, so once for each iOS is enough.
+      # They test the code both apps share, so the TV need not run them again.
       - name: Unit tests
         if: matrix.platform == 'iOS'
         timeout-minutes: 10
@@ -153,6 +172,6 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
-          name: evidence-${{ matrix.platform }}-${{ matrix.runner }}
+          name: evidence-${{ matrix.device }}
           path: ${{ runner.temp }}/evidence
           retention-days: 14
