@@ -194,9 +194,9 @@ func (c *Catalog) Picks(ctx context.Context, pol policy.Policy, userID int64, ot
 
 // kidsPolicy is the kids audience as one more person who must be able to open
 // every pick: a kid's profile's rating ceiling, in the caller's libraries. A
-// title or episode with no known rating is not for kids.
+// title with no known rating is not for kids, nor is an episode marked NR.
 func (c *Catalog) kidsPolicy(ctx context.Context, pol policy.Policy) (policy.Policy, error) {
-	kids := policy.Policy{LibraryIDs: pol.LibraryIDs, MaxContentRating: kidsCeiling}
+	kids := policy.Policy{LibraryIDs: pol.LibraryIDs, MaxContentRating: kidsCeiling, Kid: true}
 	if !pol.IsAdmin {
 		return kids, nil
 	}

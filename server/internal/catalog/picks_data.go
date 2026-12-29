@@ -338,12 +338,6 @@ func (p *picker) nextEpisodes(shows []int64) error {
 		if err := rows.Scan(&id, &st.id, &ep.first, &st.played, &st.pos, &st.lastAt, &ep.rating, &ep.runtimeMs); err != nil {
 			return err
 		}
-		// An episode's own rating that is not a known one, such as NR, is not
-		// for kids. One with none of its own goes by its show's, which the
-		// policy has checked.
-		if own := strings.TrimSpace(ep.rating); p.want.Audience == "kids" && own != "" && policy.ContentRatingRank(own) < 0 {
-			return nil
-		}
 		ep.id, ep.played = st.id, st.played
 		states[id] = append(states[id], st)
 		eps[st.id] = ep
