@@ -94,14 +94,9 @@ class AudioListens(
         send(l.sessionId, PlaybackEvent("progress", BookPosition.inFile(startMs, positionMs)))
     }
 
-    /**
-     * The player's place jumped. When that took it off the track, or round to its start on
-     * repeat, the listen ends at [from], where the track was left: by the time Media3 names
-     * the next item, the player's own position is already the new one's. [startMs] as in [playing].
-     */
-    @OptIn(UnstableApi::class)
+    /** The player's place jumped: the listen ends at [from] when that took it off the track. [startMs] as in [playing]. */
     fun moved(from: Player.PositionInfo, to: Player.PositionInfo, reason: Int, startMs: Long) {
-        if (from.windowUid != to.windowUid || reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION) end(from.positionMs, startMs)
+        if (ListenSessions.ends(from, to, reason)) end(from.positionMs, startMs)
     }
 
     /** The track or book file ends at [positionMs]; [startMs] as in [playing]. */
