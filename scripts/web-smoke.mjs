@@ -20,7 +20,8 @@
 // the profile picker, or survives being revoked, or a lent tape whose card does
 // not print or decode to its invite, whose borrower sees more than the one
 // title or cannot play it, whose owner can still play it, or whose borrower
-// is not told "Be kind, rewind." when it comes back, or music that stops when
+// is not told "Be kind, rewind." when it comes back, or a phone remote that
+// does not control a TV (scripts/web-smoke-remote.mjs), or music that stops when
 // the page changes, or a podcast or audiobook dashboard missing a row, a
 // Popular subscribe that does not stick, or a search sent twice; and, given a second dev server, a friend's server that
 // does not link, badge its titles on Home, play through this one, or leave
@@ -44,6 +45,7 @@
 // CHROME may name the browser binary. Talks to Chrome over --remote-debugging-pipe,
 // so it needs nothing beyond Node 20 and Chrome.
 
+import { phoneRemote } from "./web-smoke-remote.mjs";
 import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -1579,6 +1581,8 @@ async function main() {
     }
   }
   await lendLoop(s, evaluate, ids, () => exceptions, (v) => { exceptions = v; });
+  exceptions = [];
+  await phoneRemote({ s, evaluate, base, movie: ids.direct || ids.movie, fail, exceptions: () => exceptions });
 }
 
 // What Home asks of the server: opened with an empty browser cache, then again.
@@ -3688,6 +3692,6 @@ if (failures.length) {
 }
 console.log("\nweb-smoke: every page, every playback path (HLS included), Continue Watching removal, search as you type, the shortcuts list, " +
   "the Home feature and rows, What should we watch, Customize Home, season tabs, the manifest and icons, the phone tab bar and Back, the History section, the trailer, extras and theme music, " +
-  "Skip Intro and Next Episode, the invite and pairing loop, lending a tape, music (playing across pages, gapless hand-over, Space), audiobooks (chapters, speed, saved place, Continue listening, the dashboard), " +
+  "Skip Intro and Next Episode, the invite and pairing loop, lending a tape, the phone remote, music (playing across pages, gapless hand-over, Space), audiobooks (chapters, speed, saved place, Continue listening, the dashboard), " +
   "podcasts (subscribe by URL, play through VCRX, speed, saved place, the dashboard with search, Popular and search off), the Live Music Archive (search, a band's year, a show, a track through VCRX)" +
   (peer ? ", and linking, badging, playing and unlinking a friend's server" : "") + " passed");
