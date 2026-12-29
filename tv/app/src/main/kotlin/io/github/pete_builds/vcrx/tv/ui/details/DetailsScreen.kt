@@ -310,8 +310,9 @@ private fun Details(item: Item, vm: DetailsViewModel, rowScroll: BringIntoViewSp
                     // order: where it sits, the title, the facts in a line, genres,
                     // tagline, plot, who directed it, how far in, then the buttons.
                     Column(Modifier.widthIn(max = HEADER_WIDTH), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        if (episode && item.showTitle != null) {
-                            Label(item.showTitle, style = MaterialTheme.typography.labelLarge, color = Gray)
+                        val showTitle = item.showTitle
+                        if (episode && showTitle != null) {
+                            Label(showTitle, style = MaterialTheme.typography.labelLarge, color = Gray)
                         }
                         if (episode && item.episodeNumber != null) {
                             val end = item.episodeNumberEnd?.let { "-$it" }.orEmpty()

@@ -53,7 +53,8 @@ android {
         }
     }
 
-    // The Kotlin the TV and phone apps share: each app compiles it as its own source.
+    // The shared Kotlin that needs Android: each app compiles it as its own source.
+    // What needs no platform is the module :shared (shared/build.gradle.kts).
     sourceSets {
         getByName("main").kotlin.directories.add(rootProject.file("../shared/src/main/kotlin").path)
         getByName("test").kotlin.directories.add(rootProject.file("../shared/src/test/kotlin").path)
@@ -89,6 +90,10 @@ android {
     }
 }
 
+composeCompiler {
+    stabilityConfigurationFiles.add(rootProject.layout.projectDirectory.file("../shared/src/compose-stable.conf"))
+}
+
 // The server's API contract, outside tv/. RequestContractTest checks every request
 // body against it. The Docker build copies it to the same place relative to tv/
 // (tv/Dockerfile, build context "openapi"), so this path holds there too.
@@ -105,6 +110,7 @@ tasks.withType<Test>().configureEach {
 }
 
 dependencies {
+    implementation(project(":shared"))
     implementation(project(":ffmpeg"))
 
     implementation(platform(libs.compose.bom))

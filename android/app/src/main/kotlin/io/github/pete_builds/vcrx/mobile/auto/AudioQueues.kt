@@ -130,9 +130,10 @@ class AudioQueues(
 
     private fun playable(tracks: List<MusicTrack>): List<AudioEntry> = tracks.mapNotNull { t ->
         val key = DownloadKeys.track(t.id)
+        val stream = t.stream
         when {
             phone.has(key) -> track(t.id, t.title, t.artistName, t.albumTitle, t.albumId, DownloadKeys.trackPath(t.id), key)
-            t.stream != null -> track(t.id, t.title, t.artistName, t.albumTitle, t.albumId, t.stream.url, null)
+            stream != null -> track(t.id, t.title, t.artistName, t.albumTitle, t.albumId, stream.url, null)
             else -> null
         }
     }

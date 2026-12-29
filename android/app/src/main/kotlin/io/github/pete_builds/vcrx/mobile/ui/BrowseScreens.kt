@@ -44,8 +44,7 @@ import kotlinx.coroutines.delay
 fun ServerApi.cardArt(item: Item, width: Int = 342): String? = when {
     item.kind == "episode" && item.hasThumb -> artworkUrl(item.id, "thumb", width * 2)
     item.hasPoster -> artworkUrl(item.id, "poster", width)
-    item.showId != null -> artworkUrl(item.showId, "poster", width)
-    else -> null
+    else -> item.showId?.let { artworkUrl(it, "poster", width) }
 }
 
 /** Home: the rows the server lays out (Continue Watching, recently added, and the rest), as on every client. */

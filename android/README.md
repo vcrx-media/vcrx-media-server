@@ -55,7 +55,7 @@ There is no FFmpeg stage. Phones decode AAC, MP3, FLAC, Opus and Vorbis in hardw
 
 ### CI
 
-`.github/workflows/android.yml` runs `./gradlew :app:lintDebug :app:testDebugUnitTest :app:assembleDebug` inside the `check` stage of `android/Dockerfile` on pull requests (and pushes to main) that touch `android/`, `shared/` or `server/api/openapi.yaml`, plus `android/build-apk_test.sh`. Run the same check locally from the repo root:
+`.github/workflows/android.yml` runs `./gradlew :shared:testAndroidHostTest :app:lintDebug :app:testDebugUnitTest :app:assembleDebug` inside the `check` stage of `android/Dockerfile` on pull requests (and pushes to main) that touch `android/`, `shared/` or `server/api/openapi.yaml`, plus `android/build-apk_test.sh`. Run the same check locally from the repo root:
 
 ```sh
 docker buildx build --platform linux/amd64 --target check \
@@ -98,4 +98,4 @@ android/app/src/main/kotlin/io/github/pete_builds/vcrx/mobile/
   ui/        Compose screens
 ```
 
-`shared/src/` at the repo root holds the Kotlin this app and the TV app both compile, so a fix there reaches both: all of `net/` (`ServerApi`, its extensions and every API model, including the routes only one app uses), `player/` (events, converted streams, skip markers, drawn-in subtitles), `music/` (queue, listens, podcast and book rules), `data/` (settings, the token store, the event sender), `caps/` (what this device can play), `dlna/` (the DLNA client for Home network) and `discovery/` (finds servers on the local network). Code that is the same in both goes there once: `scripts/check-shared-kotlin.sh` fails CI on a copy.
+`shared/` at the repo root holds the Kotlin this app and the TV app share, so a fix there reaches both. `src/commonMain` is the module `:shared`: code that names no platform, also built for iPhone and iPad. `src/main` needs Android, and each app compiles it as its own source. Together: all of `net/` (`ServerApi`, its extensions and every API model, including the routes only one app uses), `player/` (events, converted streams, skip markers, drawn-in subtitles), `music/` (queue, listens, podcast and book rules), `data/` (settings, the token store, the event sender), `caps/` (what this device can play), `dlna/` (the DLNA client for Home network) and `discovery/` (finds servers on the local network). Code that is the same in both goes there once: `scripts/check-shared-kotlin.sh` fails CI on a copy.

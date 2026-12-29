@@ -73,7 +73,7 @@ docker buildx build --target ffmpeg-ext --output type=local,dest=tv/ffmpeg/ext t
 
 ### CI
 
-`.github/workflows/tv.yml` runs `./gradlew :app:lintDebug :app:testDebugUnitTest :app:assembleDebug` inside the `check` stage of the same Dockerfile, on pull requests (and pushes to main) that touch `tv/`, `shared/` or `server/api/openapi.yaml`. Docker layers (SDK, FFmpeg extension, Gradle dependencies) are cached in the Actions cache, so a warm run only redoes the Gradle tasks. Run the same check locally:
+`.github/workflows/tv.yml` runs `./gradlew :shared:testAndroidHostTest :app:lintDebug :app:testDebugUnitTest :app:assembleDebug` inside the `check` stage of the same Dockerfile, on pull requests (and pushes to main) that touch `tv/`, `shared/` or `server/api/openapi.yaml`. Docker layers (SDK, FFmpeg extension, Gradle dependencies) are cached in the Actions cache, so a warm run only redoes the Gradle tasks. Run the same check locally:
 
 ```sh
 docker buildx build --target check --build-context openapi=server/api --build-context shared=shared --output type=cacheonly tv
@@ -219,7 +219,8 @@ tv/
     player/               player activity and screen; the controller and its parts: Media3 player, seeking, subtitles, on-screen controls, remote keys, Up next. PlaybackRemote controls the film without keys
   app/src/test/           JVM unit tests (mapping, merge rules, contract decoding, events)
   scripts/                emulator smoke test
-shared/src/               Kotlin this app and the phone app both compile (package io.github.pete_builds.vcrx.*)
+shared/src/               Kotlin this app and the phone app share (package io.github.pete_builds.vcrx.*):
+                          commonMain names no platform and is the module :shared; main needs Android
   net/                    the API client, contract models, errors, auth interceptor, server address rules
   data/                   settings, Keystore token store, reliable playback event sender
   caps/                   the device probe, the MIME and profile to FFprobe name mapping, and the capabilities sent

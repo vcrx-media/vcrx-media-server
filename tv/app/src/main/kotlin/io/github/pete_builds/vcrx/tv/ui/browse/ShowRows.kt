@@ -25,19 +25,23 @@ object ShowRows {
      * carrying the episode's progress so the poster still shows how far in you
      * are. Null for anything without a show (a movie, a stray clip).
      */
-    fun asShow(item: Item): Item? = when {
-        item.kind == "show" -> item
-        item.showId != null && item.showTitle != null -> Item(
-            id = item.showId,
-            kind = "show",
-            libraryId = item.libraryId,
-            title = item.showTitle,
-            hasPoster = true,
-            hasBackdrop = true,
-            watch = item.watch,
-            note = item.note,
-        )
-        else -> null
+    fun asShow(item: Item): Item? {
+        val showId = item.showId
+        val showTitle = item.showTitle
+        return when {
+            item.kind == "show" -> item
+            showId != null && showTitle != null -> Item(
+                id = showId,
+                kind = "show",
+                libraryId = item.libraryId,
+                title = showTitle,
+                hasPoster = true,
+                hasBackdrop = true,
+                watch = item.watch,
+                note = item.note,
+            )
+            else -> null
+        }
     }
 
     /** [items] in this library as show cards, first appearance kept, so a binge is one poster. */

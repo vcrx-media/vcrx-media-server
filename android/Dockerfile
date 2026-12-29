@@ -48,25 +48,27 @@ COPY gradle/ gradle/
 RUN ./gradlew --no-daemon --version
 COPY settings.gradle.kts build.gradle.kts gradle.properties ./
 COPY app/build.gradle.kts app/proguard-rules.pro app/
+COPY --from=shared build.gradle.kts /shared/
 # Downloads the plugins and libraries into this layer: every configuration's jars,
 # then one check of an empty app for what only the tasks themselves ask for (aapt2,
 # lint). The check stage runs --offline, so a jar missing here fails it.
 RUN set -eu; \
     mkdir -p app/src/main; echo '<manifest />' > app/src/main/AndroidManifest.xml; \
+    mkdir -p /shared/src; touch /shared/src/compose-stable.conf; \
     ./gradlew --no-daemon --quiet fetchDependencies; \
-    nice -n 19 ./gradlew --no-daemon --quiet :app:lintDebug :app:testDebugUnitTest :app:assembleDebug > /dev/null; \
-    rm -rf app/src app/build build .gradle
+    nice -n 19 ./gradlew --no-daemon --quiet :shared:testAndroidHostTest :app:lintDebug :app:testDebugUnitTest :app:assembleDebug > /dev/null; \
+    rm -rf app/src app/build build .gradle /shared/src
 
 FROM deps AS source
 # The server's API contract for RequestContractTest, at ../server/api as in the repo.
 # A named context: CI and build-apk.sh pass --build-context openapi=server/api.
 COPY --from=openapi openapi.yaml /server/api/openapi.yaml
-# The Kotlin both apps compile, at ../shared as in the repo (build context "shared").
+# The Kotlin both apps use, at ../shared as in the repo (build context "shared").
 COPY --from=shared src/ /shared/src/
 COPY . .
 
 FROM source AS check
-RUN nice -n 19 ./gradlew --no-daemon --offline :app:lintDebug :app:testDebugUnitTest :app:assembleDebug
+RUN nice -n 19 ./gradlew --no-daemon --offline :shared:testAndroidHostTest :app:lintDebug :app:testDebugUnitTest :app:assembleDebug
 
 FROM source AS release
 ARG VERSION_CODE=1
@@ -78,7 +80,7 @@ RUN --mount=type=secret,id=release_keystore,required=true \
     RELEASE_KEYSTORE=/run/secrets/release_keystore \
     RELEASE_KEYSTORE_PASS_FILE=/run/secrets/release_keystore_pass \
     nice -n 19 ./gradlew --no-daemon -PappVersionCode="${VERSION_CODE}" \
-      :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease; \
+      :shared:testAndroidHostTest :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease; \
     mkdir -p /out; \
     cp app/build/outputs/apk/release/app-release.apk /out/vcrx-mobile-release.apk; \
     cp app/build/outputs/apk/debug/app-debug.apk /out/vcrx-mobile-debug.apk; \

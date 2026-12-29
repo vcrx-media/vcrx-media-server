@@ -29,7 +29,7 @@ class IptvLabelTest {
     @Test
     fun noLabelSaysLiveTv() {
         // Unit tests run from the module directory. The app is its own source and shared/.
-        val src = listOf(File("src/main"), File("../../shared/src/main"))
+        val src = listOf(File("src/main"), File("../../shared/src/main"), File("../../shared/src/commonMain"))
         assertTrue("source not found from ${File(".").absolutePath}", src.all { it.isDirectory })
         val found = src.asSequence().flatMap { it.walk() }.filter { it.isFile && (it.extension == "kt" || it.extension == "xml") }
             .flatMap { f -> offenders(f.readLines(), f.path) }.toList()

@@ -80,8 +80,7 @@ private fun Details(item: Item, children: List<Item>, onItem: (Long) -> Unit) {
             val art = when {
                 item.hasBackdrop -> api.artworkUrl(item.id, "backdrop", 1280)
                 item.hasThumb -> api.artworkUrl(item.id, "thumb", 1280)
-                item.showId != null -> api.artworkUrl(item.showId, "backdrop", 1280)
-                else -> null
+                else -> item.showId?.let { api.artworkUrl(it, "backdrop", 1280) }
             }
             Art(art, Modifier.fillMaxWidth().aspectRatio(16f / 9f))
         }
@@ -100,7 +99,7 @@ private fun Details(item: Item, children: List<Item>, onItem: (Long) -> Unit) {
                 )
                 if (item.genres.isNotEmpty()) FactLine(listOf(item.genres.take(3).joinToString(", ")))
                 if (item.kind == "movie" || item.kind == "episode") {
-                    val resume = item.watch?.positionMs?.takeIf { it > 0 && !item.watch.played }
+                    val resume = item.watch?.takeIf { it.positionMs > 0 && !it.played }?.positionMs
                     val versionId = DownloadEligibility.versionToKeep(item)
                     val key = versionId?.let { DownloadKeys.version(it) }
                     val download = key?.let { k -> downloads.firstOrNull { it.id == k } }
@@ -143,7 +142,7 @@ private fun Details(item: Item, children: List<Item>, onItem: (Long) -> Unit) {
                 LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     items(item.cast.take(30)) { c ->
                         Column(Modifier.width(84.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                            Art(if (c.hasPhoto && c.personId != null) api.castPhotoUrl(item.id, c.personId) else null, Modifier.size(72.dp).clip(CircleShape))
+                            Art(c.personId?.takeIf { c.hasPhoto }?.let { api.castPhotoUrl(item.id, it) }, Modifier.size(72.dp).clip(CircleShape))
                             Text(c.name, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             c.role?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = Brand.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                         }

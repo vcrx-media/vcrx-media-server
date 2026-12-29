@@ -28,3 +28,7 @@ dependencyResolutionManagement {
 
 rootProject.name = "vcrx-tv"
 include(":app", ":ffmpeg")
+
+// The logic both apps share, in one folder at the repo root (shared/build.gradle.kts).
+include(":shared")
+project(":shared").projectDir = file("../shared")
