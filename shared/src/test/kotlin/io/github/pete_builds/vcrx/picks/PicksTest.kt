@@ -93,8 +93,12 @@ class PicksTest {
         } finally {
             held.countDown()
         }
-        runBlocking { withTimeout(5_000) { while (scope.coroutineContext.job.children.any()) scope.coroutineContext.job.children.toList().forEach { it.join() } } }
+        allDone()
     }
+
+    /** Waits until everything asked for has ended, which is a moment after the state shows it. */
+    private fun allDone() =
+        runBlocking { withTimeout(5_000) { while (scope.coroutineContext.job.children.any()) scope.coroutineContext.job.children.toList().forEach { it.join() } } }
 
     private fun lastAsked(): PicksRequest = ApiJson.decodeFromString(PicksRequest.serializer(), sent.last { it.startsWith(PICKS) }.removePrefix(PICKS).trim())
 
@@ -386,9 +390,11 @@ class PicksTest {
         val m = model()
         m.setSharing(true)
         assertEquals(false, m.settle { it.notice != null }.options?.sharing?.on)
+        allDone() // A press while a change is still being saved does nothing.
         answers["PUT /me/shared-picks"] = "{}"
         m.setSharing(true)
         m.settle { it.options?.sharing?.on == true }
+        allDone()
         assertEquals("""PUT /me/shared-picks {"shared":true}""", sent.last())
         // Two at once could reach the server in the other order.
         m.held({ setSharing(false) }) { setSharing(true) }

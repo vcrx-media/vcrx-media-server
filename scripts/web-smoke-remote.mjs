@@ -4,7 +4,9 @@
 // reaches the TV as the right command; a TV that will not play keeps nothing
 // from playing on; playback moves TV to TV, to this browser and back, from full
 // screen too, and from the saved place while the film is still loading; a move
-// that fails here leaves the TV alone afterwards; and a TV that goes off, comes
+// that fails here leaves the TV alone afterwards; a TV that starts to play does
+// not take the remote; one move at a time; a move here goes by what the TV plays
+// now, and says when the TV may play on; and a TV that goes off, comes
 // back and is removed shows as such.
 
 import { FakeTV } from "./fake-tv.mjs";
@@ -383,6 +385,109 @@ export async function phoneRemote({ s, evaluate, base, movie, fail, exceptions, 
     await attic.report();
     await den.stop();
     await den.report();
+
+    // With two TVs, one that starts to play does not take the remote. The page
+    // is loaded afresh, so that no TV was picked before.
+    await open("/remote");
+    await see("the remote does not open", `$(".remote")`); // a reload at once can load the page before it
+    await s("Page.reload");
+    await see("no TV is shown after a reload", `$(".remote-tvs .is-current")`);
+    const first = await page(`$(".remote-tvs .is-current").textContent`);
+    const [one, two] = first === "Den TV" ? [den, attic] : [attic, den];
+    await two.play(movie, 0);
+    await two.report();
+    await see("the other TV cannot take playback, so this proves nothing", `document.querySelectorAll(".remote-tvs button").length === 2`);
+    await sleep(700);
+    if (await page(`$(".remote-tvs .is-current").textContent`) !== first) bad("a TV that started to play took the remote from the one on screen");
+    await two.stop();
+    await two.report();
+
+    // One move at a time, also after the page was left and opened again.
+    await one.play(movie, 1000);
+    await one.report();
+    await pick(one.name);
+    const start = two.play;
+    let begin;
+    const allowed = new Promise((r) => { begin = r; });
+    two.play = async function (...a) { await allowed; return start.apply(this, a); };
+    const canMove = `!$(".remote-options .btn:last-child").disabled`;
+    await moveTo(two.name);
+    await heard(two, "the title", (c) => c.type === "open" && !two.playback);
+    await see("a second move is offered during the first", `!(${canMove})`);
+    await open("/");
+    await see("Home does not open", `!$(".remote")`);
+    await open("/remote");
+    await pick(one.name);
+    if (await page(canMove)) bad("a second move is offered during the first, after leaving the page");
+    begin();
+    await until("the move did not end", () => two.playback && !one.playback);
+    two.play = start;
+    await pick(two.name);
+    await see("no move is offered after the first is over", canMove);
+
+    // To this browser, by what the TV plays now. The page is made to miss it, as
+    // after a lost connection.
+    await evaluate(`window.RealSource = EventSource; window.EventSource = class extends RealSource { constructor(u) { super(u); window.source = this; } };`);
+    await open("/");
+    await see("Home does not open", `!$(".remote")`);
+    await open("/remote");
+    await pick(two.name);
+    await evaluate(`source.close();`);
+    await two.stop();
+    await two.play(eps[0].id, 0);
+    await two.report();
+    await moveTo("This device");
+    await see("a title the TV left while the connection was gone is moved here", `/no longer playing/.test($("#toast").textContent)`);
+    if (await page(`location.hash`) !== "#/remote") bad("the title before was moved here although the TV plays another");
+    // Nor does the answer open the player once the viewer has left the page.
+    await evaluate(`window.EventSource = RealSource; window.realFetch = window.fetch; window.asked = 0;
+      window.fetch = (u, o) => (/remote\\/devices$/.test(u) ? (window.asked++, new Promise((r) => { window.answer = r; }).then(() => realFetch(u, o))) : realFetch(u, o));`);
+    await open("/");
+    await see("Home does not open", `!$(".remote")`);
+    await open("/remote");
+    await pick(two.name);
+    await evaluate(`window.asked = 0;`);
+    await moveTo("This device");
+    await see("the server is not asked what the TV plays", `window.asked === 1`);
+    await open("/");
+    await see("Home does not open", `!$(".remote")`);
+    await evaluate(`answer();`);
+    await sleep(700);
+    if (await page(`!!$(".player")`)) bad("the player opened after the viewer had left the remote");
+    // An answer that never comes: the page says so in its own words, and offers a move again.
+    await evaluate(`window.fetch = (u, o) => (/remote\\/devices$/.test(u) ? new Promise((_, no) => { if (o.signal) o.signal.addEventListener("abort", () => no(o.signal.reason)); }) : realFetch(u, o));
+      document.querySelector("#toast").textContent = "";`);
+    await open("/remote");
+    await pick(two.name);
+    await moveTo("This device");
+    await see("nothing is said when the server does not answer", `$("#toast").textContent === "Could not reach the server."`);
+    await see("no move is offered after an answer that never came", canMove);
+    // The answer about a move between TVs is lost: both may play, and that is said. First
+    // the second try is told that the server has the move; then the time is up.
+    const lostMove = async (what, answer) => {
+      await evaluate(`document.querySelector("#toast").textContent = ""; window.tries = 0;
+        window.fetch = (u, o) => (/transfer$/.test(u) ? (window.tries++, ${answer}) : realFetch(u, o));`);
+      await moveTo(one.name);
+      await see(`${what}: it is not said that both TVs may play`, `/may be playing on both/.test($("#toast").textContent)`);
+      await see(`${what}: no move is offered afterwards`, canMove);
+    };
+    await lostMove("a lost connection", `window.tries === 1 ? Promise.reject(new TypeError("Failed to fetch"))
+      : Promise.resolve(new Response('{"error":"duplicate_command","message":"Sent before."}', { status: 409, headers: { "Content-Type": "application/json" } }))`);
+    await evaluate(`window.realNow = Date.now;`);
+    await lostMove("a move without an answer", `(Date.now = () => realNow() + 30000, Promise.reject(new DOMException("signal timed out", "TimeoutError")))`);
+    await evaluate(`Date.now = realNow;`);
+    // A TV that cannot be reached may be playing on, which is said.
+    await evaluate(`window.fetch = (u, o) => (/commands$/.test(u) ? Promise.resolve(new Response('{"error":"tv_offline","message":"That TV is not on."}',
+      { status: 409, headers: { "Content-Type": "application/json" } })) : realFetch(u, o));`);
+    await open("/remote");
+    await pick(two.name);
+    await moveTo("This device");
+    await see("nothing is said when the TV could not be stopped", `/may still be playing/.test($("#toast").textContent)`);
+    await evaluate(`window.fetch = realFetch;`);
+    for (const t of [den, attic]) {
+      await t.stop();
+      await t.report();
+    }
 
     // Off, on again with nobody pairing, then removed.
     await open("/remote");
