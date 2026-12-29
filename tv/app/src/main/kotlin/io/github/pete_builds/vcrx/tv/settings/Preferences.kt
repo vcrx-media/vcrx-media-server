@@ -4,6 +4,7 @@
 // decodes with what it lacks at the default, never as an error.
 package io.github.pete_builds.vcrx.tv.settings
 
+import io.github.pete_builds.vcrx.player.NextEpisode
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -125,8 +126,8 @@ enum class SubtitlePosition(val bottomFraction: Float) { Bottom(0.08f), Raised(0
 
 @Serializable
 data class PlaybackPrefs(
-    val autoPlayNext: Boolean = true,
-    val countdownSeconds: Int = 10,
+    val autoPlayNext: Boolean = NextEpisode.AUTO_PLAY,
+    val countdownSeconds: Int = NextEpisode.COUNTDOWN,
     val resume: ResumeMode = ResumeMode.Resume,
     val skipBackSeconds: Int = 10,
     val skipForwardSeconds: Int = 10,
@@ -180,6 +181,5 @@ data class HomePrefs(
 
 /** The choices offered for the numeric settings, in the order the pickers list them. */
 object Choices {
-    val COUNTDOWN_SECONDS = listOf(5, 10, 15, 20, 30)
     val SKIP_SECONDS = listOf(5, 10, 15, 30, 60)
 }

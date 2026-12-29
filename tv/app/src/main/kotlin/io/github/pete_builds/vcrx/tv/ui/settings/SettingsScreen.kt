@@ -40,6 +40,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.SubtitleView
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
+import io.github.pete_builds.vcrx.player.NextEpisode
 import io.github.pete_builds.vcrx.tv.AppGraph
 import io.github.pete_builds.vcrx.tv.graph
 import io.github.pete_builds.vcrx.net.ApiException
@@ -304,7 +305,7 @@ private fun PlaybackSettings() {
             ChoiceRow(
                 "Countdown",
                 p.countdownSeconds,
-                Choices.COUNTDOWN_SECONDS,
+                NextEpisode.COUNTDOWN_SECONDS,
                 Describe::seconds,
                 "How long Up Next waits before it plays.",
                 { v -> set { it.copy(countdownSeconds = v) } },

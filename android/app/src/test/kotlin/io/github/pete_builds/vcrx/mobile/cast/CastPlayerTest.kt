@@ -631,6 +631,21 @@ class CastPlayerTest {
     }
 
     @Test
+    fun anotherPersonOnThePhoneEndsIt() = run { p ->
+        val session = MutableStateFlow(3L)
+        p.endWith(session)
+        p.start(found, episode(4))
+        p.playing(4)
+        assertNotNull("this session goes on", p.now.value)
+        session.value++
+        p.now.first { it == null }
+        // Waiting for the message holds this one thread, so what sends it goes first.
+        repeat(20) { yield() }
+        device.next("STOP")
+        assertEquals(1, stops("p4").size)
+    }
+
+    @Test
     fun stoppedOnTheDeviceIsStoppedHere() = run { p ->
         for (stop in listOf<() -> Unit>({ device.playing("IDLE", reason = "CANCELLED") }, { device.running = false; device.status() }, { device.playing("IDLE", reason = "ERROR") })) {
             sent.clear()

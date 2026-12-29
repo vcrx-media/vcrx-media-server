@@ -86,6 +86,10 @@ The code is in `android/app/src/main/kotlin/io/github/pete_builds/vcrx/mobile/ca
 - When it cannot be sure, it asks: the count is short, the phone slept, the connection was lost at any time in this episode, or the length the device gives differs from the server's.
 - It opens only the episode that the server names as the next one, and once for each ending, however often the device says "finished".
 
+Whether it goes on by itself, and after how many seconds, follows the TV app's rule and defaults (on, 10 seconds). The phone keeps its own two values, for casting only.
+
+**Signing out** ends casting, and so does another person's sign-in or profile on this phone.
+
 **Audio and subtitles.** For a title that the server converts, another audio track can be chosen: the stream starts again from the same place with that track. When the device plays the file itself only its default track plays, because Google's player offers no choice. When the subtitles cannot be turned on again after a move, the film plays on without them and the phone says so. An embedded subtitle that is not ready when the title starts is not offered for that start.
 
 **Where the protocol comes from.** It was written from these pages, not from another project's code:

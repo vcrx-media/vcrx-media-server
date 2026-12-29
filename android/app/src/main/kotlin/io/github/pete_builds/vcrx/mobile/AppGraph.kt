@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
 import android.os.Build
+import android.os.SystemClock
 import coil3.ImageLoader
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.crossfade
@@ -17,6 +18,9 @@ import io.github.pete_builds.vcrx.data.TokenStore
 import io.github.pete_builds.vcrx.dlna.DlnaClient
 import io.github.pete_builds.vcrx.dlna.DlnaHome
 import io.github.pete_builds.vcrx.dlna.HomeNetworkAccess
+import io.github.pete_builds.vcrx.mobile.cast.CastConnection
+import io.github.pete_builds.vcrx.mobile.cast.CastPlayer
+import io.github.pete_builds.vcrx.mobile.cast.CastStart
 import io.github.pete_builds.vcrx.mobile.music.PodcastSubscribing
 import io.github.pete_builds.vcrx.net.ApiException
 import io.github.pete_builds.vcrx.net.ApiJson
@@ -31,6 +35,7 @@ import io.github.pete_builds.vcrx.mobile.offline.DownloadEligibility
 import io.github.pete_builds.vcrx.mobile.offline.Downloads
 import io.github.pete_builds.vcrx.mobile.offline.OfflineAudioStore
 import io.github.pete_builds.vcrx.mobile.offline.OfflineStore
+import io.github.pete_builds.vcrx.player.NextEpisode
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -114,6 +119,22 @@ class AppGraph(private val context: Context) {
     )
 
     val events = PlaybackEventSender(context, api, ApiJson, appScope)
+
+    /** What this phone plays on a Cast device. Made at the first use, so without casting none of it runs. */
+    val cast: CastPlayer by lazy {
+        CastPlayer(
+            appScope,
+            connect = { device, left ->
+                if (left == null) CastConnection.open(device, clock = SystemClock::elapsedRealtime) else CastConnection.rejoin(device, left, SystemClock::elapsedRealtime)
+            },
+            open = { item, model, fromMs -> CastStart.of(api, CastStart.serverFor(settings.serverUrl), item, model, fromMs) },
+            nextOf = { itemId -> api.item(itemId).nextEpisode },
+            countdown = { NextEpisode.countdownSeconds(prefs.autoPlayNext, prefs.countdownSeconds) },
+            send = events::send,
+            clock = SystemClock::elapsedRealtime,
+            awake = SystemClock::uptimeMillis,
+        ).also { it.endWith(sessionGeneration) }
+    }
 
     private val onlineState = MutableStateFlow(true)
 

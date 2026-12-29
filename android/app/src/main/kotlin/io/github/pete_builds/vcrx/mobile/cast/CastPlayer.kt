@@ -17,6 +17,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -145,6 +146,11 @@ class CastPlayer(
         problems.value = null
         val c = Casting(found).also { casting = it }
         c.own { begin(c, item, fromMs) }
+    }
+
+    /** Ends casting each time [session] moves on: a sign-out, or another person's sign-in or profile. */
+    fun endWith(session: StateFlow<Long>) {
+        scope.launch { session.drop(1).collect { end() } }
     }
 
     /** Connects when there is no connection, and plays [item]. When that fails, casting ends. */
