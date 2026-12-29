@@ -216,7 +216,7 @@ tv/
     caps/                 the bundled FFmpeg decoders, and what Settings narrows
   app/src/main/kotlin/io/github/pete_builds/vcrx/tv/
     ui/                   Compose for TV screens, brand components, theme
-    player/               player activity, controller, event reporter, chrome
+    player/               player activity and screen; the controller and its parts: Media3 player, seeking, subtitles, on-screen controls, remote keys, Up next. PlaybackRemote controls the film without keys
   app/src/test/           JVM unit tests (mapping, merge rules, contract decoding, events)
   scripts/                emulator smoke test
 shared/src/               Kotlin this app and the phone app both compile (package io.github.pete_builds.vcrx.*)
