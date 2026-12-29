@@ -40,9 +40,12 @@ class PlaybackReporter(private val emit: (PlaybackEvent) -> Unit) {
         send("pause", positionMs, durationMs)
     }
 
-    /** Says a pause again, so the server does not take a long one for a client that has gone. */
+    /**
+     * Says a pause again, so the server does not take a long one for a client that has gone. Also
+     * for a player that has not played yet: the server counts nothing as watched for a pause.
+     */
     fun onStillPaused(positionMs: Long, durationMs: Long?) {
-        if (stopped || !paused) return
+        if (stopped || (started && !paused)) return
         send("pause", positionMs, durationMs)
     }
 

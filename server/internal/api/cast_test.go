@@ -13,6 +13,7 @@ import (
 	"os"
 	osexec "os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -384,12 +385,22 @@ func (s *stalledTV) SetWriteDeadline(time.Time) error {
 
 const castBig = 32 << 20
 
+// began fails unless the TV was being sent what it asked for: an answer that
+// refuses it is short, and proves nothing about cutting one.
+func (s *slowTV) began(t *testing.T, what string, length int) {
+	t.Helper()
+	if n, _ := strconv.Atoi(s.Header().Get("Content-Length")); s.Code != 200 || n < length {
+		t.Errorf("%s: %d with %d bytes announced, want 200 with at least %d", what, s.Code, n, length)
+	}
+}
+
 // cut opens path on a TV, ends the ticket at the first bytes and fails if the
 // answer was sent to its end all the same.
 func (f *castFixture) cut(what, path string, end func(f *castFixture)) {
 	f.t.Helper()
 	slow := &slowTV{ResponseRecorder: httptest.NewRecorder(), first: func() { end(f) }}
 	f.watch(slow, path)
+	slow.began(f.t, what, castBig)
 	if slow.got == 0 || slow.got >= castBig {
 		f.t.Errorf("%s: a slow TV got %d of %d bytes", what, slow.got, castBig)
 	}
@@ -490,6 +501,11 @@ func TestCastCutsEveryAnswer(t *testing.T) {
 		}
 		still := &stalledTV{slowTV: slowTV{ResponseRecorder: httptest.NewRecorder(), first: func() { end(f) }}, cut: make(chan struct{})}
 		f.watch(still, path)
+		length := castBig
+		if path == playlist {
+			length = 0 // the one that is not a large file
+		}
+		still.began(t, what, length)
 		if still.got != 1 {
 			t.Errorf("%s: a TV that stopped reading held its answer open (%d)", what, still.got)
 		}
@@ -658,37 +674,88 @@ func TestCastArtworkOfATrailer(t *testing.T) {
 	}
 }
 
-// The TV plays on when the phone reports nothing. deploy.sh asks for this count
-// before it restarts the server, so the session must be in it.
+// clocks puts every clock that Activity depends on f.later ahead.
+func (f *castFixture) clocks() {
+	now := func() time.Time { return time.Now().Add(time.Duration(f.later.Load())) }
+	f.srv.casts.now, f.srv.Activity.Now, f.srv.Playback.Now = now, now, now
+}
+
+func (f *castFixture) counts(what string, want int) {
+	f.t.Helper()
+	if n, _ := nowCount(f.t, f.fixture); n != want {
+		f.t.Errorf("%s: %d playing, want %d", what, n, want)
+	}
+}
+
+// The TV plays on when the phone reports nothing, from the first read on.
+// deploy.sh asks for this count before it restarts the server, so the session
+// must be in it.
 func TestCastCountsAsPlaying(t *testing.T) {
 	t.Parallel()
 	f := newCastFixture(t)
-	base := f.ticket(f.session, f.friendTok)
-	older := func(ms int) {
-		f.set(fmt.Sprintf(`UPDATE playback_sessions SET started_at = started_at - %d, last_event_at = last_event_at - %d`, ms, ms))
+	f.clocks()
+	// The phone asked for a ticket here too, and no TV ever used it.
+	unread := f.open(f.friendTok, f.movieID, f.v1080)
+	if _, r := f.mint(unread, f.friendTok); r.code != 201 {
+		t.Fatalf("ticket: %d", r.code)
 	}
-	older(3_600_000)
-	if n, _ := nowCount(t, f.fixture); n != 0 {
-		t.Fatalf("control: a session nobody plays counts as %d", n)
-	}
+	base := f.ticket(f.session, f.friendTok) // read once, seconds after the start
+	f.counts("both just started", 2)
+	f.later.Store(int64(2 * time.Minute))
+	f.counts("two minutes after the TV's only read", 1)
+	f.later.Store(int64(castQuiet - time.Second))
+	f.counts("a TV that has read ahead", 1)
+	f.later.Store(int64(castQuiet + 10*time.Second))
+	f.counts("long after the TV last read", 0)
 	f.do("GET", base+"/file", "", nil)
-	if n, _ := nowCount(t, f.fixture); n != 1 {
-		t.Errorf("a TV reading the stream counts as %d", n)
-	}
-	older(120_000) // a TV reads ahead, so it can be quiet for a while
-	if n, _ := nowCount(t, f.fixture); n != 1 {
-		t.Errorf("two minutes after the TV last read: %d", n)
-	}
-	older(240_000)
-	if n, _ := nowCount(t, f.fixture); n != 0 {
-		t.Errorf("long after the TV last read: %d", n)
-	}
+	f.counts("the TV reads again", 1)
 	var state string
 	var played, watched int64
 	if err := f.db.QueryRow(`SELECT state, played_ms, (SELECT COUNT(*) FROM watch_state) FROM playback_sessions WHERE id = ?`, f.session).
 		Scan(&state, &played, &watched); err != nil || state != "created" || played != 0 || watched != 0 {
 		t.Errorf("reading credited watching: %s, %d ms, %d titles, %v", state, played, watched, err)
 	}
+	f.do("POST", "/api/v1/playback/sessions/"+f.session+"/events", f.friendTok, map[string]any{"type": "stop", "position_ms": 1000})
+	f.counts("stopped", 0)
+}
+
+// One answer can carry the whole film, so the TV may never ask again.
+func TestCastCountsALongAnswer(t *testing.T) {
+	t.Parallel()
+	f := newCastFixture(t)
+	f.clocks()
+	f.srv.casts.recheck = 5 * time.Millisecond
+	base := f.ticket(f.session, f.friendTok)
+	if err := os.Truncate(f.path(f.v1080), castBig); err != nil {
+		t.Fatal(err)
+	}
+	f.cut("a film in one answer", base+"/file", func(f *castFixture) {
+		f.later.Store(int64(time.Hour))
+		n := 0
+		for i := 0; i < 400 && n == 0; i++ {
+			time.Sleep(5 * time.Millisecond)
+			n, _ = nowCount(f.t, f.fixture)
+		}
+		if n != 1 {
+			f.t.Errorf("an hour into one answer: %d playing", n)
+		}
+		f.set(`UPDATE playback_sessions SET ended_at = 1`)
+	})
+}
+
+// Only a TV's read keeps a session that never played in Activity: an ordinary
+// one that was moved before it played, and then left, holds up no deploy.
+func TestASeekBeforePlayingIsNotPlaying(t *testing.T) {
+	t.Parallel()
+	f := newCastFixture(t)
+	f.clocks()
+	f.later.Store(int64(5 * time.Second))
+	if r := f.do("POST", "/api/v1/playback/sessions/"+f.session+"/events", f.friendTok, map[string]any{"type": "seek", "position_ms": 3000}); r.code != 204 {
+		t.Fatalf("seek: %d %s", r.code, r.body)
+	}
+	f.counts("control: just started", 1)
+	f.later.Store(int64(2 * time.Minute))
+	f.counts("left two minutes ago", 0)
 }
 
 // A converted session that makes no HLS has nothing a ticket could open.

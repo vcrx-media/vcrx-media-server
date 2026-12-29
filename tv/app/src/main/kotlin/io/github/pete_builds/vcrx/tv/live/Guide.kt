@@ -297,6 +297,7 @@ class GuideCache(private val capacity: Int = 3000) {
         var pending = false
     }
 
+    /** What was used longest ago first. */
     private val entries = LinkedHashMap<Key, Entry>()
 
     /**
@@ -304,7 +305,8 @@ class GuideCache(private val capacity: Int = 3000) {
      * screen above and below, are known from [view] to a screen past its end.
      * Channels are taken in blocks of [BLOCK], so moving down a row rarely asks
      * for anything. A block already loading, loaded less than [STALE_MS] ago or
-     * failed less than [RETRY_MS] ago is left alone.
+     * failed less than [RETRY_MS] ago is left alone. What is near the screen
+     * counts as used, so a full cache drops something else first.
      */
     fun wanted(channels: List<Long>, top: Int, rows: Int, view: Long, now: Long): List<GuideRequest> {
         if (channels.isEmpty()) return emptyList()
@@ -314,6 +316,7 @@ class GuideCache(private val capacity: Int = 3000) {
         val out = ArrayList<GuideRequest>()
         var from = chunk(view)
         while (from < view + 2 * Guide.SPAN_MS) {
+            for (id in near) Key(id, from).let { key -> entries.remove(key)?.let { entries[key] = it } }
             val need = near.filter { needs(entries[Key(it, from)], now) }
             need.chunked(BLOCK).forEach { out += GuideRequest(it, from) }
             from += CHUNK_MS

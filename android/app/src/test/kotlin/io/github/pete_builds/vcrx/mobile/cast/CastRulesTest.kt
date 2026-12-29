@@ -9,7 +9,13 @@ import io.github.pete_builds.vcrx.net.PlaybackEvent
 import io.github.pete_builds.vcrx.net.PlaybackSession
 import io.github.pete_builds.vcrx.net.SubtitleSource
 import io.github.pete_builds.vcrx.player.PlaybackReporter
+import java.util.Collections
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -31,6 +37,11 @@ class CastRulesTest {
         assertEquals("Cast device", found("ID" to "abc")!!.name)
         assertNull("no id", found("fn" to "TV"))
         assertNull("an address outside", found("id" to "abc", hosts = listOf("203.0.113.7", "127.0.0.1", "cast.example")))
+        // Without its interface such an address reaches nothing, so it is not tried.
+        assertNull("an address of one link", found("id" to "abc", hosts = listOf("fe80::1%wlan0", "fe80::1", "FEBF::2")))
+        assertEquals("192.168.1.40", found("id" to "abc", hosts = listOf("fe80::1%wlan0", "192.168.1.40"))!!.host)
+        assertEquals("fd00::4", found("id" to "abc", hosts = listOf("fe80::1", "fd00::4"))!!.host)
+        assertFalse(FoundCastDevices.mayConnect("fe80::1"))
         assertNull("no port", found("id" to "abc", port = 0))
         assertNull("a speaker", found("id" to "abc", "md" to "Google Home Mini"))
         assertEquals(64, found("id" to "abc", "fn" to "x".repeat(500))!!.name.length)
@@ -180,6 +191,67 @@ class CastRulesTest {
         reports.beat(910_000)
         reports.beat(920_000)
         assertEquals("still paused when it is back", listOf("pause" to 120_000L), sent())
+    }
+
+    /** Paused before the phone saw it play: the server must hear of it, and count nothing as watched. */
+    @Test
+    fun aFilmThatBeginsPausedKeepsTheSessionOpenToo() {
+        reports.on(CastState(Phase.Buffering, 20_000, 0), 0)
+        reports.on(CastState(Phase.Paused, 20_000, 0), 0)
+        for (at in 10_000L..600_000L step 10_000) reports.beat(at)
+        assertEquals(List(5) { "pause" to 120_000L }, sent())
+        reports.on(CastState(Phase.Playing, 20_000, 610_000), 610_000)
+        assertEquals(listOf("start" to 120_000L), sent())
+    }
+
+    /** The server keeps a converted stream two minutes after its last reader. */
+    @Test
+    fun aLongPauseMeansTheStreamMustBeAskedForAgain() {
+        reports.on(CastState(Phase.Playing, 5_000, 0), 0)
+        assertFalse(reports.streamMayBeGone(500_000))
+        reports.on(CastState(Phase.Paused, 20_000, 1_000), 1_000)
+        reports.on(CastState(Phase.Paused, 20_000, 1_000, volume = 0.3), 60_000)
+        assertFalse("a short pause", reports.streamMayBeGone(90_000))
+        assertTrue(reports.streamMayBeGone(92_000))
+        // Out of reach it is still paused, as far as anyone knows.
+        reports.on(CastState(Phase.Lost), 93_000)
+        reports.on(CastState(Phase.Paused, 20_000, 94_000), 94_000)
+        assertTrue(reports.streamMayBeGone(95_000))
+        reports.on(CastState(Phase.Playing, 20_000, 96_000), 96_000)
+        assertFalse(reports.streamMayBeGone(97_000))
+    }
+
+    /** The phone may hear of the end late: what counts is where it ended. */
+    @Test
+    fun theEndIsWhereItEndedNotWhereThePhoneHeardOfIt() {
+        for (phase in listOf(Phase.Stopped, Phase.Ready, Phase.Finished, Phase.Failed)) {
+            events.clear()
+            val r = CastReports(PlaybackReporter { events += it }, 100_000, 600_000)
+            r.on(CastState(Phase.Playing, 200_000, 0), 0)
+            r.on(CastState(phase, 201_000, 1_000), 290_000)
+            assertEquals("$phase", 301_000L, sent().last().second)
+        }
+    }
+
+    /** They come from two threads. While a pause is being reported, a beat must wait: it still knows the film as playing. */
+    @Test
+    fun aBeatNeverComesInTheMiddleOfAChange() = runBlocking {
+        val said = Collections.synchronizedList(mutableListOf<String>())
+        val r = CastReports(PlaybackReporter { e ->
+            said += e.type
+            // Room for many beats.
+            if (e.type == "pause") Thread.sleep(500)
+        }, 0, 600_000)
+        val state = MutableStateFlow(CastState(Phase.Playing, 5_000, 0))
+        suspend fun until(type: String) = withTimeout(20_000) { while (type !in said.toList()) delay(5) }
+        val following = launch(Dispatchers.Default) { r.follow(state, 20) { 6_000 } }
+        until("progress")
+        state.value = CastState(Phase.Paused, 6_000, 6_000)
+        until("pause")
+        delay(700)
+        state.value = CastState(Phase.Stopped, 6_000, 6_000)
+        following.join()
+        assertEquals("$said", listOf("pause", "stop"), said.dropWhile { it != "pause" })
     }
 
     @Test

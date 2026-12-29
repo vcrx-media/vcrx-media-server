@@ -1,8 +1,10 @@
 package io.github.pete_builds.vcrx.mobile.auto
 
 import androidx.annotation.OptIn
+import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
+import io.github.pete_builds.vcrx.music.BookPosition
 import io.github.pete_builds.vcrx.music.ListenSessions
 import io.github.pete_builds.vcrx.music.OpenListen
 import io.github.pete_builds.vcrx.net.Capabilities
@@ -34,12 +36,15 @@ class AudioListens(
 
     private val openTrack: suspend (Long) -> OpenListen = { id -> api.musicListen(id, capabilities()).let { OpenListen(it.sessionId, it.heartbeatIntervalMs) } }
     private val openBookFile: suspend (Long) -> OpenListen = { id -> api.audiobookListen(id, capabilities()).let { OpenListen(it.sessionId, it.heartbeatIntervalMs) } }
-    private val tracks = ListenSessions(ListenSessions.TRACKS, openTrack)
-    private val bookFiles = ListenSessions(ListenSessions.BOOK_FILES, openBookFile)
+    private val tracks = ListenSessions(ListenSessions.TRACKS, ::closeUnheard, openTrack)
+    private val bookFiles = ListenSessions(ListenSessions.BOOK_FILES, ::closeUnheard, openBookFile)
 
     /** The listen for what plays now. */
     private var current: Listen? = null
     private var lastBeat = 0L
+
+    /** Counts starts and ends, so an answer that comes after the player has moved on is known to be late. */
+    private var turn = 0
 
     /** Whether this session may only stream inside its own listens: an invited device. */
     fun streamOnly(on: Boolean) {
@@ -48,7 +53,10 @@ class AudioListens(
     }
 
     @OptIn(UnstableApi::class)
-    fun dataSource(upstream: DataSource.Factory): DataSource.Factory = tracks.dataSource(bookFiles.dataSource(upstream))
+    fun dataSource(upstream: DataSource.Factory): DataSource.Factory = ListenSessions.resolving(upstream, ::resolve)
+
+    /** The URL [dataSource] opens for [url], as the player loads or loads ahead. */
+    internal fun resolve(url: String): String = bookFiles.resolve(tracks.resolve(url))
 
     /** Track or book file [id] started to play. A server that does not open the listen changes nothing for the listener. */
     fun start(kind: AudioKind, id: Long) {
@@ -58,8 +66,17 @@ class AudioListens(
             AudioKind.Episode -> return
         }
         if (id == 0L) return
+        val mine = ++turn
+        val inside = sessions.enabled
         scope.launch {
-            runCatching { if (sessions.enabled) sessions.get(id) else open(id) }.getOrNull()?.let {
+            runCatching { if (inside) sessions.get(id) else open(id) }.getOrNull()?.let {
+                if (mine != turn) {
+                    // Skipped before the server answered. An invited device's listen stays with those
+                    // opened ahead, for a way back to the track, until [closeUnplayed]; one answered
+                    // after that, [ListenSessions] has closed.
+                    if (!inside) closeUnheard(it.sessionId)
+                    return@let
+                }
                 current = Listen(it.sessionId, kind, id, it.heartbeatMs.coerceAtLeast(5_000))
                 lastBeat = now()
                 send(it.sessionId, PlaybackEvent("start", 0))
@@ -67,22 +84,34 @@ class AudioListens(
         }
     }
 
-    /** Called each second while something plays: a book file's listen reports progress at its heartbeat, as the TV's does. */
-    fun playing(positionMs: Long) {
+    /**
+     * Called each second while something plays: a book file's listen reports progress at its heartbeat, as the TV's does.
+     * [startMs] is where in its file a converted stream began.
+     */
+    fun playing(positionMs: Long, startMs: Long) {
         val l = current?.takeIf { it.kind == AudioKind.Book && now() - lastBeat >= it.heartbeatMs } ?: return
         lastBeat = now()
-        send(l.sessionId, PlaybackEvent("progress", positionMs.coerceAtLeast(0)))
+        send(l.sessionId, PlaybackEvent("progress", BookPosition.inFile(startMs, positionMs)))
     }
 
-    fun end(positionMs: Long) {
+    /** The player's place jumped: the listen ends at [from] when that took it off the track. [startMs] as in [playing]. */
+    fun moved(from: Player.PositionInfo, to: Player.PositionInfo, reason: Int, startMs: Long) {
+        if (ListenSessions.ends(from, to, reason)) end(from.positionMs, startMs)
+    }
+
+    /** The track or book file ends at [positionMs]; [startMs] as in [playing]. */
+    fun end(positionMs: Long, startMs: Long) {
+        turn++
         val l = current ?: return
         current = null
         (if (l.kind == AudioKind.Music) tracks else bookFiles).forget(l.id)
-        send(l.sessionId, PlaybackEvent("stop", positionMs.coerceAtLeast(0)))
+        send(l.sessionId, PlaybackEvent("stop", BookPosition.inFile(startMs, positionMs)))
     }
 
     /** Closes the listens opened ahead for tracks and files that never played: a new queue, or the player going away. */
     fun closeUnplayed() {
-        (tracks.drain() + bookFiles.drain()).forEach { send(it, PlaybackEvent("stop", 0)) }
+        (tracks.drain() + bookFiles.drain()).forEach(::closeUnheard)
     }
+
+    private fun closeUnheard(sessionId: String) = send(sessionId, PlaybackEvent("stop", 0))
 }

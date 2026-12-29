@@ -8,24 +8,27 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.tv.material3.MaterialTheme
-import io.github.pete_builds.vcrx.tv.AppGraph
 import io.github.pete_builds.vcrx.tv.graph
 import io.github.pete_builds.vcrx.tv.music.MusicPlayer
 import io.github.pete_builds.vcrx.net.ApiException
 import io.github.pete_builds.vcrx.net.Library
 import io.github.pete_builds.vcrx.net.MusicAlbum
 import io.github.pete_builds.vcrx.net.MusicArtist
+import io.github.pete_builds.vcrx.net.ServerApi
 import io.github.pete_builds.vcrx.net.albumCoverUrl
 import io.github.pete_builds.vcrx.net.artistImageUrl
 import io.github.pete_builds.vcrx.net.line
@@ -44,10 +47,16 @@ import kotlinx.coroutines.launch
 
 enum class MusicTab(val label: String) { Artists("Artists"), Albums("Albums"), Live("Live") }
 
-/** A music library's page in Browse: what one tab lists. */
-data class MusicShelf(val artists: List<MusicArtist> = emptyList(), val albums: List<MusicAlbum> = emptyList())
+/** A music library's page in Browse: what one tab lists so far, of [total]. */
+data class MusicShelf(val artists: List<MusicArtist> = emptyList(), val albums: List<MusicAlbum> = emptyList(), val total: Int = 0) {
+    val size: Int get() = artists.size + albums.size
 
-class MusicSectionViewModel(private val graph: AppGraph, private val libraryId: Long) : ViewModel() {
+    /** This shelf and the [next] page. A library that grew in between can repeat a card, and the grid takes each id once. */
+    operator fun plus(next: MusicShelf) =
+        MusicShelf((artists + next.artists).distinctBy { it.id }, (albums + next.albums).distinctBy { it.id }, next.total)
+}
+
+class MusicSectionViewModel(private val api: ServerApi, private val libraryId: Long) : ViewModel() {
     var tab by mutableStateOf(MusicTab.Artists)
         private set
     var state by mutableStateOf<LoadState<MusicShelf>>(LoadState.Loading)
@@ -69,17 +78,30 @@ class MusicSectionViewModel(private val graph: AppGraph, private val libraryId: 
         state = LoadState.Loading
         job = viewModelScope.launch {
             state = try {
-                LoadState.Ready(
-                    when (tab) {
-                        MusicTab.Artists -> MusicShelf(artists = graph.api.musicArtists(libraryId).artists)
-                        MusicTab.Albums -> MusicShelf(albums = graph.api.musicAlbums(libraryId, "title", live = false).albums)
-                        MusicTab.Live -> MusicShelf(albums = graph.api.musicAlbums(libraryId, "year", live = true).albums)
-                    },
-                )
+                LoadState.Ready(page(offset = 0))
             } catch (e: ApiException) {
                 LoadState.Failed(e)
             }
         }
+    }
+
+    /** The next page, as the grid's end comes near. */
+    fun loadMore() {
+        val shelf = (state as? LoadState.Ready)?.value ?: return
+        if (job?.isActive == true || shelf.size >= shelf.total) return
+        job = viewModelScope.launch {
+            try {
+                state = LoadState.Ready(shelf + page(offset = shelf.size))
+            } catch (_: ApiException) {
+                // The next scroll retries; the cards already shown stay usable.
+            }
+        }
+    }
+
+    private suspend fun page(offset: Int): MusicShelf = when (tab) {
+        MusicTab.Artists -> api.musicArtists(libraryId, offset = offset).let { MusicShelf(artists = it.artists, total = it.total) }
+        MusicTab.Albums -> api.musicAlbums(libraryId, "title", live = false, offset = offset).let { MusicShelf(albums = it.albums, total = it.total) }
+        MusicTab.Live -> api.musicAlbums(libraryId, "year", live = true, offset = offset).let { MusicShelf(albums = it.albums, total = it.total) }
     }
 }
 
@@ -91,7 +113,7 @@ private fun artistKey(id: Long) = -(id + (1L shl 40))
 /** A music library in Browse: artists, albums or live shows as a square grid. */
 @Composable
 fun MusicSection(library: Library, focus: BrowseFocus) {
-    val vm = graphViewModel(key = "music:${library.id}") { MusicSectionViewModel(it, library.id) }
+    val vm = graphViewModel(key = "music:${library.id}") { MusicSectionViewModel(it.api, library.id) }
     val context = LocalContext.current
     val api = context.graph.api
     val nav = LocalMusicNav.current
@@ -114,7 +136,13 @@ fun MusicSection(library: Library, focus: BrowseFocus) {
                     "Scan it on the server, or check that its folder is mounted.",
                 )
             } else {
+                val grid = rememberLazyGridState()
+                LaunchedEffect(grid, shelf.size) {
+                    snapshotFlow { grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
+                        .collect { last -> if (last >= shelf.size - 24) vm.loadMore() }
+                }
                 LazyVerticalGrid(
+                    state = grid,
                     columns = GridCells.Fixed(MUSIC_COLUMNS),
                     contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 20.dp, bottom = 48.dp),
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
