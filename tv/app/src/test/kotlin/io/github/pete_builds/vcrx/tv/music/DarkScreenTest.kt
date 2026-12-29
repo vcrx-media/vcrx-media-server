@@ -67,6 +67,24 @@ class DarkScreenTest {
         assertFalse(press(KeyEvent.KEYCODE_DPAD_CENTER))
     }
 
+    /** The black window is still there for a moment after the key that ended the black. */
+    @Test
+    fun `a key that still lands on the black window does nothing behind it`() {
+        val behind = mutableListOf<Int>()
+        fun onBlack(code: Int, down: Boolean = true) =
+            screen.keyOnBlack(code, down, 0, now) { press(code, down).also { taken -> if (!taken) behind += code } }
+        goDark()
+        assertFalse("volume goes on to the player", onBlack(KeyEvent.KEYCODE_VOLUME_UP))
+        assertEquals(listOf(KeyEvent.KEYCODE_VOLUME_UP), behind)
+        assertTrue(onBlack(KeyEvent.KEYCODE_DPAD_CENTER))
+        assertFalse(screen.dark.value)
+        for (code in listOf(KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD)) assertTrue(onBlack(code))
+        assertTrue(onBlack(KeyEvent.KEYCODE_DPAD_CENTER, down = false))
+        assertEquals(listOf(KeyEvent.KEYCODE_VOLUME_UP), behind)
+        // With the window gone the next press is the dialog's own.
+        assertFalse(press(KeyEvent.KEYCODE_DPAD_CENTER))
+    }
+
     @Test
     fun `a waking key whose release never came does not eat the next press`() {
         goDark()

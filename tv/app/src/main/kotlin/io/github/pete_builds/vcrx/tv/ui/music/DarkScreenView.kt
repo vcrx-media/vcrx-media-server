@@ -62,7 +62,9 @@ fun DarkScreenView(screen: DarkScreen, onKey: (KeyEvent) -> Boolean) {
         // is on top and has the keys; the keyboard goes. Below it all stays as it was. It is
         // see-through to the system, or the page's hold on the screen would end under it.
         val window = ComponentDialog(context, android.R.style.Theme_Translucent_NoTitleBar_Fullscreen)
-        window.setOnKeyListener { _, _, event -> onKey(event) }
+        window.setOnKeyListener { _, _, event ->
+            screen.keyOnBlack(event.keyCode, event.action == KeyEvent.ACTION_DOWN, event.repeatCount, SystemClock.elapsedRealtime()) { onKey(event) }
+        }
         // Back, where the system does not send it as a key.
         window.setOnCancelListener { screen.wake(SystemClock.elapsedRealtime()) }
         window.setContentView(ComposeView(context).apply {

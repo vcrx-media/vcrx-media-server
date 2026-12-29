@@ -28,7 +28,15 @@ import io.github.pete_builds.vcrx.tv.ui.theme.Surfaces
  */
 @Composable
 fun BrandDialog(title: String, onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    // The system may not send Back as a key.
+    val used = darkScreenHears()
+    Dialog(
+        onDismissRequest = {
+            used()
+            onDismiss()
+        },
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
         val window = (LocalView.current.parent as? DialogWindowProvider)?.window
         SideEffect { window?.setDimAmount(0f) }
         Column(

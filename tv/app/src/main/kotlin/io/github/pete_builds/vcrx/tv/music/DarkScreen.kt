@@ -38,6 +38,17 @@ class DarkScreen {
     }
 
     /**
+     * A key that the black window gets. That window stays a moment after the key
+     * that ended the black, and a key in that moment is for nobody: the viewer
+     * has not seen what it would act on. While it is dark, [through] has the key.
+     */
+    fun keyOnBlack(code: Int, down: Boolean, repeat: Int, now: Long, through: () -> Boolean): Boolean {
+        if (state.value) return through()
+        key(code, down, repeat, now)
+        return true
+    }
+
+    /**
      * Asked every second. A pause shorter than [GRACE_MS] is the gap between two
      * tracks; a longer one brings the page back and lets the TV sleep.
      */

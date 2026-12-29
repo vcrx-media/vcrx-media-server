@@ -24,6 +24,18 @@ class DialogsHeardTest {
         }
     }
 
+    /** Text by voice or from a phone, the keyboard's own button and Back by the system all come without a key. */
+    @Test
+    fun whatComesWithoutAKeyIsHeard() {
+        fun source(name: String) = File("src/main").walk().single { it.name == name }.readText()
+        val field = source("TvTextField.kt").substringAfter("BasicTextField(\n").substringBefore("decorationBox")
+        assertTrue(field, Regex("""onValueChange = \{\s*used\(\)\s*onValueChange\(it\)""").containsMatchIn(field))
+        assertTrue(field, Regex("""onAny = \{\s*used\(\)\s*onImeAction\(\)""").containsMatchIn(field))
+        val dialog = source("BrandDialog.kt").substringAfter("Dialog(\n")
+        assertTrue(dialog, Regex("""onDismissRequest = \{\s*used\(\)\s*onDismiss\(\)""").containsMatchIn(dialog))
+        assertTrue("DarkScreenView.kt", "screen.keyOnBlack(" in source("DarkScreenView.kt"))
+    }
+
     /** A film has an activity of its own, and must never go dark or lose a key to the dark screen. */
     @Test
     fun onlyTheActivityWithoutVideoHasADarkScreen() {
