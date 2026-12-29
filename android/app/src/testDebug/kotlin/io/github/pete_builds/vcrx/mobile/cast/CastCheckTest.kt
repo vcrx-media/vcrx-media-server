@@ -34,6 +34,7 @@ class CastCheckTest {
             val path = chain.request().url.encodedPath
             asked += path
             val body = when {
+                path.endsWith("/cast") && ticketStatus == 409 -> """{"error":"cast_needs_hls","message":"The server cannot prepare this title for a Cast device."}"""
                 path.endsWith("/cast") -> """{"base_url":"/api/v1/cast/SECRET","expires_at":1}"""
                 path.endsWith("/seek") -> """{"start_ms":0,"url":"/api/v1/playback/sessions/p1/hls/r1/index.m3u8"}"""
                 path.endsWith("/events") -> "{}"
@@ -103,5 +104,12 @@ class CastCheckTest {
         assertTrue(check().text.let { it.startsWith("The device ACCEPTED") && "too old" in it })
         device.next("STOP")
         assertEquals("the session that was opened is ended", "/api/v1/playback/sessions/p1/events", asked.last())
+        // A server that makes no HLS gives no ticket: its own words are said, and nothing is loaded.
+        ticketStatus = 409
+        asked.clear()
+        assertTrue(check().text.let { it.startsWith("The device ACCEPTED") && "cannot prepare this title" in it })
+        assertEquals("STOP", device.next("STOP").second.text("type"))
+        assertEquals("ended here too", "/api/v1/playback/sessions/p1/events", asked.last())
+        assertFalse("no stream was asked for", asked.any { it.endsWith("/seek") })
     }
 }

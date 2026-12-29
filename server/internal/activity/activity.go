@@ -139,13 +139,21 @@ type NowPlaying struct {
 	BandwidthBps int64 `json:"bandwidth_bps"`
 }
 
+// castQuiet is how long a stream read by a Cast device counts as playing after
+// the device last read. It is longer than the time between two KeepAlives.
+const castQuiet = 5 * time.Minute
+
 // Now lists sessions that have not ended. Sessions that never got past
 // "created" are left out after a minute: the client asked and never played.
+// The exception is a stream that a Cast device reads while the phone reports
+// nothing: KeepAlive moves its last_event_at past started_at, and it counts
+// for castQuiet after that, since a TV reads ahead and then pauses.
 func (s *Service) NowPlaying(ctx context.Context) (NowPlaying, error) {
-	cutoff := s.now().Add(-time.Minute).UnixMilli()
+	now := s.now()
 	rows, err := s.DB.QueryContext(ctx, `SELECT `+sessionColumns+sessionJoins+`
-		WHERE ps.ended_at IS NULL AND ps.decision != 'refused' AND (ps.state != 'created' OR ps.started_at >= ?)
-		ORDER BY ps.started_at`, cutoff)
+		WHERE ps.ended_at IS NULL AND ps.decision != 'refused' AND (ps.state != 'created' OR ps.started_at >= ?
+			OR (ps.last_event_at > ps.started_at AND ps.last_event_at >= ?))
+		ORDER BY ps.started_at`, now.Add(-time.Minute).UnixMilli(), now.Add(-castQuiet).UnixMilli())
 	if err != nil {
 		return NowPlaying{}, err
 	}

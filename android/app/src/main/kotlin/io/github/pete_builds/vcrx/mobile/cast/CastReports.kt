@@ -23,11 +23,18 @@ import kotlinx.coroutines.launch
 class CastReports(private val reporter: PlaybackReporter, private val startMs: Long, private val fileMs: Long?) {
     private var last = CastState()
 
+    /** When the server last heard that the film is paused. */
+    private var pauseSaidMs = 0L
+
     fun on(state: CastState, nowMs: Long) {
         val position = place(state.positionAt(nowMs))
         when (state.phase) {
             CastState.Phase.Playing -> reporter.onPlaying(position, fileMs)
-            CastState.Phase.Paused -> reporter.onPaused(position, fileMs)
+            CastState.Phase.Paused -> {
+                // Back after a lost connection it may have been long: then the next beat says it.
+                if (last.phase != CastState.Phase.Paused && last.phase != CastState.Phase.Lost) pauseSaidMs = nowMs
+                reporter.onPaused(position, fileMs)
+            }
             CastState.Phase.Buffering -> reporter.onBuffering(position, fileMs)
             CastState.Phase.Finished -> {
                 // A stream that was cut off ends too: only near the film's end is it watched.
@@ -52,8 +59,19 @@ class CastReports(private val reporter: PlaybackReporter, private val startMs: L
 
     fun onSeek(fromMs: Long, toMs: Long) = reporter.onSeek(place(fromMs), place(toMs), fileMs)
 
-    /** Every heartbeat interval of the session. */
-    fun beat(nowMs: Long) = reporter.onHeartbeat(place(last.positionAt(nowMs)), fileMs, last.phase == CastState.Phase.Playing)
+    /**
+     * Every heartbeat interval of the session. A paused device reads nothing, and the server
+     * closes a session, and the ticket with it, after ten minutes without a word: so a pause
+     * is said again now and then.
+     */
+    fun beat(nowMs: Long) {
+        val position = place(last.positionAt(nowMs))
+        reporter.onHeartbeat(position, fileMs, last.phase == CastState.Phase.Playing)
+        if (last.phase == CastState.Phase.Paused && nowMs - pauseSaidMs >= PAUSE_AGAIN_MS) {
+            pauseSaidMs = nowMs
+            reporter.onStillPaused(position, fileMs)
+        }
+    }
 
     /** Reports on the device of [state] until it is gone, with a beat every [everyMs]. [then] is told each state after that. */
     suspend fun follow(state: StateFlow<CastState>, everyMs: Long, then: (CastState) -> Unit = {}, clock: () -> Long) = coroutineScope {
@@ -74,5 +92,6 @@ class CastReports(private val reporter: PlaybackReporter, private val startMs: L
 
     private companion object {
         const val NEAR_END_MS = 15_000L
+        const val PAUSE_AGAIN_MS = 120_000L
     }
 }

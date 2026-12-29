@@ -39,8 +39,12 @@ const (
 // ticket holds.
 const castRecheck = 30 * time.Second
 
+// castCheckLimit is how long one such check may take before it has failed.
+const castCheckLimit = 10 * time.Second
+
 type castTicket struct {
-	session string // the playback session
+	key     [sha256.Size]byte // the secret's hash, its name in castTickets
+	session string            // the playback session
 	user    int64
 	signIn  auth.SessionKey // started it and asked for the ticket
 	expires time.Time
@@ -89,15 +93,20 @@ func (c *castTickets) issue(session string, user int64, signIn auth.SessionKey) 
 	if c.all == nil {
 		c.all = map[[sha256.Size]byte]castTicket{}
 	}
-	t := castTicket{session: session, user: user, signIn: signIn, expires: now.Add(castTicketLife)}
-	c.all[sha256.Sum256([]byte(secret))] = t
+	t := castTicket{key: sha256.Sum256([]byte(secret)), session: session, user: user, signIn: signIn, expires: now.Add(castTicketLife)}
+	c.all[t.key] = t
 	return secret, t.expires
 }
 
 func (c *castTickets) find(secret string) (castTicket, bool) {
+	return c.get(sha256.Sum256([]byte(secret)))
+}
+
+// get is a ticket that has neither expired nor made way for a newer one.
+func (c *castTickets) get(key [sha256.Size]byte) (castTicket, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	t, ok := c.all[sha256.Sum256([]byte(secret))]
+	t, ok := c.all[key]
 	return t, ok && c.clock().Before(t.expires)
 }
 
@@ -126,6 +135,11 @@ func (s *Server) startCast(w http.ResponseWriter, r *http.Request) {
 		return
 	case ss.Ended:
 		writeError(w, http.StatusConflict, "session_ended", "That playback session has already ended. Start a new one.")
+		return
+	case ss.Decision != playback.DirectPlay && (!ss.Caps.HLSStream || s.HLS == nil):
+		// It plays as one long MP4, which a ticket does not open. The phone asks for
+		// HLS, so there this means a server that makes none.
+		writeError(w, http.StatusConflict, "cast_needs_hls", "The server cannot prepare this title for a Cast device.")
 		return
 	}
 	secret, expires := s.casts.issue(id, ri.Session.User.ID, ri.Session.Key)
@@ -175,7 +189,7 @@ func castHeaders(w http.ResponseWriter, r *http.Request) {
 		h.Set("Access-Control-Allow-Origin", origin)
 		h.Set("Access-Control-Allow-Methods", "GET, HEAD")
 		h.Set("Access-Control-Allow-Headers", "Content-Type, Accept-Encoding, Range")
-		h.Set("Access-Control-Expose-Headers", "Content-Length, Content-Range, Accept-Ranges")
+		h.Set("Access-Control-Expose-Headers", "Content-Length, Content-Range, Accept-Ranges, Retry-After")
 	}
 }
 
@@ -216,25 +230,68 @@ func (s *Server) castGate(w http.ResponseWriter, r *http.Request, next http.Hand
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 	go s.castWatch(ctx, cancel, t)
-	next(w, r.WithContext(ctx))
+	_ = streamUntilCancelled(ctx, w, func() error {
+		next(&castWriter{ResponseWriter: w, ctx: ctx}, r.WithContext(ctx))
+		return nil
+	})
+}
+
+// castWriter sends no more of an answer once its ticket has ended, whatever
+// the handler copies from. A write that is already waiting for a slow TV is
+// ended by streamUntilCancelled.
+type castWriter struct {
+	http.ResponseWriter
+	ctx context.Context
+}
+
+func (c *castWriter) Write(b []byte) (int, error) {
+	if err := c.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return c.ResponseWriter.Write(b)
+}
+
+func (c *castWriter) Unwrap() http.ResponseWriter { return c.ResponseWriter }
+
+// castOver says whether a check ends the answer. A check that could not be
+// made is forgiven once, so one busy moment does not stop a film; a second in
+// a row ends it, because nobody can say the ticket still holds.
+func castOver(err error, failed *int) bool {
+	if err == nil {
+		*failed = 0
+		return false
+	}
+	*failed++
+	return errors.Is(err, errCastEnded) || *failed > 1
 }
 
 // castWatch ends an answer still being sent once its ticket no longer holds.
 func (s *Server) castWatch(ctx context.Context, cancel context.CancelFunc, t castTicket) {
 	tick := time.NewTicker(cmp.Or(s.casts.recheck, castRecheck))
 	defer tick.Stop()
+	failed := 0
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
 		}
-		_, _, _, err := s.castCheck(ctx, t)
-		if errors.Is(err, errCastEnded) || !s.casts.clock().Before(t.expires) {
+		err := errCastEnded
+		if _, ok := s.casts.get(t.key); ok {
+			check, done := context.WithTimeout(ctx, castCheckLimit)
+			_, _, _, err = s.castCheck(check, t)
+			done()
+		}
+		if castOver(err, &failed) {
+			if !errors.Is(err, errCastEnded) && ctx.Err() == nil {
+				s.Log.Warn("cast: stopped a stream whose ticket cannot be checked", "session", t.session, "err", err)
+			}
 			cancel()
 			return
 		}
-		s.castAlive(ctx, t)
+		if err == nil {
+			s.castAlive(ctx, t)
+		}
 	}
 }
 
@@ -288,17 +345,11 @@ func (s *Server) castSubtitle(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var one bool
-	if err := s.DB.QueryRowContext(r.Context(), `SELECT EXISTS (SELECT 1 FROM media_streams WHERE id = ? AND version_id = ? AND kind = 'subtitle')`,
-		id, ss.VersionID).Scan(&one); err != nil {
-		s.internal(w, r, err)
-		return
-	}
-	if !one {
+	if ss.VersionID == 0 { // a trailer's session: it has no subtitles
 		writeError(w, http.StatusNotFound, "not_found", "Not found.")
 		return
 	}
-	s.serveSubtitle(w, r, id, true, -max(0, int64(queryInt(r, "start_ms", 0))))
+	s.serveSubtitle(w, r, id, ss.VersionID, true, -max(0, int64(queryInt(r, "start_ms", 0))))
 }
 
 // castArtwork is a picture of the title the session plays.
