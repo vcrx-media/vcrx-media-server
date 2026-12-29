@@ -22,7 +22,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 
 /**
- * Finds VCRX servers on the home network with Android's NsdManager while a
+ * Finds VCRX servers, or another [kind] of device, on the home network with Android's NsdManager while a
  * screen shows them. Every callback lands on the main thread. Anything that
  * goes wrong (no Wi-Fi, no permission, NSD refusing) leaves the list as it
  * is, empty at first: typing an address always works. Services are resolved
@@ -32,14 +32,14 @@ import androidx.compose.ui.platform.LocalContext
  * after [RESOLVE_TIMEOUT_MS]). Copied, unchanged but for the package, in the TV
  * app (tv/.../discovery) and the phone app (android/.../discovery).
  */
-class ServerDiscovery(context: Context, private val onChange: (List<FoundServer>) -> Unit) {
+class ServerDiscovery<T : Any>(context: Context, private val kind: FoundKind<T>, private val onChange: (List<T>) -> Unit) {
     private val app = context.applicationContext
     private val nsd: NsdManager? = app.getSystemService(NsdManager::class.java)
     private val main = Handler(Looper.getMainLooper())
     private val queue = ResolveQueue<NsdServiceInfo>(MAX_PENDING) { it.serviceName }
     private var stopped = false
     private var timeout: Pair<Int, Runnable>? = null // the running resolve's token and its give-up
-    private var servers = emptyList<FoundServer>()
+    private var found = emptyList<T>()
     private var listener: NsdManager.DiscoveryListener? = null
     private var lock: WifiManager.MulticastLock? = null
 
@@ -75,12 +75,12 @@ class ServerDiscovery(context: Context, private val onChange: (List<FoundServer>
                 main.post {
                     if (stopped) return@post
                     queue.lost(info.serviceName)
-                    publish(FoundServers.lost(servers, info.serviceName))
+                    publish(kind.lost(found, info.serviceName))
                 }
             }
         }
         listener = l
-        runCatching { nsd.discoverServices(FoundServers.SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, l) }
+        runCatching { nsd.discoverServices(kind.serviceType, NsdManager.PROTOCOL_DNS_SD, l) }
             .onFailure { listener = null; release() }
     }
 
@@ -163,15 +163,15 @@ class ServerDiscovery(context: Context, private val onChange: (List<FoundServer>
             return
         }
         if (info != null) {
-            FoundServers.fromService(info.serviceName, hosts(info), info.port, info.attributes.orEmpty())
-                ?.let { publish(FoundServers.add(servers, it)) }
+            kind.fromService(info.serviceName, hosts(info), info.port, info.attributes.orEmpty())
+                ?.let { publish(kind.add(found, it)) }
         }
         resolveNext()
     }
 
-    private fun publish(list: List<FoundServer>) {
-        if (list == servers) return
-        servers = list
+    private fun publish(list: List<T>) {
+        if (list == found) return
+        found = list
         onChange(list)
     }
 
@@ -214,9 +214,13 @@ class ServerDiscovery(context: Context, private val onChange: (List<FoundServer>
  * empty. Discovery stops when the screen goes.
  */
 @Composable
-fun rememberFoundServers(): List<FoundServer> {
+fun rememberFoundServers(): List<FoundServer> = rememberFound(FoundServers)
+
+/** [rememberFoundServers] for any [kind]. */
+@Composable
+fun <T : Any> rememberFound(kind: FoundKind<T>): List<T> {
     val context = LocalContext.current
-    var servers by remember { mutableStateOf(emptyList<FoundServer>()) }
+    var found by remember { mutableStateOf(emptyList<T>()) }
     var ready by remember { mutableStateOf(!ServerDiscovery.needsPermission(context)) }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ready = true }
     LaunchedEffect(Unit) {
@@ -224,10 +228,10 @@ fun rememberFoundServers(): List<FoundServer> {
     }
     if (ready) {
         DisposableEffect(Unit) {
-            val discovery = ServerDiscovery(context) { servers = it }
+            val discovery = ServerDiscovery(context, kind) { found = it }
             discovery.start()
             onDispose { discovery.stop() }
         }
     }
-    return servers
+    return found
 }

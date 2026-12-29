@@ -166,6 +166,30 @@ class CastConnectionTest {
         }
     }
 
+    @Test
+    fun aDeviceThatClosesTheDoorIsGivenUpAtOnce() = runBlocking {
+        val told = mutableListOf<Pair<CastStep, String>>()
+        device.instead = { (it.text("type") == "GET_STATUS").also { hit -> if (hit) device.say("""{"type":"CLOSE"}""", "tp.connection") } }
+        val slow = quick.copy(answerMs = 60_000)
+        withTimeout(5_000) {
+            assertEquals("The connection to the Cast device was lost.", refused("a refusal") { open += CastConnection.over({ now }, null, slow, { s, w -> told += s to w }) { device.connect() } })
+        }
+        assertTrue("$told", CastStep.Ask to "got CLOSE on connection" in told && told.all { it.first == CastStep.Ask })
+    }
+
+    /** The trace is for a person to read and send on, so it must hold no ticket. */
+    @Test
+    fun theTraceNamesKindsOnly() = runBlocking {
+        val told = mutableListOf<String>()
+        val c = CastConnection.over({ now }, null, quick, { s, w -> synchronized(told) { told += "$s $w" } }) { device.connect() }.also { open += it }
+        c.load(media())
+        device.say("""{"type":"X http://192.168.1.20/SECRET","reason":"<b>${"y".repeat(99)}"}""", "media", "t-s-1")
+        allRead()
+        val all = synchronized(told) { told.toList() }
+        assertTrue("$all", "Open sent LAUNCH on receiver" in all && "Play sent LOAD on media" in all)
+        assertTrue("$all", all.all { l -> l.length < 120 && l.all { it.isLetterOrDigit() || it in " _" } && "Glass" !in l && "castt" !in l })
+    }
+
     /** Closing takes a moment; a command in between must not wait for an answer that cannot come. */
     @Test
     fun aCommandAfterTheEndIsRefusedAtOnce() = runBlocking {

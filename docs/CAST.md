@@ -110,11 +110,40 @@ Facts on licences and terms, given without a conclusion or legal advice:
 
 Not planned. Casting from a web page needs Google's sender script, loaded from Google's servers, in Chrome. The web app loads nothing from the internet, by design.
 
+## The first check, and what happens if devices refuse
+
+The largest open question is whether a real device accepts a phone that skips Google's identity check. A debug build of the phone app has a second icon, **VCRX Cast check**, that answers it in under a minute. It is not in a release build.
+
+1. Install the debug build, open it and sign in with the server's home address. Then open **VCRX Cast check**.
+2. Pick the device and a title. The list shows the model name that each device gives itself.
+3. Press **Start the check**. It plays the title for ten seconds and stops it. The saved place does not change.
+4. Read the first line, and select and copy all of it to pass it on. The lines hold no ticket and no address.
+
+| Answer | Meaning |
+|---|---|
+| NOT REACHED | Nothing answered. It says nothing about the identity check |
+| REFUSED at step 2 | The device would not make a private connection |
+| REFUSED at step 3 | It ended the connection or stayed silent at the first question. This is what the missing check is expected to look like |
+| REFUSED at step 4 | It answered, but would not open its player. The lines below give its reason |
+| ACCEPTED | The check is not needed. The text says whether the title played, and if not, what failed |
+
+**If real devices refuse:**
+
+1. The Cast button is not released. Nothing else in VCRX depends on it.
+2. Try a second model, and the same device after a restart, to know whether all of them refuse.
+3. The owner then chooses:
+   - Send the question of the identity check in its published format, without judging the answer. This may be enough for the device, and the phone still would not know who answered.
+   - Do the full check. Its method is only in Open Screen's source code (BSD 3-clause), so that code would have to be read, and this page would name it.
+   - Use Google's library, with Play services and the terms below.
+   - Leave Cast out. A Google TV device can run the VCRX TV app, and the phone remote controls it.
+
+VCRX will not pretend to be another app, or copy another app's keys, to get in.
+
 ## To check by hand
 
 No Cast device has played anything from VCRX yet. Once the phone app has a Cast button, check on a real device:
 
-1. The device accepts a phone that skips the identity check, and opens its player.
+1. **VCRX Cast check** says ACCEPTED (see above). Do this first.
 2. Plain `http` from the server's IP address plays in the default receiver.
 3. A film that plays as it is, and one that is converted (HLS with fMP4 segments).
 4. Subtitles show, and still match after a seek in a converted film.
