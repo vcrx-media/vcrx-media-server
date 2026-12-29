@@ -34,6 +34,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
+import io.github.pete_builds.vcrx.compose.HomeRowMark
 import io.github.pete_builds.vcrx.mobile.R
 import io.github.pete_builds.vcrx.mobile.graph
 import io.github.pete_builds.vcrx.net.ApiException
@@ -60,7 +61,7 @@ fun HomeScreen(onItem: (Long) -> Unit) {
                 Column {
                     Text(row.title, style = SectionTitle, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
                     val wide = row.items.all { it.kind == "episode" }
-                    LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    LazyRow(HomeRowMark, contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         items(row.items, key = { it.id }) { item ->
                             PosterCard(item, graph.api.cardArt(item), onClick = { onItem(item.id) }, width = if (wide) 220.dp else 120.dp, wide = wide)
                         }

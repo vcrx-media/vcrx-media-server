@@ -8,6 +8,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.focus.onFocusChanged
+import io.github.pete_builds.vcrx.compose.HomeRowMark
 import io.github.pete_builds.vcrx.tv.ui.AppActions
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -276,6 +277,7 @@ internal fun HomeRowList(
                         row, focus, firstRow = from + i == 0, onFocused = onFocused,
                         rowScroll = rowScroll,
                         modifier = snap(from + i + shift),
+                        cards = HomeRowMark,
                     )
                 }
             }
@@ -319,21 +321,22 @@ internal fun HomeRowView(
     rowScroll: BringIntoViewSpec,
     modifier: Modifier = Modifier,
     shape: CardShape? = null,
+    cards: Modifier = Modifier,
 ) {
     val actions = LocalAppActions.current
     Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         SectionTitle(row.title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = 24.dp))
         // The row keeps the TV's own sideways scrolling.
         CompositionLocalProvider(LocalBringIntoViewSpec provides rowScroll) {
-            HomeRowCards(row, focus, firstRow, onFocused, actions, shape ?: shapeFor(row))
+            HomeRowCards(row, focus, firstRow, onFocused, actions, shape ?: shapeFor(row), cards)
         }
     }
 }
 
 @Composable
-private fun HomeRowCards(row: HomeRow, focus: BrowseFocus, firstRow: Boolean, onFocused: (Item) -> Unit, actions: AppActions, shape: CardShape) {
+private fun HomeRowCards(row: HomeRow, focus: BrowseFocus, firstRow: Boolean, onFocused: (Item) -> Unit, actions: AppActions, shape: CardShape, modifier: Modifier) {
     LazyRow(
-        modifier = Modifier.focusRestorer(),
+        modifier = modifier.focusRestorer(),
         contentPadding = PaddingValues(horizontal = 24.dp),
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {

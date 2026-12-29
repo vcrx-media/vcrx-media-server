@@ -121,7 +121,7 @@ scripts/app-perf.sh 192.168.1.50:5555          # the TV app, 10 cold starts
 scripts/app-perf.sh <device> phone 5           # the phone app, 5 cold starts
 ```
 
-Install a release build and sign in first: a debug build is slower. The app must open on Home, past the profile picker, with more titles in a row than fit: the script waits up to 30 tries for that and stops if it does not come. Nothing should be playing, because the script closes the app and opens it again. It changes nothing else, and talks only to the device you name.
+Install a release build and sign in first: a debug build is slower. The app must open on Home, past the profile picker, with more titles in a row than fit: the script waits up to 30 tries for that and stops if it does not come. It knows Home's rows by a name the apps give them (`home_row`), so an app of version 0.5.1 or older cannot be measured. Nothing should be playing, because the script closes the app and opens it again. It changes nothing else, and talks only to the device you name.
 
 | It prints | What it is |
 |---|---|
@@ -143,8 +143,7 @@ A Macrobenchmark module was considered and left out. It needs a second app to in
 
 ## Not measured
 
-- `scripts/app-perf.sh` has not run on a device yet. How it knows that Home shows was written from the app's code.
-- Any real Google TV or phone: no start time, frame time, D-pad response or memory figure exists yet.
+- Any real Google TV or phone: no start time, frame time, D-pad response or memory figure exists. `scripts/app-perf.sh` was tried with debug builds of both apps on an emulator (Android 17), to see that it finds Home and stops when no row scrolls or the phone starts offline. An emulator's times say little about a device, so none are listed.
 - How long playback takes to start.
 - Opening the subtitle picker. Its list is made once, when it opens.
 - The server on a NAS or another slow machine, or with its database on a network share.
