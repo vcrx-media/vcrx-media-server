@@ -20,6 +20,8 @@ How fast VCRX is, what CI holds in place and what must be measured by hand: [PER
 
 The server starts in `server/cmd/vcrx/serve.go`, one setup step per line. A new feature adds a setup method in a `setup_<feature>.go` of its own and one line in `serve`; the command line tools are the `cmd_*.go` files beside it.
 
+The server starts in `server/cmd/vcrx/serve.go`, one setup step per line. A new feature adds a setup method in a `setup_<feature>.go` of its own and one line in `serve`; the command line tools are the `cmd_*.go` files beside it.
+
 On NixOS, run `nix-shell` at the repo root first: [shell.nix](../shell.nix) provides these tools, plus the Docker client and adb for the TV app. The API contract is [server/api/openapi.yaml](../server/api/openapi.yaml), served at `/api/v1/openapi.yaml`; a test fails when it and the registered routes disagree. Migrations are forward-only SQL files in `server/internal/db/migrations`.
 
 Design notes and the verified facts the build relies on: [REFERENCE.md](REFERENCE.md).
