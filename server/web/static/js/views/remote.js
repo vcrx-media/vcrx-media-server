@@ -66,9 +66,9 @@ export async function remoteView() {
   root.append(h("h1", {}, "Phone remote"), status, tabs, stage, paired,
     h("section", { class: "section" }, h("h2", {}, "Pair a TV"), h("p", { class: "muted" }, HOW), form));
 
-  let devices = [], panel = null;
+  let devices = [], panel = null, up = true;
   const draw = () => {
-    const tv = devices.find((d) => d.id === lastTV) || devices.find((d) => d.online) || devices[0];
+    const tv = devices.find((d) => d.id === lastTV) || devices.find((d) => d.playback) || devices.find((d) => d.online) || devices[0];
     tabs.hidden = devices.length < 2;
     tabs.replaceChildren(...devices.map((d) => h("button", { class: "btn btn-small" + (d === tv ? " is-current" : ""), type: "button",
       "aria-pressed": String(d === tv), onclick: () => { lastTV = d.id; draw(); } }, d.name)));
@@ -84,27 +84,29 @@ export async function remoteView() {
       }
       panel.update(tv, devices);
     }
+    // A server that stops says every TV is off, and then nobody can know.
+    stage.hidden = !up && !!tv && !tv.online;
     paired.hidden = !devices.length;
-    manage.replaceChildren(...devices.map(pairedRow));
+    manage.replaceChildren(...devices.map((d) => pairedRow(d, up)));
   };
   form.addEventListener("paired", draw);
 
   let first;
   const ready = new Promise((r) => { first = r; });
   const stop = watchTVs((list) => { devices = list; draw(); first(); },
-    (live) => { status.hidden = live; if (!live) first(); });
+    (live) => { status.hidden = up = live; draw(); if (!live) first(); });
   await ready;
   return { el: root, title: "Phone remote", cleanup() { stop(); if (panel) panel.stop(); } };
 }
 
-function pairedRow(d) {
+function pairedRow(d, up) {
   const remove = h("button", { class: "btn btn-small btn-danger", type: "button", "aria-label": `Remove ${d.name}` }, "Remove");
   remove.addEventListener("click", async () => {
     if (!confirm(`Stop controlling ${d.name}? To control it again, pair again.`)) return;
     try { await api(`/remote/devices/${d.id}`, { method: "DELETE" }); } catch (e) { said(e); }
   });
   return h("div", { class: "remote-row", "data-id": String(d.id) },
-    h("div", {}, h("strong", {}, d.name), h("div", { class: "faint" }, `${d.profile} · ${d.online ? "On" : "Off"} · paired ${when(d.paired_at)}`)), remove);
+    h("div", {}, h("strong", {}, d.name), h("div", { class: "faint" }, [d.profile, d.online ? "On" : up && "Off", `paired ${when(d.paired_at)}`].filter(Boolean).join(" · "))), remove);
 }
 
 // controls is the remote for one TV. It is built once and then updated, so a
@@ -143,7 +145,7 @@ function controls(id) {
   const options = h("div", { class: "remote-options" }, skip, audio, subs, move);
 
   const mute = button("volume", "Mute", () => send({ type: "volume", muted: !tv.volume.muted }));
-  const level = h("input", { type: "range", min: "0", max: "100", "aria-label": "Volume", oninput: () => fillBar(level), onchange: () => send({ type: "volume", level: Number(level.value) }) });
+  const level = h("input", { type: "range", min: "0", max: "100", "aria-label": "Volume", oninput: () => fillBar(level), onchange: () => send({ type: "volume", level: Number(level.value), ...(tv.volume.muted ? { muted: false } : {}) }) });
   const volume = h("div", { class: "remote-volume" }, mute, level);
 
   const key = (k, name, label) => h("button", { class: `pad-${k}`, type: "button", "aria-label": label, onclick: () => send({ type: "key", key: k }) }, name ? icon(name) : "OK");

@@ -1,6 +1,7 @@
 package remote
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -53,6 +54,9 @@ type Hub struct {
 	Now func() time.Time
 	// Ping is how often an idle stream is written to; 0 means PingEvery.
 	Ping time.Duration
+	// SlowAfter is how long one event may take to leave before its reader is cut
+	// off, to connect again; 0 means ten seconds.
+	SlowAfter time.Duration
 
 	mu       sync.Mutex
 	closed   bool
@@ -133,6 +137,11 @@ func (h *Hub) Ticker() *time.Ticker {
 		return time.NewTicker(h.Ping)
 	}
 	return time.NewTicker(PingEvery)
+}
+
+// WriteDeadline is when an event sent now must have left.
+func (h *Hub) WriteDeadline() time.Time {
+	return time.Now().Add(cmp.Or(h.SlowAfter, 10*time.Second))
 }
 
 func (h *Hub) now() time.Time {
