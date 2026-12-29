@@ -18,6 +18,8 @@ import io.github.pete_builds.vcrx.dlna.DlnaClient
 import io.github.pete_builds.vcrx.dlna.DlnaHome
 import io.github.pete_builds.vcrx.dlna.HomeNetworkAccess
 import io.github.pete_builds.vcrx.mobile.music.PodcastSubscribing
+import io.github.pete_builds.vcrx.mobile.ui.MoveFromTv
+import io.github.pete_builds.vcrx.mobile.ui.say
 import io.github.pete_builds.vcrx.net.ApiException
 import io.github.pete_builds.vcrx.net.ApiJson
 import io.github.pete_builds.vcrx.net.AuthInterceptor
@@ -32,6 +34,7 @@ import io.github.pete_builds.vcrx.mobile.offline.Downloads
 import io.github.pete_builds.vcrx.mobile.offline.OfflineAudioStore
 import io.github.pete_builds.vcrx.mobile.offline.OfflineStore
 import java.util.concurrent.TimeUnit
+import io.github.pete_builds.vcrx.remote.RemoteController
 import io.github.pete_builds.vcrx.update.AppUpdater
 import io.github.pete_builds.vcrx.update.appUpdater
 import kotlinx.coroutines.CoroutineScope
@@ -150,6 +153,9 @@ class AppGraph(private val context: Context) {
 
     /** Downloaded books and episodes, and the place in each, for playing and saving with no server. */
     val offlineAudio = OfflineAudioStore(context)
+
+    /** What the phone remote moves from a TV, one at a time. */
+    val moveFromTv by lazy { MoveFromTv(RemoteController(api), appScope) { say(context, it) } }
 
     val downloads: Downloads by lazy { Downloads(context, this) }
 

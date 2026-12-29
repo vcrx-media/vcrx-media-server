@@ -2,7 +2,7 @@
 
 A phone, or any browser, controls a VCRX TV, and playback moves between devices. This page is the design, the security rules and the protocol the apps follow. The API is in [openapi.yaml](../server/api/openapi.yaml) under `/api/v1/remote`.
 
-The server, the browser remote (`#/remote` in the web app) and the TV app's side are built. The phone app's own remote follows; until then a phone uses its browser. `node scripts/fake-tv.mjs` is a pretend TV to try the remote with against `scripts/dev-server.sh`.
+The server, the browser remote (`#/remote` in the web app), the TV app's side and the phone app's remote are built. `node scripts/fake-tv.mjs` is a pretend TV to try the remote with against `scripts/dev-server.sh`.
 
 ## How it works
 
@@ -176,9 +176,12 @@ Nothing is stored for a TV that is away. A command for it is refused with 409 `t
 
 - **TV to TV:** `POST /api/v1/remote/devices/{id}/transfer` with `playback_id` and `to`, the other pairing. The server takes the position from the first TV's last report, starts the second, and stops the first only when the second plays. It checks again at that point that this phone may still control the first TV; if not, the first plays on. `"source_stopped":true` means the first TV itself has reported that it no longer plays this. It is `false` when the TV did not say so within three seconds or may no longer be controlled: it may still be playing, which the viewer should be told. If the second fails or does not answer, the first plays on. A TV that does not offer `stop` cannot be moved from (409 `not_supported`), so show no way to.
 - **This device to a TV:** send `open` with your own position. Stop only on 204, not on any other 2xx. If no TV is paired, say so and keep playing.
-- **A TV to this device:** start here at the TV's position. When it plays, send `stop` with the TV's `playback_id`.
+- **A TV to this device:** start here at the TV's position. When it plays, send `stop` with the TV's `playback_id`. Ask for the list of TVs first: the same `playback_id` must still play, and the position comes from that answer. If the viewer leaves before it plays here, send nothing. Of the refusals to `stop`, only `playback_ended` means that the TV is done. After `tv_offline` it may be playing on: say so.
+- **One move at a time.** The server checks the first TV before the second one starts, so two moves of one title sent together can both succeed. Offer no other move until the first has its answer.
 
-The web app does all three: **Move to…** on the remote, and **Play on TV** in its player and on a title's page.
+The web app and the phone app do all three: **Move to…** on the remote, and **Play on TV** in the player and on a title's page.
+
+In the phone app the remote is the TV button at the top of every screen. The phone's volume keys set the TV's volume while the remote is open, if the TV has a volume to set. With several TVs it stays on the first one shown until you choose another or that pairing ends. The code is typed: a phone's camera opens the QR code's address in the browser, and a pairing made there is the browser's, not the app's.
 
 One case is left to the viewer: when the second TV's answer is lost on the way, both play. A TV app that follows the rule about expired commands does not start late.
 
