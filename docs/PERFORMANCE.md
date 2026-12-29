@@ -17,8 +17,11 @@ Three kinds of check:
 - how many statements it runs. A question asked again for every card shows up here.
 - that no table is read from end to end, from SQLite's own query plan. The few that may be are listed in the test with the reason.
 - how many memory allocations it makes, with room to spare.
+- that a page with a limit is full. A page with a few titles hides what each title costs.
 
 `TestIdleScanCostsTheSameForMoreFiles` (`server/internal/library/idle_scan_test.go`) holds that a scan that finds nothing new opens no file, and asks the database the same number of questions for 160 files as for 40.
+
+`TestNowNextReadsNoMoreOfALongGuide` (`server/internal/live/nownext_test.go`) holds that the channel list finds what is on now and next with one statement, and reads the programmes that have ended and are still kept, never the two weeks ahead.
 
 `TestPosterIsCachedAndRevalidated` (`server/internal/api/artwork_cache_test.go`) holds that a client may keep a picture for a day, that asking again costs a 304 with no picture in it, and that a caller with no access gets a 404 even then.
 
@@ -26,7 +29,7 @@ When one of these fails after a change that is right, raise its number in the sa
 
 ### Web
 
-`scripts/web-smoke.mjs` opens Home with an empty browser cache, then again. It prints requests and bytes. It fails when Home asks the API more than 14 questions, or when the second visit fetches a picture again.
+`scripts/web-smoke.mjs` opens Home with an empty browser cache, then again. It prints requests and bytes. It fails when Home asks the API more than 14 questions, or when the second visit fetches a picture again. The second visit must draw Home and load every picture the first one did, so a Home that failed does not pass.
 
 ## Run by hand
 
@@ -67,6 +70,17 @@ A scan of the 5,000 films that finds nothing new took 219 ms, with the files on 
 | Statements for Home | 407 | 237 |
 
 The statement counts are exact. The film pages do not use what changed: the differences in their times are the machine's.
+
+### What is on now and next
+
+`GET /live/channels` numbered every programme of the guide to find two for each channel. It now asks channel by channel, through an index that was there already. Measured 2026-12-29 on the same Mac, quieter (load average 12), with a generated guide of 700 channels and 190,347 programmes: two weeks ahead. The time is the median of 15 calls of the query with nothing else around it.
+
+| | Before | After |
+|---|---|---|
+| Programmes read | 379,089 | 4,097 |
+| Time | 481 ms | 4.3 ms |
+
+The programmes read are counted when their end time is asked for, so the old way counted most of them twice. Once a guide has run for a day, about a day of ended programmes is read as well: near 50 for each channel with half-hour programmes. This guide had few of those.
 
 ### Web Home
 

@@ -6,6 +6,7 @@ import io.github.pete_builds.vcrx.net.Capabilities
 import io.github.pete_builds.vcrx.net.PodcastEpisode
 import io.github.pete_builds.vcrx.net.ServerApi
 import java.io.IOException
+import java.util.concurrent.CountDownLatch
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -18,18 +19,23 @@ val NOTHING_SPECIAL: Capabilities = ApiJson.decodeFromString(
     """{"containers":[],"video_codecs":[],"audio_codecs":[],"hdr_types":[],"subtitle_codecs":[],"max_width":0,"max_height":0}""",
 )
 
-/** A server that answers each path with the JSON set for it, 404 for the rest, and nothing at all while [down]. */
+/** A server that answers each path (or path?offset=N, for a later page) with the JSON set for it, 404 for the rest, and nothing at all while [down]. */
 class FakeServer(vararg answers: Pair<String, String>) {
     val answers = mutableMapOf(*answers)
     val asked = mutableListOf<String>()
     var down = false
 
+    /** Paths whose answer waits until the latch opens. */
+    val held = mutableMapOf<String, CountDownLatch>()
+
     val api = ServerApi(
         OkHttpClient.Builder().addInterceptor { chain ->
             val path = chain.request().url.encodedPath
+            val offset = chain.request().url.queryParameter("offset")
             synchronized(asked) { asked += path }
+            held[path]?.await()
             if (down) throw IOException("no route")
-            val body = this.answers[path]
+            val body = this.answers["$path?offset=$offset"] ?: this.answers[path]
             Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
                 .code(if (body == null) 404 else 200).message("")
                 .body((body ?: "{}").toResponseBody("application/json".toMediaType())).build()
