@@ -25,6 +25,10 @@ const tvStatePath = "/api/v1/remote/tv/state"
 // openTimeout is how long a TV has to start a title it was sent.
 const openTimeout = 20 * time.Second
 
+// stopTimeout is how long a transfer waits for the first TV to say that it has
+// stopped. With openTimeout it stays under what the apps wait for an answer.
+const stopTimeout = 3 * time.Second
+
 func (s *Server) remoteRoutes() []route {
 	return []route{
 		{"POST", "/api/v1/remote/pair", accounts, s.remotePair},
@@ -279,6 +283,7 @@ func (s *Server) remoteCommand(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	c.Pairing = p.ID
 	ri := info(r)
 	if c.Type == remote.Open {
 		if s.openable(w, r, p.TV, c.ItemID) && s.open(r.Context(), w, r, p.TV.Session, c) {
@@ -353,7 +358,7 @@ func (s *Server) remoteTransfer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	pos := rep.PositionAt(time.Now())
-	c := remote.Command{ID: req.ID, Type: remote.Open, ExpiresAt: req.ExpiresAt, ItemID: rep.ItemID, PositionMs: &pos}
+	c := remote.Command{ID: req.ID, Type: remote.Open, ExpiresAt: req.ExpiresAt, ItemID: rep.ItemID, PositionMs: &pos, Pairing: to.ID}
 	if err := c.Validate(); err != nil {
 		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
@@ -364,11 +369,31 @@ func (s *Server) remoteTransfer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	stop := remote.Command{ID: req.ID + ":stop", Type: remote.Stop, PlaybackID: req.PlaybackID,
-		ExpiresAt: time.Now().Add(remote.MaxCommandAge / 2).UnixMilli()}
-	// Starting takes a while, and the first TV may have removed this phone
-	// meanwhile.
-	stopped := s.stillPaired(r, from) && s.RemoteHub.Send(info(r).Session.Key, from.TV.Session, stop, true) == nil
-	writeJSON(w, http.StatusOK, map[string]any{"position_ms": pos, "source_stopped": stopped})
+		ExpiresAt: time.Now().Add(remote.MaxCommandAge / 2).UnixMilli(), Pairing: from.ID}
+	writeJSON(w, http.StatusOK, map[string]any{"position_ms": pos, "source_stopped": s.stopSource(r, from, stop)})
+}
+
+// stopSource stops the TV a playback was moved from, and reports whether that
+// TV has said that it no longer plays it. Starting the other took a while, and
+// this one may have removed the phone meanwhile.
+func (s *Server) stopSource(r *http.Request, from remoteTV, stop remote.Command) bool {
+	if !s.stillPaired(r, from) {
+		return false
+	}
+	err := s.RemoteHub.Send(info(r).Session.Key, from.TV.Session, stop, true)
+	if err != nil && !errors.Is(err, remote.ErrPlaybackEnded) {
+		return false
+	}
+	for late := time.Now().Add(stopTimeout); ; time.Sleep(50 * time.Millisecond) {
+		// A TV that went away may be playing on, so silence is not a stop.
+		rep, online := s.RemoteHub.Last(from.TV.Session)
+		if online && (rep.Playback == nil || rep.Playback.ID != stop.PlaybackID) {
+			return true
+		}
+		if time.Now().After(late) {
+			return false
+		}
+	}
 }
 
 // Admin: every pairing on the server.

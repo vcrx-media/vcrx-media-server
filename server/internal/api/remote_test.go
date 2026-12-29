@@ -693,14 +693,20 @@ func TestRemoteTransfer(t *testing.T) {
 	if c.Type != "pause" {
 		t.Fatalf("the source got %q although the target never started", c.Type)
 	}
-	done = move()
-	answer(true)
-	if r := <-done; r.code != 200 || !strings.Contains(string(r.body), `"source_stopped":true`) {
-		t.Errorf("transfer: %d %s", r.code, r.body)
-	}
-	a.ev.next("command", &c)
-	if c.Type != "stop" || c.PlaybackID != "p1" {
-		t.Errorf("then the source got %+v", c)
+	// Only the source knows whether it stopped: sent the stop, it may be stuck.
+	for _, stops := range []bool{false, true} {
+		done = move()
+		answer(true)
+		a.ev.next("command", &c)
+		if c.Type != "stop" || c.PlaybackID != "p1" {
+			t.Errorf("then the source got %+v", c)
+		}
+		if stops {
+			a.report(nil)
+		}
+		if r := <-done; r.code != 200 || !strings.Contains(string(r.body), fmt.Sprintf(`"source_stopped":%t`, stops)) {
+			t.Errorf("transfer, the source stops: %t: %d %s", stops, r.code, r.body)
+		}
 	}
 }
 

@@ -180,6 +180,11 @@ func (s *Server) tvEvents(w http.ResponseWriter, r *http.Request) {
 		case <-tv.Done():
 			return
 		case c := <-tv.Commands():
+			if !s.mayObey(r.Context(), ri.Session.Key, c) {
+				// Whoever waits for its answer need not wait on.
+				s.RemoteHub.Answered(ri.Session.Key, c.ID, remote.Answer{})
+				continue
+			}
 			if !s.RemoteHub.Due(tv, c) {
 				continue
 			}

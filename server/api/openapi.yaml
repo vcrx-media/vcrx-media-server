@@ -4233,7 +4233,7 @@ paths:
                 required: [position_ms, source_stopped]
                 properties:
                   position_ms: { type: integer }
-                  source_stopped: { type: boolean, description: "False when the first TV had gone or moved on by itself, or no longer lets the caller control it." }
+                  source_stopped: { type: boolean, description: "True once the first TV has reported that it no longer plays this. False when it did not say so within three seconds, or no longer lets the caller control it: it may still be playing, so tell the viewer." }
         "400": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
