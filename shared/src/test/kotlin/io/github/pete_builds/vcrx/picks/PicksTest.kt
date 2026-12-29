@@ -393,9 +393,11 @@ class PicksTest {
         val m = model()
         m.setSharing(true)
         assertEquals(false, m.settle { it.notice != null }.options?.sharing?.on)
+        allDone() // A press while a change is still being saved does nothing.
         answers["PUT /me/shared-picks"] = "{}"
         m.setSharing(true)
         m.settle { it.options?.sharing?.on == true }
+        allDone()
         assertEquals("""PUT /me/shared-picks {"shared":true}""", sent.last())
     }
 
