@@ -724,7 +724,8 @@ export async function playerView({ match, params }) {
     title,
     cleanup() {
       stop();
-      notStartedHere(itemId);
+      // Replaced by itself for a subtitle (switchBurn), it still has to start.
+      if (!handoff || handoff.hash !== location.hash) notStartedHere(itemId);
       setLoading(false);
       loadSeq++;
       clearInterval(beat);

@@ -297,6 +297,23 @@ export async function phoneRemote({ s, evaluate, base, movie, fail, exceptions, 
     if (sent !== place) bad(`a film sent while it loads starts at ${sent}, and its place is ${place}`);
     await evaluate(`Object.defineProperty(HTMLMediaElement.prototype, "src", realSrc);`);
 
+    // Moved here with a picture subtitle chosen before the film has started: the
+    // player loads again, and it is still the move that stops the TV.
+    await open("/remote");
+    await pick("Den TV");
+    await evaluate(`window.held = false; Object.defineProperty(HTMLMediaElement.prototype, "src", { ...realSrc, set() { window.held = true; } });`);
+    await moveTo("This device");
+    await see("no player with a picture subtitle", `!!$(".player video") && window.held === true && [...document.querySelectorAll('.player select[aria-label="Subtitles"] option')].some((o) => o.value.startsWith("picture-"))`);
+    if (await page(`$(".player video").currentTime`)) bad("the film started although it was held back, so this proves nothing");
+    await evaluate(`Object.defineProperty(HTMLMediaElement.prototype, "src", realSrc);
+      const menu = document.querySelector('.player select[aria-label="Subtitles"]');
+      menu.value = [...menu.options].find((o) => o.value.startsWith("picture-")).value; menu.dispatchEvent(new Event("change"));`);
+    await see("the film with its subtitle does not play here", `location.hash.includes("burn=") && $(".player video") && $(".player video").currentTime > 0.3`);
+    await until("the TV plays on after a move here with a subtitle", () => !den.playback);
+    den.got.length = 0; // so that the next step sees only its own
+    await den.play(movie, 1000);
+    await den.report();
+
     // A move to this browser that cannot play here is over: playing the title
     // later is no move, and leaves the TV alone.
     await open("/remote");
@@ -310,7 +327,7 @@ export async function phoneRemote({ s, evaluate, base, movie, fail, exceptions, 
     await open(`/play/${movie}?start=1000&before=done`);
     await see("nothing plays in this browser", `$(".player video") && $(".player video").currentTime > 1.3`);
     await sleep(500);
-    if (!den.playback || den.got.pop().type === "stop") bad("playing a title here stopped the TV, although nothing was moved");
+    if (!den.playback || den.got.some((c) => c.type === "stop")) bad("playing a title here stopped the TV, although nothing was moved");
     // The same while a film that played loads again, as after a dropped connection.
     await evaluate(`document.querySelector(".player video").currentTime = 20;`);
     await see("the film did not go to 20 s", `$(".player video").currentTime > 20.5`);
