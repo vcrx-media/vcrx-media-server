@@ -127,8 +127,9 @@ class AppUpdaterTest {
     private fun pressed(): InstallStep = runBlocking {
         val updater = offering(this)
         updater.install(file)
-        withTimeout(20_000) { updater.step.first { it != InstallStep.Idle } }
-        updater.end()
+        // Not by its steps: a good one ends where it began, and a fast one is over before they are seen.
+        settled(this)
+        updater.step.value
     }.also {
         assertEquals("a file was left behind", 0, dir.listFiles().orEmpty().size)
         assertEquals("a session was left open", installer.opened, installer.closed)
