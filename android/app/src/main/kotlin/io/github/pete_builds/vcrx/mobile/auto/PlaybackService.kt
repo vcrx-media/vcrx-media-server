@@ -168,6 +168,10 @@ class PlaybackService : MediaLibraryService() {
 
     // Each track or book file that starts opens a listen in Activity ([AudioListens]).
     private val listenTracker = object : Player.Listener {
+        /** Media3 calls this before [onMediaItemTransition], which opens the next listen. */
+        override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) =
+            listens.moved(oldPosition, newPosition, reason, convertedStartMs(oldPosition.mediaItem))
+
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             endListen()
             val extras = mediaItem?.mediaMetadata?.extras ?: return
@@ -207,10 +211,9 @@ class PlaybackService : MediaLibraryService() {
 
     private fun refreshStreamOnly() = listens.streamOnly(ListenSessions.streamOnly(app.me.value, app.tokens.isInvitedDevice))
 
-    private fun endListen() {
-        val offset = player.currentMediaItem?.mediaMetadata?.extras?.getLong(EXTRA_CONVERTED_START_MS) ?: 0L
-        listens.end(player.currentPosition + offset)
-    }
+    private fun convertedStartMs(item: MediaItem?): Long = item?.mediaMetadata?.extras?.getLong(EXTRA_CONVERTED_START_MS) ?: 0L
+
+    private fun endListen() = listens.end(player.currentPosition + convertedStartMs(player.currentMediaItem))
 
     // ---- the place in a book or an episode ----
 
@@ -220,8 +223,7 @@ class PlaybackService : MediaLibraryService() {
         val now = System.currentTimeMillis()
         return when (kindOf(item)) {
             AudioKind.Book -> book?.let { b ->
-                val converted = item.mediaMetadata.extras?.getLong(EXTRA_CONVERTED_START_MS) ?: 0L
-                ListenPlace(ListenPlace.BOOK, b.bookId, b.positionS(player.currentMediaItemIndex, converted, player.currentPosition), recordedAt = now)
+                ListenPlace(ListenPlace.BOOK, b.bookId, b.positionS(player.currentMediaItemIndex, convertedStartMs(item), player.currentPosition), recordedAt = now)
             }
             AudioKind.Episode -> episode?.let { e ->
                 val d = player.duration.takeIf { it > 0 }?.let { it / 1000.0 }

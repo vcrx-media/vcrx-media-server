@@ -1,6 +1,7 @@
 package io.github.pete_builds.vcrx.mobile.auto
 
 import androidx.annotation.OptIn
+import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import io.github.pete_builds.vcrx.music.ListenSessions
@@ -41,6 +42,9 @@ class AudioListens(
     private var current: Listen? = null
     private var lastBeat = 0L
 
+    /** Counts starts and ends, so an answer that comes after the player has moved on is known to be late. */
+    private var turn = 0
+
     /** Whether this session may only stream inside its own listens: an invited device. */
     fun streamOnly(on: Boolean) {
         tracks.enabled = on
@@ -58,8 +62,16 @@ class AudioListens(
             AudioKind.Episode -> return
         }
         if (id == 0L) return
+        val mine = ++turn
+        val inside = sessions.enabled
         scope.launch {
-            runCatching { if (sessions.enabled) sessions.get(id) else open(id) }.getOrNull()?.let {
+            runCatching { if (inside) sessions.get(id) else open(id) }.getOrNull()?.let {
+                if (mine != turn) {
+                    // Skipped before the server answered. An invited device's listen stays with those
+                    // opened ahead, for a way back to the track, and [closeUnplayed] closes it.
+                    if (!inside) send(it.sessionId, PlaybackEvent("stop", 0))
+                    return@let
+                }
                 current = Listen(it.sessionId, kind, id, it.heartbeatMs.coerceAtLeast(5_000))
                 lastBeat = now()
                 send(it.sessionId, PlaybackEvent("start", 0))
@@ -74,7 +86,19 @@ class AudioListens(
         send(l.sessionId, PlaybackEvent("progress", positionMs.coerceAtLeast(0)))
     }
 
+    /**
+     * The player's place jumped. When that took it off the track, or round to its start on
+     * repeat, the listen ends at [from], where the track was left: by the time Media3 names
+     * the next item, the player's own position is already the new one's. [startMs] is where
+     * in its file a converted stream began.
+     */
+    @OptIn(UnstableApi::class)
+    fun moved(from: Player.PositionInfo, to: Player.PositionInfo, reason: Int, startMs: Long) {
+        if (from.windowUid != to.windowUid || reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION) end(from.positionMs + startMs)
+    }
+
     fun end(positionMs: Long) {
+        turn++
         val l = current ?: return
         current = null
         (if (l.kind == AudioKind.Music) tracks else bookFiles).forget(l.id)

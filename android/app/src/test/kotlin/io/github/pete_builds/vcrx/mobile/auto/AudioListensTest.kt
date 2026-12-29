@@ -1,5 +1,8 @@
 package io.github.pete_builds.vcrx.mobile.auto
 
+import androidx.media3.common.Player
+import java.util.Collections
+import java.util.concurrent.CountDownLatch
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -12,16 +15,31 @@ import org.junit.Test
 class AudioListensTest {
     private val server = FakeServer(
         "/api/v1/music/tracks/3/sessions" to """{"session_id":"t3"}""",
+        "/api/v1/music/tracks/4/sessions" to """{"session_id":"t4"}""",
         "/api/v1/audiobooks/files/7/sessions" to """{"session_id":"f7","heartbeat_interval_ms":10000}""",
     )
-    private val sent = mutableListOf<String>()
+    private val sent = Collections.synchronizedList(mutableListOf<String>())
     private var now = 0L
     private val scope = CoroutineScope(Job() + Dispatchers.Unconfined)
     private val listens = AudioListens(scope, server.api, { NOTHING_SPECIAL }, { id, e -> sent += "$id ${e.type} ${e.positionMs}" }, { now })
 
     private fun start(kind: AudioKind, id: Long) {
         listens.start(kind, id)
-        runBlocking { scope.coroutineContext.job.children.forEach { it.join() } }
+        settle()
+    }
+
+    private fun settle() = runBlocking { scope.coroutineContext.job.children.forEach { it.join() } }
+
+    private fun at(item: String, positionMs: Long) = Player.PositionInfo(item, 0, null, null, 0, positionMs, positionMs, -1, -1)
+
+    /** Starts track 3, whose answer is held back until [meanwhile] is done. */
+    private fun startSlowly(meanwhile: () -> Unit) {
+        val answer = CountDownLatch(1)
+        server.held["/api/v1/music/tracks/3/sessions"] = answer
+        listens.start(AudioKind.Music, 3)
+        meanwhile()
+        answer.countDown()
+        settle()
     }
 
     @Test
@@ -70,5 +88,61 @@ class AudioListensTest {
         listens.closeUnplayed()
         assertEquals(listOf("t3 start 0", "t3 stop 5000", "f7 start 0", "f7 stop 0"), sent)
         assertEquals(2, server.asked.size)
+    }
+
+    /** Not at 0, where the next track already is when Media3 names it. */
+    @Test
+    fun aTrackEndsWhereItWasLeft() {
+        start(AudioKind.Music, 3)
+        listens.moved(at("a", 180_000), at("b", 0), Player.DISCONTINUITY_REASON_AUTO_TRANSITION, 0)
+        listens.end(0)
+        start(AudioKind.Music, 4)
+        listens.moved(at("b", 20_000), at("c", 0), Player.DISCONTINUITY_REASON_SEEK, 0)
+        listens.end(0)
+        assertEquals(listOf("t3 start 0", "t3 stop 180000", "t4 start 0", "t4 stop 20000"), sent)
+    }
+
+    @Test
+    fun aRepeatEndsTheListenAndASeekInTheTrackDoesNot() {
+        start(AudioKind.Music, 3)
+        listens.moved(at("a", 90_000), at("a", 10_000), Player.DISCONTINUITY_REASON_SEEK, 0)
+        assertEquals(listOf("t3 start 0"), sent)
+        listens.moved(at("a", 180_000), at("a", 0), Player.DISCONTINUITY_REASON_AUTO_TRANSITION, 0)
+        assertEquals(listOf("t3 start 0", "t3 stop 180000"), sent)
+    }
+
+    @Test
+    fun aConvertedBookFileEndsAtItsPlaceInTheFile() {
+        start(AudioKind.Book, 7)
+        listens.moved(at("a", 5_000), at("b", 0), Player.DISCONTINUITY_REASON_SEEK, 600_000)
+        assertEquals("f7 stop 605000", sent.last())
+    }
+
+    /** Two quick skips: the first track's answer comes last, and must not take the place of the one that plays. */
+    @Test(timeout = 10_000)
+    fun aTrackSkippedBeforeTheServerAnsweredIsClosed() {
+        startSlowly {
+            listens.end(200)
+            listens.start(AudioKind.Music, 4)
+            while (sent.isEmpty()) Thread.sleep(5)
+        }
+        listens.end(30_000)
+        assertEquals(listOf("t4 start 0", "t3 stop 0", "t4 stop 30000"), sent)
+    }
+
+    @Test(timeout = 10_000)
+    fun aListenAnsweredAfterThePlayerStoppedIsClosed() {
+        startSlowly { listens.end(200) }
+        assertEquals(listOf("t3 stop 0"), sent)
+    }
+
+    /** Media3 may still be loading the track inside that listen, so it closes with the queue. */
+    @Test(timeout = 10_000)
+    fun anInvitedDevicesSkippedListenClosesWithTheQueue() {
+        listens.streamOnly(true)
+        startSlowly { listens.end(200) }
+        assertEquals(emptyList<String>(), sent)
+        listens.closeUnplayed()
+        assertEquals(listOf("t3 stop 0"), sent)
     }
 }
