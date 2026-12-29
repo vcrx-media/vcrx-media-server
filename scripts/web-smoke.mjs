@@ -277,6 +277,7 @@ async function main() {
     ["/settings/dlna", ".dlna-form .dlna-libraries input[type=checkbox]"],
     // Discovery: off on the dev server (mdns.enabled: false), following that default.
     ["/settings/discovery", ".discovery-form input[name=enabled]"],
+    ["/settings/updates", ".updates-form input[name=enabled]"],
     // IPTV providers: none on the dev server, so the list says so above the add form.
     ["/settings/iptv", ".iptv-add input[name=playlist]"],
     // Music: artists, albums, live shows, an album's tracklist, an artist, and
@@ -1456,6 +1457,7 @@ async function main() {
     if (!del.ok) fail("subtitles delete", del.why);
   }
   await dlnaSettings(s, evaluate);
+  await updateSettings(s, evaluate);
   await profilePicker(s, evaluate, () => exceptions, (v) => { exceptions = v; });
   await inviteLoop(s, evaluate, () => exceptions, (v) => { exceptions = v; });
   await invitedListening(s, evaluate, ids);
@@ -2624,6 +2626,172 @@ async function hlsMSE(evaluate, ids) {
     return { ok: v.currentTime > 1.5, t: v.currentTime, total, duration: v.duration, err: v.error && v.error.code };`);
   if (!res.ok) fail("play HLS (MSE)", `video did not advance (t=${res.t}, media error ${res.err}) ${res.why || ""}`);
   if (!(Math.abs(res.total - 90) < 1 && Math.abs(res.duration - 90) < 1)) fail("play HLS (MSE)", `playlist ${res.total} s, media ${res.duration} s, want 90`);
+}
+
+// Settings, Updates: off, nothing is checked; on, the invented release "vcrx
+// dev-feeds" answers with is shown, its notes as plain text, with the steps
+// for how the server was installed and the apps ready to be offered.
+async function updateSettings(s, evaluate) {
+  console.log("settings: Updates finds a release, shows its notes as text and turns off again");
+  await s("Page.navigate", { url: `${base}/#/settings/updates` });
+  const r = await evaluate(`
+    const wait = async (fn, n = 100) => { for (let i = 0; i < n; i++) { const v = fn(); if (v) return v; await new Promise((r) => setTimeout(r, 100)); } return null; };
+    const $ = (sel) => document.querySelector(sel);
+    const put = (enabled) => fetch("/api/v1/admin/updates", { method: "PUT", headers: { "Content-Type": "application/json", "X-VCRX-Client": "web" },
+      body: JSON.stringify({ enabled, prerelease: false, interval_hours: 24 }) });
+    await put(false); // whatever an earlier run left
+    location.hash = "#/settings/home";
+    await wait(() => !$(".updates-form"));
+    location.hash = "#/settings/updates";
+    if (!(await wait(() => $(".updates-form")))) return { why: "no form" };
+    if (!$(".updates-check").disabled || $(".updates-available")) return { why: "off, yet it can check or shows a release" };
+    $(".updates-form input[name=enabled]").click();
+    $(".updates-form button[type=submit]").click();
+    if (!(await wait(() => $(".updates-available")))) return { why: "no release shown after turning checks on: " + $(".updates-status")?.textContent };
+    const ready = await wait(() => /9\\.9\\.9 ready/.test($(".updates-app-tv").textContent) && /9\\.9\\.9 ready/.test($(".updates-app-phone").textContent));
+    const pre = $(".updates-notes pre");
+    const pick = $(".updates-available select");
+    const before = !!$(".updates-steps");
+    pick.value = "synology";
+    pick.dispatchEvent(new Event("change", { bubbles: true }));
+    const out = { ready: !!ready, notes: pre.textContent, markup: pre.children.length, before, steps: $(".updates-steps")?.textContent || "" };
+    $(".updates-form input[name=enabled]").click();
+    $(".updates-form button[type=submit]").click();
+    out.off = !!(await wait(() => !$(".updates-available") && $(".updates-check").disabled));
+    return out;`);
+  if (r.why) return fail("updates", r.why);
+  if (!r.ready) fail("updates", "the apps were not ready after the check");
+  if (r.markup || !r.notes.includes("<b>")) fail("updates", `the notes were read as markup: ${r.notes}`);
+  if (r.before) fail("updates", "steps shown before anyone said how the server was installed");
+  if (!r.steps.includes("9.9.9")) fail("updates", `Synology steps: ${r.steps}`);
+  if (!r.off) fail("updates", "the release is still shown after turning checks off");
+
+  console.log("settings: Updates keeps what is open while a check runs, and knows a test release");
+  const c = await evaluate(`
+    const wait = async (fn, n = 100) => { for (let i = 0; i < n; i++) { const v = fn(); if (v) return v; await new Promise((r) => setTimeout(r, 100)); } return null; };
+    const $ = (sel) => document.querySelector(sel);
+    const real = window.fetch;
+    let asked = 0;
+    const st = { ...(await (await real("/api/v1/admin/updates")).json()), enabled: true, checking: true, server: "available", install: "docker", apps: [], problems: [],
+      latest: { version: "9.9.9-rc.1", prerelease: true, url: "https://example.com/", published_at: "2026-10-30T12:00:00Z", notes: "Invented." }, update: null };
+    const release = (change) => { st.latest = { ...st.latest, ...change }; st.update = st.latest.prerelease ? null : st.latest; };
+    const answer = () => new Response(JSON.stringify(st), { headers: { "Content-Type": "application/json" } });
+    let hold = null; // when set, a poll's answer waits for it
+    let slow = 0; // how long the server takes to save
+    window.fetch = async (url, opts) => {
+      if (!String(url).endsWith("/admin/updates")) return real(url, opts);
+      if (opts?.method === "PUT") {
+        await new Promise((r) => setTimeout(r, slow));
+        Object.assign(st, JSON.parse(opts.body));
+        return answer();
+      }
+      asked++;
+      const r = answer();
+      if (hold) await hold;
+      return r;
+    };
+    const open = async () => {
+      location.hash = "#/settings/home";
+      await wait(() => !$(".updates-form"));
+      location.hash = "#/settings/updates";
+      return wait(() => $(".updates-available"));
+    };
+    const pick = (how) => { const el = $(".updates-available select"); el.value = how; el.dispatchEvent(new Event("change", { bubbles: true })); return $(".updates-steps").textContent; };
+    try {
+      if (!(await open())) return { why: "no test release shown" };
+      const out = { test: $(".updates-available").textContent, testPick: !!$(".updates-available select") };
+      // A finished version is out too: it is what this server can be updated to.
+      st.update = { ...st.latest, version: "9.9.7", prerelease: false };
+      out.finished = !!(await wait(() => / 9\\.9\\.7 is out/.test($(".updates-available h2").textContent)))
+        && pick("synology").includes("9.9.7") && $(".updates-latest").textContent.includes("9.9.9-rc.1");
+      release({ version: "9.9.8", prerelease: false });
+      out.newer = !!(await wait(() => / 9\\.9\\.8 is out/.test($(".updates-available h2").textContent)));
+      out.clone = pick("clone");
+      out.commands = [...document.querySelectorAll(".updates-steps pre")].map((p) => p.textContent);
+      const notes = $(".updates-notes"), list = $(".updates-available select");
+      notes.open = true;
+      list.focus();
+      const from = asked;
+      await wait(() => asked >= from + 2);
+      await new Promise((r) => setTimeout(r, 200));
+      out.polls = asked - from;
+      out.kept = notes.isConnected && notes.open && document.activeElement === list;
+
+      // The same version, with new notes, and then marked as a test release.
+      release({ notes: "Rewritten." });
+      out.notes = !!(await wait(() => $(".updates-notes pre").textContent === "Rewritten."));
+      out.notesKept = $(".updates-notes").open && $(".updates-available select")?.value === "clone";
+      release({ prerelease: true });
+      out.flag = !!(await wait(() => $(".updates-wait")));
+
+      // A check that goes on keeps the button, its focus and an error already said.
+      st.error = "An invented error.";
+      const said = await wait(() => $(".updates-error"));
+      const button = $(".updates-check");
+      button.focus();
+      const until = asked + 2;
+      st.last_checked = 1_800_000_000_000;
+      await wait(() => asked >= until);
+      await new Promise((r) => setTimeout(r, 200));
+      out.button = button.isConnected && document.activeElement === button && button.textContent === "Checking";
+      out.error = !!said && said === $(".updates-error");
+      st.error = "";
+      out.errorGone = !!(await wait(() => !$(".updates-error")));
+
+      // The folder's problems follow what the server says, both ways.
+      st.problems = ["An invented problem."];
+      out.problem = !!(await wait(() => $(".updates-problems")?.textContent.includes("An invented problem.")));
+      st.problems = [];
+      out.solved = !!(await wait(() => !$(".updates-problems")));
+
+      // A poll asked before a save, answered after it: the save stands.
+      let answerNow;
+      hold = new Promise((r) => { answerNow = r; });
+      const before = asked;
+      await wait(() => asked > before);
+      $(".updates-form input[name=enabled]").click();
+      $(".updates-form button[type=submit]").click();
+      const off = () => $(".updates-latest").textContent.includes("checks are off");
+      out.saved = !!(await wait(off));
+      answerNow();
+      hold = null;
+      await new Promise((r) => setTimeout(r, 300));
+      out.stands = off();
+
+      // A save that takes longer than the time between two polls: none is asked
+      // meanwhile, for its answer would be from before the save.
+      const last = asked;
+      await wait(() => asked > last);
+      await new Promise((r) => setTimeout(r, 200));
+      slow = 1500;
+      hold = new Promise((r) => { answerNow = r; });
+      const during = asked;
+      $(".updates-form input[name=enabled]").click();
+      $(".updates-form button[type=submit]").click();
+      out.slowSaved = !!(await wait(() => !off()));
+      out.askedDuring = asked - during;
+      answerNow();
+      hold = null;
+      await new Promise((r) => setTimeout(r, 300));
+      out.slowStands = !off();
+      const after = asked;
+      out.follows = !!(await wait(() => asked > after));
+      return out;
+    } finally { window.fetch = real; location.hash = "#/settings/home"; }`);
+  if (c.why) return fail("updates", c.why);
+  if (c.polls < 2 || !c.kept) fail("updates", `a running check closed the notes or took the focus: ${JSON.stringify(c)}`);
+  if (!c.finished) fail("updates", "a newer test release hid the finished version");
+  if (!c.button) fail("updates", "a running check took the focus from its button");
+  if (!c.error || !c.errorGone) fail("updates", `an error was drawn again, or stayed: ${JSON.stringify(c)}`);
+  if (!c.newer) fail("updates", "a newer version found by the check was not shown");
+  if (c.testPick || !/wait for the finished release/.test(c.test) || /docker compose|deploy\.sh|install\.sh|brew /.test(c.test)) fail("updates", `a test release has no server to install, yet the page says: ${c.test}`);
+  if (c.commands.join() !== "deploy/deploy.sh --release v9.9.8,deploy/deploy.sh" || !/released image/.test(c.clone) || !/built from source/.test(c.clone)) fail("updates", `steps for a clone: ${c.clone}`);
+  if (!c.notes || !c.flag) fail("updates", `new notes or the test mark on the same version were not shown: ${JSON.stringify(c)}`);
+  if (!c.notesKept) fail("updates", "new notes closed the notes or forgot how the server was installed");
+  if (!c.problem || !c.solved) fail("updates", `the folder's problems were not drawn again: ${JSON.stringify(c)}`);
+  if (!c.slowSaved || c.askedDuring || !c.slowStands) fail("updates", `a poll asked during a slow save, or undid it: ${JSON.stringify(c)}`);
+  if (!c.follows) fail("updates", "after a save the page no longer follows the running check");
+  if (!c.saved || !c.stands) fail("updates", `a late answer undid a saved setting: ${JSON.stringify(c)}`);
 }
 
 // "Who's watching?" on a phone: a kid's profile with a PIN refuses a wrong

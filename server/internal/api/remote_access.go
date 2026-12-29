@@ -124,7 +124,7 @@ func (s *Server) carryRemotes(ctx context.Context, old auth.SessionKey, to auth.
 	for _, p := range ps {
 		ok, err := s.covers(ctx, p.Controller.UserID, to.User)
 		if err == nil && ok {
-			err = s.Remotes.Move(ctx, p.ID, to.ID)
+			err = s.Remotes.Move(ctx, p.ID, remote.TVIdentity{Session: to.Key, UserID: to.User.ID})
 		}
 		if err != nil {
 			s.Log.Warn("profile switch: a paired phone was not carried over", "pairing", p.ID, "err", err)
