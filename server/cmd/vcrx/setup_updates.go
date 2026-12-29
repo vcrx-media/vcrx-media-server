@@ -30,11 +30,11 @@ func (s *server) setupUpdates(ctx context.Context) error {
 }
 
 // installedBy is what VCRX's own packaging says about itself (the image, the
-// Linux service, the Homebrew formula and the Synology project each set
-// VCRX_INSTALL). It is never guessed from the machine.
+// clone's compose file, the Linux service, the Homebrew formula and the
+// Synology project each set VCRX_INSTALL). It is never guessed from the machine.
 func installedBy() string {
 	v := os.Getenv("VCRX_INSTALL")
-	if slices.Contains([]string{"docker", "synology", "linux", "homebrew"}, v) {
+	if slices.Contains([]string{"docker", "clone", "synology", "linux", "homebrew"}, v) {
 		return v
 	}
 	return ""
