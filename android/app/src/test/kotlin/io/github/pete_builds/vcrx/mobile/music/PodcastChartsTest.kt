@@ -2,8 +2,7 @@ package io.github.pete_builds.vcrx.mobile.music
 
 import io.github.pete_builds.vcrx.net.PodcastCategories
 import io.github.pete_builds.vcrx.net.PodcastCategory
-import io.github.pete_builds.vcrx.net.PodcastChartShow
-import io.github.pete_builds.vcrx.net.PodcastSearchResult
+import io.github.pete_builds.vcrx.net.PodcastDirectoryShow
 import io.github.pete_builds.vcrx.net.User
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -58,8 +57,8 @@ class PodcastChartsTest {
 
     @Test
     fun noteAndInitial() {
-        assertEquals("Ann · Explicit", PodcastCharts.note(PodcastChartShow(author = "Ann", explicit = true)))
-        assertEquals("", PodcastCharts.note(PodcastChartShow()))
+        assertEquals("Ann · Explicit", PodcastCharts.note(PodcastDirectoryShow(author = "Ann", explicit = true)))
+        assertEquals("", PodcastCharts.note(PodcastDirectoryShow()))
         assertEquals("H", PodcastCharts.initial("  harbor"))
         assertEquals("3", PodcastCharts.initial("\"3 Bells\""))
         assertEquals("?", PodcastCharts.initial(""))
@@ -103,13 +102,13 @@ class PodcastChartsTest {
     @Test
     fun eachFeedOnceKeepsTheFirstAndDropsBlanks() {
         val results = listOf(
-            PodcastSearchResult("Tide Tables", feedUrl = "https://feeds.example.com/tide.xml"),
-            PodcastSearchResult("Tide Tables again", feedUrl = "https://feeds.example.com/tide.xml"),
-            PodcastSearchResult("No feed", feedUrl = ""),
-            PodcastSearchResult("Salty", feedUrl = "https://feeds.example.com/salty.xml"),
+            PodcastDirectoryShow("Tide Tables", feedUrl = "https://feeds.example.com/tide.xml"),
+            PodcastDirectoryShow("Tide Tables again", feedUrl = "https://feeds.example.com/tide.xml"),
+            PodcastDirectoryShow("No feed", feedUrl = ""),
+            PodcastDirectoryShow("Salty", feedUrl = "https://feeds.example.com/salty.xml"),
         )
         assertEquals(listOf("Tide Tables", "Salty"), PodcastCharts.eachFeedOnce(results) { it.feedUrl }.map { it.title })
-        val shows = listOf(PodcastChartShow(title = "A", feedUrl = "f"), PodcastChartShow(title = "B", feedUrl = "f"))
+        val shows = listOf(PodcastDirectoryShow(title = "A", feedUrl = "f"), PodcastDirectoryShow(title = "B", feedUrl = "f"))
         assertEquals(listOf("A"), PodcastCharts.eachFeedOnce(shows) { it.feedUrl }.map { it.title })
     }
 
