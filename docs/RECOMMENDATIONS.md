@@ -1,0 +1,85 @@
+# What should we watch?
+
+Say as much or as little as you like about tonight, and VCRX offers a few titles from your own libraries, each with why. It works from what the server already holds: genres, ratings, running times, directors, actors, film series and your own viewing. It asks nothing on the internet and uses no language model.
+
+The server chooses, so every app gets the same answer. The routes are under `/api/v1/picks` in the [API contract](../server/api/openapi.yaml); the code is `server/internal/catalog/picks*.go`.
+
+## What you can choose
+
+Everything is optional. With nothing chosen, you get three titles.
+
+| Choice | What it does |
+|---|---|
+| Mood | Funny, relaxing, exciting, emotional, suspenseful, thought-provoking: titles with a genre that suits it. Nostalgic: at least 20 years old. Surprise me: anything, shuffled much more. |
+| Audience | Kids: only titles and episodes rated PG or milder, for every account, an admin's too. One with no rating is left out. Family: nothing rated above PG-13 or TV-14; one with no rating may appear. Two people and friends: a small push for a few genres. |
+| Time | Under 30, 60, 90 or 120 minutes. Every pick is shorter than the limit. A title whose length is not known is left out. |
+| Seen | Not watched by you, or finished by you before. |
+| Movies or TV episodes | One or the other. |
+| Genre, decade, lowest rating | From the titles you may see. |
+| Hide recently watched | Leaves out what you watched in the last 30 days. |
+| Continue something unfinished | The next film of a series you started, or the next episode of a show you started. |
+
+For a show, the pick is your next episode: the one Play would start. The time limit, the rating limit and "not watched" are held to that episode.
+
+## How it chooses
+
+1. **What may appear.** Your access comes first: libraries, rating ceiling, label lists, highest resolution, lent titles. Then the audience, the time limit and what you dismissed. None of these is ever dropped.
+2. **What fits** the other choices.
+3. **Points.** Each title gets points for facts only:
+
+| Fact | Points |
+|---|---|
+| Rating (IMDb, or TMDb when IMDb has too few votes) | 8 for each point above 5, and less below 5 |
+| Each genre that suits the mood | 20, or 8 for a genre close to it. A genre that works against it: minus 25 |
+| Each genre the audience tends to like | 8 |
+| Alike one of the last six titles you finished (the same score as Because You Watched) | 6 each, up to 36 |
+| The next film of a series, or a show, you started | 20 |
+| A later film of a series when you have not seen the ones before | minus 20 |
+| A film you finished, unless you asked for those | minus 40 |
+| Genres, rating or length not known | minus 6 each |
+| Shuffle | 0 to 23, or 0 to 99 for Surprise me |
+
+The shuffle comes from a seed. The same request with the same seed, library and history gives the same answer.
+
+Copies of one title count as one. Two films of one series are not offered together while something else fits.
+
+**Reasons** are the facts that counted most, at most three: "Comedy and Romance, for something relaxing", "Rated 8.1 on IMDb", "1 h 28 min, inside your limit". Nothing is said that the data does not show. A title with missing facts is still offered, with a lower confidence.
+
+## When nothing fits everything
+
+VCRX drops choices in this order until something fits: decade, lowest rating, recently watched, mood, genre, unfinished, seen, movies or episodes. A choice that turns out not to be in the way is put back. The answer says which were dropped.
+
+Your access, the audience and the time limit are never dropped. If one of those leaves nothing, the answer says which.
+
+**Show me others** never repeats a title. When everything that fits has been shown it says so, and you can start again.
+
+**Dismiss** keeps a title out of your picks until you take it back. It is yours alone and changes nothing else.
+
+## Watching together
+
+Household profiles can be included in each other's picks. This is off until each person turns it on for themselves. An admin decides for a kid's profile, and cannot decide for anyone else. The setting goes back to off when a profile becomes a kid's, stops being one, or leaves the household.
+
+With others included, every pick is open to every one of them, and so is the episode it would play.
+
+**What stays private.** The server reads only the history and dismissed titles of the person asking. What anyone else watched, started or dismissed is never read, so the answer is the same whatever they did, and adding or removing them says nothing about it. A test compares whole answers byte for byte. The price is that "not watched" means not watched by you: somebody else in the group may have seen it.
+
+**What does not.** Adding a person can show that a title is not open to them, because it disappears. That is their access, not their viewing. People who turn this on also appear by name to the rest of the household as someone to include. A title you watched is named in a reason only if everyone in the group may see it.
+
+**Resolution.** Everyone included must have a version of the title they may play. The version that plays is chosen for the profile that is signed in.
+
+Invited devices, linked servers and accounts outside the household get picks from what they may see, and nothing about the household: no names, no one to include, no sharing setting.
+
+## Speed
+
+Titles and their facts are read once and kept for two minutes, so a film added to the library can take that long to appear. Access, history and dismissed titles are read on every request.
+
+`VCRX_HOME_PERF=1 go test ./internal/catalog -run HomePerformance -v` measures it on a generated library of 5,000 films and 500 shows. On an Apple silicon Mac mini, with other work running (2026-12-29), the server's part took:
+
+| Request | First press | Later presses, median | Database queries, later presses |
+|---|---|---|---|
+| Anything, as an admin | 62 ms | 21 ms | 18 |
+| Not watched, not recent | 80 ms | 34 ms | 19 |
+| Four choices that nothing fits | 81 ms | 36 ms | 21 |
+| A kid's profile where no title has a rating, so all are checked | 182 ms | 143 ms | 36 |
+
+These are times inside the server's code. Network time, a small home server, phones and TVs were not measured.

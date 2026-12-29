@@ -21,7 +21,8 @@ type seasonCache struct {
 	matches map[string][]int64
 }
 
-// corpusItem is what seasonal matching reads of a movie or show.
+// corpusItem is what seasonal matching and picks (picks.go) read of a movie
+// or show.
 type corpusItem struct {
 	id     int64
 	kind   string
@@ -30,6 +31,17 @@ type corpusItem struct {
 	genres []string
 	score  float64
 	votes  int64
+
+	// Picks only.
+	lib           int64
+	film          filmID
+	series        int64  // the TMDb collection, 0 for none
+	premiere      string // YYYY-MM-DD, "" when unknown
+	scoreFrom     string // whose rating score is: "IMDb" or "TMDb"
+	contentRating string
+	// runtimeMs is a movie's longest file (or its listed runtime, if longer),
+	// and a show's shortest episode; 0 when unknown.
+	runtimeMs int64
 }
 
 // seasonal builds a season's row; arg is the season id, with ":family" for
@@ -70,12 +82,8 @@ func (c *Catalog) seasonMatches(q *homeQuery, key string, rule SeasonRule) ([]in
 	c.seasonCache.mu.Lock()
 	defer c.seasonCache.mu.Unlock()
 	sc := &c.seasonCache
-	if sc.corpus == nil || q.now.Sub(sc.at) > seasonCacheTTL || q.now.Before(sc.at) {
-		corpus, err := c.loadCorpus(q)
-		if err != nil {
-			return nil, err
-		}
-		sc.corpus, sc.at, sc.matches = corpus, q.now, map[string][]int64{}
+	if err := sc.fresh(q, seasonCacheTTL); err != nil {
+		return nil, err
 	}
 	if m, ok := sc.matches[key]; ok {
 		return m, nil
@@ -85,12 +93,32 @@ func (c *Catalog) seasonMatches(q *homeQuery, key string, rule SeasonRule) ([]in
 	return m, nil
 }
 
+// fresh reads the corpus again when it is older than maxAge. The caller holds
+// the lock.
+func (sc *seasonCache) fresh(q *homeQuery, maxAge time.Duration) error {
+	if sc.corpus != nil && q.now.Sub(sc.at) <= maxAge && !q.now.Before(sc.at) {
+		return nil
+	}
+	corpus, err := q.c.loadCorpus(q)
+	if err != nil {
+		return err
+	}
+	sc.corpus, sc.at, sc.matches = corpus, q.now, map[string][]int64{}
+	return nil
+}
+
 func (c *Catalog) loadCorpus(q *homeQuery) ([]corpusItem, error) {
 	rows, err := c.DB.QueryContext(q.ctx, `WITH `+ratedCTE+`
 		SELECT i.id, i.kind, i.title, IFNULL(i.original_title, ''), IFNULL(i.tagline, ''), IFNULL(i.overview, ''),
 			IFNULL((SELECT group_concat(t.value, '|') FROM item_tags t WHERE t.item_id = i.id AND t.kind = 'genre'), ''),
 			IFNULL((SELECT group_concat(l.name, ' | ') FROM item_labels il JOIN labels l ON l.id = il.label_id WHERE il.item_id = i.id), ''),
-			IFNULL(rated.score, 0), IFNULL(rated.votes, 0)
+			IFNULL(rated.score, 0), IFNULL(rated.votes, 0),
+			i.library_id, i.year, i.tmdb_id, IFNULL(i.imdb_id, ''), IFNULL(i.tmdb_collection_id, 0), IFNULL(i.premiere_date, ''),
+			IFNULL(rated.source, ''), IFNULL(i.content_rating, ''),
+			CASE i.kind WHEN 'movie' THEN MAX(IFNULL(i.runtime_ms, 0), IFNULL((SELECT MAX(v.duration_ms) FROM media_versions v
+					WHERE v.item_id = i.id AND v.missing_since IS NULL), 0))
+				ELSE IFNULL((SELECT MIN(v.duration_ms) FROM items se JOIN items e ON e.parent_id = se.id JOIN media_versions v ON v.item_id = e.id
+					WHERE se.parent_id = i.id AND e.missing_since IS NULL AND v.missing_since IS NULL AND v.duration_ms > 0), 0) END
 		FROM items i LEFT JOIN rated ON rated.id = i.id
 		WHERE i.parent_id IS NULL AND i.kind IN ('movie', 'show') AND i.missing_since IS NULL`)
 	if err != nil {
@@ -100,9 +128,11 @@ func (c *Catalog) loadCorpus(q *homeQuery) ([]corpusItem, error) {
 	err = each(rows, func() error {
 		var it corpusItem
 		var orig, tagline, overview, genres, labels string
-		if err := rows.Scan(&it.id, &it.kind, &it.title, &orig, &tagline, &overview, &genres, &labels, &it.score, &it.votes); err != nil {
+		if err := rows.Scan(&it.id, &it.kind, &it.title, &orig, &tagline, &overview, &genres, &labels, &it.score, &it.votes,
+			&it.lib, &it.film.year, &it.film.tmdb, &it.film.imdb, &it.series, &it.premiere, &it.scoreFrom, &it.contentRating, &it.runtimeMs); err != nil {
 			return err
 		}
+		it.film.kind, it.film.title = it.kind, strings.ToLower(it.title)
 		it.text = strings.Join([]string{it.title, orig, tagline, overview, labels}, " | ")
 		if genres != "" {
 			it.genres = strings.Split(genres, "|")

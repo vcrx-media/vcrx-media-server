@@ -51,6 +51,9 @@ type Profile struct {
 	// MaxContentRating is the profile's rating ceiling, empty for none.
 	MaxContentRating string `json:"max_content_rating"`
 	Disabled         bool   `json:"-"`
+	// SharedPicks lets other members include this profile when they ask what
+	// to watch together. Its own choice; a kid's profile's is an admin's.
+	SharedPicks bool `json:"-"`
 
 	pinHash, passwordHash string
 }
@@ -68,14 +71,14 @@ type Store struct {
 }
 
 const profileCols = `u.id, u.username, COALESCE(u.display_name, ''), u.is_admin, u.kid, u.managed, u.household, u.disabled,
-	COALESCE(u.pin_hash, ''), u.password_hash, COALESCE(u.avatar_updated_at, 0), COALESCE(p.max_content_rating, '')`
+	COALESCE(u.pin_hash, ''), u.password_hash, COALESCE(u.avatar_updated_at, 0), COALESCE(p.max_content_rating, ''), u.shared_picks`
 
 const profileFrom = ` FROM users u LEFT JOIN user_policies p ON p.user_id = u.id`
 
 func scanProfile(row interface{ Scan(...any) error }) (Profile, error) {
 	var p Profile
 	err := row.Scan(&p.ID, &p.Username, &p.DisplayName, &p.IsAdmin, &p.Kid, &p.Managed, &p.Household, &p.Disabled,
-		&p.pinHash, &p.passwordHash, &p.AvatarVersion, &p.MaxContentRating)
+		&p.pinHash, &p.passwordHash, &p.AvatarVersion, &p.MaxContentRating, &p.SharedPicks)
 	p.HasPIN = p.pinHash != ""
 	p.Color = colorFor(p.ID)
 	return p, err
@@ -157,6 +160,15 @@ type Update struct {
 	Kid       *bool `json:"kid"`
 	// MaxContentRating sets the rating ceiling; "" removes it.
 	MaxContentRating *string `json:"max_content_rating"`
+	// SharedPicks is for a kid's profile only: anyone else decides for
+	// themselves (SetSharedPicks).
+	SharedPicks *bool `json:"shared_picks"`
+}
+
+// SetSharedPicks saves whether other members may include this profile in
+// their picks.
+func (s *Store) SetSharedPicks(ctx context.Context, id int64, on bool) error {
+	return s.update(ctx, id, `shared_picks = ?`, on)
 }
 
 // audioKinds are the library kinds a kid's profile gets only when an admin
@@ -165,7 +177,8 @@ const audioKinds = `('music', 'audiobook')`
 
 // Apply changes a user's household settings. Admins cannot be kids. Turning a
 // profile into a kid's gives it the default rating ceiling unless one is set,
-// and takes away its audio libraries.
+// and takes away its audio libraries. Sharing picks goes back to off whenever
+// who decides it changes, or the profile leaves the household.
 func (s *Store) Apply(ctx context.Context, id int64, u Update) error {
 	p, err := s.Get(ctx, id)
 	if err != nil {
@@ -173,6 +186,13 @@ func (s *Store) Apply(ctx context.Context, id int64, u Update) error {
 	}
 	if u.Kid != nil && *u.Kid && p.IsAdmin {
 		return errors.New("an admin cannot be a kid's profile")
+	}
+	kid := p.Kid
+	if u.Kid != nil {
+		kid = *u.Kid
+	}
+	if u.SharedPicks != nil && !kid {
+		return errors.New("only a kid's profile has this set for it; anyone else decides for themselves")
 	}
 	if u.MaxContentRating != nil {
 		if err := validRating(*u.MaxContentRating); err != nil {
@@ -204,6 +224,16 @@ func (s *Store) Apply(ctx context.Context, id int64, u Update) error {
 		// As a new kid's profile: no audio until an admin ticks it.
 		if _, err := tx.ExecContext(ctx, `DELETE FROM library_grants WHERE user_id = ?
 			AND library_id IN (SELECT id FROM libraries WHERE kind IN `+audioKinds+`)`, id); err != nil {
+			return err
+		}
+	}
+	if (u.Kid != nil && *u.Kid != wasKid) || (u.Household != nil && !*u.Household) {
+		if _, err := tx.ExecContext(ctx, `UPDATE users SET shared_picks = 0 WHERE id = ?`, id); err != nil {
+			return err
+		}
+	}
+	if u.SharedPicks != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE users SET shared_picks = ?, updated_at = ? WHERE id = ?`, *u.SharedPicks, now, id); err != nil {
 			return err
 		}
 	}

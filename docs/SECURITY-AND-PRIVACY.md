@@ -30,6 +30,8 @@ Home network is offered to accounts and adult household profiles once the server
 
 On a TV, the app hands the system's home screen the titles, episode names, resume places and a picture for each card of Continue Watching (see [FEATURES.md](FEATURES.md) for which profiles). The pictures are copies the app keeps and serves itself under random names, so no address holds a session token; the server is not opened to the home screen. Clearing the row deletes them. What the TV's launcher does with what it is shown is up to its maker.
 
+What should we watch? reads only the history of the person asking, also when other household profiles are included, and a profile can be included only after agreeing to it (an admin agrees for a kid's). What adding someone can still show: [RECOMMENDATIONS.md](RECOMMENDATIONS.md#watching-together).
+
 DLNA, when turned on, sends nothing beyond the home network: its discovery announcements go to the LAN's multicast group and its replies to the LAN device that asked, and they carry the server's name, its DLNA address and the VCRX version. What it serves to devices on the LAN is listed under Security above.
 
 Discovery, on by default, sends nothing beyond the home network either: its announcements and answers go to the LAN's mDNS multicast group or to the LAN device that asked, and carry the server's name, its random server id, its version and its port. Anyone on the home network can see them, as they can see a printer's. The apps' discovery asks the same group which VCRX servers are there; it names nothing about the device or its owner, and what it finds is not stored.

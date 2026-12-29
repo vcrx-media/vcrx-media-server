@@ -1,11 +1,15 @@
 package catalog
 
 import (
+	"context"
 	"fmt"
 	"math/rand/v2"
 	"os"
+	"slices"
 	"testing"
 	"time"
+
+	"github.com/pete-builds/vcrx-media-server/server/internal/policy"
 )
 
 func envOn(name string) bool { v := os.Getenv(name); return v != "" && v != "0" }
@@ -139,4 +143,56 @@ func nullIf(null bool, v int64) any {
 		return nil
 	}
 	return v
+}
+
+// picksPerformance times "What should we watch?" on the large library: the
+// first press, which reads the titles into the cache, and later ones.
+func picksPerformance(t *testing.T, f *homeFx) {
+	t.Helper()
+	ctx := context.Background()
+	plain := f.c.DB
+	defer func() { f.c.DB = plain }()
+	counted := f.countRankings()
+	for _, c := range []struct {
+		name   string
+		pol    policy.Policy
+		others []policy.Policy
+		w      PicksQuery
+	}{
+		{"admin, anything", f.admin, nil, PicksQuery{}},
+		{"friend, one press", f.friend, nil, PicksQuery{Seen: "unwatched", HideRecent: true}},
+		{"friend, funny under 120", f.friend, nil, PicksQuery{Mood: "funny", MaxMinutes: 120, Seen: "unwatched"}},
+		{"friend, an episode", f.friend, nil, PicksQuery{Kind: "episode"}},
+		{"admin with friend", f.admin, []policy.Policy{f.friend}, PicksQuery{Mood: "exciting"}},
+		{"friend, choices to drop", f.friend, nil, PicksQuery{Mood: "funny", Genre: "Nothing", Decade: 1880, MinRating: 9.9}},
+		{"kid, nothing is rated", f.kid, nil, PicksQuery{}},
+	} {
+		f.c.seasonCache, f.c.alikeCache = seasonCache{}, alikeCache{}
+		var times []time.Duration
+		var first time.Duration
+		var firstQueries, queries int32
+		for i := range 7 {
+			counted.queries.Store(0)
+			t0 := time.Now()
+			if _, err := f.c.Picks(ctx, c.pol, c.pol.UserID, c.others, c.w); err != nil {
+				t.Fatal(err)
+			}
+			if d := time.Since(t0); i == 0 {
+				first, firstQueries = d, counted.queries.Load()
+			} else {
+				times, queries = append(times, d), max(queries, counted.queries.Load())
+			}
+		}
+		slices.Sort(times)
+		t.Logf("picks, %-24s first %v (%d queries), then median %v, slowest %v (at most %d queries)", c.name,
+			first.Round(time.Millisecond), firstQueries, times[len(times)/2].Round(100*time.Microsecond), times[len(times)-1].Round(100*time.Microsecond), queries)
+		if times[len(times)/2] > time.Second {
+			t.Errorf("picks for %s took %v", c.name, times[len(times)/2])
+		}
+	}
+	t0 := time.Now()
+	if _, err := f.c.PicksOptions(ctx, f.friend, f.friendID); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("picks options, friend: %v", time.Since(t0).Round(100*time.Microsecond))
 }
