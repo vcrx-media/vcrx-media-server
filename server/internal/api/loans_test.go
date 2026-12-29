@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pete-builds/vcrx-media-server/server/internal/auth"
 	"github.com/pete-builds/vcrx-media-server/server/internal/loans"
 )
 
@@ -491,7 +492,7 @@ func TestLoanExpiryCutsOpenStreams(t *testing.T) {
 	sid, _ := sessionID(t, f.tryPlay(b.token, f.movieID, nil))
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	f.srv.streams.add(sid, &cancel)
+	f.srv.streams.add(sid, &cancel, auth.Session{})
 	if n := f.srv.CutExpiredDevices(context.Background()); n != 0 || ctx.Err() != nil {
 		t.Fatalf("cut %d streams before the due date", n)
 	}

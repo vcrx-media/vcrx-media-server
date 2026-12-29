@@ -227,6 +227,7 @@ Found while building or reviewing the items above. None loses data; most need an
 
 **Server**
 
+- A sign-out cuts films, a friend's films, extras, music and audiobooks still being sent to that device. Podcasts, Live Music Archive tracks and files sent outside a playback (a phone's download) go on to the end of the file. Missing: each has to be put in the list of open answers (`streamRegistry`) with its sign-in while it is sent, and podcast and archive audio needs a way to be stopped at all (`passAudio`).
 - ~~Automatic subtitles: two refused files in one pass pause it for a day even when a download between them worked. Count again from zero after one that works, and test that the second refusal pauses.~~ (fixed)
 - ~~Automatic subtitles: a used-up quota is logged on every pass, not once.~~ (fixed)
 - ~~A failed ffmpeg run keeps its size guess for ten minutes.~~ (fixed)

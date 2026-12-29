@@ -221,8 +221,8 @@ func (s *Server) pairingOf(w http.ResponseWriter, r *http.Request, id int64) (re
 // stillPaired asks again, after a wait, what let a request at a TV in: that
 // its sign-in still counts, and that it may still control that same TV.
 func (s *Server) stillPaired(r *http.Request, p remoteTV) bool {
-	ri, ok := s.refreshStream(r)
-	if !ok {
+	ri, err := s.refreshStream(r)
+	if err != nil {
 		return false
 	}
 	now, err := s.remoteOf(r.Context(), ri.Session.Key, p.ID)

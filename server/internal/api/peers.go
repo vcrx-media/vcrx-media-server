@@ -1064,7 +1064,7 @@ func (s *Server) relay(w http.ResponseWriter, r *http.Request, p federation.Peer
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 	for _, k := range []string{peerKey(p.ID), peerKey(p.ID) + ":" + ps.ID} {
-		s.streams.add(k, &cancel)
+		s.streams.add(k, &cancel, info(r).Session)
 		defer s.streams.remove(k, &cancel)
 	}
 	resp, err := s.PeerClient.Do(ctx, s.PeerClient.Streams, federation.Request{Base: p.BaseURL, Token: p.Token, Method: r.Method,

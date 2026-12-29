@@ -143,13 +143,13 @@ func (p *Player) Listen(ctx context.Context, pol policy.Policy, c Client, fileID
 	if f.Bitrate > 0 {
 		summary += " " + strconv.FormatInt(f.Bitrate/1000, 10) + " kbps"
 	}
-	_, err = p.DB.ExecContext(ctx, `INSERT INTO playback_sessions (id, user_id, auth_session_id, book_file_id, username, item_title, item_kind,
+	err = playback.Stored(p.DB.ExecContext(ctx, `INSERT INTO playback_sessions (id, user_id, auth_session_id, book_file_id, username, item_title, item_kind,
 			version_summary, device_id, device_name, device_model, platform, client, client_version, ip, decision, decision_reason,
 			audio_decision, bitrate, capabilities, state, duration_ms, started_at, last_event_at, ended_at)
-		VALUES (?, ?, ?, ?, ?, ?, 'audiobook', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		id, c.UserID, nullID(c.AuthSessionID), f.FileID, c.Username, title, summary, c.DeviceID, c.DeviceName, c.DeviceModel,
+		SELECT ?, ?, id, ?, ?, ?, 'audiobook', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM auth_sessions WHERE token_hash = ?`,
+		id, c.UserID, f.FileID, c.Username, title, summary, c.DeviceID, c.DeviceName, c.DeviceModel,
 		c.Platform, c.ClientName, c.ClientVersion, c.IP, decision, reason, audioDecision, nullID(f.Bitrate), string(capsJSON), state,
-		nullID(f.DurationMs), now, now, ended)
+		nullID(f.DurationMs), now, now, ended, c.SignIn[:]))
 	if err != nil {
 		return nil, nil, err
 	}
