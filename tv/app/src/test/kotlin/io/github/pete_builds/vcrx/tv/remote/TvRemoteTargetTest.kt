@@ -34,9 +34,9 @@ class TvRemoteTargetTest {
         override var volume: RemoteVolume? = null
         var ticket = 0L
         override suspend fun titleOf(itemId: Long) = if (itemId == HIDDEN) null else "Title $itemId"
-        override fun play(itemId: Long, title: String, positionMs: Long?, ticket: Long) {
+        override fun play(itemId: Long, title: String, positionMs: Long?, ticket: Long, justThis: Boolean) {
             this.ticket = ticket
-            done += "play $title at $positionMs"
+            done += "play $title at $positionMs" + if (justThis) ", alone" else ""
         }
         override fun key(key: String) { done += "key $key" }
         override fun home() { done += "home" }
@@ -64,7 +64,7 @@ class TvRemoteTargetTest {
         assertEquals(listOf("key"), target.status().can)
         send(RemoteType.TEXT) { copy(text = "harbor") }
         send(RemoteType.KEY) { copy(key = "home") }
-        assertFalse(target.open(7, null))
+        assertFalse(target.open(7, null, false))
         assertEquals(emptyList<String>(), done)
         send(RemoteType.KEY) { copy(key = "down") }
         assertEquals(listOf("key down"), done)
@@ -165,7 +165,7 @@ class TvRemoteTargetTest {
         assertEquals(3, chosen.size)
     }
 
-    private fun TestScope.opening(itemId: Long = 7, positionMs: Long? = 60_000) = async { target.open(itemId, positionMs) }.also { runCurrent() }
+    private fun TestScope.opening(justThis: Boolean = false) = async { target.open(7, 60_000, justThis) }.also { runCurrent() }
 
     @Test
     fun aSentTitleCountsOnceItsPictureMoves() = runTest {
@@ -187,9 +187,25 @@ class TvRemoteTargetTest {
         assertEquals(emptyList<String>(), film.calls)
     }
 
+    /** What plays after it, and what it moves to, goes by its own word again. */
+    @Test
+    fun aTitleSentToPlayAloneIsReportedSoWhileItIsOn() = runTest {
+        opening(justThis = true)
+        assertEquals(listOf("play Title 7 at 60000, alone"), done)
+        playing.value = FakeRemote()
+        advanceTimeBy(500)
+        assertEquals(true, target.status().playback?.justThis)
+        playing.value = FakeRemote()
+        assertNull(target.status().playback?.justThis)
+        opening()
+        playing.value = FakeRemote()
+        advanceTimeBy(500)
+        assertNull(target.status().playback?.justThis)
+    }
+
     @Test
     fun aTitleThatCannotPlayAnswersNo() = runTest {
-        assertFalse(target.open(HIDDEN, null))
+        assertFalse(target.open(HIDDEN, null, false))
         assertEquals(emptyList<String>(), done)
         val refused = opening()
         val film = FakeRemote(Phase.Refused("Not on this TV"))

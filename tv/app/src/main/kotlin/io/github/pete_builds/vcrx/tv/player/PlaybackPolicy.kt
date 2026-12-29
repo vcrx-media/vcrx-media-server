@@ -1,6 +1,7 @@
 package io.github.pete_builds.vcrx.tv.player
 
 import androidx.media3.common.Player
+import io.github.pete_builds.vcrx.net.Item
 import io.github.pete_builds.vcrx.net.Track
 import io.github.pete_builds.vcrx.tv.settings.AudioPrefs
 import io.github.pete_builds.vcrx.tv.settings.Languages
@@ -39,6 +40,12 @@ object PlaybackPolicy {
     /** Seconds of Up Next countdown, or null for no countdown (the next episode waits for Play). */
     fun countdownSeconds(prefs: PlaybackPrefs): Int? =
         if (prefs.autoPlayNext) prefs.countdownSeconds.coerceIn(MIN_COUNTDOWN, MAX_COUNTDOWN) else null
+
+    /**
+     * The episode that may follow this one: on Up Next, from Skip Credits or by a phone's
+     * Next. None after a title sent as [justThis], which ends in the player closing.
+     */
+    fun following(details: Item?, justThis: Boolean): Item? = details?.takeIf { it.kind == "episode" && !justThis }?.nextEpisode
 
     fun skipBackMs(prefs: PlaybackPrefs): Long = prefs.skipBackSeconds.coerceIn(MIN_SKIP, MAX_SKIP) * 1_000L
 

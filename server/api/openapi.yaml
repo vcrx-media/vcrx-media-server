@@ -4532,6 +4532,7 @@ components:
                 audio: { type: array, items: { $ref: "#/components/schemas/RemoteTrack" } }
                 subtitles: { type: array, items: { $ref: "#/components/schemas/RemoteTrack" } }
                 skip: { type: string, enum: ["", intro, credits], description: What the skip command would skip now. }
+                just_this: { type: boolean, description: "It plays alone, as open's just_this asked. Keep it so when it is moved to this device." }
     RemoteCommand:
       type: object
       required: [id, type, expires_at]
@@ -4542,6 +4543,7 @@ components:
         playback_id: { type: string, description: "Required for play, pause, stop, seek, seek_by, next, skip, audio and subtitle." }
         item_id: { type: integer, description: open. A movie or an episode. }
         position_ms: { type: integer, description: "seek, and optionally open. Left out of open, the title resumes where the TV's profile left it." }
+        just_this: { type: boolean, description: "open. Nothing starts by itself before or after the title: no trailers and no next episode. Leave it out when false: a server older than this field refuses it." }
         offset_ms: { type: integer, description: seek_by. Negative goes back. }
         track_id: { type: string, description: "audio and subtitle. Empty turns subtitles off." }
         key: { type: string, enum: [up, down, left, right, select, back, home] }
@@ -4570,6 +4572,7 @@ components:
                 audio: { type: array, maxItems: 100, items: { $ref: "#/components/schemas/RemoteTrack" } }
                 subtitles: { type: array, maxItems: 100, items: { $ref: "#/components/schemas/RemoteTrack" } }
                 skip: { type: string, enum: ["", intro, credits] }
+                just_this: { type: boolean, description: "The open command said just_this. Leave it out otherwise, for a server older than this field." }
     LmaArtist:
       type: object
       required: [id, name, shows]

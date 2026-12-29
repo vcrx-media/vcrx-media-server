@@ -117,8 +117,11 @@ Ignore events and fields you do not know. If nothing at all arrives for 30 secon
 - `can` is what the TV can do **now**. The server refuses the rest. Leave `volume` out when the TV has a fixed volume, `next` when there is no next episode, `skip` when nothing can be skipped.
 - `playback.id` is new for every playback, the next episode included. `session_id` is the VCRX playback session; leave it out for anything else.
 - `playback` is null when nothing plays.
+- `playback.just_this` is true when the `open` that started it said so, and is left out otherwise.
 
 **Commands.** Before acting, drop a command whose `expires_at` has passed, or whose `playback_id` is not what plays now. For `open`, answer `POST /api/v1/remote/tv/results` with `{"id":"…","ok":true}` once the picture is up, or `false` when it cannot play. Do not start a title after its command has expired, and stop trying at that moment: the server sets `expires_at` a second before it stops waiting for the answer, which can be earlier than the phone asked for. Stop trying too when the stream is lost: the server has then told the phone that it failed, and what plays there goes on. Begin an `open` before looking at the command after it, but do not make that one wait until the title plays.
+
+**Just this one.** `open` with `"just_this":true` is a title picked for kids, a family or several people ([RECOMMENDATIONS.md](RECOMMENDATIONS.md)). Trailers and the next episode go by the rules of the TV's profile alone, so nothing may start by itself before or after it: no trailers, no Up Next, no next episode. Report `just_this` with that playback, so that a move to another TV or to a browser keeps the rule. An app that does not know the field ignores it and plays the title as any other. A server older than the field refuses a command or a report that has it, so send it only when it is true: a TV hears it only from a server that knows it.
 
 **Pairing screen.** `POST /api/v1/remote/tv/code` gives `code`, `url`, `qr_png` and `expires_in`. Ask for a new one shortly before it runs out, and after a reconnect, since a restarted server has forgotten it. `DELETE /api/v1/remote/tv/code` when the screen closes. `DELETE /api/v1/remote/tv/phones/{id}` removes a phone.
 
@@ -131,6 +134,7 @@ Ignore events and fields you do not know. If nothing at all arrives for 30 secon
 - **Never past "Who's watching?".** On the sign-in and profile screens a TV shows at start, a phone has the direction buttons and nothing else: no titles, no search, no Home. A PIN is asked for as always.
 - **Search** opens the TV's search page with the words typed in. It is not offered while a film is on, so a slip on the phone does not close it.
 - **A title sent from a phone** starts at once, without the resume question and without what plays before a movie. It replaces a film that is on, which stops first: if the new title then cannot play, the TV says why and the old one does not come back.
+- **A title sent as "just this one"** closes the player when it ends, and the phone's Next button is off meanwhile.
 - **Music, audiobooks, podcasts and live TV** show as nothing playing. The direction buttons still work there.
 - **Volume** is offered only when Android lets the app set it. Many TVs with a soundbar do not.
 
@@ -148,7 +152,7 @@ While `state` is `playing`, the position now is `position_ms` plus the server's 
 
 | Type | Needs | |
 |---|---|---|
-| `open` | `item_id`, optional `position_ms` | A movie or an episode |
+| `open` | `item_id`, optional `position_ms` and `just_this` | A movie or an episode |
 | `play` `pause` `stop` `next` `skip` | `playback_id` | `skip` skips the intro or credits |
 | `seek` | `playback_id`, `position_ms` | |
 | `seek_by` | `playback_id`, `offset_ms` | Negative goes back |

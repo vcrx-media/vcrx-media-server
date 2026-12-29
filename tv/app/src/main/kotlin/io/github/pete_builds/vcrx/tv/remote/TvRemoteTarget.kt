@@ -34,7 +34,7 @@ interface TvScreen {
     suspend fun titleOf(itemId: Long): String?
 
     /** Opens the player, which asks [TvRemoteTarget.awaits] with [ticket] before it starts. */
-    fun play(itemId: Long, title: String, positionMs: Long?, ticket: Long)
+    fun play(itemId: Long, title: String, positionMs: Long?, ticket: Long, justThis: Boolean)
 
     fun key(key: String)
 
@@ -57,6 +57,9 @@ class TvRemoteTarget(private val playing: StateFlow<PlaybackRemote?>, private va
     private var offered: SkipAction? = null
     private var tickets = 0L
     private var awaited = 0L
+
+    /** The film that was sent to play alone, to say so while it is on. */
+    private var alone: PlaybackRemote? = null
 
     override val playbackId: String? get() = playing.value?.let(::idOf)
 
@@ -112,6 +115,7 @@ class TvRemoteTarget(private val playing: StateFlow<PlaybackRemote?>, private va
         audio = audio,
         subtitles = subtitles,
         skip = now.skipAction?.takeIf(::skips)?.kind.orEmpty(),
+        justThis = true.takeIf { now === alone },
     )
 
     /** Credits that lead straight into the next episode are the phone's Next button, not its Skip. */
@@ -164,7 +168,7 @@ class TvRemoteTarget(private val playing: StateFlow<PlaybackRemote?>, private va
     /** Whether the player opening with [ticket] is still wanted: its time may be up, or another title sent. */
     fun awaits(ticket: Long): Boolean = ticket != 0L && ticket == awaited
 
-    override suspend fun open(itemId: Long, positionMs: Long?): Boolean {
+    override suspend fun open(itemId: Long, positionMs: Long?, justThis: Boolean): Boolean {
         val title = screen.titleOf(itemId)
         if (title == null || !screen.inside) return false
         val before = playing.value
@@ -174,8 +178,9 @@ class TvRemoteTarget(private val playing: StateFlow<PlaybackRemote?>, private va
         var plays = false
         try {
             before?.stop()
-            screen.play(itemId, title, positionMs, ticket)
+            screen.play(itemId, title, positionMs, ticket, justThis)
             opened = playing.first { it != null && it !== before }
+            alone = opened.takeIf { justThis }
             while (true) {
                 // Closed, or something else was started in the room.
                 if (opened == null || playing.value !== opened) return false

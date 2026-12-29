@@ -9,7 +9,7 @@ import { dueDate, returnButton } from "./lend.js";
 import { applyWash } from "../wash.js";
 import { playOnTV } from "../remote.js";
 import { scroller } from "./home.js";
-import { playPath } from "./player.js";
+import { playPath, justThis } from "./player.js";
 
 // The details page for a movie, show, season or episode.
 export async function itemView({ match, params }) {
@@ -171,7 +171,7 @@ function actions(item) {
       const send = h("button", { class: "btn btn-glass btn-icon", type: "button", title: "Play on TV" }, icon("tv"), h("span", { class: "sr-only" }, "Play on TV"));
       send.addEventListener("click", async () => {
         send.disabled = true;
-        await playOnTV(item);
+        await playOnTV(item, justThis());
         send.disabled = false;
       });
       row.append(send);

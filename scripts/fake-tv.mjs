@@ -86,12 +86,12 @@ export class FakeTV {
   now() { return Date.now() + this.offset; }
 
   // play gives up when it has not started at until: nobody waits for it then.
-  async play(itemId, at, until = Infinity) {
+  async play(itemId, at, until = Infinity, justThis = false) {
     const s = await this.call("/playback/sessions", "POST", { item_id: itemId, capabilities: CAPS });
     const item = await this.call(`/items/${itemId}`);
     if (this.now() >= until) throw new Error("too late to start");
     this.playback = { id: randomUUID(), session: s.session_id, state: "playing", at: at ?? s.resume_position_ms ?? 0, since: Date.now(),
-      duration: s.version.duration_ms, next: item.next_episode, audio: 0, subtitle: "" };
+      duration: s.version.duration_ms, next: justThis ? null : item.next_episode, justThis, audio: 0, subtitle: "" };
     await this.event("start");
   }
 
@@ -115,7 +115,7 @@ export class FakeTV {
         let ok = !this.refuse;
         if (ok) {
           await this.stop();
-          ok = await this.play(c.item_id, c.position_ms, c.expires_at).then(() => true, () => false);
+          ok = await this.play(c.item_id, c.position_ms, c.expires_at, c.just_this).then(() => true, () => false);
         }
         await this.report();
         await this.call("/remote/tv/results", "POST", { id: c.id, ok });
@@ -140,7 +140,7 @@ export class FakeTV {
     return this.call("/remote/tv/state", "PUT", { connection: this.connection, seq: ++this.seq, can, volume: this.volume,
       playback: p && { id: p.id, session_id: p.session, state: p.state, position_ms: Math.round(this.position()), duration_ms: p.duration,
         audio: ["English 5.1", "Commentary"].map((label, i) => ({ id: String(i), label, selected: i === p.audio })),
-        subtitles: [{ id: "en", label: "English", selected: p.subtitle === "en" }], skip: "" } });
+        subtitles: [{ id: "en", label: "English", selected: p.subtitle === "en" }], skip: "", just_this: p.justThis } });
   }
 
   code() { return this.call("/remote/tv/code", "POST"); }

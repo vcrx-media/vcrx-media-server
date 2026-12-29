@@ -317,6 +317,48 @@ func TestRemoteAKeyPressLooksAtOneTV(t *testing.T) {
 	}
 }
 
+// A pick for kids or several people starts nothing by itself after it. The TV
+// has to be told, also when the title moves on to another one.
+func TestRemoteAPickPlaysAloneWhereverItGoes(t *testing.T) {
+	t.Parallel()
+	f := newRemoteFixture(t)
+	a, b := f.tv("pete", "Den TV"), f.tv("pete", "Attic TV")
+	phone := f.signIn("pete", "Phone")
+	from, to := a.pair(phone), b.pair(phone)
+	// opened is what a TV is told when send makes it start the episode.
+	opened := func(tv *fakeTV, send func()) map[string]any {
+		t.Helper()
+		done := make(chan struct{})
+		go func() { defer close(done); send() }()
+		var c map[string]any
+		tv.ev.next("command", &c)
+		f.call("POST", "/api/v1/remote/tv/results", tv.tok, map[string]any{"id": c["id"], "ok": true})
+		<-done
+		return c
+	}
+	for _, just := range []bool{true, false} {
+		c := map[string]any{"type": "open", "item_id": f.episodeID}
+		report := map[string]any{"id": fmt.Sprint("p", just), "session_id": f.session(a.tok, f.episodeID), "state": "playing"}
+		if just {
+			c["just_this"], report["just_this"] = true, true
+		}
+		if got := opened(a, func() { f.command(phone, from, c) }); (got["just_this"] == true) != just {
+			t.Errorf("sent with just_this %t, the TV was told %v", just, got)
+		}
+		a.report(report)
+		if got := strings.Contains(f.devices(phone), `"just_this":true`); got != just {
+			t.Errorf("the phone is told %t of a title that plays alone: %t", got, just)
+		}
+		got := opened(b, func() {
+			f.call("POST", fmt.Sprintf("/api/v1/remote/devices/%d/transfer", from), phone, freshCommand{"playback_id": report["id"], "to": to})
+		})
+		if (got["just_this"] == true) != just {
+			t.Errorf("moved with just_this %t, the second TV was told %v", just, got)
+		}
+		a.ev.next("command", nil) // the stop
+	}
+}
+
 // A phone that goes to sleep half way does not leave both TVs playing.
 func TestRemoteTransferOutlivesThePhone(t *testing.T) {
 	t.Parallel()

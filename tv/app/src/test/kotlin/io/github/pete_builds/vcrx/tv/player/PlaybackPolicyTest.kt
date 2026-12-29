@@ -1,6 +1,7 @@
 package io.github.pete_builds.vcrx.tv.player
 
 import androidx.media3.common.Player
+import io.github.pete_builds.vcrx.net.Item
 import io.github.pete_builds.vcrx.net.Track
 import io.github.pete_builds.vcrx.player.SeekSteps
 import io.github.pete_builds.vcrx.player.StreamKinds
@@ -32,6 +33,16 @@ class PlaybackPolicyTest {
             assertEquals(mode.name, resume, PlaybackPolicy.start(StartRequest.Resume, mode, 600_000))
             assertEquals(mode.name, start, PlaybackPolicy.start(StartRequest.Beginning, mode, 600_000))
         }
+    }
+
+    /** A pick for kids sent from a phone or a browser: the next episode is not on Up Next, nor behind Skip Credits. */
+    @Test
+    fun nothingFollowsATitleSentToPlayAlone() {
+        val second = Item(id = 8, kind = "episode", title = "Two")
+        val first = Item(id = 7, kind = "episode", title = "One", nextEpisode = second)
+        assertEquals(second, PlaybackPolicy.following(first, justThis = false))
+        assertNull(PlaybackPolicy.following(first, justThis = true))
+        assertNull(PlaybackPolicy.following(null, justThis = false))
     }
 
     @Test

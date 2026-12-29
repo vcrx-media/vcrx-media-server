@@ -121,8 +121,8 @@ export function command(tv, fields) {
 // openOn starts a title on a TV and resolves once it plays there. Without a
 // position the TV resumes where its own profile left the title.
 // Only a 204 says that it plays, and what plays here stops on that word.
-function openOn(tv, itemId, positionMs) {
-  return post(`/remote/devices/${tv}/commands`, { ...stamp(OPEN_MS), type: "open", item_id: itemId, position_ms: positionMs }, OPEN_MS + 5000, true, 204);
+function openOn(tv, itemId, positionMs, justThis) {
+  return post(`/remote/devices/${tv}/commands`, { ...stamp(OPEN_MS), type: "open", item_id: itemId, position_ms: positionMs, just_this: justThis || undefined }, OPEN_MS + 5000, true, 204);
 }
 
 // moveTo moves playback from one TV to another. The server stops the first
@@ -146,7 +146,7 @@ let taking = null;
 export function playHere(tv) {
   const p = tv.playback;
   taking = { tv: tv.id, playbackId: p.id, item: p.item.id };
-  go(`/play/${p.item.id}?start=${Math.round(positionOf(p))}&before=done`);
+  go(`/play/${p.item.id}?start=${Math.round(positionOf(p))}&before=done${p.just_this ? "&just=1" : ""}`);
 }
 
 export function startedHere(itemId) {
@@ -203,8 +203,9 @@ export function choose(title, options) {
 // playOnTV sends a title to a TV, asking which when there are several, and
 // resolves true once it plays there. What plays here goes on meanwhile, so a
 // player gives where, which is asked for its position only when the title is
-// sent, and answers null when it plays that title no longer.
-export async function playOnTV(item, where = () => undefined) {
+// sent, and answers null when it plays that title no longer. justThis: the TV
+// too starts nothing by itself after it (justThis in views/player.js).
+export async function playOnTV(item, justThis, where = () => undefined) {
   // Nothing outside the player shows in full screen: not the list of TVs, nor
   // what is said about it.
   if (document.fullscreenElement) await document.exitFullscreen().catch(() => {});
@@ -227,7 +228,7 @@ export async function playOnTV(item, where = () => undefined) {
     const at = where();
     if (at === null) return false;
     toast(`Starting on ${name}`);
-    await openOn(id, item.id, at);
+    await openOn(id, item.id, at, justThis);
     toast(`Playing on ${name}`);
     return true;
   } catch (e) {

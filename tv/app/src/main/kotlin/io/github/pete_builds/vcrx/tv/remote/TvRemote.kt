@@ -134,8 +134,8 @@ class TvRemote(
         null
     }
 
-    override fun play(itemId: Long, title: String, positionMs: Long?, ticket: Long) {
-        front?.let { it.startActivity(PlayerActivity.sentIntent(it, itemId, title, positionMs, ticket)) }
+    override fun play(itemId: Long, title: String, positionMs: Long?, ticket: Long, justThis: Boolean) {
+        front?.let { it.startActivity(PlayerActivity.sentIntent(it, itemId, title, positionMs, ticket, justThis)) }
     }
 
     override fun home() = go(RemoteWant.Home)

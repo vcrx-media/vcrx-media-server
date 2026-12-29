@@ -92,6 +92,8 @@ data class RemoteCommand(
     val text: String? = null,
     val level: Int? = null,
     val muted: Boolean? = null,
+    /** With open: nothing starts by itself before or after the title. Never false: an older server refuses the field. */
+    @SerialName("just_this") val justThis: Boolean? = null,
 )
 
 /** What a TV is doing, as it reports it. It never sends a title. */
@@ -116,6 +118,8 @@ data class TvPlayback(
     val subtitles: List<RemoteTrack> = emptyList(),
     /** "intro" or "credits" while the TV offers to skip it. */
     val skip: String = "",
+    /** What the command that opened it said, never false, as there. */
+    @SerialName("just_this") val justThis: Boolean? = null,
 )
 
 /** A phone paired with this TV. */
