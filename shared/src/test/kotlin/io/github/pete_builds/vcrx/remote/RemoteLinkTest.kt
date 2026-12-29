@@ -71,6 +71,23 @@ class RemoteLinkTest {
         assertTrue(live.none { it })
     }
 
+    /** As when remote control is turned off, or the app leaves the screen. */
+    @Test
+    fun oneThatIsStoppedIsNoLongerLive() = runTest {
+        val link = link {
+            flow {
+                emit(ServerEvent("ping", ""))
+                awaitCancellation()
+            }
+        }
+        val job = launch { link.run { } }
+        runCurrent()
+        assertEquals(listOf(true), live)
+        job.cancel()
+        runCurrent()
+        assertEquals(listOf(true, false), live)
+    }
+
     @Test
     fun aFullServerIsLeftAloneForLonger() = runTest {
         val link = link { flow { throw ApiException.Http(503, "too_many_streams", "") } }

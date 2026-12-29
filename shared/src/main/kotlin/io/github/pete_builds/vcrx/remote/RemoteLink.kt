@@ -54,8 +54,14 @@ internal class RemoteLink(
         hurry.trySend(Unit)
     }
 
-    /** Returns only when trying again is no use. */
-    suspend fun run(onEvent: suspend (ServerEvent) -> Unit) {
+    /** Returns only when trying again is no use. However it ends, it is no longer live. */
+    suspend fun run(onEvent: suspend (ServerEvent) -> Unit) = try {
+        hold(onEvent)
+    } finally {
+        onLive(false)
+    }
+
+    private suspend fun hold(onEvent: suspend (ServerEvent) -> Unit) {
         var wait = FIRST_WAIT_MS
         while (true) {
             var full = false
@@ -70,10 +76,7 @@ internal class RemoteLink(
                     }
                 }
             } catch (e: ApiException) {
-                if (e is ApiException.Unauthorized || e is ApiException.Http && e.status in FINAL) {
-                    onLive(false)
-                    return
-                }
+                if (e is ApiException.Unauthorized || e is ApiException.Http && e.status in FINAL) return
                 full = e is ApiException.Http && e.status == 503
             }
             onLive(false)
