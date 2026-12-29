@@ -98,13 +98,17 @@ class ListenSessions(
 
     /** A data source that asks for every track of this player inside its listen. */
     @OptIn(UnstableApi::class)
-    fun dataSource(upstream: DataSource.Factory): DataSource.Factory = ResolvingDataSource.Factory(upstream) { spec ->
-        val url = spec.uri.toString()
-        val resolved = resolve(url)
-        if (resolved == url) spec else spec.withUri(Uri.parse(resolved))
-    }
+    fun dataSource(upstream: DataSource.Factory): DataSource.Factory = resolving(upstream, ::resolve)
 
     companion object {
+        /** A data source that opens what [resolve] answers for each URL. */
+        @OptIn(UnstableApi::class)
+        fun resolving(upstream: DataSource.Factory, resolve: (String) -> String): DataSource.Factory = ResolvingDataSource.Factory(upstream) { spec ->
+            val url = spec.uri.toString()
+            val resolved = resolve(url)
+            if (resolved == url) spec else spec.withUri(Uri.parse(resolved))
+        }
+
         /** Music track files and streams: /api/v1/music/tracks/{id}/file and /stream. */
         val TRACKS = Regex("/api/v1/music/tracks/(\\d+)/(?:file|stream)")
 

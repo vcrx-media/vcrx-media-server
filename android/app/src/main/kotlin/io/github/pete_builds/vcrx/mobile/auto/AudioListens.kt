@@ -53,7 +53,10 @@ class AudioListens(
     }
 
     @OptIn(UnstableApi::class)
-    fun dataSource(upstream: DataSource.Factory): DataSource.Factory = tracks.dataSource(bookFiles.dataSource(upstream))
+    fun dataSource(upstream: DataSource.Factory): DataSource.Factory = ListenSessions.resolving(upstream, ::resolve)
+
+    /** The URL [dataSource] opens for [url], as the player loads or loads ahead. */
+    internal fun resolve(url: String): String = bookFiles.resolve(tracks.resolve(url))
 
     /** Track or book file [id] started to play. A server that does not open the listen changes nothing for the listener. */
     fun start(kind: AudioKind, id: Long) {
