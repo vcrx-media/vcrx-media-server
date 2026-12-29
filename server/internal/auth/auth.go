@@ -388,9 +388,47 @@ func (s *Store) Authenticate(ctx context.Context, token, ip string) (Session, er
 		return Session{}, ErrInvalidToken
 	}
 	sum := sha256.Sum256([]byte(token))
-	sess := Session{Key: sum}
+	found, err := s.session(ctx, sum)
+	if err != nil {
+		return Session{}, err
+	}
+	sess, now := found.Session, time.Now()
+	if now.UnixMilli()-found.lastSeen > time.Minute.Milliseconds() {
+		exp := sess.ExpiresAt
+		if time.Until(time.UnixMilli(exp)) < s.TTL/2 {
+			exp = now.Add(s.TTL).UnixMilli()
+		}
+		if sess.TokenID != 0 {
+			// Sliding expiry never carries a device past its token.
+			exp = min(exp, found.tokenExpires)
+			_, _ = s.DB.ExecContext(ctx, `UPDATE device_tokens SET last_seen_at = ?, last_ip = ? WHERE id = ?`, now.UnixMilli(), ip, sess.TokenID)
+		}
+		_, _ = s.DB.ExecContext(ctx, `UPDATE auth_sessions SET last_seen_at = ?, expires_at = ?, ip = ? WHERE id = ?`,
+			now.UnixMilli(), exp, ip, sess.ID)
+		sess.ExpiresAt = exp
+	}
+	return sess, nil
+}
+
+// ByKey is Authenticate for something that acts for a session without its token
+// (a Cast ticket). It leaves the session's expiry, address and last use alone.
+func (s *Store) ByKey(ctx context.Context, key SessionKey) (Session, error) {
+	found, err := s.session(ctx, key)
+	return found.Session, err
+}
+
+// seen is a valid session and what Authenticate needs to slide its expiry.
+type seen struct {
+	Session
+	lastSeen, tokenExpires int64
+}
+
+// session loads the session key names, or fails with ErrInvalidToken when there
+// is none or it may no longer be used.
+func (s *Store) session(ctx context.Context, key SessionKey) (seen, error) {
+	out := seen{Session: Session{Key: key}}
+	sess := &out.Session
 	var dn, devID, devName, devModel, platform, client, clientVer sql.NullString
-	var lastSeen int64
 	var isToken bool
 	var tokenID, tokenExpires, tokenRevoked, tokenKbps sql.NullInt64
 	var tokenPeer sql.NullBool
@@ -400,47 +438,33 @@ func (s *Store) Authenticate(ctx context.Context, token, ip string) (Session, er
 			s.client, s.client_version, u.id, u.username, u.display_name, u.is_admin, u.disabled, u.created_at, u.managed,
 			u.device_token, dt.id, dt.expires_at, dt.revoked_at, dt.peer, dt.bandwidth_kbps
 		FROM auth_sessions s JOIN users u ON u.id = s.user_id LEFT JOIN device_tokens dt ON dt.user_id = u.id
-		WHERE s.token_hash = ?`, sum[:]).Scan(
-		&sess.ID, &sess.ExpiresAt, &lastSeen, &devID, &devName, &devModel, &platform, &client, &clientVer,
+		WHERE s.token_hash = ?`, key[:]).Scan(
+		&sess.ID, &sess.ExpiresAt, &out.lastSeen, &devID, &devName, &devModel, &platform, &client, &clientVer,
 		&sess.User.ID, &sess.User.Username, &dn, &sess.User.IsAdmin, &sess.User.Disabled, &sess.User.CreatedAt, &sess.User.Managed,
 		&isToken, &tokenID, &tokenExpires, &tokenRevoked, &tokenPeer, &tokenKbps)
 	if errors.Is(err, sql.ErrNoRows) {
-		return Session{}, ErrInvalidToken
+		return seen{}, ErrInvalidToken
 	}
 	if err != nil {
-		return Session{}, err
+		return seen{}, err
 	}
 	now := time.Now()
 	if sess.User.Disabled || now.UnixMilli() >= sess.ExpiresAt {
-		return Session{}, ErrInvalidToken
+		return seen{}, ErrInvalidToken
 	}
 	if isToken {
 		// A device principal with no token row, a revoked token or an expired
 		// one has no access at all.
 		if !tokenID.Valid || tokenRevoked.Valid || !tokenExpires.Valid || now.UnixMilli() >= tokenExpires.Int64 {
-			return Session{}, ErrInvalidToken
+			return seen{}, ErrInvalidToken
 		}
-		sess.TokenID = tokenID.Int64
+		sess.TokenID, out.tokenExpires = tokenID.Int64, tokenExpires.Int64
 		sess.Peer, sess.BandwidthKbps = tokenPeer.Bool, tokenKbps.Int64
 	}
 	sess.User.DisplayName = dn.String
 	sess.Device = Device{ID: devID.String, Name: devName.String, Model: devModel.String, Platform: platform.String,
 		Client: client.String, ClientVersion: clientVer.String}
-	if now.UnixMilli()-lastSeen > time.Minute.Milliseconds() {
-		exp := sess.ExpiresAt
-		if time.Until(time.UnixMilli(exp)) < s.TTL/2 {
-			exp = now.Add(s.TTL).UnixMilli()
-		}
-		if sess.TokenID != 0 {
-			// Sliding expiry never carries a device past its token.
-			exp = min(exp, tokenExpires.Int64)
-			_, _ = s.DB.ExecContext(ctx, `UPDATE device_tokens SET last_seen_at = ?, last_ip = ? WHERE id = ?`, now.UnixMilli(), ip, sess.TokenID)
-		}
-		_, _ = s.DB.ExecContext(ctx, `UPDATE auth_sessions SET last_seen_at = ?, expires_at = ?, ip = ? WHERE id = ?`,
-			now.UnixMilli(), exp, ip, sess.ID)
-		sess.ExpiresAt = exp
-	}
-	return sess, nil
+	return out, nil
 }
 
 func (s *Store) Logout(ctx context.Context, sessionID int64) error {

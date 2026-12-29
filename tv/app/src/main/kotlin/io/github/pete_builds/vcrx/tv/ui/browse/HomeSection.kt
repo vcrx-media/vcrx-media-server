@@ -8,6 +8,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.focus.onFocusChanged
+import io.github.pete_builds.vcrx.compose.HomeRowMark
 import io.github.pete_builds.vcrx.tv.ui.AppActions
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -20,6 +21,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -67,8 +69,8 @@ import kotlinx.coroutines.launch
 private const val FRIENDS_AGAIN_MS = 5_000L
 
 class HomeViewModel(private val graph: AppGraph) : ViewModel() {
-    var state by mutableStateOf<LoadState<List<HomeRow>>>(LoadState.Loading)
-        private set
+    private val shown = ShownRows()
+    val state: LoadState<List<HomeRow>> get() = shown.state
     private var loadedAt = 0L
 
     /** The hero's title: the day's featured one, then whichever card has focus. */
@@ -173,19 +175,19 @@ class HomeViewModel(private val graph: AppGraph) : ViewModel() {
 
     /** [quiet] keeps the current rows on screen and on failure, for refreshes after playback. */
     fun load(quiet: Boolean = false) {
-        if (!quiet) state = LoadState.Loading
+        if (!quiet) shown.loading()
         loadFriends()
         loadPicks()
         viewModelScope.launch {
-            state = try {
-                LoadState.Ready(HomeRows.toShow(graph.api.home())).also {
-                    loadedAt = SystemClock.elapsedRealtime()
-                    // Played since? Details come again, for resume points.
-                    details.clear()
-                    feature(it.value)
-                }
+            try {
+                val rows = HomeRows.toShow(graph.api.home())
+                loadedAt = SystemClock.elapsedRealtime()
+                // Played since? Details come again, for resume points.
+                details.clear()
+                feature(rows)
+                shown.show(rows)
             } catch (e: ApiException) {
-                if (quiet && state is LoadState.Ready) state else LoadState.Failed(e)
+                shown.failed(e, quiet)
             }
         }
     }
@@ -207,7 +209,7 @@ fun HomeSection(focus: BrowseFocus, onRetry: () -> Unit) {
         onPauseOrDispose { }
     }
     LoadStateContent(vm.state, onRetry = { vm.load(); onRetry() }) { loaded ->
-        val rows = HomeLayout.arrange(loaded, homePrefs.home) { it.id }
+        val rows = remember(loaded, homePrefs.home) { HomeLayout.arrange(loaded, homePrefs.home) { it.id } }
         val friends = vm.friends
         if (rows.isEmpty() && friends == null) {
             val actions = LocalAppActions.current
@@ -216,55 +218,105 @@ fun HomeSection(focus: BrowseFocus, onRetry: () -> Unit) {
             if (loaded.isNotEmpty()) MessageView("Every row is hidden", "Show them again in Settings, Home screen.", primary = picks)
             else MessageView("Nothing here yet", "Add a library on the server and scan it, or ask the server admin to grant you one.", primary = picks)
         } else {
-            val heroItem = vm.hero
-            val list = rememberLazyListState()
-            val scope = rememberCoroutineScope()
-            val rowScroll = LocalBringIntoViewSpec.current
-            Column(Modifier.fillMaxSize()) {
-                val friend = vm.friendHero
-                if (friend != null) FriendHero(friend) else if (heroItem != null) HomeHero(heroItem, vm.heroFeatured)
-                // The row with focus sits at the top of the list, right under the
-                // hero; the rows above it go behind the hero whole. The TV's own
-                // scroll stopped wherever the focused card came into view, which
-                // left a strip of the row above cut off under the hero (Pete,
-                // 2026-11-02: "the hero section should cover the recent videos above").
-                CompositionLocalProvider(LocalBringIntoViewSpec provides RowsSnapThemselves) {
-                    LazyColumn(
-                        Modifier.weight(1f),
-                        state = list,
-                        contentPadding = PaddingValues(top = if (heroItem != null) 8.dp else 24.dp, bottom = 48.dp),
-                        verticalArrangement = Arrangement.spacedBy(20.dp),
-                    ) {
-                        // What should we watch? and the friends' row, when there are any, take their place among the others.
-                        val extras = listOfNotNull(PICKS_ROW.takeIf { vm.picks }, FRIENDS_ROW.takeIf { friends != null })
-                        val extrasAt = Friends.rowPosition(rows.map { it.id })
-                        val snap = { at: Int -> Modifier.onFocusChanged { if (it.hasFocus) scope.launch { list.animateScrollToItem(at) } } }
-                        fun homeRows(from: Int, part: List<HomeRow>, shift: Int) {
-                            itemsIndexed(part, key = { _, row -> row.id }) { i, row ->
-                                // The hero has no buttons, so the rail hands over to the first card.
-                                HomeRowView(
-                                    row, focus, firstRow = from + i == 0, onFocused = { vm.showInHero(it) },
-                                    rowScroll = rowScroll,
-                                    modifier = snap(from + i + shift),
-                                )
-                            }
-                        }
-                        homeRows(0, rows.take(extrasAt), 0)
-                        extras.forEachIndexed { i, extra ->
-                            val at = extrasAt + i
-                            item(key = extra) {
-                                if (extra == PICKS_ROW) {
-                                    PicksEntry(focus, first = at == 0, modifier = snap(at))
-                                } else if (friends != null) {
-                                    FriendsRow(friends, focus, firstRow = at == 0, onFocused = { vm.friendHero = it }, rowScroll = rowScroll,
-                                        modifier = snap(at))
-                                }
-                            }
-                        }
-                        homeRows(extrasAt, rows.drop(extrasAt), extras.size)
+            HomeContent(
+                rows, friends, focus,
+                picks = vm.picks,
+                hero = { vm.hero },
+                heroFeatured = { vm.heroFeatured },
+                friendHero = { vm.friendHero },
+                onFocused = { vm.showInHero(it) },
+                onFriendFocused = { vm.friendHero = it },
+            )
+        }
+    }
+}
+
+/**
+ * The hero over the rows. Every press along a row changes the hero, so the
+ * hero comes as functions that only [HeroSlot] calls: a press redraws the hero
+ * and leaves the rows alone (HomeRecompositionTest).
+ */
+@Composable
+internal fun HomeContent(
+    rows: List<HomeRow>,
+    friends: PeersHome?,
+    focus: BrowseFocus,
+    hero: () -> Item?,
+    heroFeatured: () -> Boolean,
+    friendHero: () -> PeerTitle?,
+    onFocused: (Item) -> Unit,
+    onFriendFocused: (PeerTitle) -> Unit,
+    picks: Boolean = false,
+) {
+    val heroShown by remember(hero) { derivedStateOf { hero() != null } }
+    Column(Modifier.fillMaxSize()) {
+        HeroSlot(hero, heroFeatured, friendHero)
+        HomeRowList(rows, friends, focus, picks, underHero = heroShown, onFocused, onFriendFocused, Modifier.weight(1f))
+    }
+}
+
+@Composable
+private fun HeroSlot(hero: () -> Item?, featured: () -> Boolean, friendHero: () -> PeerTitle?) {
+    val friend = friendHero()
+    val item = hero()
+    if (friend != null) FriendHero(friend) else if (item != null) HomeHero(item, featured())
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+internal fun HomeRowList(
+    rows: List<HomeRow>,
+    friends: PeersHome?,
+    focus: BrowseFocus,
+    picks: Boolean,
+    underHero: Boolean,
+    onFocused: (Item) -> Unit,
+    onFriendFocused: (PeerTitle) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val list = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    val rowScroll = LocalBringIntoViewSpec.current
+    // The row with focus sits at the top of the list, right under the
+    // hero; the rows above it go behind the hero whole. The TV's own
+    // scroll stopped wherever the focused card came into view, which
+    // left a strip of the row above cut off under the hero (Pete,
+    // 2026-11-02: "the hero section should cover the recent videos above").
+    CompositionLocalProvider(LocalBringIntoViewSpec provides RowsSnapThemselves) {
+        LazyColumn(
+            modifier,
+            state = list,
+            contentPadding = PaddingValues(top = if (underHero) 8.dp else 24.dp, bottom = 48.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp),
+        ) {
+            // What should we watch? and the friends' row, when there are any, take their place among the others.
+            val extras = listOfNotNull(PICKS_ROW.takeIf { picks }, FRIENDS_ROW.takeIf { friends != null })
+            val extrasAt = Friends.rowPosition(rows.map { it.id })
+            val snap = { at: Int -> Modifier.onFocusChanged { if (it.hasFocus) scope.launch { list.animateScrollToItem(at) } } }
+            fun homeRows(from: Int, part: List<HomeRow>, shift: Int) {
+                itemsIndexed(part, key = { _, row -> row.id }) { i, row ->
+                    // The hero has no buttons, so the rail hands over to the first card.
+                    HomeRowView(
+                        row, focus, firstRow = from + i == 0, onFocused = onFocused,
+                        rowScroll = rowScroll,
+                        modifier = snap(from + i + shift),
+                        cards = HomeRowMark,
+                    )
+                }
+            }
+            homeRows(0, rows.take(extrasAt), 0)
+            extras.forEachIndexed { i, extra ->
+                val at = extrasAt + i
+                item(key = extra) {
+                    if (extra == PICKS_ROW) {
+                        PicksEntry(focus, first = at == 0, modifier = snap(at))
+                    } else if (friends != null) {
+                        FriendsRow(friends, focus, firstRow = at == 0, onFocused = onFriendFocused, rowScroll = rowScroll,
+                            modifier = snap(at))
                     }
                 }
             }
+            homeRows(extrasAt, rows.drop(extrasAt), extras.size)
         }
     }
 }
@@ -315,40 +367,51 @@ internal fun HomeRowView(
     rowScroll: BringIntoViewSpec,
     modifier: Modifier = Modifier,
     shape: CardShape? = null,
+    cards: Modifier = Modifier,
 ) {
     val actions = LocalAppActions.current
     Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         SectionTitle(row.title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = 24.dp))
         // The row keeps the TV's own sideways scrolling.
         CompositionLocalProvider(LocalBringIntoViewSpec provides rowScroll) {
-            HomeRowCards(row, focus, firstRow, onFocused, actions, shape ?: shapeFor(row))
+            HomeRowCards(row, focus, firstRow, onFocused, actions, shape ?: shapeFor(row), cards)
         }
     }
 }
 
 @Composable
-private fun HomeRowCards(row: HomeRow, focus: BrowseFocus, firstRow: Boolean, onFocused: (Item) -> Unit, actions: AppActions, shape: CardShape) {
+private fun HomeRowCards(row: HomeRow, focus: BrowseFocus, firstRow: Boolean, onFocused: (Item) -> Unit, actions: AppActions, shape: CardShape, modifier: Modifier) {
     LazyRow(
-        modifier = Modifier.focusRestorer(),
+        modifier = modifier.focusRestorer(),
         contentPadding = PaddingValues(horizontal = 24.dp),
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         itemsIndexed(row.items, key = { _, item -> item.id }) { index, item ->
-            ItemCard(
-                item = item,
-                shape = shape,
-                width = if (shape == CardShape.Poster) HOME_POSTER_WIDTH else HOME_WIDE_WIDTH,
-                showTitle = false,
-                onFocused = { onFocused(item) },
-                onClick = {
-                    focus.restoreItemId = item.id
-                    focus.restoreRowId = row.id
-                    actions.openDetails(item.id, fromContinue = row.id == ShowRows.CONTINUE)
-                },
-                focusModifier = itemFocus(focus, item.id, first = firstRow && index == 0, rowId = row.id),
-            )
+            HomeCard(row.id, item, shape, focus, first = firstRow && index == 0, onFocused, actions)
         }
     }
+}
+
+/**
+ * One card of a row. It takes the row's id, never the row: a row is another
+ * object as soon as one of its titles changes, and a card that held it would
+ * be drawn again for every other card's change.
+ */
+@Composable
+internal fun HomeCard(rowId: String, item: Item, shape: CardShape, focus: BrowseFocus, first: Boolean, onFocused: (Item) -> Unit, actions: AppActions) {
+    ItemCard(
+        item = item,
+        shape = shape,
+        width = if (shape == CardShape.Poster) HOME_POSTER_WIDTH else HOME_WIDE_WIDTH,
+        showTitle = false,
+        onFocused = { onFocused(item) },
+        onClick = {
+            focus.restoreItemId = item.id
+            focus.restoreRowId = rowId
+            actions.openDetails(item.id, fromContinue = rowId == ShowRows.CONTINUE)
+        },
+        focusModifier = itemFocus(focus, item.id, first = first, rowId = rowId),
+    )
 }
 
 /**

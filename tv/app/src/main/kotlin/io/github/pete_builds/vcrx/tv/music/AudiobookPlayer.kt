@@ -80,8 +80,7 @@ class AudiobookPlayer private constructor(private val context: Context, private 
     // A converted file started part way through: its stream begins at this
     // offset, which currentPosition does not include.
     private var convertedOffsetMs = 0L
-    private var listenSession: String? = null
-    private var listenFile: Long? = null
+    private var listen: TvListen? = null
     private var listenJob: Job? = null
     private val listens = ListenSessions(ListenSessions.BOOK_FILES, closeLate = ::closeUnheard) { id ->
         graph.api.audiobookListen(id, capabilities()).let { OpenListen(it.sessionId, it.heartbeatIntervalMs) }
@@ -237,6 +236,11 @@ class AudiobookPlayer private constructor(private val context: Context, private 
     }
 
     private val listener = object : Player.Listener {
+        /** Comes before [onMediaItemTransition], which opens the next listen. */
+        override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
+            if (ListenSessions.ends(oldPosition, newPosition, reason)) endListen(oldPosition.positionMs)
+        }
+
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) convertedOffsetMs = 0L
             beginListen()
@@ -296,8 +300,7 @@ class AudiobookPlayer private constructor(private val context: Context, private 
                 publish(message = e.message)
                 return@launch
             }
-            listenSession = session.sessionId
-            listenFile = file.id
+            listen = TvListen(session.sessionId, file.id, fileDuration(), convertedOffsetMs)
             report("start")
             val beat = session.heartbeatMs.coerceAtLeast(5_000)
             while (isActive) {
@@ -307,14 +310,14 @@ class AudiobookPlayer private constructor(private val context: Context, private 
         }
     }
 
-    private fun endListen() {
+    /** Closes the listen at [positionMs] in its stream: where the player is now, unless it has already moved on. */
+    private fun endListen(positionMs: Long = player?.currentPosition ?: 0L) {
         listenJob?.cancel()
         listenJob = null
-        listenFile?.let { listens.forget(it) }
-        listenFile = null
-        val id = listenSession ?: return
-        listenSession = null
-        graph.playbackEvents.send(id, PlaybackEvent(type = "stop", positionMs = fileMs(), durationMs = fileDuration()))
+        val l = listen ?: return
+        listen = null
+        listens.forget(l.id)
+        graph.playbackEvents.send(l.sessionId, l.stop(positionMs))
     }
 
     private fun fileMs(): Long = BookPosition.inFile(convertedOffsetMs, player?.currentPosition ?: 0L)
@@ -323,14 +326,15 @@ class AudiobookPlayer private constructor(private val context: Context, private 
 
     /** Reports an event; a 410 means an admin stopped this listen from Activity. */
     private fun report(type: String) {
-        val id = listenSession ?: return
+        val id = listen?.sessionId ?: return
         val event = PlaybackEvent(type = type, positionMs = fileMs(), durationMs = fileDuration())
         scope.launch {
             try {
                 graph.api.postEvent(id, event)
             } catch (e: ApiException) {
-                if (e is ApiException.Http && e.code == "session_terminated" && listenSession == id) {
-                    listenSession = null
+                if (e is ApiException.Http && e.code == "session_terminated" && listen?.sessionId == id) {
+                    listen?.let { listens.forget(it.id) }
+                    listen = null
                     stop()
                     publish(message = "The book was stopped on the server: ${e.message}")
                 }

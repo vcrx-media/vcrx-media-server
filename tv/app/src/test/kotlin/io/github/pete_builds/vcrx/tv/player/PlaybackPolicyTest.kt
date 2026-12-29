@@ -1,6 +1,7 @@
 package io.github.pete_builds.vcrx.tv.player
 
 import androidx.media3.common.Player
+import io.github.pete_builds.vcrx.net.Item
 import io.github.pete_builds.vcrx.net.Track
 import io.github.pete_builds.vcrx.player.SeekSteps
 import io.github.pete_builds.vcrx.player.StreamKinds
@@ -47,9 +48,18 @@ class PlaybackPolicyTest {
         assertEquals(10, PlaybackPolicy.countdownSeconds(PlaybackPrefs()))
         assertEquals(30, PlaybackPolicy.countdownSeconds(PlaybackPrefs(countdownSeconds = 30)))
         assertNull(PlaybackPolicy.countdownSeconds(PlaybackPrefs(autoPlayNext = false, countdownSeconds = 30)))
-        assertNull("picked for kids", PlaybackPolicy.countdownSeconds(PlaybackPrefs(), alone = true))
         // A stored value from outside the offered range is kept sensible.
         assertEquals(3, PlaybackPolicy.countdownSeconds(PlaybackPrefs(countdownSeconds = 0)))
+    }
+
+    /** Picked for kids or for several people: with nothing to follow, the player closes at the end. */
+    @Test
+    fun nothingFollowsATitleThatPlaysAlone() {
+        val second = Item(id = 8, kind = "episode", title = "Two")
+        val first = Item(id = 7, kind = "episode", title = "One", nextEpisode = second)
+        assertEquals(second, PlaybackPolicy.following(first, alone = false))
+        assertNull(PlaybackPolicy.following(first, alone = true))
+        assertNull(PlaybackPolicy.following(null, alone = false))
     }
 
     @Test

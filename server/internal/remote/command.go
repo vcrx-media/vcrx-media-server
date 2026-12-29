@@ -89,12 +89,15 @@ type Command struct {
 	Text       string  `json:"text,omitempty"`
 	Level      *int    `json:"level,omitempty"`
 	Muted      *bool   `json:"muted,omitempty"`
+	// Pairing is what it was sent through, for the server only: a command that
+	// waited is dropped when its pairing has ended meanwhile.
+	Pairing int64 `json:"-"`
 }
 
 // only is the command with nothing in it but what its type uses, so that what
 // Validate checked is all that is kept and sent.
 func (c Command) only() Command {
-	out := Command{ID: c.ID, Type: c.Type, ExpiresAt: c.ExpiresAt}
+	out := Command{ID: c.ID, Type: c.Type, ExpiresAt: c.ExpiresAt, Pairing: c.Pairing}
 	if OnPlayback(c.Type) {
 		out.PlaybackID = c.PlaybackID
 	}

@@ -7,6 +7,7 @@
 
 import { api, device, ApiError } from "../api.js";
 import { h, when, toast, errorBox } from "../dom.js";
+import { remotesSection } from "./remote.js";
 import { state, signedIn, go } from "../app.js";
 
 const RESOLUTIONS = [["", "Any resolution"], ["4K", "Up to 4K"], ["1080p", "Up to 1080p"], ["720p", "Up to 720p"], ["SD", "SD only"]];
@@ -179,7 +180,8 @@ export async function devicesTab(body) {
       h("h2", {}, "Pair a TV"),
       h("p", { class: "muted" }, "On the TV, choose “Pair with a phone” and scan its QR code with this phone, or type the code it shows."),
       pair),
-    h("section", { class: "section" }, h("h2", {}, "Devices"), list));
+    h("section", { class: "section" }, h("h2", {}, "Devices"), list),
+    remotesSection());
   await drawList();
 }
 

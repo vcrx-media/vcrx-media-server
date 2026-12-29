@@ -21,11 +21,12 @@ import org.junit.Test
  * arrives: it must not reach a screen that has asked for something else since.
  */
 class BrokenConnectionTest {
-    /** One request of each kind: JSON, raw bytes and the speed test. */
+    /** One request of each kind: JSON, raw bytes, the speed test and an event stream. */
     private val requests = mapOf<String, suspend (ServerApi) -> Unit>(
         "json" to { it.home() },
         "bytes" to { it.bytes(Request.Builder().url(it.url("/file")).build()) },
         "speed test" to { it.speedTest(1_000) },
+        "event stream" to { it.events("/events").collect { } },
     )
 
     /** What [request] ends with when its body breaks off, after a cancel or without one. */

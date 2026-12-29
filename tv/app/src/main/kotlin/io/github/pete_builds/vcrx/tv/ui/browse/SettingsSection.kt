@@ -11,6 +11,7 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -36,6 +37,7 @@ import io.github.pete_builds.vcrx.tv.ui.settings.SettingsPage
 import io.github.pete_builds.vcrx.tv.ui.settings.pageHelp
 import io.github.pete_builds.vcrx.tv.ui.settings.summary
 import io.github.pete_builds.vcrx.tv.ui.theme.Gray
+import io.github.pete_builds.vcrx.update.updateSummary
 
 /**
  * Settings in the Browse rail: who is signed in, then one row per page with what
@@ -46,6 +48,8 @@ fun SettingsSection(focus: BrowseFocus) {
     val graph = LocalContext.current.graph
     val actions = LocalAppActions.current
     val prefs by graph.preferences.flow.collectAsState()
+    val update by graph.updater.answer.collectAsState()
+    LaunchedEffect(Unit) { graph.updater.look() }
     val first = remember { FocusRequester() }
     val server = graph.settings.serverName ?: stringResource(R.string.server_product)
     val app = "${stringResource(R.string.app_title)} ${BuildConfig.VERSION_NAME}"
@@ -61,6 +65,7 @@ fun SettingsSection(focus: BrowseFocus) {
         SettingsPage.entries.forEach { page ->
             val value = when (page) {
                 SettingsPage.Account -> graph.settings.username
+                SettingsPage.Updates -> updateSummary(update)
                 SettingsPage.About -> app
                 else -> summary(page, prefs)
             }
@@ -89,5 +94,6 @@ private fun icon(page: SettingsPage): ImageVector = when (page) {
     SettingsPage.Video -> AppIcons.Movie
     SettingsPage.Home -> Icons.Filled.Home
     SettingsPage.Account -> Icons.Filled.Person
+    SettingsPage.Updates -> Icons.Filled.Refresh
     SettingsPage.About -> Icons.Filled.Info
 }

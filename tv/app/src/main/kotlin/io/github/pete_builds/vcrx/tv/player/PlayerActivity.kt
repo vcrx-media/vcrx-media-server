@@ -103,7 +103,7 @@ class PlayerActivity : ComponentActivity() {
         /** Plays the Up Next episode. */
         fun intent(context: Context, next: NextPlay): Intent =
             next.friend?.let { friendIntent(context, it, next.itemId, null, next.title) }
-                ?: intent(context, next.itemId, null, StartRequest.Default, next.title, next.alone)
+                ?: intent(context, next.itemId, null, StartRequest.Default, next.title)
 
         /** Plays a video file from a media server on the home network, by its address, from the start. */
         fun dlnaIntent(context: Context, url: String, mimeType: String?, title: String): Intent =

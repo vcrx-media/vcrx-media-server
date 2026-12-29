@@ -88,7 +88,7 @@ fun PlayerScreen(controller: PlaybackController, onExit: () -> Unit) {
                     secondary = "Back" to onExit,
                 )
             }
-            is Phase.UpNext -> BlackField { UpNext(phase, controller.friend, controller.alone, onPlay = controller::playNextEpisode, onExit = onExit) }
+            is Phase.UpNext -> BlackField { UpNext(phase, controller.friend, onPlay = controller::playNextEpisode, onExit = onExit) }
             is Phase.AskResume -> BlackField {
                 MessageView(
                     "Resume?",
@@ -119,7 +119,7 @@ fun PlayerScreen(controller: PlaybackController, onExit: () -> Unit) {
  * moves a button. Neither is waited for: the countdown runs on its own.
  */
 @Composable
-private fun UpNext(phase: Phase.UpNext, friend: Friend?, alone: Boolean, onPlay: () -> Unit, onExit: () -> Unit) {
+private fun UpNext(phase: Phase.UpNext, friend: Friend?, onPlay: () -> Unit, onExit: () -> Unit) {
     val next = phase.next
     val api = LocalContext.current.graph.api
     // The next episode's summary carries no description; its details do.
@@ -153,7 +153,7 @@ private fun UpNext(phase: Phase.UpNext, friend: Friend?, alone: Boolean, onPlay:
             friend?.let { Label(Friends.source(it.name, null), style = MaterialTheme.typography.labelLarge, color = Accent) }
             Spacer(Modifier.height(6.dp))
             Text(
-                if (alone) UpNextText.WAITS else UpNextText.description(overview),
+                UpNextText.description(overview),
                 style = MaterialTheme.typography.bodyMedium,
                 color = Gray,
                 textAlign = TextAlign.Center,
@@ -164,8 +164,8 @@ private fun UpNext(phase: Phase.UpNext, friend: Friend?, alone: Boolean, onPlay:
         }
         Spacer(Modifier.height(16.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            BrandButton(if (phase.secondsLeft != null) "Play now" else "Play", onPlay, modifier = if (alone) Modifier else Modifier.focusRequester(focus), primary = true)
-            BrandButton("Back", onExit, modifier = if (alone) Modifier.focusRequester(focus) else Modifier)
+            BrandButton(if (phase.secondsLeft != null) "Play now" else "Play", onPlay, modifier = Modifier.focusRequester(focus), primary = true)
+            BrandButton("Back", onExit)
         }
     }
     // Once, so a tick of the countdown never pulls focus off Back.

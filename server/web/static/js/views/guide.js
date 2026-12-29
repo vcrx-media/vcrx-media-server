@@ -110,6 +110,7 @@ export async function guideView({ params }) {
     const screen = Math.floor((view() - origin) / width);
     const from = origin + Math.max(0, screen - 1) * width;
     const to = Math.min(limit(), origin + (screen + 2) * width);
+    const hours = `${from}-${to}`; // both ends: from the first screen to the second only the right one moves
     const top = Math.floor(grid.scrollTop / size.row);
     const first = Math.max(0, top - SPARE_ROWS);
     const end = Math.min(group.channels.length, top + rows() + 1 + SPARE_ROWS);
@@ -125,9 +126,11 @@ export async function guideView({ params }) {
         drawn.set(i, row);
         body.append(row);
       }
-      if (row.hours !== from) fillRow(row, i, from, to);
+      if (row.hours !== hours) fillRow(row, i, from, to);
+      row.hours = hours;
     }
-    if (ticks.hours !== from) drawTicks(from, to);
+    if (ticks.hours !== hours) drawTicks(from, to);
+    ticks.hours = hours;
     const edge = view();
     corner.textContent = dayName(edge, now);
     for (const row of drawn.values()) {
@@ -151,7 +154,6 @@ export async function guideView({ params }) {
 
   function fillRow(row, i, from, to) {
     for (const cell of row.cells) cell.remove();
-    row.hours = from;
     row.cells = line(i, from, to).map((b) => {
       const wide = x(b.stop) - x(b.start);
       const title = blockTitle(b);
@@ -168,7 +170,6 @@ export async function guideView({ params }) {
   }
 
   function drawTicks(from, to) {
-    ticks.hours = from;
     const out = [];
     for (let t = from; t < to; t += SLOT) {
       out.push(h("span", { style: { left: `${size.col + x(t)}px` } }, t !== origin && startsDay(t) ? h("b", {}, dayName(t, now) + " ") : null, timeOfDay(t)));
@@ -220,8 +221,8 @@ export async function guideView({ params }) {
       cache.begin(r);
       loadBar.show();
       api(`/live/guide?from=${r.from}&to=${r.from + CHUNK}&channels=${r.channels.join(",")}`)
-        .then((d) => cache.loaded(r, new Map((d.channels || []).map((c) => [c.id, c.programs])), Date.now()),
-          () => cache.failed(r, Date.now()))
+        .then((d) => cache.loaded(r, new Map((d.channels || []).map((c) => [c.id, c.programs])), Date.now()))
+        .catch(() => cache.failed(r, Date.now())) // no answer, or one that broke off (null)
         .finally(() => {
           loadBar.hide();
           if (gone) return;
@@ -331,6 +332,7 @@ export async function guideView({ params }) {
     const cell = e.target.closest(".guide-cell");
     if (!cell) return;
     const b = cell.block;
+    now = Date.now();
     const at = b.program ? b.start : view() + ((e.clientX - grid.getBoundingClientRect().left - size.col) / size.slot) * SLOT;
     cursor = settle({ row: cell.row, at }, group.channels.length, now);
     mark();
@@ -347,7 +349,11 @@ export async function guideView({ params }) {
         favourites.toggle(group.channels[cursor.row]);
       }
     } else if (e.key === "Enter" || e.key === " ") {
-      if (!e.repeat) act(group.channels[cursor.row], focused(cursor, now, line));
+      if (!e.repeat) {
+        now = Date.now(); // what is on at the press, not at the last tick
+        cursor = settle(cursor, group.channels.length, now);
+        act(group.channels[cursor.row], focused(cursor, now, line));
+      }
     } else if (!key) return;
     else if (key === "now" || key.startsWith("day")) jump(key);
     else {

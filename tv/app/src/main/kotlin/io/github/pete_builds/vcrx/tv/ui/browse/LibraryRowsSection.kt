@@ -53,8 +53,8 @@ private const val GENRE_ROW_ITEMS = 20
  * and the chosen mode survive a trip to Details.
  */
 class LibraryRowsViewModel(private val graph: AppGraph, private val library: Library) : ViewModel() {
-    var state by mutableStateOf<LoadState<List<HomeRow>>>(LoadState.Loading)
-        private set
+    private val shown = ShownRows()
+    val state: LoadState<List<HomeRow>> get() = shown.state
 
     /** Recommended (rows) or the full grid. */
     var recommended by mutableStateOf(true)
@@ -68,9 +68,9 @@ class LibraryRowsViewModel(private val graph: AppGraph, private val library: Lib
     }
 
     fun load(quiet: Boolean = false) {
-        if (!quiet) state = LoadState.Loading
+        if (!quiet) shown.loading()
         viewModelScope.launch {
-            state = try {
+            try {
                 val rows = coroutineScope {
                     val home = async { graph.api.home() }
                     val own = async { ownRow(ShowRows.CONTINUE) }
@@ -85,9 +85,9 @@ class LibraryRowsViewModel(private val graph: AppGraph, private val library: Lib
                     }
                 }
                 loadedAt = SystemClock.elapsedRealtime()
-                LoadState.Ready(rows)
+                shown.show(rows)
             } catch (e: ApiException) {
-                if (quiet && state is LoadState.Ready) state else LoadState.Failed(e)
+                shown.failed(e, quiet)
             }
         }
     }

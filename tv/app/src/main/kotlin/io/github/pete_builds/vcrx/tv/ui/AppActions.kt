@@ -58,7 +58,7 @@ class AppActions(private val nav: NavController, private val activity: Activity,
     /**
      * For a title picked by stricter rules than those of the person signed in,
      * such as one for kids: what plays, from here or from the title's own page,
-     * plays alone. No clip comes before it and no next episode starts by itself.
+     * plays alone. No clip comes before it, and at its end the player closes: no next episode.
      */
     fun alone() = AppActions(nav, activity, alone = true)
 

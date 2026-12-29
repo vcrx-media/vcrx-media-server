@@ -27,11 +27,11 @@ data class Friend(val peerId: Long, val name: String)
 suspend fun ServerApi.itemFrom(friend: Friend?, itemId: Long): Item =
     if (friend == null) item(itemId) else peerItem(friend.peerId, itemId)
 
-/** What Up next plays: the next episode, on the same server as this one, and alone if this one is. */
-data class NextPlay(val itemId: Long, val friend: Friend?, val title: String, val alone: Boolean = false)
+/** What Up next plays: the next episode, on the same server as this one. */
+data class NextPlay(val itemId: Long, val friend: Friend?, val title: String)
 
-fun nextPlay(next: Item, current: Friend?, alone: Boolean = false): NextPlay =
-    NextPlay(next.id, current, listOfNotNull(next.showTitle, episodeCode(next), next.title).joinToString("  "), alone)
+fun nextPlay(next: Item, current: Friend?): NextPlay =
+    NextPlay(next.id, current, listOfNotNull(next.showTitle, episodeCode(next), next.title).joinToString("  "))
 
 /** A friend's ids are another server's, and a home network file has none, so no choice is kept under them. */
 fun keepsSubtitleChoices(dlna: Boolean, friend: Friend?): Boolean = !dlna && friend == null

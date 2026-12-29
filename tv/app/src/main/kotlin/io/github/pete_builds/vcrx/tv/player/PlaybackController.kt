@@ -62,8 +62,8 @@ class PlaybackController(
     private val dlna: DlnaVideo? = null,
     /** Set when the item is on a friend's server; [itemId] is its id there. */
     override val friend: Friend? = null,
-    /** The next episode waits to be asked for: see [io.github.pete_builds.vcrx.tv.ui.AppActions.alone]. */
-    val alone: Boolean = false,
+    /** Nothing follows it: see [io.github.pete_builds.vcrx.tv.ui.AppActions.alone]. */
+    private val alone: Boolean = false,
 ) : PlaybackRemote {
     private val graph = activity.graph
     private val scope: CoroutineScope = activity.lifecycleScope
@@ -160,7 +160,7 @@ class PlaybackController(
     private val keys = RemoteKeys(this, controls)
     private val upNext = UpNextCountdown(
         scope,
-        PlaybackPolicy.countdownSeconds(prefs.playback, alone),
+        PlaybackPolicy.countdownSeconds(prefs.playback),
         show = { phase = it },
         showing = { phase is Phase.UpNext },
         play = ::playNextEpisode,
@@ -189,7 +189,7 @@ class PlaybackController(
                 }
                 val probed = async(Dispatchers.Default) { tvCapabilities(activity) }
                 details = item.await()
-                nextEpisode = details?.takeIf { it.kind == "episode" }?.nextEpisode
+                nextEpisode = PlaybackPolicy.following(details, alone)
                 val capabilities = CapabilityPolicy.apply(probed.await(), prefs)
                 if (released) return@launch
                 val saved = details?.watch?.takeIf { !it.played }?.positionMs?.takeIf { it > 0 }
@@ -568,7 +568,7 @@ class PlaybackController(
         val next = RemoteRules.nextToPlay(phase, released, nextEpisode) ?: return
         // Before the next one opens, so this one's place is saved, its decoder is free and a second press does nothing.
         finishPlayback()
-        activity.startActivity(PlayerActivity.intent(activity, nextPlay(next, friend, alone)))
+        activity.startActivity(PlayerActivity.intent(activity, nextPlay(next, friend)))
         activity.finish()
     }
 

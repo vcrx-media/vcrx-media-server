@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -11,6 +12,8 @@ import (
 	"time"
 
 	"github.com/pete-builds/vcrx-media-server/server/internal/admin"
+	"github.com/pete-builds/vcrx-media-server/server/internal/auth"
+	"github.com/pete-builds/vcrx-media-server/server/internal/db/dbtest"
 	"github.com/pete-builds/vcrx-media-server/server/internal/remote"
 )
 
@@ -192,10 +195,125 @@ func TestRemoteTransferAsksAgainBeforeStopping(t *testing.T) {
 		b.ev.next("command", &c)
 		end(phone, from)
 		f.call("POST", "/api/v1/remote/tv/results", b.tok, map[string]any{"id": c.ID, "ok": true})
+		if how == "still there" {
+			if a.ev.next("command", &c); c.Type != "stop" {
+				t.Errorf("the first TV got %+v", c)
+			}
+			a.report(nil)
+		}
 		want := fmt.Sprintf(`"source_stopped":%t`, how == "still there")
 		if r := <-done; r.code != 200 || !strings.Contains(string(r.body), want) {
 			t.Errorf("%s: %d %s, want %s", how, r.code, r.body, want)
 		}
+	}
+}
+
+// A command can wait behind a slow TV while what allowed it ends. These are
+// queued after the end, which comes to the same without the wait.
+func TestRemoteCommandsEndWithTheirPairing(t *testing.T) {
+	t.Parallel()
+	f := newRemoteFixture(t)
+	key := func(tok string) auth.SessionKey {
+		t.Helper()
+		s, err := f.srv.Auth.Authenticate(context.Background(), tok, "192.168.1.9")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s.Key
+	}
+	tv := f.tv("pete", "Den TV")
+	other := f.signIn("pete", "Another phone")
+	otherID := tv.pair(other)
+	command := func(kind string, id int64) remote.Command {
+		c := remote.Command{ID: "waiting-" + kind, Type: kind, ExpiresAt: time.Now().Add(15 * time.Second).UnixMilli(), Pairing: id}
+		if kind == remote.Open {
+			c.ItemID = f.movieID
+		} else {
+			c.Key = "up"
+		}
+		return c
+	}
+	for how, end := range map[string]func(phone string, id int64){
+		"unpaired": func(phone string, id int64) {
+			f.call("DELETE", fmt.Sprintf("/api/v1/remote/devices/%d", id), phone, nil)
+		},
+		"signed out": func(phone string, _ int64) { f.call("POST", "/api/v1/auth/logout", phone, nil) },
+		"password changed": func(string, int64) {
+			if _, err := f.db.Exec(`DELETE FROM auth_sessions WHERE device_name = 'Phone'`); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		phone := f.signIn("pete", "Phone")
+		id, from := tv.pair(phone), key(phone)
+		end(phone, id)
+		if err := f.srv.RemoteHub.Send(from, key(tv.tok), command(remote.Key, id), false); err != nil {
+			t.Fatalf("%s: %v", how, err)
+		}
+		// Whoever waits for an answer hears at once that it will not play.
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		if a, err := f.srv.RemoteHub.Ask(ctx, from, key(tv.tok), command(remote.Open, id)); err != nil || a.OK {
+			t.Errorf("%s: the title sent: %+v, %v", how, a, err)
+		}
+		cancel()
+		f.command(other, otherID, map[string]any{"type": "key", "key": "down"})
+		var c remote.Command
+		if tv.ev.next("command", &c); c.Key != "down" {
+			t.Errorf("%s: the TV still got %+v", how, c)
+		}
+	}
+	// One that may not look around on the TV by now.
+	guest := f.signIn("friend", "Guest phone")
+	id := tv.pair(guest)
+	if err := f.srv.RemoteHub.Send(key(guest), key(tv.tok), command(remote.Key, id), false); err != nil {
+		t.Fatal(err)
+	}
+	f.command(other, otherID, map[string]any{"type": "key", "key": "down"})
+	var c remote.Command
+	if tv.ev.next("command", &c); c.Key != "down" {
+		t.Errorf("the TV was moved about by a guest: %+v", c)
+	}
+}
+
+// Every key press asks whether it is allowed: that must not cost more with
+// every TV that is paired.
+func TestRemoteAKeyPressLooksAtOneTV(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	ctx := context.Background()
+	conn, rec := dbtest.Record(t, f.db)
+	f.srv.DB, f.srv.Remotes = conn, &remote.Store{DB: conn}
+	signIn := func(user, device string) auth.Session {
+		_, s, err := f.srv.Auth.SignInAs(ctx, user, deviceJSON{Name: device}.device(), "192.168.1.9")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	phone := signIn("pete", "Phone")
+	var id int64
+	asks := func() int {
+		tv := signIn("friend", "TV")
+		p, err := f.srv.Remotes.Pair(ctx, remote.TVIdentity{Session: tv.Key, UserID: tv.User.ID}, phone)
+		if err != nil {
+			t.Fatal(err)
+		}
+		id = p.ID
+		return len(rec.During(func() {
+			if _, err := f.srv.remoteOf(ctx, phone.Key, id); err != nil {
+				t.Fatal(err)
+			}
+		}))
+	}
+	one := asks()
+	for range 4 {
+		asks()
+	}
+	if six := asks(); one == 0 || six != one {
+		t.Errorf("%d statements with one TV, %d with six", one, six)
+	}
+	if _, err := f.srv.remoteOf(ctx, signIn("pete", "Another phone").Key, id); !errors.Is(err, remote.ErrNotPaired) {
+		t.Errorf("another phone's pairing: %v", err)
 	}
 }
 
@@ -322,4 +440,55 @@ func TestRemoteOffKeepsWhatTheTVControls(t *testing.T) {
 	}
 	both.ev.ends("remote control was turned off")
 	f.refused("the same press again", f.call("POST", path, both.tok, press), 409, "duplicate_command")
+}
+
+// A switch whose new sign-in ends before the phones have moved: SQLite gives its
+// row id to the next sign-in, which is some other device.
+func TestRemotePairingsNeverMoveToAnotherSignIn(t *testing.T) {
+	t.Parallel()
+	f := newRemoteFixture(t)
+	ctx := context.Background()
+	tv := f.tv("pete", "Den TV")
+	phone := f.signIn("pete", "Phone")
+	id := tv.pair(phone)
+	old, err := f.srv.Auth.Authenticate(ctx, tv.tok, "192.168.1.9")
+	if err != nil {
+		t.Fatal(err)
+	}
+	newSignIn := func(device string) auth.Session {
+		_, s, err := f.srv.Auth.SignInAs(ctx, "pete", deviceJSON{Name: device}.device(), "192.168.1.9")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	onTV := func() string {
+		p, err := f.srv.Remotes.Get(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p.TV.Device
+	}
+
+	gone := newSignIn("Den TV, switched")
+	if _, err := f.db.Exec(`DELETE FROM auth_sessions WHERE id = ?`, gone.ID); err != nil {
+		t.Fatal(err)
+	}
+	if other := newSignIn("Study laptop"); other.ID != gone.ID {
+		t.Fatalf("the row id was not used again (%d, then %d), so this proves nothing", gone.ID, other.ID)
+	}
+	f.srv.carryRemotes(ctx, old.Key, gone)
+	if on := onTV(); on != "Den TV" {
+		t.Errorf("the phone now controls %q", on)
+	}
+	// Nor to a sign-in that is another person's.
+	wrong := newSignIn("Den TV, switched again")
+	wrong.User.ID = f.userID("friend")
+	if err := f.srv.Remotes.Move(ctx, id, remote.TVIdentity{Session: wrong.Key, UserID: wrong.User.ID}); !errors.Is(err, remote.ErrNotPaired) {
+		t.Errorf("moved to another person's sign-in: %v", err)
+	}
+	f.srv.carryRemotes(ctx, old.Key, newSignIn("Den TV, at last"))
+	if on := onTV(); on != "Den TV, at last" {
+		t.Errorf("control: after a switch the phone controls %q", on)
+	}
 }

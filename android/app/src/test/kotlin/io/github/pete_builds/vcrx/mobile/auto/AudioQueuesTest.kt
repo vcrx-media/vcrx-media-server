@@ -1,5 +1,8 @@
 package io.github.pete_builds.vcrx.mobile.auto
 
+import android.content.ContextWrapper
+import androidx.media3.common.MediaItem
+import io.github.pete_builds.vcrx.dlna.DlnaUri
 import io.github.pete_builds.vcrx.net.ApiJson
 import io.github.pete_builds.vcrx.net.AudiobookDetail
 import io.github.pete_builds.vcrx.net.MusicAlbum
@@ -41,6 +44,37 @@ class AudioQueuesTest {
     fun aDownloadedTrackPlaysFromThePhone() {
         val q = play(music, FakePhone(setOf("track:2")), BrowseId.album(4))
         assertEquals(listOf(null, "track:2", null), q.entries.map { it.cacheKey })
+    }
+
+    /** Song 2 has no stream, so the queue holds it only as a download. */
+    @Test
+    fun aDownloadThatFinishesWhileTheAlbumIsAskedForPlaysFromThePhone() {
+        val phone = object : PhoneAudio by FakePhone() {
+            override fun has(key: String) = key == "track:2" && "/api/v1/music/albums/4" in music.asked
+        }
+        assertEquals(listOf(null, "track:2", null), play(music, phone, BrowseId.album(4)).entries.map { it.cacheKey })
+    }
+
+    /** Home network is checked before its files are queued; nobody checked an address the server names. */
+    @Test
+    fun onlyAHomeNetworkQueueKeepsAMarkedAddress() {
+        val lan = "http://192.168.1.50:8200/1.mp3"
+        val marked = "dlna+$lan"
+        val stream = """"stream":{"url":"$marked","protocol":"converted"}"""
+        val server = FakeServer(
+            "/api/v1/music/queue" to """{"tracks":[{"id":1,"title":"Song","album_id":4,$stream}]}""",
+            "/api/v1/audiobooks/books/9/queue" to
+                """{"book_id":9,"title":"The Long Road","duration_s":100,"files":[{"id":1,"duration_s":100,$stream}],"progress":{"position_s":30}}""",
+            "/api/v1/podcasts/episodes/5" to """{"episode":{"id":5,"title":"Part Two","stream_url":"$marked"}}""",
+            "/api/v1/lma/shows/rivers2024" to """{"id":"rivers2024","artist":"The Rivers","tracks":[{"n":1,"stream_url":"$marked"}]}""",
+        )
+        val items = AudioItems(ContextWrapper(null), server.api)
+        for (id in listOf(BrowseId.album(4), BrowseId.book(9), BrowseId.episode(5), BrowseId.lmaTrack("rivers2024", 1))) {
+            val url = items.urlFor(play(server, FakePhone(), id).entries.single())
+            assertEquals("$id opens $url", DlnaUri.Route.Normal, DlnaUri.route(url))
+        }
+        val allowed = items.homeNetworkQueue(listOf(MediaItem.Builder().setMediaId(BrowseId.dlnaTrack(lan)).build()), 0)
+        assertEquals(listOf(marked), allowed?.entries?.map(items::urlFor))
     }
 
     @Test

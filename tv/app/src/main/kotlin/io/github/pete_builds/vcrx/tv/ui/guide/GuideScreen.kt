@@ -52,7 +52,7 @@ import androidx.tv.material3.Text
 import coil3.compose.AsyncImage
 import io.github.pete_builds.vcrx.net.ApiException
 import io.github.pete_builds.vcrx.net.LiveChannel
-import io.github.pete_builds.vcrx.tv.AppGraph
+import io.github.pete_builds.vcrx.net.ServerApi
 import io.github.pete_builds.vcrx.tv.graph
 import io.github.pete_builds.vcrx.tv.live.Guide
 import io.github.pete_builds.vcrx.tv.live.GuideAction
@@ -88,15 +88,20 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** The channels of one entry in the group bar. */
-private class GuideGroup(val id: String, val title: String, val channels: List<LiveChannel>)
+internal class GuideGroup(val id: String, val title: String, val channels: List<LiveChannel>)
 
 /** What the guide holds: the lineup, what is read of it, and where focus is. */
-private class GuideViewModel(private val graph: AppGraph, private val startChannel: Long) : ViewModel() {
+internal class GuideViewModel(
+    private val api: ServerApi,
+    private val startChannel: Long,
+    private val clock: () -> Long = System::currentTimeMillis,
+) : ViewModel() {
     var state by mutableStateOf<LoadState<List<LiveChannel>>>(LoadState.Loading)
         private set
     var groups by mutableStateOf<List<GuideGroup>>(emptyList())
         private set
-    var now by mutableStateOf(System.currentTimeMillis())
+    /** The time the page is drawn for, up to half a minute old: see [ok]. */
+    var now by mutableStateOf(clock())
         private set
     var cursor by mutableStateOf(GuideCursor(row = 0, at = now, view = Guide.slot(now, ZoneId.systemDefault())))
         private set
@@ -126,10 +131,10 @@ private class GuideViewModel(private val graph: AppGraph, private val startChann
         val load = ++loads
         viewModelScope.launch {
             try {
-                val list = graph.api.liveChannels()
+                val list = api.liveChannels()
                 // The groups are extras: without them the grid still lists every channel.
-                val favourites = extra { graph.api.liveFavourites() }?.map { it.id }
-                val recent = extra { graph.api.liveRecent() }?.map { it.id }
+                val favourites = extra { api.liveFavourites() }?.map { it.id }
+                val recent = extra { api.liveRecent() }?.map { it.id }
                 if (load != loads) return@launch
                 extras.take(favourites, recent)
                 val focused = if (placed) channels.getOrNull(cursor.row)?.id else startChannel
@@ -159,10 +164,10 @@ private class GuideViewModel(private val graph: AppGraph, private val startChann
             cache.begin(request)
             viewModelScope.launch {
                 try {
-                    val answer = graph.api.liveGuide(request.channels, request.from, request.to)
-                    cache.loaded(request, answer.channels.associate { it.id to it.programs }, System.currentTimeMillis())
+                    val answer = api.liveGuide(request.channels, request.from, request.to)
+                    cache.loaded(request, answer.channels.associate { it.id to it.programs }, clock())
                 } catch (_: ApiException) {
-                    cache.failed(request, System.currentTimeMillis())
+                    cache.failed(request, clock())
                 }
                 version++
             }
@@ -176,7 +181,7 @@ private class GuideViewModel(private val graph: AppGraph, private val startChann
     }
 
     fun tick() {
-        now = System.currentTimeMillis()
+        now = clock()
         cursor = Guide.settle(cursor, channels.size, rows, now, zone)
         fetch()
     }
@@ -187,8 +192,11 @@ private class GuideViewModel(private val graph: AppGraph, private val startChann
         cursor = Guide.settle(cursor, channels.size, rows, now, zone)
     }
 
+    /** What OK does on [cell], by the time of the press: a programme that has just begun plays. */
+    fun ok(cell: GuideCell?): GuideAction = Guide.action(cell, clock())
+
     fun press(key: GuideKey) {
-        now = System.currentTimeMillis()
+        now = clock()
         val moved = Guide.move(cursor, key, channels.size, rows, groups.map { it.id }, now, zone, line)
         cursor = if (moved.group != cursor.group) {
             // Another group: stay on the same channel when it has it.
@@ -216,7 +224,7 @@ private const val FETCH_DELAY_MS = 200L
  */
 @Composable
 fun GuideScreen(channelId: Long) {
-    val vm = graphViewModel(key = "guide") { GuideViewModel(it, channelId) }
+    val vm = graphViewModel(key = "guide") { GuideViewModel(it.api, channelId) }
     LifecycleResumeEffect(vm) {
         vm.load(quiet = vm.state is LoadState.Ready)
         onPauseOrDispose { }
@@ -276,7 +284,7 @@ private fun Grid(vm: GuideViewModel) {
                 }
                 // OK acts on release, so the press does not carry into what it opens.
                 if (ok.released(down, event.nativeKeyEvent.repeatCount)) {
-                    when (Guide.action(focused, vm.now)) {
+                    when (vm.ok(focused)) {
                         GuideAction.Tune -> channel?.let(watch)
                         GuideAction.Details -> if (channel != null && focused != null) details = channel to focused
                         GuideAction.Retry -> vm.retry()
