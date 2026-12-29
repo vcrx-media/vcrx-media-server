@@ -192,7 +192,8 @@ final class PlaybackTests: PlaybackTestCase {
         // A phone shows part of the list, and the rest does not exist until it is scrolled to.
         for _ in 0..<8 where !film.waitForExistence(timeout: 5) { app.swipeUp() }
         try must(film.exists, "\(title) is not in the list")
-        for _ in 0..<8 where !film.isHittable { app.swipeUp() }
+        // A row at the bottom edge lies under the system's own gesture, which can take the tap.
+        for _ in 0..<8 where !film.isHittable || film.frame.maxY > app.frame.maxY - 60 { app.swipeUp() }
         film.tap()
         try must(app.staticTexts["position"].waitForExistence(timeout: 30), "the player did not open")
     }
