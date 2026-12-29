@@ -1,5 +1,6 @@
 package io.github.pete_builds.vcrx.remote
 
+import android.os.SystemClock
 import io.github.pete_builds.vcrx.net.ApiException
 import io.github.pete_builds.vcrx.net.ApiJson
 import io.github.pete_builds.vcrx.net.REMOTE_EVENTS
@@ -21,11 +22,14 @@ import kotlinx.serialization.Serializable
  * them. [run] keeps [devices] fresh and is cancelled when the remote leaves the
  * screen. Every other call throws [ApiException], whose message can be shown.
  */
-class RemoteController(private val api: ServerApi, clock: () -> Long = System::currentTimeMillis) {
+class RemoteController(private val api: ServerApi, clock: () -> Long = SystemClock::elapsedRealtime) {
     private val time = ServerClock(clock)
     private val current = MutableStateFlow<List<RemoteDevice>>(emptyList())
     private val connected = MutableStateFlow(false)
-    private val link = RemoteLink({ api.events(REMOTE_EVENTS) }, { connected.value = it })
+    private val link = RemoteLink({ api.events(REMOTE_EVENTS) }, { up ->
+        connected.value = up
+        if (!up) time.lost()
+    })
 
     /** One lock per TV: a press goes once the one before it is answered, which keeps their order. */
     private val lanes = ConcurrentHashMap<Long, Mutex>()
@@ -60,15 +64,19 @@ class RemoteController(private val api: ServerApi, clock: () -> Long = System::c
 
     /**
      * Sends one press. [command] needs only its type and values. One that waited
-     * more than five seconds for those before it is dropped, not sent late.
+     * more than five seconds for those before it is dropped, not sent late. A
+     * screen that keeps a press waiting itself has it [pressed] first.
      */
     suspend fun send(deviceId: Long, command: RemoteCommand) {
-        val stamped = command.copy(id = newId(), expiresAt = time.now() + PRESS_MS)
+        val stamped = if (command.id.isEmpty()) pressed(command) else command
         lanes.getOrPut(deviceId) { Mutex() }.withLock {
             if (time.now() >= stamped.expiresAt) return
             once(stamped.expiresAt, mustAnswer = false) { api.remoteCommand(deviceId, stamped) }
         }
     }
+
+    /** [command] as pressed now: its five seconds begin here, not when it is sent. */
+    fun pressed(command: RemoteCommand): RemoteCommand = command.copy(id = newId(), expiresAt = time.now() + PRESS_MS)
 
     /**
      * Starts a title on a TV and returns once it plays there. With no position the

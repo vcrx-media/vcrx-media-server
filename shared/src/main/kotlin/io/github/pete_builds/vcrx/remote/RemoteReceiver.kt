@@ -1,5 +1,6 @@
 package io.github.pete_builds.vcrx.remote
 
+import android.os.SystemClock
 import io.github.pete_builds.vcrx.net.ApiException
 import io.github.pete_builds.vcrx.net.ApiJson
 import io.github.pete_builds.vcrx.net.ServerApi
@@ -44,12 +45,15 @@ interface RemoteTarget {
 class RemoteReceiver(
     private val api: ServerApi,
     private val target: RemoteTarget,
-    clock: () -> Long = System::currentTimeMillis,
+    clock: () -> Long = SystemClock::elapsedRealtime,
 ) {
     private val time = ServerClock(clock)
     private val paired = MutableStateFlow<List<RemotePhone>>(emptyList())
     private val connected = MutableStateFlow(false)
-    private val link = RemoteLink({ api.events(TV_EVENTS) }, { connected.value = it })
+    private val link = RemoteLink({ api.events(TV_EVENTS) }, { up ->
+        connected.value = up
+        if (!up) time.lost()
+    })
     private val change = Channel<Unit>(Channel.CONFLATED)
 
     val phones: StateFlow<List<RemotePhone>> get() = paired
