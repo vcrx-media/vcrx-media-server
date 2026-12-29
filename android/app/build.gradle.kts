@@ -122,6 +122,7 @@ dependencies {
     implementation(libs.kotlinx.coroutines.guava)
 
     testImplementation(libs.junit)
+    testImplementation(libs.arch.core.runtime)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.snakeyaml)
 }

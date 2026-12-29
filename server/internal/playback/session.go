@@ -713,11 +713,23 @@ func (s *Service) SweepStale(ctx context.Context) (int64, error) {
 	return res.RowsAffected()
 }
 
+// KeepAlive keeps an open session from SweepStale while its stream is being
+// read by something that reports no events. It credits no watching.
+func (s *Service) KeepAlive(ctx context.Context, sessionID string) error {
+	now := s.now()
+	_, err := s.DB.ExecContext(ctx, `UPDATE playback_sessions SET last_event_at = ? WHERE id = ? AND ended_at IS NULL AND last_event_at < ?`,
+		now.UnixMilli(), sessionID, now.Add(-time.Minute).UnixMilli())
+	return err
+}
+
 // StreamSession is what the converted-stream endpoints need from a session.
 type StreamSession struct {
-	VersionID int64
-	Decision  string
-	Caps      Capabilities
+	// ItemID and AuthSessionID (the sign-in that started it, 0 once that has
+	// ended) are set by ForStream only.
+	ItemID, AuthSessionID int64
+	VersionID             int64
+	Decision              string
+	Caps                  Capabilities
 	// BurnSubtitleID is the picture subtitle drawn into the stream, 0 for none.
 	BurnSubtitleID int64
 	Ended          bool
@@ -732,18 +744,19 @@ type StreamSession struct {
 // ForStream loads a session the user owns for its converted stream.
 func (s *Service) ForStream(ctx context.Context, userID int64, sessionID string) (StreamSession, error) {
 	var out StreamSession
-	var vid, xid sql.NullInt64
+	var iid, vid, xid, aid sql.NullInt64
 	var caps sql.NullString
 	var ended sql.NullInt64
-	err := s.DB.QueryRowContext(ctx, `SELECT version_id, extra_id, decision, capabilities, ended_at, terminated_message FROM playback_sessions
-		WHERE id = ? AND user_id = ?`, sessionID, userID).Scan(&vid, &xid, &out.Decision, &caps, &ended, &out.Terminated)
+	err := s.DB.QueryRowContext(ctx, `SELECT item_id, version_id, extra_id, decision, capabilities, ended_at, terminated_message, auth_session_id
+		FROM playback_sessions WHERE id = ? AND user_id = ?`, sessionID, userID).Scan(&iid, &vid, &xid, &out.Decision, &caps, &ended, &out.Terminated, &aid)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && !vid.Valid && !xid.Valid) {
 		return out, ErrSessionNotFound
 	}
 	if err != nil {
 		return out, err
 	}
-	out.VersionID, out.ExtraID, out.Ended = vid.Int64, xid.Int64, ended.Valid
+	out.ItemID, out.VersionID, out.ExtraID, out.Ended = iid.Int64, vid.Int64, xid.Int64, ended.Valid
+	out.AuthSessionID = aid.Int64
 	if caps.Valid {
 		var stored sessionCaps
 		_ = json.Unmarshal([]byte(caps.String), &stored)

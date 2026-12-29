@@ -55,6 +55,9 @@ export function icon(name) {
     up: "M7.4 15.4 12 10.8l4.6 4.6L18 14l-6-6-6 6z",
     down: "M7.4 8.6 12 13.2l4.6-4.6L18 10l-6 6-6-6z",
     grip: "M9 4h2v2H9zm4 0h2v2h-2zM9 9h2v2H9zm4 0h2v2h-2zm-4 5h2v2H9zm4 0h2v2h-2zm-4 5h2v2H9zm4 0h2v2h-2z",
+    // A TV remote: the case, its round pad, and two buttons.
+    remote: "M9 1h6a2 2 0 0 1 2 2v18a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2V3a2 2 0 0 1 2-2zm3 3a3 3 0 1 0 0 6 3 3 0 0 0 0-6zm-1.5 9v2h3v-2zm0 4v2h3v-2z",
+    phone: "M8 1h8a2 2 0 0 1 2 2v18a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V3a2 2 0 0 1 2-2zm0 3v14h8V4zm3 15.5v1.5h2v-1.5z",
     // The phone tab bar.
     home: "M12 3 2 12h3v8h5v-6h4v6h5v-8h3z",
     search: "M15.5 14h-.8l-.3-.3A6.5 6.5 0 1 0 14 15.5l.3.3v.8l5 5 1.5-1.5zm-6 0a4.5 4.5 0 1 1 0-9 4.5 4.5 0 0 1 0 9z",
@@ -70,11 +73,12 @@ export function icon(name) {
     replay: "M12 5V1L7 6l5 5V7a6 6 0 1 1-6 6H4a8 8 0 1 0 8-8z",
     forward: "M12 5V1l5 5-5 5V7a6 6 0 1 0 6 6h2a8 8 0 1 1-8-8z",
     pause: "M6 5h4v14H6zm8 0h4v14h-4z",
+    next: "M6 5v14l9-7zm10 0h3v14h-3z",
     fullscreen: "M7 14H5v5h5v-2H7zm-2-4h2V7h3V5H5zm12 7h-3v2h5v-5h-2zM14 5v2h3v3h2V5z",
     volume: "M3 9v6h4l5 5V4L7 9zm13.5 3A4.5 4.5 0 0 0 14 8v8a4.5 4.5 0 0 0 2.5-4zM14 3.2v2.1a7 7 0 0 1 0 13.4v2.1a9 9 0 0 0 0-17.6z",
     muted: "M16.5 12A4.5 4.5 0 0 0 14 8v2.2l2.5 2.5zm2.5 0c0 .9-.2 1.8-.5 2.6l1.5 1.5A9 9 0 0 0 14 3.2v2.1a7 7 0 0 1 5 6.7zM4.3 3 3 4.3 7.7 9H3v6h4l5 5v-6.7l4.3 4.2c-.7.5-1.4.9-2.3 1.2v2.1a9 9 0 0 0 3.7-1.8l2 2 1.3-1.3-9-9zM12 4 9.9 6.1 12 8.2z",
   };
-  return s("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" }, s("path", { d: paths[name], "fill-rule": name === "tape" ? "evenodd" : null }));
+  return s("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" }, s("path", { d: paths[name], "fill-rule": ["tape", "remote", "phone"].includes(name) ? "evenodd" : null }));
 }
 
 export function clock(ms) {

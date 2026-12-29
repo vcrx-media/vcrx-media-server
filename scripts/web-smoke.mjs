@@ -12,14 +12,16 @@
 // loading cursor left showing once a page has loaded or not shown, a
 // Continue Watching Remove control that does not remove, a
 // keyboard shortcuts list that does not open, a Home feature whose Play does
-// not play, season tabs that do not switch, a phone menu that does not open,
+// not play, a What should we watch page that finds nothing by keyboard, repeats a
+// title or loses its picks, season tabs that do not switch, a phone menu that does not open,
 // Home rows missing (the Halloween row, with the dev server's fixed date),
 // a Customize Home editor that does not hide or move a row, or an invited
 // device that is not signed in by its invite, sees past its scope, reaches
 // the profile picker, or survives being revoked, or a lent tape whose card does
 // not print or decode to its invite, whose borrower sees more than the one
 // title or cannot play it, whose owner can still play it, or whose borrower
-// is not told "Be kind, rewind." when it comes back, or music that stops when
+// is not told "Be kind, rewind." when it comes back, or a phone remote that
+// does not control a TV (scripts/web-smoke-remote.mjs), or music that stops when
 // the page changes, or a podcast or audiobook dashboard missing a row, a
 // Popular subscribe that does not stick, or a search sent twice; and, given a second dev server, a friend's server that
 // does not link, badge its titles on Home, play through this one, or leave
@@ -43,10 +45,12 @@
 // CHROME may name the browser binary. Talks to Chrome over --remote-debugging-pipe,
 // so it needs nothing beyond Node 20 and Chrome.
 
+import { phoneRemote } from "./web-smoke-remote.mjs";
 import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { picksGuards } from "./smoke-picks.mjs";
 import { guideChecks } from "./smoke-guide.mjs";
 
 const base = (process.argv[2] || "http://127.0.0.1:3751").replace(/\/$/, "");
@@ -270,6 +274,7 @@ async function main() {
     ["/settings/users", ".user-summary"],
     ["/settings/home", ".layout-list li"],
     ["/row/trending", ".grid .card"],
+    ["/picks", ".pick-form"],
     ["/settings/newsletter", ".newsletter-form"],
     // DLNA: off on the dev server; the form lists every library to tick.
     ["/settings/dlna", ".dlna-form .dlna-libraries input[type=checkbox]"],
@@ -782,6 +787,8 @@ async function main() {
     if (!/^#\/play\/\d+/.test(went)) fail("home feature", `Play went to ${went}`);
   }
   if (exceptions.length) fail("home feature", `threw: ${exceptions[0]}`);
+
+  await whatToWatch(s, evaluate, press, { reset: () => { exceptions = []; }, first: () => exceptions[0] });
 
   // A show's seasons are tabs: the open one lists its episodes, and the arrow
   // keys move to the next season and list that one's.
@@ -1457,6 +1464,9 @@ async function main() {
   await dlnaSettings(s, evaluate);
   await updateSettings(s, evaluate);
   await profilePicker(s, evaluate, () => exceptions, (v) => { exceptions = v; });
+  await watchTogether(s, evaluate, () => exceptions, (v) => { exceptions = v; });
+  exceptions = [];
+  await picksGuards({ s, base, evaluate, fail, helpers: picksHelpers, exceptions: () => exceptions });
   await inviteLoop(s, evaluate, () => exceptions, (v) => { exceptions = v; });
   await invitedListening(s, evaluate, ids);
   if (peer) await friendsLoop(s, evaluate, () => exceptions, (v) => { exceptions = v; });
@@ -1571,6 +1581,8 @@ async function main() {
     }
   }
   await lendLoop(s, evaluate, ids, () => exceptions, (v) => { exceptions = v; });
+  exceptions = [];
+  await phoneRemote({ s, evaluate, base, movie: ids.direct || ids.movie, fail, exceptions: () => exceptions });
 }
 
 // What Home asks of the server: opened with an empty browser cache, then again.
@@ -1624,6 +1636,126 @@ async function homeCost(s, evaluate) {
 // loaded before the first ended, so the hand-over is near gapless; Space
 // pauses and plays; the lock screen gets the track; the listen reaches
 // Activity; a track Chrome cannot decode (ALAC) plays converted.
+// "What should we watch?", from the card on Home: a mood chosen with the arrow
+// keys and Enter gives picks with reasons; Show me others never repeats one and
+// ends in Start again; Not this takes a title out until Undo; coming back from
+// a title finds the same picks; and a failed request can be tried again.
+const picksHelpers = `
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const until = async (fn) => { for (let i = 0; i < 40 && !fn(); i++) await sleep(150); return fn(); };
+  const cards = () => [...document.querySelectorAll(".pick[data-item]")];
+  const shown = () => cards().map((c) => c.dataset.item);
+  const button = (text) => [...document.querySelectorAll(".picks button")].find((b) => b.innerText.trim() === text);
+  const answered = async (press) => { press(); await sleep(50); return until(() => !document.querySelector(".picks .skeleton") && document.querySelector(".picks h1")); };`;
+
+async function whatToWatch(s, evaluate, press, ex) {
+  console.log("what should we watch");
+  ex.reset();
+  const bad = (what) => fail("what should we watch", what);
+  await s("Page.navigate", { url: `${base}/#/` });
+  const opened = await evaluate(`${picksHelpers}
+    const a = await until(() => document.querySelector(".picks-entry"));
+    if (!a) return "Home has no way in";
+    a.click();
+    const mood = await until(() => document.querySelector('input[name="pick-mood"]:checked'));
+    if (!mood) return "the page shows no choices";
+    mood.focus();
+    return "";`);
+  if (opened) return bad(opened);
+  await press("ArrowRight", "ArrowRight", 39);
+  await press("Enter", "Enter", 13, "\r");
+  const first = await evaluate(`${picksHelpers}
+    await until(() => cards().length);
+    return { ids: shown(), lead: (document.querySelector(".pick-lead") || {}).innerText, focus: document.activeElement.tagName,
+      bare: cards().filter((c) => !c.querySelector(".pick-reasons li") || !c.querySelector(".btn-primary")).length };`);
+  if (!first.ids.length) return bad(`the keyboard found nothing (${first.lead})`);
+  if (!/Funny/.test(first.lead)) bad(`the answer says it is for "${first.lead}", want Funny`);
+  if (first.focus !== "H1") bad(`focus is on ${first.focus} after the answer, want its heading`);
+  if (first.bare) bad(`${first.bare} pick(s) without a reason or Play`);
+
+  const more = await evaluate(`${picksHelpers}
+    await answered(() => button("Change choices").click());
+    document.querySelector('input[name="pick-mood"][value=""]').click();
+    await answered(() => button("Find something").click());
+    const all = [...shown()];
+    for (let i = 0; i < 20 && button("Show me others"); i++) {
+      await answered(() => button("Show me others").click());
+      all.push(...shown());
+    }
+    const ended = !!button("Start again");
+    if (ended) await answered(() => button("Start again").click());
+    return { n: all.length, unique: new Set(all).size, ended, again: shown().length };`);
+  if (more.unique !== more.n) bad(`Show me others repeated a title: ${more.n} shown, ${more.unique} different`);
+  if (more.n < 6) bad(`only ${more.n} titles in all`);
+  if (!more.ended || !more.again) bad("running out did not offer Start again, or it found nothing");
+
+  const gone = await evaluate(`${picksHelpers}
+    const list = async () => (await (await fetch("/api/v1/picks/dismissed")).json()).items.map((i) => String(i.id));
+    const before = shown();
+    cards()[0].querySelector('[aria-label^="Not this"]').click();
+    await until(() => document.querySelector(".pick-gone"));
+    const mid = { shown: shown(), listed: (await list()).includes(before[0]), focus: document.activeElement.innerText };
+    document.activeElement.click();
+    await until(() => shown().length === before.length);
+    const back = { same: String(shown()) === String(before), listed: (await list()).includes(before[0]) };
+    location.hash = "#/item/" + before[0];
+    await until(() => document.querySelector(".hero h1"));
+    history.back();
+    await until(() => cards().length);
+    return { before, mid, back, returned: String(shown()) === String(before) };`);
+  if (gone.mid.shown.includes(gone.before[0]) || !gone.mid.listed) bad("Not this did not take the title out");
+  if (gone.mid.focus !== "Undo") bad(`after Not this, focus is on "${gone.mid.focus}", want Undo`);
+  if (!gone.back.same || gone.back.listed) bad("Undo did not bring the title back");
+  if (!gone.returned) bad("coming back from a title lost the picks");
+
+  const retry = await evaluate(`${picksHelpers}
+    const real = window.fetch;
+    window.fetch = (u, o) => (String(u).endsWith("/picks") ? Promise.reject(new TypeError("offline")) : real(u, o));
+    await answered(() => button("Change choices").click());
+    button("Find something").click();
+    const box = await until(() => document.querySelector(".picks .error-box"));
+    window.fetch = real;
+    if (!box) return "a failed request showed no error";
+    button("Try again").click();
+    return (await until(() => cards().length)) ? "" : "Try again found nothing";`);
+  if (retry) bad(retry);
+  if (ex.first()) bad(`threw: ${ex.first()}`);
+}
+
+// Watching together: a kid's profile an admin has shared can be included, and
+// then only titles it may see are picked. Runs after profilePicker, which makes
+// the kid.
+async function watchTogether(s, evaluate, getExceptions, setExceptions) {
+  console.log("what should we watch, together");
+  setExceptions([]);
+  await s("Page.navigate", { url: `${base}/#/` });
+  const res = await evaluate(`${picksHelpers}
+    const call = (p, method = "GET", body) => fetch("/api/v1" + p, { method, body: body && JSON.stringify(body),
+      headers: { "X-VCRX-Client": "web", "Content-Type": "application/json" } }).then((r) => (r.status === 204 ? null : r.json()));
+    const kid = (await call("/admin/profiles")).profiles.find((p) => p.username === "Smoke Kid");
+    const name = () => [...document.querySelectorAll(".pick-people label")].find((l) => l.innerText.includes("Smoke Kid"));
+    const visit = async () => { location.hash = "#/"; await until(() => document.querySelector(".picks-entry")); location.hash = "#/picks"; await until(() => document.querySelector(".picks h1")); if (button("Change choices")) button("Change choices").click(); };
+    await visit();
+    if (name()) return { why: "a profile nobody shared is offered" };
+    await call("/admin/profiles/" + kid.id, "PUT", { shared_picks: true });
+    await visit();
+    if (!name()) return { why: "the shared kid's profile is not offered" };
+    name().click();
+    await answered(() => button("Find something").click());
+    const ratings = [];
+    for (const id of shown()) ratings.push((await call("/items/" + id)).content_rating || "none");
+    const lead = document.querySelector(".pick-lead").innerText;
+    await call("/admin/profiles/" + kid.id, "PUT", { shared_picks: false });
+    await visit();
+    return { ratings, lead, still: !!name() };`);
+  const bad = (what) => fail("watching together", what);
+  if (res.why) return bad(res.why);
+  if (!res.ratings.length || res.ratings.some((r) => !["G", "PG", "TV-G", "TV-PG", "TV-Y", "TV-Y7"].includes(r))) bad(`with a kid (PG), picks are rated ${res.ratings.join(", ") || "nothing at all"}`);
+  if (!res.lead.includes("With Smoke Kid")) bad(`the answer does not say who it is with: ${res.lead}`);
+  if (res.still) bad("the profile is still offered after sharing was turned off");
+  if (getExceptions().length) bad(`threw: ${getExceptions()[0]}`);
+}
+
 async function music(s, evaluate, press, ids, ex) {
   if (!ids.music || !ids.liveAlbum) {
     fail("music", "no music library with a live show (run against scripts/dev-server.sh)");
@@ -3590,7 +3722,7 @@ if (failures.length) {
   process.exit(1);
 }
 console.log("\nweb-smoke: every page, every playback path (HLS included), Continue Watching removal, search as you type, the shortcuts list, " +
-  "the Home feature and rows, Customize Home, season tabs, the manifest and icons, the phone tab bar and Back, the History section, the trailer, extras and theme music, " +
-  "Skip Intro and Next Episode, the invite and pairing loop, lending a tape, music (playing across pages, gapless hand-over, Space), audiobooks (chapters, speed, saved place, Continue listening, the dashboard), " +
+  "the Home feature and rows, What should we watch, Customize Home, season tabs, the manifest and icons, the phone tab bar and Back, the History section, the trailer, extras and theme music, " +
+  "Skip Intro and Next Episode, the invite and pairing loop, lending a tape, the phone remote, music (playing across pages, gapless hand-over, Space), audiobooks (chapters, speed, saved place, Continue listening, the dashboard), " +
   "podcasts (subscribe by URL, play through VCRX, speed, saved place, the dashboard with search, Popular and search off), the Live Music Archive (search, a band's year, a show, a track through VCRX)" +
   (peer ? ", and linking, badging, playing and unlinking a friend's server" : "") + " passed");

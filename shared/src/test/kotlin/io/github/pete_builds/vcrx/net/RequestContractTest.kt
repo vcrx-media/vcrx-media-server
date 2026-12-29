@@ -1,5 +1,8 @@
 package io.github.pete_builds.vcrx.net
 
+import io.github.pete_builds.vcrx.remote.RemoteCommand
+import io.github.pete_builds.vcrx.remote.RemoteDevices
+import io.github.pete_builds.vcrx.remote.TvCode
 import java.io.File
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.KSerializer
@@ -50,6 +53,11 @@ class RequestContractTest {
         Body("put", "/api/v1/podcasts/categories", PodcastCategoriesRequest.serializer()),
         Body("put", "/api/v1/podcasts/episodes/{episode_id}/progress", PodcastProgressRequest.serializer()),
         Body("put", "/api/v1/podcasts/episodes/{episode_id}/played", PodcastPlayedRequest.serializer()),
+        Body("post", "/api/v1/remote/pair", RemotePairRequest.serializer()),
+        Body("post", "/api/v1/remote/devices/{pairing_id}/commands", RemoteCommand.serializer()),
+        Body("post", "/api/v1/remote/devices/{pairing_id}/transfer", RemoteTransferRequest.serializer()),
+        Body("put", "/api/v1/remote/tv/state", TvReport.serializer()),
+        Body("post", "/api/v1/remote/tv/results", TvResultRequest.serializer()),
     )
 
     /** What an answer decodes into: the operation, its status, and the class read from it. */
@@ -84,7 +92,16 @@ class RequestContractTest {
         Answer("put", "/api/v1/podcasts/episodes/{episode_id}/progress", "200", PodcastProgress.serializer()),
         Answer("put", "/api/v1/podcasts/episodes/{episode_id}/played", "200", PodcastProgress.serializer()),
         Answer("post", "/api/v1/podcasts/opml", "200", OpmlImportResult.serializer()),
+        Answer("get", "/api/v1/remote/devices", "200", RemoteDevices.serializer(), shared = detailsOnly("RemoteDevices.devices[].playback.item")),
+        Answer("post", "/api/v1/remote/pair", "201", RemotePairAnswer.serializer(), shared = detailsOnly("RemotePairAnswer.device.playback.item")),
+        Answer("post", "/api/v1/remote/tv/code", "200", TvCode.serializer()),
     )
+
+    /** A title's page and a title in a list share Item; only the page carries these. */
+    private fun detailsOnly(item: String): Set<String> = (
+        "cast collections content_rating countries crew directors extras genres next_episode overview premiere_date " +
+            "rating_votes ratings studios tagline theme_music trailer versions writers"
+        ).split(" ").map { "$item.$it" }.toSet()
 
     /** The OPML import goes up as the raw file; the type it is sent as must be one the route takes. */
     @Test

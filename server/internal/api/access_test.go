@@ -621,6 +621,66 @@ func (w *walkFixture) probes(sessions []string, adminSession, listen, bookListen
 	return append(ps, w.videoProbes(sessions, adminSession)...)
 }
 
+// castable opens the same title as session for a client that plays HLS: the
+// walk's own sessions play fragmented MP4, and those get no ticket.
+func (w *walkFixture) castable(session string) string {
+	w.t.Helper()
+	var item, version, extra *int64
+	if err := w.db.QueryRow(`SELECT item_id, version_id, extra_id FROM playback_sessions WHERE id = ?`, session).Scan(&item, &version, &extra); err != nil {
+		w.t.Fatal(err)
+	}
+	body := map[string]any{"item_id": item, "version_id": version, "capabilities": safariCaps()}
+	if extra != nil {
+		body = map[string]any{"extra_id": extra, "capabilities": safariCaps()}
+	}
+	var out hlsSession
+	r := w.do("POST", "/api/v1/playback/sessions", w.friendTok, body)
+	r.json(w.t, &out)
+	if r.code != 201 || out.Stream.Protocol != "hls" {
+		w.t.Fatalf("a session to cast: %d %s", r.code, r.body)
+	}
+	return out.SessionID
+}
+
+// castProbes read the friend's sessions with tickets made while their policy
+// was open: a ticket carries no permission of its own.
+func (w *walkFixture) castProbes(watched []string) []probe {
+	var sessions []string
+	for _, s := range watched {
+		sessions = append(sessions, w.castable(s))
+	}
+	var ps []probe
+	ticket := func(session string) string {
+		var out struct {
+			BaseURL string `json:"base_url"`
+		}
+		if r := w.do("POST", "/api/v1/playback/sessions/"+session+"/cast", w.friendTok, nil); r.code != 201 {
+			w.t.Fatalf("ticket: %d %s", r.code, r.body)
+		} else {
+			r.json(w.t, &out)
+		}
+		return strings.TrimPrefix(out.BaseURL, castPrefix)
+	}
+	for _, s := range sessions {
+		tk := ticket(s)
+		ps = append(ps, at("POST /api/v1/playback/sessions/{session_id}/cast", s),
+			at("GET /api/v1/cast/{ticket}/file", tk).past("This session is converted"),
+			at("GET /api/v1/cast/{ticket}/hls/{run}/index.m3u8", tk, "1").past("stream has ended"),
+			at("GET /api/v1/cast/{ticket}/hls/{run}/{segment}", tk, "1", "seg-00001.m4s").past("No such segment"))
+	}
+	for i, v := range w.hiddenVersions {
+		ps = append(ps, at("GET /api/v1/cast/{ticket}/subtitles/{stream_id}", ticket(w.sessionOn(sessions, "version_id", v)), w.hiddenSubs[i]))
+	}
+	for _, id := range []int64{w.vaultMovie, w.horrorMovie, w.ratedMovie} {
+		ps = append(ps, at("GET /api/v1/cast/{ticket}/artwork/{kind}", ticket(w.sessionOn(sessions, "item_id", id)), "poster"))
+	}
+	// A trailer's picture is its film's.
+	for _, x := range w.hiddenExtras[:2] {
+		ps = append(ps, at("GET /api/v1/cast/{ticket}/artwork/{kind}", ticket(w.sessionOn(sessions, "extra_id", x)), "poster"))
+	}
+	return ps
+}
+
 // subscribePodcasts subscribes the friend, while their policy is open, to a
 // show marked explicit. The admin subscribes too, so the friend's own
 // unsubscribe probe leaves the show on the server for the friend to come back.
@@ -979,6 +1039,9 @@ func (w *walkFixture) videoProbes(sessions []string, adminSession string) []prob
 		sessionProbes(s, "")
 	}
 	sessionProbes(adminSession, f.adminTok)
+	if !w.isToken() {
+		ps = append(ps, w.castProbes(sessions)...)
+	}
 	for _, route := range []string{"GET /api/v1/libraries/{library_id}/items", "GET /api/v1/libraries/{library_id}/collections",
 		"GET /api/v1/libraries/{library_id}/filters"} {
 		ps = append(ps, at(route, w.vault))
@@ -1080,9 +1143,9 @@ func checkCoverage(t *testing.T, routes []route, ps []probe, kind string) {
 				t.Errorf("%s says it is probed in the walk as the peer, but no probe calls it", key)
 			}
 			continue
-		case accounts:
+		case accounts, castTicketOnly:
 			if kind == "token" || kind == "peer" {
-				continue // refused outright; checked in the walk
+				continue // refused outright, so no ticket either; checked in the walk
 			}
 		case friendsServers:
 			if friendsServerRoutes[key] == "" {

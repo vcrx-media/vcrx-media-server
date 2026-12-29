@@ -85,6 +85,7 @@ enum class SettingsPage(val title: String) {
     Video("Video"),
     Home("Home screen"),
     Account("Account and server"),
+    Updates("App updates"),
     About("About and diagnostics"),
 }
 
@@ -97,6 +98,7 @@ fun SettingsScreen(page: String) {
         SettingsPage.Video -> VideoSettings()
         SettingsPage.Home -> HomeSettings()
         SettingsPage.Account -> AccountSettings()
+        SettingsPage.Updates -> UpdateSettings()
         SettingsPage.About -> AboutScreen()
     }
 }
@@ -117,7 +119,7 @@ private val deviceLanguage: String get() = Locale.getDefault().language
  * takes focus when the page opens. The TV screen is 960dp wide; [width] leaves room.
  */
 @Composable
-private fun SettingsPageFrame(
+internal fun SettingsPageFrame(
     title: String,
     modifier: Modifier = Modifier,
     width: Dp = 760.dp,
@@ -618,7 +620,7 @@ fun summary(page: SettingsPage, prefs: Preferences): String = when (page) {
     }
     SettingsPage.Home -> if (prefs.home.hidden.isEmpty()) "All rows shown" else "${prefs.home.hidden.size} hidden"
     SettingsPage.Account -> ""
-    SettingsPage.About -> ""
+    SettingsPage.Updates, SettingsPage.About -> ""
 }
 
 /** The description each category shows when focused. */
@@ -629,5 +631,6 @@ fun pageHelp(page: SettingsPage): String = when (page) {
     SettingsPage.Video -> "HDR and Dolby Vision, for a TV that shows them badly."
     SettingsPage.Home -> "Which rows Home shows, and in what order."
     SettingsPage.Account -> "Who is signed in, switch user, change the server."
+    SettingsPage.Updates -> "A newer version of this app, from your server."
     SettingsPage.About -> "Versions, what this TV decodes, speed test, image cache."
 }

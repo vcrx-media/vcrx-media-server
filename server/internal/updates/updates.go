@@ -553,12 +553,18 @@ func (s *Service) Status() Status {
 			out.Update = st.Finished
 		}
 	}
-	// Turned off, or on another channel, the last check's release is not news.
-	if set.Enabled && st.Latest != nil && (set.Prerelease || !st.Latest.Prerelease) {
-		out.Latest, out.AppsPending = st.Latest, st.AppsPending
-		if latest, ok := parseVersion(st.Latest.Version); ok && known {
+	latest, pending := st.Latest, st.AppsPending
+	if latest != nil && latest.Prerelease && !set.Prerelease {
+		// Test releases were turned off since the check. What is pending is the
+		// test release's too.
+		latest, pending = st.Finished, false
+	}
+	// Turned off, the last check's release is not news.
+	if set.Enabled && latest != nil {
+		out.Latest, out.AppsPending = latest, pending
+		if v, ok := parseVersion(latest.Version); ok && known {
 			out.Server = "current"
-			if latest.compare(have) > 0 {
+			if v.compare(have) > 0 {
 				out.Server = "available"
 			}
 		}

@@ -86,6 +86,8 @@ android {
 
     testOptions {
         unitTests.isReturnDefaultValues = true
+        // The app's own fonts, for the tests that lay out a screen.
+        unitTests.isIncludeAndroidResources = true
     }
 }
 
@@ -94,7 +96,15 @@ android {
 // (tv/Dockerfile, build context "openapi"), so this path holds there too.
 val openApiSpec: File = rootProject.file("../server/api/openapi.yaml")
 
+// The Android that Robolectric runs, fetched with the other dependencies: on its own
+// it would download it while the tests run, and the Docker build tests offline.
+val robolectricAndroid: Configuration by configurations.creating
+
 tasks.withType<Test>().configureEach {
+    val android = robolectricAndroid.incoming.files
+    inputs.files(android).withPathSensitivity(PathSensitivity.NONE).withPropertyName("robolectricAndroid")
+    systemProperty("robolectric.offline", "true")
+    doFirst { systemProperty("robolectric.dependency.dir", android.singleFile.parent) }
     inputs.file(openApiSpec).withPathSensitivity(PathSensitivity.NONE).withPropertyName("openApiSpec")
     systemProperty("vcrx.openapi", openApiSpec.absolutePath)
     testLogging {
@@ -132,4 +142,6 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.snakeyaml)
+    testImplementation(libs.robolectric)
+    robolectricAndroid(libs.robolectric.android)
 }
