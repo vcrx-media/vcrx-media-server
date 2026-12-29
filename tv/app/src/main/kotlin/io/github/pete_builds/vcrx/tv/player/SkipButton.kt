@@ -19,14 +19,9 @@ import io.github.pete_builds.vcrx.tv.settings.SkipIntroMode
 import io.github.pete_builds.vcrx.tv.ui.components.BrandButton
 import kotlinx.coroutines.launch
 
-/** The keys that press the Skip button while it shows. */
-fun isSelect(keyCode: Int): Boolean =
-    keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER || keyCode == android.view.KeyEvent.KEYCODE_ENTER ||
-        keyCode == android.view.KeyEvent.KEYCODE_NUMPAD_ENTER
-
 /**
  * The Skip button, bottom right, above the progress bar. It takes focus when it
- * appears, so one press of OK skips (the controller also routes OK to it while the
+ * appears, so one press of OK skips ([RemoteKeys] also routes OK to it while the
  * controls are hidden). An auto action runs once per marker kind per playback.
  */
 @Composable
