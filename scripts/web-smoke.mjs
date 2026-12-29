@@ -1272,6 +1272,66 @@ async function main() {
     if (exceptions.length) fail("picture subtitles", `threw: ${exceptions[0]}`);
   }
 
+  // "Playback failed" goes away once a seek plays after all, and a message
+  // about a film the viewer has left is not shown on the next page.
+  if (ids.converted && ids.direct) {
+    console.log(`player: a seek that works clears "Playback failed" (#/play/${ids.converted})`);
+    exceptions = [];
+    await s("Page.navigate", { url: `${base}/#/` });
+    await sleep(500);
+    let refuse = true;
+    const away = { error: "unavailable", message: "The server is away." };
+    await net.intercept("*/api/v1/playback/sessions/*/seek?*", "Request", async (p) => {
+      if (refuse) return net.fulfill(p, 503, away);
+      await s("Fetch.continueRequest", { requestId: p.requestId });
+    });
+    await s("Page.navigate", { url: `${base}/#/play/${ids.converted}?start=0` });
+    const failed = await evaluate(`
+      ${wait(`document.querySelector(".player .overlay:not([hidden]) .error-box h2")`)}
+      const h = document.querySelector(".player .overlay:not([hidden]) .error-box h2");
+      return h ? h.textContent : "";`);
+    refuse = false;
+    const after = await evaluate(`
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+      ${wait(`document.querySelector(".player video").currentTime > 1`)}
+      return { played: document.querySelector(".player video").currentTime > 1, box: !document.querySelector(".player .overlay").hidden };`);
+    await net.stopIntercepting();
+    if (failed !== "Playback failed") fail("player", `the first stream was refused, and the player shows "${failed}"`);
+    else if (!after.played) fail("player", "the seek after it did not play");
+    else if (after.box) fail("player", '"Playback failed" stays over a film that plays');
+    else console.log("  the box is gone");
+
+    console.log(`player: no message about a film that was left (#/play/${ids.direct})`);
+    for (const c of [
+      { name: "a picture subtitle", url: "*/api/v1/playback/sessions", option: `o.value.startsWith("picture-")` },
+      { name: "a text subtitle", url: "*/api/v1/subtitles/*", option: `/^\\d+$/.test(o.value)` },
+    ]) {
+      await s("Page.navigate", { url: `${base}/#/` });
+      await sleep(500);
+      await s("Page.navigate", { url: `${base}/#/play/${ids.direct}?start=0` });
+      await evaluate(`${wait(`document.querySelector(".player video") && document.querySelector(".player video").currentTime > 1`)} return true;`);
+      let held = null;
+      await net.intercept(c.url, "Request", async (p) => { held = p; });
+      await evaluate(`
+        const menu = document.querySelector('.player select[aria-label="Subtitles"]');
+        menu.value = [...menu.options].find((o) => ${c.option}).value;
+        menu.dispatchEvent(new Event("change"));
+        return true;`);
+      for (let i = 0; i < 40 && !held; i++) await sleep(150);
+      await evaluate(`location.hash = "#/"; return true;`);
+      await sleep(500);
+      await evaluate(`document.getElementById("toast").hidden = true; return true;`);
+      if (held) await net.fulfill(held, 503, away);
+      await sleep(500);
+      const said = await evaluate(`const t = document.getElementById("toast"); return t.hidden ? "" : t.textContent;`);
+      await net.stopIntercepting();
+      if (!held) fail("player", `${c.name}: nothing was asked for`);
+      else if (said) fail("player", `${c.name}: Home shows "${said}"`);
+      else console.log(`  ${c.name}: Home says nothing`);
+    }
+    if (exceptions.length) fail("player", `threw: ${exceptions[0]}`);
+  }
+
   // Subtitles: "Search for subtitles…" (the dev server's offline stub, never
   // OpenSubtitles), download and switch in one click, then the timing control,
   // which must change the cues the server serves, and Delete on the item page.
