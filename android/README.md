@@ -87,15 +87,14 @@ VCRX then shows in the car's app launcher. Browse Continue listening, Music, Aud
 
 ```
 android/app/src/main/kotlin/io/github/pete_builds/vcrx/
-  net/       ServerApi and the answers it reads, as this app needs them
-  caps/      decoder probe
-  data/      token store (Keystore AES-GCM), device name, the phone's own choices
-  music/     a place in a book across its files and chapters
+  data/      the phone's own choices, and the check that drops answers about a person who has switched away
 android/app/src/main/kotlin/io/github/pete_builds/vcrx/mobile/
-  player/    VideoPlayerActivity, converted stream timeline, reporter, skip markers, WebVTT
+  player/    VideoPlayerActivity, what a film plays from, WebVTT
   offline/   downloads, download service, offline progress queue, invite links
-  music/     listen sessions, a book's timeline, podcast skips and speeds
-  auto/      MediaLibraryService for music, books, episodes and Android Auto, browse tree, artwork provider
+  music/     a book's timeline and the sleep timer, live music, podcast charts and subscribing
+  auto/      the audio player (PlaybackService) for music, books, episodes and Android Auto. AudioQueues
+             decides what a pressed id plays, AudioLibrary what Auto browses and finds, AudioListens keeps
+             the listens in Activity, SleepClock the sleep timer; PhoneAudio is the audio on the phone
   ui/        Compose screens
 ```
 

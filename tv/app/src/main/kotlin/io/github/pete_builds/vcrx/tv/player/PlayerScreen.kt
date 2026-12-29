@@ -88,7 +88,7 @@ fun PlayerScreen(controller: PlaybackController, onExit: () -> Unit) {
                     secondary = "Back" to onExit,
                 )
             }
-            is Phase.UpNext -> BlackField { UpNext(phase, controller.friend, onPlay = controller::playNext, onExit = onExit) }
+            is Phase.UpNext -> BlackField { UpNext(phase, controller.friend, onPlay = controller::playNextEpisode, onExit = onExit) }
             is Phase.AskResume -> BlackField {
                 MessageView(
                     "Resume?",
@@ -97,7 +97,7 @@ fun PlayerScreen(controller: PlaybackController, onExit: () -> Unit) {
                     secondary = "Start over" to { controller.answerResume(false) },
                 )
             }
-            Phase.Playing -> if (controller.overlay != Overlay.Hidden) Chrome(controller)
+            Phase.Playing -> if (controller.controls.overlay != Overlay.Hidden) Chrome(controller)
         }
         if (controller.phase == Phase.Playing && (controller.buffering || controller.reloading)) {
             // Keyed on the wait, so a short one shows nothing and each wait starts its own delay.
@@ -105,10 +105,10 @@ fun PlayerScreen(controller: PlaybackController, onExit: () -> Unit) {
                 LoadingCursor(Modifier.align(Alignment.TopStart), description = "Loading")
             }
         }
-        if (controller.phase == Phase.Playing && controller.dialog == null) SkipButton(controller)
+        if (controller.showsSkipButton) SkipButton(controller)
         // What a subtitle press did, or that subtitles are being prepared; above the controls.
-        controller.notice?.let { Notice(it) }
-        controller.dialog?.let { TrackDialog(controller, it) }
+        controller.notice.text?.let { Notice(it) }
+        controller.controls.dialog?.let { TrackDialog(controller, it) }
     }
 }
 
@@ -226,7 +226,7 @@ private fun Video(controller: PlaybackController) {
         AndroidView(
             modifier = Modifier.fillMaxSize(),
             factory = { context -> SubtitleView(context).apply { CaptionStyles.apply(this, controller.captionStyle) } },
-            update = { it.setCues(controller.subtitleCues) },
+            update = { it.setCues(controller.subtitles.cues) },
         )
     }
 }
@@ -248,7 +248,7 @@ private fun Notice(text: String) {
  */
 @Composable
 private fun Chrome(controller: PlaybackController) {
-    val controls = controller.overlay == Overlay.Controls
+    val controls = controller.controls.overlay == Overlay.Controls
     val playFocus = remember { FocusRequester() }
     val subtitlesFocus = remember { FocusRequester() }
     Column(Modifier.fillMaxSize()) {
@@ -276,7 +276,7 @@ private fun Chrome(controller: PlaybackController) {
             Modifier.fillMaxWidth().background(Black).padding(horizontal = 48.dp, vertical = 20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            val target = controller.scrubTargetMs
+            val target = controller.controls.scrubTargetMs
             val shown = target ?: controller.positionMs
             Progress(controller.positionMs, target, controller.durationMs)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -302,17 +302,17 @@ private fun Chrome(controller: PlaybackController) {
                         icon = AppIcons.Subtitles,
                         modifier = Modifier.focusRequester(subtitlesFocus),
                     )
-                    BrandButton("Subtitle track", onClick = { controller.dialog = TrackKind.Subtitles })
+                    BrandButton("Subtitle track", onClick = { controller.controls.dialog = TrackKind.Subtitles })
                     BrandButton("Back ${seconds(controller.skipBackMs)}", onClick = { controller.skip(-controller.skipBackMs) }, icon = AppIcons.Rewind)
                     BrandButton("Forward ${seconds(controller.skipForwardMs)}", onClick = { controller.skip(controller.skipForwardMs) }, icon = AppIcons.Forward)
-                    BrandButton("Audio", onClick = { controller.dialog = TrackKind.Audio }, icon = AppIcons.Audio)
+                    BrandButton("Audio", onClick = { controller.controls.dialog = TrackKind.Audio }, icon = AppIcons.Audio)
                 }
             }
         }
     }
     if (controls) {
         LaunchedEffect(Unit) {
-            runCatching { (if (controller.controlsFocus == ControlsFocus.Subtitles) subtitlesFocus else playFocus).requestFocus() }
+            runCatching { (if (controller.controls.focus == ControlsFocus.Subtitles) subtitlesFocus else playFocus).requestFocus() }
         }
     }
 }
@@ -363,14 +363,14 @@ private fun TrackDialog(controller: PlaybackController, kind: TrackKind) {
     BrandDialog(
         if (kind == TrackKind.Audio) "Audio" else "Subtitles",
         onDismiss = {
-            controller.dialog = null
-            controller.touch()
+            controller.controls.dialog = null
+            controller.controls.touch()
         },
     ) {
         if (options.isEmpty() || (kind == TrackKind.Subtitles && options.size == 1)) {
             Label("No tracks in this file", style = MaterialTheme.typography.labelMedium)
         }
-        if (kind == TrackKind.Subtitles && controller.pictureSubtitlesUnavailable) {
+        if (kind == TrackKind.Subtitles && controller.subtitles.pictureUnavailable) {
             // A converted stream has picture subtitles only drawn in by a server that can.
             Label("Picture subtitles (PGS, VobSub) need direct play", style = MaterialTheme.typography.labelMedium)
         }
@@ -379,8 +379,8 @@ private fun TrackDialog(controller: PlaybackController, kind: TrackKind) {
                 onClick = {
                     if (option.supported) {
                         option.apply()
-                        controller.dialog = null
-                        controller.touch()
+                        controller.controls.dialog = null
+                        controller.controls.touch()
                     }
                 },
                 selected = option.selected,
