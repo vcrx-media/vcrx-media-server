@@ -39,6 +39,7 @@ import io.github.pete_builds.vcrx.tv.music.DarkScreen
 import io.github.pete_builds.vcrx.tv.music.MusicPlayer
 import io.github.pete_builds.vcrx.tv.remote.RemoteWant
 import io.github.pete_builds.vcrx.tv.ui.browse.BrowseScreen
+import io.github.pete_builds.vcrx.tv.ui.components.LocalDarkScreen
 import io.github.pete_builds.vcrx.tv.ui.connect.ConnectScreen
 import io.github.pete_builds.vcrx.tv.ui.connect.LoginScreen
 import io.github.pete_builds.vcrx.tv.ui.connect.NearbyDevicesGate
@@ -70,7 +71,7 @@ import io.github.pete_builds.vcrx.tv.ui.theme.BrandTheme
 class MainActivity : ComponentActivity() {
     private lateinit var splash: ColdStartSplash
 
-    /** Black over the page while audio plays and the remote rests. */
+    /** Black over the page and its dialogs while audio plays and the remote rests. */
     private val darkScreen = DarkScreen()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -88,8 +89,8 @@ class MainActivity : ComponentActivity() {
         }
         setContent {
             BrandTheme {
-                NearbyDevicesGate { App(start) }
-                DarkScreenView(darkScreen)
+                CompositionLocalProvider(LocalDarkScreen provides darkScreen) { NearbyDevicesGate { App(start) } }
+                DarkScreenView(darkScreen, ::dispatchKeyEvent)
                 splash.Cover(painterResource(R.drawable.brand_wordmark), stringResource(R.string.app_name), Accent)
             }
         }

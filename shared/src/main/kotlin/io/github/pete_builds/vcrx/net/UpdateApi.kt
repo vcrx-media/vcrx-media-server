@@ -38,7 +38,7 @@ suspend fun ServerApi.appUpdate(platform: String): AppUpdate? = try {
  * Hands the bytes of [platform]'s [file] to [read] as they arrive. The address is
  * made here and not taken from the server's answer, which could name another host.
  */
-internal suspend fun <T> ServerApi.appFile(platform: String, file: AppFile, read: suspend (BufferedSource) -> T): T {
+internal suspend fun <T> ServerApi.appFile(platform: String, file: AppFile, read: (BufferedSource) -> T): T {
     val url = url("/api/v1/app-update/file").newBuilder()
         .addQueryParameter("platform", platform).addQueryParameter("sha256", file.sha256).build()
     return staying.stream(Request.Builder().url(url).build(), read)
