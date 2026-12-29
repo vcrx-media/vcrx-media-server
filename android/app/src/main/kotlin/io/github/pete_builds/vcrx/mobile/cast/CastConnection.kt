@@ -5,6 +5,7 @@ import io.github.pete_builds.vcrx.net.ApiJson
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.net.SocketTimeoutException
 import java.security.cert.X509Certificate
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
@@ -43,6 +44,29 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 
+/** How far a connection has come, for saying where one failed. */
+enum class CastStep {
+    /** Reaching the address. */
+    Reach,
+
+    /** Making the connection private (TLS). */
+    Secure,
+
+    /** The first question, which a device that refuses this phone does not answer. */
+    Ask,
+
+    /** Opening the player. */
+    Open,
+
+    /** The player is open. */
+    Play,
+}
+
+/** Told what is sent and received: kinds of messages only, never an address or a ticket. */
+fun interface CastTrace {
+    fun on(step: CastStep, what: String)
+}
+
 /** What a phone left on a device: its player's session, and the number the player gave the film, if it took one. */
 data class CastLeft(val session: String, val media: Int?)
 
@@ -61,6 +85,7 @@ class CastConnection private constructor(
     private val socket: Socket,
     private val clock: () -> Long,
     private val times: Times,
+    private val trace: CastTrace,
 ) : CastDevice {
     /** How long to wait; a test waits less. */
     data class Times(val answerMs: Long = 10_000, val openMs: Long = 30_000, val pingMs: Long = 5_000, val silenceMs: Int = 15_000)
@@ -97,6 +122,8 @@ class CastConnection private constructor(
     /** The load the device has not answered yet. Until it does, what it says is still about the film before. */
     private var loading: Int? = null
 
+    @Volatile private var step = CastStep.Ask
+
     /** Identifies this phone to the player among other senders. */
     private val sender = "sender-" + Random.nextInt(1, 1_000_000)
 
@@ -130,6 +157,7 @@ class CastConnection private constructor(
             return
         }
         opened = CompletableDeferred()
+        step = CastStep.Open
         val answer = ask(DEVICE, RECEIVER, times.openMs) {
             put("type", "LAUNCH")
             put("appId", PLAYER_APP)
@@ -145,6 +173,7 @@ class CastConnection private constructor(
 
     private suspend fun follow(ready: Player) {
         player = ready
+        step = CastStep.Play
         send(ready.transport, CONNECTION) { put("type", "CONNECT") }
     }
 
@@ -251,13 +280,15 @@ class CastConnection private constructor(
             end(CastState.Phase.Lost, GONE)
         }
         try {
-            val bytes = CastWire.frame(CastMessage(sender, to, namespace, buildJsonObject(fields).toString()))
+            val body = buildJsonObject(fields)
+            val bytes = CastWire.frame(CastMessage(sender, to, namespace, body.toString()))
             writing.withLock {
                 socket.getOutputStream().run {
                     write(bytes)
                     flush()
                 }
             }
+            tell("sent", namespace, body)
         } catch (e: IOException) {
             throw CastException(GONE, e)
         } finally {
@@ -269,24 +300,35 @@ class CastConnection private constructor(
         try {
             val from = socket.getInputStream().buffered()
             while (true) handle(CastWire.read(from))
-        } catch (_: IOException) {
+        } catch (e: IOException) {
+            trace.on(step, if (e is SocketTimeoutException) "the device fell silent" else "the connection ended")
             end(CastState.Phase.Lost, GONE)
         }
     }
 
     private suspend fun handle(message: CastMessage) {
-        val text = message.text ?: return
+        val text = message.text
+        if (text == null) {
+            tell("got", message.namespace, null)
+            return
+        }
         if (message.destination != sender && message.destination != "*") return
         val body = try {
             ApiJson.parseToJsonElement(text) as? JsonObject ?: return
         } catch (_: SerializationException) {
             return
         }
+        tell("got", message.namespace, body)
         // The published documents name the answers' kind both ways.
         val type = body.text("type") ?: body.text("responseType") ?: return
         when (message.namespace) {
             HEARTBEAT -> if (type == "PING") runCatching { send(message.source, HEARTBEAT) { put("type", "PONG") } }
-            CONNECTION -> if (type == "CLOSE" && message.source == player?.transport) end(CastState.Phase.Stopped)
+            CONNECTION -> if (type == "CLOSE") {
+                when (message.source) {
+                    DEVICE -> end(CastState.Phase.Lost, GONE)
+                    player?.transport -> end(CastState.Phase.Stopped)
+                }
+            }
             RECEIVER -> if (message.source == DEVICE) receiver(type, body)
             MEDIA -> if (message.source == player?.transport) media(type, body)
         }
@@ -372,6 +414,13 @@ class CastConnection private constructor(
         close()
     }
 
+    /** The kind of a message, and the reason it gives. A device's words are cut to plain letters. */
+    private fun tell(way: String, namespace: String, body: JsonObject?) {
+        if (namespace == HEARTBEAT) return
+        val words = if (body == null) listOf("bytes") else listOfNotNull(body.text("type") ?: body.text("responseType"), body.text("reason"))
+        trace.on(step, (listOf(way) + words + "on" + namespace.substringAfterLast('.')).joinToString(" ") { w -> w.filter { it.isLetterOrDigit() || it == '_' }.take(40) })
+    }
+
     private fun failWaiting(why: CastException) = waiting.values.forEach { it.answer.completeExceptionally(why) }
 
     private fun JsonObject.text(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull?.take(MAX_TEXT)
@@ -398,15 +447,15 @@ class CastConnection private constructor(
         private const val MAX_SECONDS = 1_000_000.0
 
         /** Opens the player on [device]. Throws [CastException] when that does not work. */
-        suspend fun open(device: FoundCastDevice, clock: () -> Long): CastConnection = connect(device, null, clock)
+        suspend fun open(device: FoundCastDevice, trace: CastTrace = CastTrace { _, _ -> }, clock: () -> Long): CastConnection = connect(device, null, trace, clock)
 
         /** Takes up what this phone [left] on [device] when it lost the connection, and nothing else. */
-        suspend fun rejoin(device: FoundCastDevice, left: CastLeft, clock: () -> Long): CastConnection = connect(device, left, clock)
+        suspend fun rejoin(device: FoundCastDevice, left: CastLeft, clock: () -> Long): CastConnection = connect(device, left, { _, _ -> }, clock)
 
-        private suspend fun connect(device: FoundCastDevice, left: CastLeft?, clock: () -> Long): CastConnection {
+        private suspend fun connect(device: FoundCastDevice, left: CastLeft?, trace: CastTrace, clock: () -> Long): CastConnection {
             // Checked again here: the phone may be on another network since it was found.
             if (!FoundCastDevices.mayConnect(device.host)) throw CastException("That Cast device is not on your home network.")
-            return over(clock, left, wrap = { secure(it, device.host, device.port) }) { reach(device.host, device.port) }
+            return over(clock, left, trace = trace, wrap = { secure(it, device.host, device.port) }) { reach(device.host, device.port, trace) }
         }
 
         /** For tests too, with any [socket], and [wrap] to make it private. */
@@ -414,6 +463,7 @@ class CastConnection private constructor(
             clock: () -> Long,
             left: CastLeft? = null,
             times: Times = Times(),
+            trace: CastTrace = CastTrace { _, _ -> },
             wrap: (Socket) -> Socket = { it },
             socket: () -> Socket,
         ): CastConnection {
@@ -428,7 +478,7 @@ class CastConnection private constructor(
                         throw CastException("The Cast device could not be reached.", e)
                     }
                 }
-                val connection = CastConnection(made!!, wrapped, clock, times)
+                val connection = CastConnection(made!!, wrapped, clock, times, trace)
                 try {
                     connection.start()
                     connection.open(left)
@@ -452,10 +502,12 @@ class CastConnection private constructor(
             return (context.socketFactory.createSocket(plain, host, port, true) as javax.net.ssl.SSLSocket).apply { startHandshake() }
         }
 
-        internal fun reach(host: String, port: Int): Socket {
+        internal fun reach(host: String, port: Int, trace: CastTrace = CastTrace { _, _ -> }): Socket {
             val plain = Socket()
             try {
+                trace.on(CastStep.Reach, "connecting")
                 plain.connect(InetSocketAddress(host, port), CONNECT_MS)
+                trace.on(CastStep.Secure, "reached")
                 plain.soTimeout = CONNECT_MS
                 return plain
             } catch (e: IOException) {

@@ -22,6 +22,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 
 /** The parts with no network in them: which devices are listed, what they are asked to play, and what is reported. */
@@ -44,6 +45,31 @@ class CastRulesTest {
         assertNull("no port", found("id" to "abc", port = 0))
         assertNull("a speaker", found("id" to "abc", "md" to "Google Home Mini"))
         assertEquals(64, found("id" to "abc", "fn" to "x".repeat(500))!!.name.length)
+    }
+
+    @Test
+    fun aDeviceIsListedOnceAndUntilItGoes() {
+        val a = FoundCastDevice("1", "Bedroom", "", "192.168.1.41", 8009, "s1")
+        val b = FoundCastDevice("2", "attic", "", "192.168.1.42", 8009, "s2")
+        val list = FoundCastDevices.add(FoundCastDevices.add(listOf(a), b), a.copy(host = "192.168.1.49"))
+        assertEquals(listOf("attic" to "192.168.1.42", "Bedroom" to "192.168.1.49"), list.map { it.name to it.host })
+        assertEquals(listOf("attic"), FoundCastDevices.lost(list, "s1").map { it.name })
+    }
+
+    @Test
+    fun aCastDeviceGetsTheServersHomeAddress() = runBlocking {
+        val names = mapOf("vcrx.example" to listOf("fd00::20", "192.168.1.20"), "away.example" to listOf("203.0.113.9"), "tail.example" to listOf("100.101.102.103"))
+        suspend fun of(url: String?) = CastStart.serverFor(url) { names[it] ?: throw java.net.UnknownHostException(it) }.toString()
+        assertEquals("http://192.168.1.20:3750/", of("http://192.168.1.20:3750"))
+        assertEquals("http://192.168.1.20:3750/", of("http://vcrx.example:3750"))
+        assertEquals("the certificate is for the name", "https://vcrx.example/", of("https://vcrx.example"))
+        for (bad in listOf(null, "http://127.0.0.1:3750", "http://100.101.102.103:3750", "http://away.example", "http://tail.example", "http://unknown.example")) {
+            try {
+                fail("$bad gave ${of(bad)}")
+            } catch (e: CastException) {
+                assertTrue(e.message!!.contains("home address"))
+            }
+        }
     }
 
     @Test

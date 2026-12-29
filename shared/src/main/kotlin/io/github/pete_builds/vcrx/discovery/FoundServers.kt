@@ -20,6 +20,18 @@ data class FoundServer(
     val address: String get() = if (':' in host) "[$host]:$port" else "$host:$port"
 }
 
+/** What [ServerDiscovery] looks for, and the rules for its list. */
+interface FoundKind<T> {
+    val serviceType: String
+
+    /** One resolved service, or null when it must not be listed. */
+    fun fromService(serviceName: String, hosts: List<String>, port: Int, txt: Map<String, ByteArray?>): T?
+
+    fun add(list: List<T>, one: T): List<T>
+
+    fun lost(list: List<T>, serviceName: String): List<T>
+}
+
 /**
  * The rules for what discovery may list, with no Android in them so they are
  * unit tested: a server is listed only when its TXT record is VCRX's (an id
@@ -30,15 +42,17 @@ data class FoundServer(
  * for the package, in the TV app (tv/.../discovery) and the phone app
  * (android/.../discovery).
  */
-object FoundServers {
+object FoundServers : FoundKind<FoundServer> {
     const val SERVICE_TYPE = "_vcrx._tcp"
+
+    override val serviceType get() = SERVICE_TYPE
 
     /**
      * Reads one resolved service: [hosts] are its addresses as text, [port]
      * its SRV port, [txt] its TXT record. Null when it is not a VCRX server
      * this app may connect to.
      */
-    fun fromService(serviceName: String, hosts: List<String>, port: Int, txt: Map<String, ByteArray?>): FoundServer? {
+    override fun fromService(serviceName: String, hosts: List<String>, port: Int, txt: Map<String, ByteArray?>): FoundServer? {
         val attrs = txt.entries.associate { (k, v) -> k.lowercase() to v?.toString(Charsets.UTF_8) }
         val id = attrs["id"]?.trim() ?: return null
         if (!isServerId(id)) return null
@@ -54,12 +68,12 @@ object FoundServers {
         return FoundServer(id = id, name = name, host = host, port = port, version = clean(attrs["version"]).take(32), serviceName = serviceName)
     }
 
-    /** [list] with [server] in it: a server with the same id is replaced, and the list is in name order. */
-    fun add(list: List<FoundServer>, server: FoundServer): List<FoundServer> =
-        (list.filter { it.id != server.id } + server).sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER, FoundServer::name).thenBy { it.address })
+    /** [list] with [one] in it: a server with the same id is replaced, and the list is in name order. */
+    override fun add(list: List<FoundServer>, one: FoundServer): List<FoundServer> =
+        (list.filter { it.id != one.id } + one).sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER, FoundServer::name).thenBy { it.address })
 
     /** [list] without what was found under [serviceName], once the network says it has gone. */
-    fun lost(list: List<FoundServer>, serviceName: String): List<FoundServer> = list.filter { it.serviceName != serviceName }
+    override fun lost(list: List<FoundServer>, serviceName: String): List<FoundServer> = list.filter { it.serviceName != serviceName }
 
     /** 32 lowercase hex digits, as the server makes its id. */
     fun isServerId(s: String): Boolean = s.length == 32 && s.all { it in '0'..'9' || it in 'a'..'f' }

@@ -1,5 +1,6 @@
 package io.github.pete_builds.vcrx.mobile.cast
 
+import io.github.pete_builds.vcrx.discovery.FoundKind
 import io.github.pete_builds.vcrx.dlna.LanHosts
 import kotlinx.coroutines.flow.StateFlow
 
@@ -75,14 +76,14 @@ data class CastState(
 data class FoundCastDevice(val id: String, val name: String, val model: String, val host: String, val port: Int, val serviceName: String)
 
 /**
- * Which adverts of the service [SERVICE_TYPE] are listed. Anyone on the home network can
+ * Which adverts of the service [serviceType] are listed. Anyone on the home network can
  * send one, so the address must be a home network address that is not the phone's
  * own, as for servers and Home network.
  */
-object FoundCastDevices {
-    const val SERVICE_TYPE = "_googlecast._tcp"
+object FoundCastDevices : FoundKind<FoundCastDevice> {
+    override val serviceType = "_googlecast._tcp"
 
-    fun fromService(serviceName: String, hosts: List<String>, port: Int, txt: Map<String, ByteArray?>): FoundCastDevice? {
+    override fun fromService(serviceName: String, hosts: List<String>, port: Int, txt: Map<String, ByteArray?>): FoundCastDevice? {
         val attrs = txt.entries.associate { (k, v) -> k.lowercase() to clean(v?.toString(Charsets.UTF_8)) }
         val id = attrs["id"].orEmpty()
         if (id.isEmpty() || port !in 1..65535) return null
@@ -92,6 +93,11 @@ object FoundCastDevices {
         val name = attrs["fn"].orEmpty().ifEmpty { model }.ifEmpty { "Cast device" }
         return FoundCastDevice(id, name, model, host, port, serviceName)
     }
+
+    override fun add(list: List<FoundCastDevice>, one: FoundCastDevice): List<FoundCastDevice> =
+        (list.filter { it.id != one.id } + one).sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER, FoundCastDevice::name).thenBy { it.host })
+
+    override fun lost(list: List<FoundCastDevice>, serviceName: String): List<FoundCastDevice> = list.filter { it.serviceName != serviceName }
 
     fun mayConnect(host: String): Boolean = LanHosts.isLanAddress(host) && !LanHosts.isOwnAddress(host) && !ofOneLink(host)
 
