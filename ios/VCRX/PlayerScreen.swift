@@ -100,15 +100,11 @@ private struct Controls: View {
 
     var body: some View {
         VStack(spacing: 8) {
-            HStack(spacing: 28) {
-                Button("Back 10 seconds", systemImage: "gobackward.10") { model.skip(by: -10_000) }
-                    .accessibilityIdentifier("back")
-                Button(isPaused ? "Play" : "Pause", systemImage: isPaused ? "play.fill" : "pause.fill") { model.togglePlay() }
-                    .accessibilityIdentifier("play-pause")
-                Button("Forward 30 seconds", systemImage: "goforward.30") { model.skip(by: 30_000) }
-                    .accessibilityIdentifier("forward")
+            HStack(spacing: 8) {
+                button("Back 10 seconds", "gobackward.10", id: "back") { model.skip(by: -10_000) }
+                button(isPaused ? "Play" : "Pause", isPaused ? "play.fill" : "pause.fill", id: "play-pause") { model.togglePlay() }
+                button("Forward 30 seconds", "goforward.30", id: "forward") { model.skip(by: 30_000) }
             }
-            .labelStyle(.iconOnly)
             .font(.title)
             HStack {
                 Text(Self.clock(shown)).accessibilityIdentifier("position").accessibilityValue(stateName)
@@ -123,6 +119,16 @@ private struct Controls: View {
             .font(.callout.monospacedDigit())
         }
         .foregroundStyle(.white)
+    }
+
+    /// The whole square takes the touch. Without that only the drawn sign does, and
+    /// a tap between the two bars of the pause sign does nothing.
+    private func button(_ name: String, _ sign: String, id: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: sign).frame(width: 64, height: 56).contentShape(.rect)
+        }
+        .accessibilityLabel(name)
+        .accessibilityIdentifier(id)
     }
 
     private var shown: Int { dragged.map(Int.init) ?? model.positionMs }
