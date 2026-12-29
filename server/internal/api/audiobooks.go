@@ -59,7 +59,7 @@ func (s *Server) audiobookErr(w http.ResponseWriter, r *http.Request, err error)
 		writeError(w, http.StatusNotFound, "not_found", "Not found.")
 		return
 	}
-	s.internal(w, r, err)
+	s.notFoundOr(w, r, err)
 }
 
 func (s *Server) audiobookList(w http.ResponseWriter, r *http.Request) {
@@ -235,7 +235,7 @@ func (s *Server) audiobookListen(w http.ResponseWriter, r *http.Request) {
 	}
 	ri := info(r)
 	sess := ri.Session
-	c := audiobook.Client{UserID: sess.User.ID, Username: sess.User.Username, AuthSessionID: sess.ID, DeviceID: sess.Device.ID,
+	c := audiobook.Client{UserID: sess.User.ID, Username: sess.User.Username, SignIn: sess.Key, DeviceID: sess.Device.ID,
 		DeviceName: sess.Device.Name, DeviceModel: sess.Device.Model, Platform: sess.Device.Platform, ClientName: sess.Device.Client,
 		ClientVersion: sess.Device.ClientVersion, IP: ri.IP}
 	out, refusal, err := s.Audiobooks.Player.Listen(r.Context(), ri.Policy, c, id, req.Capabilities)

@@ -63,19 +63,23 @@ func (e *eventStream) ping() error {
 }
 
 // refreshStream checks an open stream's sign-in again, as every new request
-// would be, and reads its policy afresh. False ends the stream.
-func (s *Server) refreshStream(r *http.Request) (*reqInfo, bool) {
+// would be, and reads its policy afresh. An error ends the stream:
+// auth.ErrInvalidToken when the sign-in has ended.
+func (s *Server) refreshStream(r *http.Request) (*reqInfo, error) {
 	old := info(r)
 	tok, _ := sessionToken(r)
 	sess, err := s.Auth.Authenticate(r.Context(), tok, old.IP)
-	if err != nil || sess.Key != old.Session.Key {
-		return nil, false
+	if err != nil {
+		return nil, err
+	}
+	if sess.Key != old.Session.Key {
+		return nil, auth.ErrInvalidToken
 	}
 	pol, err := policy.Load(r.Context(), s.DB, sess.User.ID, sess.User.IsAdmin)
 	if err != nil {
-		return nil, false
+		return nil, err
 	}
-	return &reqInfo{IP: old.IP, Session: sess, Policy: pol, Authed: true}, true
+	return &reqInfo{IP: old.IP, Session: sess, Policy: pol, Authed: true}, nil
 }
 
 func streamRefused(w http.ResponseWriter) {
@@ -100,8 +104,8 @@ func (s *Server) remoteEvents(w http.ResponseWriter, r *http.Request) {
 	for {
 		// Signed out while the stream was open, a controller learns nothing
 		// more: checked before every look, not only on the tick.
-		ri, ok := s.refreshStream(r)
-		if !ok {
+		ri, err := s.refreshStream(r)
+		if err != nil {
 			return
 		}
 		ps, err := s.remotesOf(r.Context(), ri.Session.Key)
@@ -196,7 +200,7 @@ func (s *Server) tvEvents(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		case <-t.C:
-			if _, ok := s.refreshStream(r); !ok || !s.RemoteHub.Fresh(tv) {
+			if _, err := s.refreshStream(r); err != nil || !s.RemoteHub.Fresh(tv) {
 				return
 			}
 			// A phone that signed out, expired or changed profile went
