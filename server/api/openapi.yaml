@@ -5332,7 +5332,7 @@ components:
         last_checked: { type: integer, description: "When GitHub last answered, in milliseconds since 1970; 0 for never." }
         error: { type: string, description: "Why the last check failed; empty when it did not." }
         installed: { type: string, description: The running server's version. }
-        install: { type: string, enum: [docker, synology, linux, homebrew, ""], description: "How the packaging says this server was installed; empty when it does not say. Never guessed." }
+        install: { type: string, enum: [docker, clone, synology, linux, homebrew, ""], description: "How the packaging says this server was installed; empty when it does not say. Never guessed." }
         server: { type: string, enum: [current, available, unknown], description: "Whether latest is newer than installed; unknown before a check, or for a build that is not a release's." }
         latest:
           description: The newest release, or null.

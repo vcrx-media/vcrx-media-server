@@ -58,7 +58,7 @@ The server offers them at once, with checks on or off, and needs no restart. It 
 | Linux download | [INSTALL-LINUX.md](INSTALL-LINUX.md#update) |
 | Homebrew | [INSTALL-MAC.md](INSTALL-MAC.md#update) |
 
-A test release works with Docker Compose, Synology and the Linux download, with its exact version in place of `latest`. `deploy.sh` and Homebrew take finished releases only.
+For a clone, the page shows two commands, because the server cannot tell a released image from a source build: use the one for how the server runs now. A test release has no server image or download, so for one the page says to wait for the finished release.
 
 The server reports how it was installed only when its packaging says so, through `VCRX_INSTALL` (set in the image, the clone's compose file, the Linux service, the Homebrew formula and the Synology project). It never guesses. The image says `docker` on a Synology too, unless the project file has the `VCRX_INSTALL: synology` line.
 

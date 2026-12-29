@@ -2552,8 +2552,16 @@ async function updateSettings(s, evaluate) {
     let asked = 0;
     const st = { ...(await (await real("/api/v1/admin/updates")).json()), enabled: true, checking: true, server: "available", install: "docker", apps: [], problems: [],
       latest: { version: "9.9.9-rc.1", prerelease: true, url: "https://example.com/", published_at: "2026-10-30T12:00:00Z", notes: "Invented." } };
-    window.fetch = (url, opts) => String(url).endsWith("/admin/updates")
-      ? (asked++, Promise.resolve(new Response(JSON.stringify(st), { headers: { "Content-Type": "application/json" } }))) : real(url, opts);
+    const answer = () => new Response(JSON.stringify(st), { headers: { "Content-Type": "application/json" } });
+    let hold = null; // when set, a poll's answer waits for it
+    window.fetch = async (url, opts) => {
+      if (!String(url).endsWith("/admin/updates")) return real(url, opts);
+      if (opts?.method === "PUT") { Object.assign(st, JSON.parse(opts.body)); return answer(); }
+      asked++;
+      const r = answer();
+      if (hold) await hold;
+      return r;
+    };
     const open = async () => {
       location.hash = "#/settings/home";
       await wait(() => !$(".updates-form"));
@@ -2563,7 +2571,11 @@ async function updateSettings(s, evaluate) {
     const pick = (how) => { const el = $(".updates-available select"); el.value = how; el.dispatchEvent(new Event("change", { bubbles: true })); return $(".updates-steps").textContent; };
     try {
       if (!(await open())) return { why: "no test release shown" };
-      const out = { test: Object.fromEntries(["docker", "clone", "homebrew"].map((how) => [how, pick(how)])) };
+      const out = { test: $(".updates-available").textContent, testPick: !!$(".updates-available select") };
+      st.latest = { ...st.latest, version: "9.9.8", prerelease: false };
+      out.newer = !!(await wait(() => / 9\\.9\\.8 is out/.test($(".updates-available h2").textContent)));
+      out.clone = pick("clone");
+      out.commands = [...document.querySelectorAll(".updates-steps pre")].map((p) => p.textContent);
       const notes = $(".updates-notes"), list = $(".updates-available select");
       notes.open = true;
       list.focus();
@@ -2572,16 +2584,44 @@ async function updateSettings(s, evaluate) {
       await new Promise((r) => setTimeout(r, 200));
       out.polls = asked - from;
       out.kept = notes.isConnected && notes.open && document.activeElement === list;
-      st.latest = { ...st.latest, version: "9.9.9", prerelease: false };
-      out.newer = !!(await wait(() => / 9\\.9\\.9 is out/.test($(".updates-available h2").textContent)));
-      out.clone = pick("clone");
+
+      // The same version, with new notes, and then marked as a test release.
+      st.latest = { ...st.latest, notes: "Rewritten." };
+      out.notes = !!(await wait(() => $(".updates-notes pre").textContent === "Rewritten."));
+      out.notesKept = $(".updates-notes").open && $(".updates-available select")?.value === "clone";
+      st.latest = { ...st.latest, prerelease: true };
+      out.flag = !!(await wait(() => $(".updates-wait")));
+
+      // The folder's problems follow what the server says, both ways.
+      st.problems = ["An invented problem."];
+      out.problem = !!(await wait(() => $(".updates-problems")?.textContent.includes("An invented problem.")));
+      st.problems = [];
+      out.solved = !!(await wait(() => !$(".updates-problems")));
+
+      // A poll asked before a save, answered after it: the save stands.
+      let release;
+      hold = new Promise((r) => { release = r; });
+      const before = asked;
+      await wait(() => asked > before);
+      $(".updates-form input[name=enabled]").click();
+      $(".updates-form button[type=submit]").click();
+      const off = () => $(".updates-latest").textContent.includes("checks are off");
+      out.saved = !!(await wait(off));
+      release();
+      hold = null;
+      await new Promise((r) => setTimeout(r, 300));
+      out.stands = off();
       return out;
     } finally { window.fetch = real; location.hash = "#/settings/home"; }`);
   if (c.why) return fail("updates", c.why);
   if (c.polls < 2 || !c.kept) fail("updates", `a running check closed the notes or took the focus: ${JSON.stringify(c)}`);
   if (!c.newer) fail("updates", "a newer version found by the check was not shown");
-  if (!c.test.docker.includes("9.9.9-rc.1") || /deploy\.sh --release/.test(c.test.clone) || /brew upgrade/.test(c.test.homebrew)) fail("updates", `steps for a test release: ${JSON.stringify(c.test)}`);
-  if (!c.clone.includes("--release v9.9.9")) fail("updates", `steps for a clone: ${c.clone}`);
+  if (c.testPick || !/wait for the finished release/.test(c.test) || /docker compose|deploy\.sh|install\.sh|brew /.test(c.test)) fail("updates", `a test release has no server to install, yet the page says: ${c.test}`);
+  if (c.commands.join() !== "deploy/deploy.sh --release v9.9.8,deploy/deploy.sh" || !/released image/.test(c.clone) || !/built from source/.test(c.clone)) fail("updates", `steps for a clone: ${c.clone}`);
+  if (!c.notes || !c.flag) fail("updates", `new notes or the test mark on the same version were not shown: ${JSON.stringify(c)}`);
+  if (!c.notesKept) fail("updates", "new notes closed the notes or forgot how the server was installed");
+  if (!c.problem || !c.solved) fail("updates", `the folder's problems were not drawn again: ${JSON.stringify(c)}`);
+  if (!c.saved || !c.stands) fail("updates", `a late answer undid a saved setting: ${JSON.stringify(c)}`);
 }
 
 // "Who's watching?" on a phone: a kid's profile with a PIN refuses a wrong
