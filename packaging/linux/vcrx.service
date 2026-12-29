@@ -10,6 +10,8 @@ After=network-online.target remote-fs.target
 User=vcrx
 Group=vcrx
 EnvironmentFile=/etc/vcrx/vcrx.env
+# How this server was installed, for the update steps in Settings.
+Environment=VCRX_INSTALL=linux
 ExecStart=/usr/local/bin/vcrx serve
 Restart=on-failure
 RestartSec=5

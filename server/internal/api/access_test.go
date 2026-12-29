@@ -108,6 +108,9 @@ var noItemRoutes = map[string]string{
 	"PUT /api/v1/me/playback-settings": "the caller's own playback settings",
 	"PUT /api/v1/me/shared-picks":      "the caller's own choice to be included in the household's picks; TestSharedPicks* cover who may",
 	"GET /api/v1/speedtest":            "random filler bytes for timing the connection; reads nothing from the library",
+	// App updates: VCRX's own app files. Linked servers are refused; TestAppUpdate covers both.
+	"GET /api/v1/app-update":      "the newest VCRX app the server can offer",
+	"GET /api/v1/app-update/file": "VCRX's own app file, named by its SHA-256",
 	// Before a movie: the admin's own bumper clips, by a name from preroll_dir.
 	"GET /api/v1/preroll":  "a clip from the admin's preroll_dir, not a library title; invited devices are refused",
 	"HEAD /api/v1/preroll": "a clip from the admin's preroll_dir, not a library title; invited devices are refused",
@@ -119,6 +122,20 @@ var noItemRoutes = map[string]string{
 	// Podcast categories: Apple's genre names and the caller's own picks of them.
 	"GET /api/v1/podcasts/categories": "the podcast categories and the caller's own picks, genre names only",
 	"PUT /api/v1/podcasts/categories": "saves the caller's own picked podcast categories, genre ids only",
+	// The phone remote, the TV's own side: TestRemote* cover it.
+	"POST /api/v1/remote/pair":       "spends a TV's pairing code; what the TV plays is in the same form as GET /remote/devices, which is probed",
+	"GET /api/v1/remote/tv/events":   "commands sent to the caller's own TV: a title in one was checked against both policies when it was sent",
+	"PUT /api/v1/remote/tv/state":    "the caller's own TV reports; answers nothing",
+	"POST /api/v1/remote/tv/results": "the caller's own TV answers a command; answers nothing",
+	"POST /api/v1/remote/tv/code":    "a pairing code for the caller's own TV",
+	"DELETE /api/v1/remote/tv/code":  "takes back the caller's own pairing code",
+	"DELETE /api/v1/remote/tv":       "ends remote control of the caller's own TV",
+}
+
+// streamRoutes never finish, so the walk's plain calls cannot probe them. Each
+// names the test that shows it stops naming hidden titles.
+var streamRoutes = map[string]string{
+	"GET /api/v1/remote/events": "TestRemoteHidesWhatTheControllerMayNotSee",
 }
 
 // externalRoutes take ids that name something outside this server's library
@@ -599,6 +616,7 @@ func (w *walkFixture) probes(sessions []string, adminSession, listen, bookListen
 	ps := append(append(w.musicProbes(listen), w.bookProbes(bookListen)...), w.liveProbes()...)
 	if !w.isToken() {
 		ps = append(ps, w.podcastProbes()...)
+		ps = append(ps, w.remoteProbes()...)
 	}
 	return append(ps, w.videoProbes(sessions, adminSession)...)
 }
@@ -1076,6 +1094,9 @@ func checkCoverage(t *testing.T, routes []route, ps []probe, kind string) {
 			if rt.access != accounts {
 				t.Errorf("%s reads from outside the library but answers more than accounts and profiles: make it accounts, or probe it", key)
 			}
+			continue
+		}
+		if _, ok := streamRoutes[key]; ok {
 			continue
 		}
 		if _, ok := noItemRoutes[key]; ok {

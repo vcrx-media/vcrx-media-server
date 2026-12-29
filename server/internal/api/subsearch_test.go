@@ -20,7 +20,7 @@ func (f *fixture) withSubSearch(user, pass string) (*ostest.Server, string) {
 	return fake, dir
 }
 
-const remote = "203.0.113.9:4000"
+const remoteAddr = "203.0.113.9:4000"
 
 func TestSubtitleSearchRoutes(t *testing.T) {
 	t.Parallel()
@@ -143,7 +143,7 @@ func TestSubtitleSearchRoutes(t *testing.T) {
 	if r := f.do("GET", list, f.friendTok, nil); r.code != 403 {
 		t.Fatalf("friend list: %d", r.code)
 	}
-	if r := f.do("GET", list, f.adminTok, nil, "RemoteAddr", remote); r.code != 403 {
+	if r := f.do("GET", list, f.adminTok, nil, "RemoteAddr", remoteAddr); r.code != 403 {
 		t.Fatalf("remote admin list: %d", r.code)
 	}
 	r = f.do("GET", list, f.adminTok, nil)
@@ -165,7 +165,7 @@ func TestSubtitleSearchRoutes(t *testing.T) {
 	if r := f.do("DELETE", del, f.friendTok, nil); r.code != 403 {
 		t.Fatalf("friend delete: %d", r.code)
 	}
-	if r := f.do("DELETE", del, f.adminTok, nil, "RemoteAddr", remote); r.code != 403 {
+	if r := f.do("DELETE", del, f.adminTok, nil, "RemoteAddr", remoteAddr); r.code != 403 {
 		t.Fatalf("remote admin delete: %d", r.code)
 	}
 	var sidecar int64

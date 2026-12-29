@@ -32,9 +32,11 @@ import (
 	"github.com/pete-builds/vcrx-media-server/server/internal/notify"
 	"github.com/pete-builds/vcrx-media-server/server/internal/playback"
 	"github.com/pete-builds/vcrx-media-server/server/internal/preroll"
+	"github.com/pete-builds/vcrx-media-server/server/internal/remote"
 	"github.com/pete-builds/vcrx-media-server/server/internal/remux"
 	"github.com/pete-builds/vcrx-media-server/server/internal/subsearch"
 	"github.com/pete-builds/vcrx-media-server/server/internal/subtitles"
+	"github.com/pete-builds/vcrx-media-server/server/internal/updates"
 )
 
 // ScanStarter starts a scan in the background and returns its scan_runs id. It
@@ -111,6 +113,9 @@ type Server struct {
 	// in Settings (mdns.go).
 	MDNS *mdns.Service
 
+	// Updates looks for new releases and offers the apps theirs (updates.go).
+	Updates *updates.Service
+
 	// ServerID is the server's stable identity (db.ServerID), in GET
 	// /api/v1/server; empty leaves it out.
 	ServerID string
@@ -144,6 +149,11 @@ type Server struct {
 	Invites     *invites.Store
 	Pairings    *invites.Pairings
 	PairLimiter *auth.Limiter
+	// Remotes are the phones and browsers paired with TVs, RemoteCodes the
+	// codes TVs are showing, and RemoteHub who is connected (remote.go).
+	Remotes     *remote.Store
+	RemoteCodes *remote.Codes
+	RemoteHub   *remote.Hub
 	// Loans are lent tapes: one movie, on a printed card, for a day to a week.
 	Loans *loans.Store
 	// AllowedHosts are names, besides IP addresses and localhost, that a
@@ -205,8 +215,8 @@ const (
 	friendsServers
 	// accounts routes answer accounts and household profiles, never an
 	// invited device or a linked server: podcasts, which are a person's own
-	// subscriptions and make the server fetch what they type, and a profile's
-	// choice to share picks.
+	// subscriptions and make the server fetch what they type, a profile's
+	// choice to share picks, and the phone remote (remote.go).
 	accounts
 )
 
@@ -373,9 +383,15 @@ func (s *Server) Routes() []route {
 		// Finding the server on the home network (internal/mdns).
 		{"GET", "/api/v1/admin/mdns", adminOnly, s.adminMDNS},
 		{"PUT", "/api/v1/admin/mdns", adminOnly, s.adminSetMDNS},
+		// New releases, and the apps' updates (internal/updates).
+		{"GET", "/api/v1/admin/updates", adminOnly, s.adminUpdates},
+		{"PUT", "/api/v1/admin/updates", adminOnly, s.adminSetUpdates},
+		{"POST", "/api/v1/admin/updates/check", adminOnly, s.adminCheckUpdates},
+		{"GET", "/api/v1/app-update", signedIn, s.appUpdate},
+		{"GET", "/api/v1/app-update/file", signedIn, s.appUpdateFile},
 		{"GET", "/api/v1/admin/items/{item_id}/subtitles", adminOnly, s.adminItemSubtitles},
 		{"DELETE", "/api/v1/admin/subtitles/{stream_id}", adminOnly, s.adminDeleteSubtitle},
-	}, append(append(append(s.musicRoutes(), s.audiobookRoutes()...), s.liveRoutes()...), append(s.podcastRoutes(), s.lmaRoutes()...)...)...)
+	}, append(append(append(s.musicRoutes(), s.audiobookRoutes()...), s.liveRoutes()...), append(append(s.podcastRoutes(), s.lmaRoutes()...), s.remoteRoutes()...)...)...)
 }
 
 // Handler builds the mux with middleware applied.
@@ -405,7 +421,7 @@ func nosniff(next http.Handler) http.Handler {
 // HTTPServer wraps Handler with timeouts that suit long range requests: no write
 // timeout, since a stream may run for hours, but bounded header reads.
 func (s *Server) HTTPServer(addr string) *http.Server {
-	return &http.Server{
+	hs := &http.Server{
 		Addr:              addr,
 		Handler:           s.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
@@ -413,4 +429,10 @@ func (s *Server) HTTPServer(addr string) *http.Server {
 		IdleTimeout:       120 * time.Second,
 		MaxHeaderBytes:    64 << 10,
 	}
+	if s.RemoteHub != nil {
+		// Event streams never finish by themselves. Ending them as shutdown
+		// starts leaves its grace period to the requests that do.
+		hs.RegisterOnShutdown(s.RemoteHub.Close)
+	}
+	return hs
 }

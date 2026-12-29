@@ -110,7 +110,9 @@ func FormatCode(code string) string {
 	return code[:4] + "-" + code[4:]
 }
 
-func newUserCode() (string, error) {
+// NewUserCode makes a code a person reads off one screen and types on another:
+// a TV pairing with the server, or a phone pairing with a TV (internal/remote).
+func NewUserCode() (string, error) {
 	b := make([]byte, userCodeLen)
 	if _, err := rand.Read(b); err != nil {
 		return "", err
@@ -158,7 +160,7 @@ func (p *Pairings) Start(dev auth.Device, ip string) (string, Pairing, error) {
 	deviceCode := base64.RawURLEncoding.EncodeToString(raw)
 	var code string
 	for {
-		c, err := newUserCode()
+		c, err := NewUserCode()
 		if err != nil {
 			return "", Pairing{}, err
 		}

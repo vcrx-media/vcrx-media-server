@@ -204,8 +204,8 @@ Found while building or reviewing the items above. None loses data; most need an
 
 **Players**
 
-- Web: the "Playback failed" box stays after a seek that then works.
-- Web: after leaving in the middle of a subtitle switch, its message can still show on the next page.
+- ~~Web: the "Playback failed" box stays after a seek that then works.~~ (fixed)
+- ~~Web: after leaving in the middle of a subtitle switch, its message can still show on the next page.~~ (fixed)
 - Phone: a seek while a converted film is paused starts it.
 - Phone: Home pressed while a converted stream loads closes the player instead of opening the small window.
 - Phone: after a failed seek the error shows while the old stream plays on.
@@ -222,9 +222,9 @@ Found while building or reviewing the items above. None loses data; most need an
 
 **Server**
 
-- Automatic subtitles: two refused files in one pass pause it for a day even when a download between them worked. Count again from zero after one that works, and test that the second refusal pauses.
-- Automatic subtitles: a used-up quota is logged on every pass, not once.
-- A failed ffmpeg run keeps its size guess for ten minutes.
+- ~~Automatic subtitles: two refused files in one pass pause it for a day even when a download between them worked. Count again from zero after one that works, and test that the second refusal pauses.~~ (fixed)
+- ~~Automatic subtitles: a used-up quota is logged on every pass, not once.~~ (fixed)
+- ~~A failed ffmpeg run keeps its size guess for ten minutes.~~ (fixed)
 
 **Code**
 

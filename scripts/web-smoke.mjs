@@ -331,6 +331,8 @@ async function main() {
     if (exceptions.length) fail(`#${path}`, `threw: ${exceptions[0]}`);
   }
 
+  await homeCost(s, evaluate);
+
   // The details panel: writers, country, release date and the votes behind
   // the rating, from Harbor Lights' NFO.
   if (ids.cast) {
@@ -1206,11 +1208,17 @@ async function main() {
       await sleep(300);
       holding = false;
       for (const requestId of held) await s("Fetch.continueRequest", { requestId }).catch(() => {});
-      await sleep(2500);
-      const at = await evaluate(`return Number(document.querySelector(".player .pc-bar").value);`);
+      // The bar is drawn as the stream plays, so it counts once a second of it
+      // has. How long that takes depends on how busy the machine is.
+      const { played, at } = await evaluate(`
+        const video = document.querySelector(".player video");
+        const from = video.currentTime, on = () => video.currentTime > from + 1;
+        for (let i = 0; i < 200 && !on(); i++) await new Promise((r) => setTimeout(r, 150));
+        return { played: on(), at: Number(document.querySelector(".player .pc-bar").value) };`);
       await net.stopIntercepting();
       const [from, to] = c.hold ? [first, later] : [0, later];
       if (failed < Math.max(1, c.fail)) fail("picture subtitles", `${c.name}: nothing was made to fail`);
+      else if (!played) fail("picture subtitles", `${c.name}: the stream did not play on within 30 s`);
       else if (!(at >= from && at < to)) fail("picture subtitles", `${c.name}: the bar says ${at}, want ${from} or a little on`);
       else console.log(`  ${c.name}: the position is the stream's`);
     }
@@ -1257,6 +1265,66 @@ async function main() {
       else console.log(`  ${c}: no other session is asked for`);
     }
     if (exceptions.length) fail("picture subtitles", `threw: ${exceptions[0]}`);
+  }
+
+  // "Playback failed" goes away once a seek plays after all, and a message
+  // about a film the viewer has left is not shown on the next page.
+  if (ids.converted && ids.direct) {
+    console.log(`player: a seek that works clears "Playback failed" (#/play/${ids.converted})`);
+    exceptions = [];
+    await s("Page.navigate", { url: `${base}/#/` });
+    await sleep(500);
+    let refuse = true;
+    const away = { error: "unavailable", message: "The server is away." };
+    await net.intercept("*/api/v1/playback/sessions/*/seek?*", "Request", async (p) => {
+      if (refuse) return net.fulfill(p, 503, away);
+      await s("Fetch.continueRequest", { requestId: p.requestId });
+    });
+    await s("Page.navigate", { url: `${base}/#/play/${ids.converted}?start=0` });
+    const failed = await evaluate(`
+      ${wait(`document.querySelector(".player .overlay:not([hidden]) .error-box h2")`)}
+      const h = document.querySelector(".player .overlay:not([hidden]) .error-box h2");
+      return h ? h.textContent : "";`);
+    refuse = false;
+    const after = await evaluate(`
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+      ${wait(`document.querySelector(".player video").currentTime > 1`)}
+      return { played: document.querySelector(".player video").currentTime > 1, box: !document.querySelector(".player .overlay").hidden };`);
+    await net.stopIntercepting();
+    if (failed !== "Playback failed") fail("player", `the first stream was refused, and the player shows "${failed}"`);
+    else if (!after.played) fail("player", "the seek after it did not play");
+    else if (after.box) fail("player", '"Playback failed" stays over a film that plays');
+    else console.log("  the box is gone");
+
+    console.log(`player: no message about a film that was left (#/play/${ids.direct})`);
+    for (const c of [
+      { name: "a picture subtitle", url: "*/api/v1/playback/sessions", option: `o.value.startsWith("picture-")` },
+      { name: "a text subtitle", url: "*/api/v1/subtitles/*", option: `/^\\d+$/.test(o.value)` },
+    ]) {
+      await s("Page.navigate", { url: `${base}/#/` });
+      await sleep(500);
+      await s("Page.navigate", { url: `${base}/#/play/${ids.direct}?start=0` });
+      await evaluate(`${wait(`document.querySelector(".player video") && document.querySelector(".player video").currentTime > 1`)} return true;`);
+      let held = null;
+      await net.intercept(c.url, "Request", async (p) => { held = p; });
+      await evaluate(`
+        const menu = document.querySelector('.player select[aria-label="Subtitles"]');
+        menu.value = [...menu.options].find((o) => ${c.option}).value;
+        menu.dispatchEvent(new Event("change"));
+        return true;`);
+      for (let i = 0; i < 40 && !held; i++) await sleep(150);
+      await evaluate(`location.hash = "#/"; return true;`);
+      await sleep(500);
+      await evaluate(`document.getElementById("toast").hidden = true; return true;`);
+      if (held) await net.fulfill(held, 503, away);
+      await sleep(500);
+      const said = await evaluate(`const t = document.getElementById("toast"); return t.hidden ? "" : t.textContent;`);
+      await net.stopIntercepting();
+      if (!held) fail("player", `${c.name}: nothing was asked for`);
+      else if (said) fail("player", `${c.name}: Home shows "${said}"`);
+      else console.log(`  ${c.name}: Home says nothing`);
+    }
+    if (exceptions.length) fail("player", `threw: ${exceptions[0]}`);
   }
 
   // Subtitles: "Search for subtitles…" (the dev server's offline stub, never
@@ -1497,6 +1565,43 @@ async function main() {
     }
   }
   await lendLoop(s, evaluate, ids, () => exceptions, (v) => { exceptions = v; });
+}
+
+// What Home asks of the server: opened with an empty browser cache, then again.
+// The second time the pictures must come from the browser's own copies, and
+// neither time may Home ask the API more than a fixed number of questions: a
+// question per card would show here first. The sizes are printed, not checked.
+const HOME_API_REQUESTS = 14;
+async function homeCost(s, evaluate) {
+  console.log("home: requests and bytes, with an empty cache and again");
+  const visit = async () => {
+    await s("Page.navigate", { url: "about:blank" });
+    await s("Page.navigate", { url: `${base}/#/` });
+    await sleep(500);
+    return evaluate(`
+      for (let i = 0; i < 60 && !document.querySelector(".row .card img"); i++) await new Promise((r) => setTimeout(r, 150));
+      const all = () => performance.getEntriesByType("resource").concat(performance.getEntriesByType("navigation"));
+      // Done once nothing new has loaded for a second.
+      for (let n = -1; n !== all().length;) { n = all().length; await new Promise((r) => setTimeout(r, 1000)); }
+      const path = (e) => new URL(e.name).pathname;
+      const pictures = all().filter((e) => /[/](artwork|cover|image)([/]|$)/.test(path(e)));
+      return { requests: all().length, bytes: all().reduce((n, e) => n + e.transferSize, 0),
+        api: all().filter((e) => path(e).startsWith("/api/") && !pictures.includes(e)).map(path),
+        pictures: pictures.length, fetched: pictures.filter((e) => e.transferSize > 0).length,
+        pictureBytes: pictures.reduce((n, e) => n + e.transferSize, 0) };`);
+  };
+  await s("Network.enable");
+  await s("Network.clearBrowserCache");
+  const first = await visit();
+  const again = await visit();
+  await s("Network.disable");
+  for (const [name, v] of [["empty cache", first], ["again", again]]) {
+    console.log(`  ${name}: ${v.requests} requests, ${Math.round(v.bytes / 1024)} KB; ${v.api.length} to the API; ` +
+      `${v.pictures} pictures, ${v.fetched} fetched, ${Math.round(v.pictureBytes / 1024)} KB`);
+    if (v.api.length > HOME_API_REQUESTS) fail("home cost", `${name}: ${v.api.length} API requests, at most ${HOME_API_REQUESTS}: ${v.api.join(" ")}`);
+  }
+  if (!first.fetched) fail("home cost", "no picture was fetched with an empty cache, so this check shows nothing");
+  if (again.fetched) fail("home cost", `${again.fetched} of ${again.pictures} pictures were fetched again on the second visit`);
 }
 
 // Music: Play on a live album with a real mouse click; the bar keeps playing

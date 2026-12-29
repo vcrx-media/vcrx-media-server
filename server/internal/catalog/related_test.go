@@ -2,16 +2,14 @@ package catalog
 
 import (
 	"context"
-	"database/sql"
-	"database/sql/driver"
 	"errors"
 	"fmt"
 	"slices"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/pete-builds/vcrx-media-server/server/internal/db/dbtest"
 	"github.com/pete-builds/vcrx-media-server/server/internal/policy"
 )
 
@@ -175,36 +173,15 @@ func TestRelatedFollowsTheCallersAccess(t *testing.T) {
 	}
 }
 
-// countedDB is f's database, counting its queries and those that rank by
-// alikeCTE.
-type countedDB struct {
-	driver   driver.Driver
-	dsn      string
-	rankings atomic.Int32
-	queries  atomic.Int32
-}
-
-func (d *countedDB) Connect(context.Context) (driver.Conn, error) {
-	conn, err := d.driver.Open(d.dsn)
-	if err != nil {
-		return nil, err
+// rankings are the statements of run that rank by alikeCTE.
+func rankings(run []dbtest.Statement) int {
+	n := 0
+	for _, s := range run {
+		if strings.Contains(s.SQL, alikeCTE) {
+			n++
+		}
 	}
-	return countedConn{conn, d}, nil
-}
-
-func (d *countedDB) Driver() driver.Driver { return d.driver }
-
-type countedConn struct {
-	driver.Conn
-	db *countedDB
-}
-
-func (c countedConn) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
-	c.db.queries.Add(1)
-	if strings.Contains(query, alikeCTE) {
-		c.db.rankings.Add(1)
-	}
-	return c.Conn.(driver.QueryerContext).QueryContext(ctx, query, args)
+	return n
 }
 
 // A profile that may see little of the library must not have the ranking run
@@ -218,26 +195,11 @@ func TestRelatedRanksOnce(t *testing.T) {
 	}
 	f.movie("Visible", mo{year: 1950, genres: g})
 
-	counted := f.countRankings()
-	f.wantRelated(f.friend, "Anchor", "Visible")
-	if n := counted.rankings.Load(); n != 1 {
+	rec := f.record()
+	run := rec.During(func() { f.wantRelated(f.friend, "Anchor", "Visible") })
+	if n := rankings(run); n != 1 {
 		t.Errorf("ranked %d times, want once", n)
 	}
-}
-
-// countRankings has f's catalog read through a connection that counts the
-// rankings.
-func (f *homeFx) countRankings() *countedDB {
-	f.t.Helper()
-	var file string
-	if err := f.db.QueryRow(`SELECT file FROM pragma_database_list WHERE name = 'main'`).Scan(&file); err != nil {
-		f.t.Fatal(err)
-	}
-	counted := &countedDB{driver: f.db.Driver(), dsn: "file:" + file}
-	conn := sql.OpenDB(counted)
-	f.t.Cleanup(func() { _ = conn.Close() })
-	f.c.DB = conn
-	return counted
 }
 
 // Because You Watched ranks the same way, so it must not run the ranking again
@@ -253,8 +215,12 @@ func TestBecauseYouWatchedRanksOnce(t *testing.T) {
 	f.movie("Top", mo{genres: g, imdb: 9})
 	f.movie("Middle", mo{genres: g, imdb: 7})
 
-	counted := f.countRankings()
-	r, err := f.c.HomeRowItems(context.Background(), f.friend, f.friendID, "because_you_watched:"+fmt.Sprint(anchor))
+	rec := f.record()
+	var r HomeRow
+	var err error
+	run := rec.During(func() {
+		r, err = f.c.HomeRowItems(context.Background(), f.friend, f.friendID, "because_you_watched:"+fmt.Sprint(anchor))
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -265,7 +231,7 @@ func TestBecauseYouWatchedRanksOnce(t *testing.T) {
 	if want := []string{"Top", "Middle", "Lower"}; !slices.Equal(got, want) {
 		t.Errorf("row = %q, want %q", got, want)
 	}
-	if n := counted.rankings.Load(); n != 1 {
+	if n := rankings(run); n != 1 {
 		t.Errorf("ranked %d times, want once", n)
 	}
 }
