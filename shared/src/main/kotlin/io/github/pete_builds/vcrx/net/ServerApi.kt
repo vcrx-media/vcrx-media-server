@@ -301,9 +301,9 @@ class ServerApi(
     }
 
     /** Runs [request] and hands the body to [read] on the IO dispatcher as it arrives, for answers too large to hold. */
-    internal suspend fun <T> stream(request: Request, read: suspend (BufferedSource) -> T): T = try {
+    internal suspend fun <T> stream(request: Request, read: (BufferedSource) -> T): T = try {
         withContext(Dispatchers.IO) {
-            client.newCall(request).await().use { response ->
+            client.newCall(request).read { response ->
                 if (!response.isSuccessful) {
                     val error = httpError(response.code, response.body.string(), json)
                     if (error is ApiException.Unauthorized) unauthorized(error, response.request.header("Authorization"))
@@ -393,7 +393,7 @@ class ServerApi(
     /** Runs the call and returns the raw answer, for the routes that are not JSON. */
     private suspend fun exchange(request: Request): Exchange = try {
         withContext(Dispatchers.IO) {
-            client.newCall(request).await().use { response ->
+            client.newCall(request).read { response ->
                 Exchange(
                     response.code,
                     response.body.bytes(),
@@ -426,7 +426,7 @@ class ServerApi(
     internal suspend fun <T> send(request: Request, serializer: KSerializer<T>?, authRoute: Boolean = true, only: Int? = null): T {
         val (status, body, authorization) = try {
             withContext(Dispatchers.IO) {
-                client.newCall(request).await().use { response ->
+                client.newCall(request).read { response ->
                     Triple(response.code, response.body.string(), response.request.header("Authorization"))
                 }
             }
@@ -450,8 +450,8 @@ class ServerApi(
         }
     }
 
-    private companion object {
-        val JSON = "application/json; charset=utf-8".toMediaType()
+    internal companion object {
+        private val JSON = "application/json; charset=utf-8".toMediaType()
         val EMPTY_BODY: RequestBody = ByteArray(0).toRequestBody(null)
     }
 }
@@ -481,6 +481,19 @@ private suspend fun Call.await(): Response = suspendCancellableCoroutine { conti
             }
         },
     )
+}
+
+/**
+ * Waits for the answer and hands it to [block], which reads the body on this thread.
+ * That read blocks and knows nothing of coroutines, so a cancel or a time limit
+ * closes the call under it: a server that sends a few bytes at a time holds nobody.
+ */
+private suspend fun <T> Call.read(block: (Response) -> T): T {
+    val response = await()
+    return suspendCancellableCoroutine { continuation ->
+        continuation.invokeOnCancellation { cancel() }
+        continuation.resumeWith(runCatching { response.use(block) })
+    }
 }
 
 /** Which session a 401 was about, from the Authorization header the request went out with. */

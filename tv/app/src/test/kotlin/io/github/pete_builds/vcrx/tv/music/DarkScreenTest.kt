@@ -11,11 +11,11 @@ class DarkScreenTest {
     private val screen = DarkScreen()
     private var now = 1_000_000L
 
-    private fun run(ms: Long, playing: Boolean = true, covered: Boolean = false) {
+    private fun run(ms: Long, playing: Boolean = true) {
         val until = now + ms
         while (now < until) {
             now += 1_000
-            screen.tick(playing, covered, now)
+            screen.tick(playing, now)
         }
     }
 
@@ -67,6 +67,24 @@ class DarkScreenTest {
         assertFalse(press(KeyEvent.KEYCODE_DPAD_CENTER))
     }
 
+    /** The black window is still there for a moment after the key that ended the black. */
+    @Test
+    fun `a key that still lands on the black window does nothing behind it`() {
+        val behind = mutableListOf<Int>()
+        fun onBlack(code: Int, down: Boolean = true) =
+            screen.keyOnBlack(code, down, 0, now) { press(code, down).also { taken -> if (!taken) behind += code } }
+        goDark()
+        assertFalse("volume goes on to the player", onBlack(KeyEvent.KEYCODE_VOLUME_UP))
+        assertEquals(listOf(KeyEvent.KEYCODE_VOLUME_UP), behind)
+        assertTrue(onBlack(KeyEvent.KEYCODE_DPAD_CENTER))
+        assertFalse(screen.dark.value)
+        for (code in listOf(KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD)) assertTrue(onBlack(code))
+        assertTrue(onBlack(KeyEvent.KEYCODE_DPAD_CENTER, down = false))
+        assertEquals(listOf(KeyEvent.KEYCODE_VOLUME_UP), behind)
+        // With the window gone the next press is the dialog's own.
+        assertFalse(press(KeyEvent.KEYCODE_DPAD_CENTER))
+    }
+
     @Test
     fun `a waking key whose release never came does not eat the next press`() {
         goDark()
@@ -75,16 +93,27 @@ class DarkScreenTest {
     }
 
     @Test
-    fun `under a dialog or the keyboard the time does not run, and starts again after`() {
-        run(DarkScreen.IDLE_MS * 2, covered = true)
+    fun `a dialog or the keyboard left open goes dark as a page does, and the key only brings it back`() {
+        run(DarkScreen.IDLE_MS - 2_000)
+        assertFalse("dark too soon", screen.dark.value)
+        run(4_000)
+        assertTrue("a still dialog stays lit", screen.dark.value)
+        assertTrue(press(KeyEvent.KEYCODE_DPAD_CENTER))
         assertFalse(screen.dark.value)
+        // Held down, it reaches the dialog itself once the black is gone.
+        assertTrue(press(KeyEvent.KEYCODE_DPAD_CENTER, repeat = 5))
+        assertTrue(press(KeyEvent.KEYCODE_DPAD_CENTER, down = false))
+        assertFalse(press(KeyEvent.KEYCODE_DPAD_CENTER))
+    }
+
+    @Test
+    fun `a dialog that opens on the dark screen is lit, and goes dark after its own five minutes`() {
+        goDark()
+        screen.wake(now)
         run(DarkScreen.IDLE_MS - 2_000)
         assertFalse(screen.dark.value)
         run(4_000)
         assertTrue(screen.dark.value)
-        run(1_000, covered = true)
-        assertFalse(screen.dark.value)
-        assertFalse(press(KeyEvent.KEYCODE_DPAD_CENTER))
     }
 
     @Test

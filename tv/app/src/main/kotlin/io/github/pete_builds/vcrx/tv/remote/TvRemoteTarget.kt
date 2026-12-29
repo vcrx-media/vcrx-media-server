@@ -13,11 +13,10 @@ import io.github.pete_builds.vcrx.tv.player.PlaybackRemote
 import io.github.pete_builds.vcrx.tv.player.RemoteRules
 import io.github.pete_builds.vcrx.tv.player.TrackKind
 import io.github.pete_builds.vcrx.tv.player.TrackOption
-import java.util.UUID
 import kotlin.math.abs
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.first
 
 /** What a phone needs of the TV besides the film: its screens, its keys and its sound. Main thread only. */
 interface TvScreen {
@@ -50,23 +49,17 @@ interface TvScreen {
  * through [PlaybackRemote], whose rules decide what a command does.
  */
 class TvRemoteTarget(private val playing: StateFlow<PlaybackRemote?>, private val screen: TvScreen) : RemoteTarget {
-    private var film: PlaybackRemote? = null
-    private var filmId = ""
-
     /** The Skip button as the phones were last told of it. */
     private var offered: SkipAction? = null
     private var tickets = 0L
-    private var awaited = 0L
+    private var awaited: Awaited? = null
 
-    override val playbackId: String? get() = playing.value?.let(::idOf)
-
-    private fun idOf(now: PlaybackRemote): String {
-        if (now !== film) {
-            film = now
-            filmId = UUID.randomUUID().toString()
-        }
-        return filmId
+    /** A title sent by a phone, until the player opened for it is there. */
+    private class Awaited(val ticket: Long) {
+        val player = CompletableDeferred<PlaybackRemote>()
     }
+
+    override val playbackId: String? get() = playing.value?.playbackId
 
     override fun status(): TvStatus {
         offered = playing.value?.skipAction?.takeIf(::skips)
@@ -76,10 +69,9 @@ class TvRemoteTarget(private val playing: StateFlow<PlaybackRemote?>, private va
     /** The same without telling anyone, to see whether anything changed. */
     fun read(): TvStatus {
         val now = playing.value
-        if (now == null) film = null
         val audio = now?.let { tracks(it.trackOptions(TrackKind.Audio)) }.orEmpty()
         val subtitles = now?.let { tracks(it.trackOptions(TrackKind.Subtitles).drop(1)) }.orEmpty()
-        val volume = screen.volume
+        val volume = screen.volume?.takeIf { screen.inside }
         val can = buildList {
             add(RemoteType.KEY)
             if (screen.inside) add(RemoteType.OPEN)
@@ -100,10 +92,11 @@ class TvRemoteTarget(private val playing: StateFlow<PlaybackRemote?>, private va
     }
 
     private fun playback(now: PlaybackRemote, audio: List<RemoteTrack>, subtitles: List<RemoteTrack>) = TvPlayback(
-        id = idOf(now),
+        id = now.playbackId,
         sessionId = now.sessionId,
         state = when {
             now.isPlaying -> "playing"
+            now.paused -> "paused"
             now.buffering || now.phase == Phase.Starting -> "buffering"
             else -> "paused"
         },
@@ -129,7 +122,7 @@ class TvRemoteTarget(private val playing: StateFlow<PlaybackRemote?>, private va
         when (command.type) {
             RemoteType.KEY -> command.key?.let { if (it == "home") goHome() else screen.key(it) }
             RemoteType.TEXT -> if (screen.inside && playing.value == null) command.text?.let(screen::search)
-            RemoteType.VOLUME -> screen.setVolume(command.level, command.muted)
+            RemoteType.VOLUME -> if (screen.inside) screen.setVolume(command.level, command.muted)
             else -> playing.value?.let { obey(it, command) }
         }
     }
@@ -162,26 +155,31 @@ class TvRemoteTarget(private val playing: StateFlow<PlaybackRemote?>, private va
     }
 
     /** Whether the player opening with [ticket] is still wanted: its time may be up, or another title sent. */
-    fun awaits(ticket: Long): Boolean = ticket != 0L && ticket == awaited
+    fun awaits(ticket: Long): Boolean = ticket == awaited?.ticket
+
+    /** The player opened with [ticket] is [player]. Whatever else opens meanwhile is not the phone's. */
+    fun opened(ticket: Long, player: PlaybackRemote) {
+        awaited?.takeIf { it.ticket == ticket }?.player?.complete(player)
+    }
 
     override suspend fun open(itemId: Long, positionMs: Long?): Boolean {
         val title = screen.titleOf(itemId)
         if (title == null || !screen.inside) return false
-        val before = playing.value
-        val ticket = ++tickets
-        awaited = ticket
+        val wanted = Awaited(++tickets)
+        awaited = wanted
         var opened: PlaybackRemote? = null
         var plays = false
         try {
-            before?.stop()
-            screen.play(itemId, title, positionMs, ticket)
-            opened = playing.first { it != null && it !== before }
+            playing.value?.stop()
+            screen.play(itemId, title, positionMs, wanted.ticket)
+            opened = wanted.player.await()
             while (true) {
                 // Closed, or something else was started in the room.
-                if (opened == null || playing.value !== opened) return false
+                if (playing.value !== opened) return false
                 when (opened.phase) {
                     is Phase.Refused, is Phase.Failed -> return false
-                    Phase.Playing -> if (opened.isPlaying) {
+                    // Paused by the phone on the way, it is there all the same.
+                    Phase.Playing -> if (opened.isPlaying || (opened.paused && opened.ready)) {
                         plays = true
                         return true
                     }
@@ -190,7 +188,7 @@ class TvRemoteTarget(private val playing: StateFlow<PlaybackRemote?>, private va
                 delay(LOOK_MS)
             }
         } finally {
-            if (awaited == ticket) awaited = 0
+            if (awaited === wanted) awaited = null
             // Out of time: a title nobody waits for any more must not start. One that failed stays, to say why.
             if (!plays && opened != null && playing.value === opened && (opened.phase == Phase.Starting || opened.phase == Phase.Playing)) opened.stop()
         }

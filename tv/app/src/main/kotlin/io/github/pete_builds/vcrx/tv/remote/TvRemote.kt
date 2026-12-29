@@ -16,10 +16,13 @@ import android.view.View
 import androidx.activity.ComponentActivity
 import io.github.pete_builds.vcrx.net.ApiException
 import io.github.pete_builds.vcrx.net.ServerApi
+import io.github.pete_builds.vcrx.net.tvCode
+import io.github.pete_builds.vcrx.net.tvDropCode
 import io.github.pete_builds.vcrx.net.tvRemoteOff
 import io.github.pete_builds.vcrx.remote.RemotePhone
 import io.github.pete_builds.vcrx.remote.RemoteReceiver
 import io.github.pete_builds.vcrx.remote.RemoteVolume
+import io.github.pete_builds.vcrx.remote.TvCode
 import io.github.pete_builds.vcrx.tv.player.PlaybackRemote
 import io.github.pete_builds.vcrx.tv.player.PlayerActivity
 import io.github.pete_builds.vcrx.tv.ui.MainActivity
@@ -37,6 +40,8 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /** Where a phone asked the TV to go; Browse takes it from [TvRemote.want]. */
 sealed interface RemoteWant {
@@ -68,6 +73,10 @@ class TvRemote(
     private val overlays = mutableListOf<Overlay>()
     private var front: Activity? = null
 
+    /** Codes are made and dropped one after the other: a drop that came late would take the next page's code. */
+    private val codeTurn = Mutex()
+    private var codeAsked = false
+
     /** For this TV, whoever is signed in. On by default: nothing controls it before a phone is paired. */
     val on: StateFlow<Boolean> get() = turnedOn
     val live: StateFlow<Boolean> get() = receiver.live
@@ -95,6 +104,7 @@ class TvRemote(
     fun sessionChanged() {
         // Words typed for one profile must not be searched for as the next.
         want.value = null
+        receiver.forget()
         session.update { it + 1 }
     }
 
@@ -105,8 +115,28 @@ class TvRemote(
         if (!on) scope.launch { try { api.tvRemoteOff() } catch (_: ApiException) { } }
     }
 
+    /** A new pairing code. The page that shows it calls [dropCode] when it goes. */
+    suspend fun newCode(): TvCode = codeTurn.withLock {
+        codeAsked = true
+        api.tvCode()
+    }
+
+    /** Also for a code that was asked for and has not come. Outlives the page. */
+    fun dropCode() {
+        scope.launch {
+            codeTurn.withLock {
+                if (!codeAsked) return@launch
+                codeAsked = false
+                try { api.tvDropCode() } catch (_: ApiException) { }
+            }
+        }
+    }
+
     /** See [TvRemoteTarget.awaits]. */
     fun awaits(ticket: Long): Boolean = target.awaits(ticket)
+
+    /** See [TvRemoteTarget.opened]. */
+    fun opened(ticket: Long, player: PlaybackRemote) = target.opened(ticket, player)
 
     private suspend fun receive() = coroutineScope {
         val watch = launch {
@@ -177,7 +207,8 @@ class TvRemote(
         var used = false
         for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
             val event = KeyEvent(down, SystemClock.uptimeMillis(), action, code, 0, 0, KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, InputDevice.SOURCE_DPAD)
-            used = view?.dispatchKeyEvent(event) ?: activity.dispatchKeyEvent(event)
+            // As the system does it: first before the keyboard, where a dialog's dark screen hears its keys.
+            used = view?.run { dispatchKeyEventPreIme(event) || dispatchKeyEvent(event) } ?: activity.dispatchKeyEvent(event)
         }
         return used
     }

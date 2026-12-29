@@ -44,6 +44,10 @@ import androidx.tv.material3.MaterialTheme
 import io.github.pete_builds.vcrx.tv.AppGraph
 import io.github.pete_builds.vcrx.tv.graph
 import io.github.pete_builds.vcrx.net.ApiException
+import io.github.pete_builds.vcrx.net.picksOptions
+import io.github.pete_builds.vcrx.tv.ui.components.BrandButton
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Star
 import io.github.pete_builds.vcrx.net.HomeRow
 import io.github.pete_builds.vcrx.net.Item
 import io.github.pete_builds.vcrx.net.PeerTitle
@@ -55,7 +59,7 @@ import io.github.pete_builds.vcrx.tv.ui.friends.FriendsRow
 import io.github.pete_builds.vcrx.tv.settings.HomeLayout
 import io.github.pete_builds.vcrx.tv.ui.LocalAppActions
 import io.github.pete_builds.vcrx.tv.ui.components.CardShape
-import io.github.pete_builds.vcrx.tv.ui.components.EmptyView
+import io.github.pete_builds.vcrx.tv.ui.components.MessageView
 import io.github.pete_builds.vcrx.tv.ui.components.ItemCard
 import io.github.pete_builds.vcrx.tv.ui.components.SectionTitle
 import io.github.pete_builds.vcrx.tv.ui.components.LoadState
@@ -83,6 +87,21 @@ class HomeViewModel(private val graph: AppGraph) : ViewModel() {
     /** The friends' row; null until their servers have been asked, or with none to show. */
     var friends by mutableStateOf<PeersHome?>(null)
         private set
+
+    /** The server picks titles ("What should we watch?"); an older one does not, and Home has no way in. */
+    var picks by mutableStateOf(false)
+        private set
+
+    private fun loadPicks() {
+        viewModelScope.launch {
+            try {
+                graph.api.picksOptions()
+                picks = true
+            } catch (e: ApiException) {
+                if (e !is ApiException.Unreachable) picks = false
+            }
+        }
+    }
 
     /** The friend's title the hero shows, while its card has focus. */
     var friendHero by mutableStateOf<PeerTitle?>(null)
@@ -162,6 +181,7 @@ class HomeViewModel(private val graph: AppGraph) : ViewModel() {
     fun load(quiet: Boolean = false) {
         if (!quiet) shown.loading()
         loadFriends()
+        loadPicks()
         viewModelScope.launch {
             try {
                 val rows = HomeRows.toShow(graph.api.home())
@@ -195,16 +215,16 @@ fun HomeSection(focus: BrowseFocus, onRetry: () -> Unit) {
     LoadStateContent(vm.state, onRetry = { vm.load(); onRetry() }) { loaded ->
         val rows = remember(loaded, homePrefs.home) { HomeLayout.arrange(loaded, homePrefs.home) { it.id } }
         val friends = vm.friends
-        if (rows.isEmpty() && loaded.isNotEmpty() && friends == null) {
-            EmptyView("Every row is hidden", "Show them again in Settings, Home screen.")
-        } else if (rows.isEmpty() && friends == null) {
-            EmptyView(
-                "Nothing here yet",
-                "Add a library on the server and scan it, or ask the server admin to grant you one.",
-            )
+        if (rows.isEmpty() && friends == null) {
+            val actions = LocalAppActions.current
+            // The rows can be hidden, here or for everyone, and the library still be full.
+            val picks = ("What should we watch?" to actions::openPicks).takeIf { vm.picks }
+            if (loaded.isNotEmpty()) MessageView("Every row is hidden", "Show them again in Settings, Home screen.", primary = picks)
+            else MessageView("Nothing here yet", "Add a library on the server and scan it, or ask the server admin to grant you one.", primary = picks)
         } else {
             HomeContent(
                 rows, friends, focus,
+                picks = vm.picks,
                 hero = { vm.hero },
                 heroFeatured = { vm.heroFeatured },
                 friendHero = { vm.friendHero },
@@ -230,11 +250,12 @@ internal fun HomeContent(
     friendHero: () -> PeerTitle?,
     onFocused: (Item) -> Unit,
     onFriendFocused: (PeerTitle) -> Unit,
+    picks: Boolean = false,
 ) {
     val heroShown by remember(hero) { derivedStateOf { hero() != null } }
     Column(Modifier.fillMaxSize()) {
         HeroSlot(hero, heroFeatured, friendHero)
-        HomeRowList(rows, friends, focus, underHero = heroShown, onFocused, onFriendFocused, Modifier.weight(1f))
+        HomeRowList(rows, friends, focus, picks, underHero = heroShown, onFocused, onFriendFocused, Modifier.weight(1f))
     }
 }
 
@@ -251,6 +272,7 @@ internal fun HomeRowList(
     rows: List<HomeRow>,
     friends: PeersHome?,
     focus: BrowseFocus,
+    picks: Boolean,
     underHero: Boolean,
     onFocused: (Item) -> Unit,
     onFriendFocused: (PeerTitle) -> Unit,
@@ -272,8 +294,9 @@ internal fun HomeRowList(
             contentPadding = PaddingValues(top = if (underHero) 8.dp else 24.dp, bottom = 48.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
-            // The friends' row, when there is one, takes its place among the others.
-            val friendsAt = if (friends == null) -1 else Friends.rowPosition(rows.map { it.id })
+            // What should we watch? and the friends' row, when there are any, take their place among the others.
+            val extras = listOfNotNull(PICKS_ROW.takeIf { picks }, FRIENDS_ROW.takeIf { friends != null })
+            val extrasAt = Friends.rowPosition(rows.map { it.id })
             val snap = { at: Int -> Modifier.onFocusChanged { if (it.hasFocus) scope.launch { list.animateScrollToItem(at) } } }
             fun homeRows(from: Int, part: List<HomeRow>, shift: Int) {
                 itemsIndexed(part, key = { _, row -> row.id }) { i, row ->
@@ -286,16 +309,19 @@ internal fun HomeRowList(
                     )
                 }
             }
-            if (friends == null) {
-                homeRows(0, rows, 0)
-            } else {
-                homeRows(0, rows.take(friendsAt), 0)
-                item(key = FRIENDS_ROW) {
-                    FriendsRow(friends, focus, firstRow = friendsAt == 0, onFocused = onFriendFocused, rowScroll = rowScroll,
-                        modifier = snap(friendsAt))
+            homeRows(0, rows.take(extrasAt), 0)
+            extras.forEachIndexed { i, extra ->
+                val at = extrasAt + i
+                item(key = extra) {
+                    if (extra == PICKS_ROW) {
+                        PicksEntry(focus, first = at == 0, modifier = snap(at))
+                    } else if (friends != null) {
+                        FriendsRow(friends, focus, firstRow = at == 0, onFocused = onFriendFocused, rowScroll = rowScroll,
+                            modifier = snap(at))
+                    }
                 }
-                homeRows(friendsAt, rows.drop(friendsAt), 1)
             }
+            homeRows(extrasAt, rows.drop(extrasAt), extras.size)
         }
     }
 }
@@ -319,6 +345,26 @@ private fun StartsOver(state: ScrollableState, focus: BrowseFocus, toStart: susp
         snapshotFlow { focus.toContent && focus.restoreItemId == null }.collect { if (it) launch { toStart() } }
     }
 }
+
+/** The way in to "What should we watch?". */
+@Composable
+private fun PicksEntry(focus: BrowseFocus, first: Boolean, modifier: Modifier) {
+    val actions = LocalAppActions.current
+    BrandButton(
+        "What should we watch?",
+        onClick = {
+            focus.restoreItemId = PICKS_BUTTON
+            focus.restoreRowId = PICKS_ROW
+            actions.openPicks()
+        },
+        modifier = modifier.padding(start = 24.dp).then(itemFocus(focus, PICKS_BUTTON, first = first, rowId = PICKS_ROW)),
+        icon = Icons.Filled.Star,
+    )
+}
+
+/** The button's place in Home's focus rules; no title has this id. */
+private const val PICKS_BUTTON = -1L
+private const val PICKS_ROW = "picks"
 
 /** Home's list never scrolls to a focused card itself: each row scrolls the list to its own top as it takes focus. */
 @OptIn(ExperimentalFoundationApi::class)

@@ -15,6 +15,7 @@ class BeforeMovieTest {
         assertTrue(BeforeMovie.asks(StartRequest.Beginning, null))
         assertFalse(BeforeMovie.asks(StartRequest.Resume, null))
         assertFalse(BeforeMovie.asks(StartRequest.Default, null))
+        assertFalse("picked for kids", BeforeMovie.asks(StartRequest.Beginning, null, alone = true))
         // A trailer played on its own from the details screen.
         assertFalse(BeforeMovie.asks(StartRequest.Beginning, 12))
     }

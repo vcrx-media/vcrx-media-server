@@ -42,6 +42,8 @@ class RequestContractTest {
         Body("put", "/api/v1/items/{item_id}/watched", SetWatchedRequest.serializer()),
         Body("put", "/api/v1/me/playback-settings", PlaybackSettings.serializer()),
         Body("put", "/api/v1/me/playback-settings", BeforeMovieSettings.serializer()),
+        Body("post", "/api/v1/picks", PicksRequest.serializer()),
+        Body("put", "/api/v1/me/shared-picks", SharedPicksRequest.serializer()),
         Body("post", "/api/v1/playback/sessions", PlaybackRequest.serializer()),
         Body("post", "/api/v1/playback/sessions/{session_id}/events", PlaybackEvent.serializer()),
         Body("post", "/api/v1/music/queue", MusicQueueRequest.serializer()),
@@ -70,6 +72,7 @@ class RequestContractTest {
      */
     private val answers = listOf(
         Answer("get", "/api/v1/me", "200", User.serializer()),
+        Answer("get", "/api/v1/picks/options", "200", PicksOptions.serializer()),
         Answer("get", "/api/v1/audiobooks/libraries/{library_id}/books", "200", AudiobookPage.serializer()),
         Answer("get", "/api/v1/audiobooks/continue", "200", AudiobookContinue.serializer()),
         // A book's page and its play queue share AudiobookFile; only the queue's files carry stream and refusal.
