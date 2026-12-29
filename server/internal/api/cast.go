@@ -137,8 +137,9 @@ func (s *Server) startCast(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "session_ended", "That playback session has already ended. Start a new one.")
 		return
 	case ss.Decision != playback.DirectPlay && (!ss.Caps.HLSStream || s.HLS == nil):
-		// It plays as one long MP4, which a ticket does not open.
-		writeError(w, http.StatusConflict, "cast_needs_hls", "This stream cannot be cast. Start playback again with hls_stream in the capabilities.")
+		// It plays as one long MP4, which a ticket does not open. The phone asks for
+		// HLS, so there this means a server that makes none.
+		writeError(w, http.StatusConflict, "cast_needs_hls", "The server cannot prepare this title for a Cast device.")
 		return
 	}
 	secret, expires := s.casts.issue(id, ri.Session.User.ID, ri.Session.Key)
