@@ -301,7 +301,7 @@ class MusicPlayer private constructor(private val context: Context, private val 
         val items = q.playOrder.map { t ->
             MediaItem.Builder()
                 .setMediaId(t.id.toString())
-                .setUri(t.stream?.url?.takeIf(DlnaUri::isMarked) ?: graph.api.absoluteUrl(t.stream?.url.orEmpty()).orEmpty())
+                .setUri(DlnaUri.address(t.stream?.url.orEmpty(), homeNetwork, graph.api::absoluteUrl).orEmpty())
                 .setMediaMetadata(
                     MediaMetadata.Builder()
                         .setTitle(t.title)

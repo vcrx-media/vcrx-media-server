@@ -15,13 +15,13 @@ import io.github.pete_builds.vcrx.net.ServerApi
 /** Media3's items for what [AudioQueues] and [AudioLibrary] answer with. */
 @OptIn(UnstableApi::class)
 class AudioItems(private val context: Context, private val api: ServerApi) {
-    /** The absolute URL for [path]; offline with no server address left, a placeholder the cache key alone resolves. */
-    private fun urlFor(path: String): String =
-        if (DlnaUri.isMarked(path)) path else api.absoluteUrl(path) ?: "http://offline.invalid$path"
+    /** The absolute URL for [e]; offline with no server address left, a placeholder the cache key alone resolves. */
+    internal fun urlFor(e: AudioEntry): String =
+        DlnaUri.address(e.path, e.homeNetwork, api::absoluteUrl) ?: "http://offline.invalid${e.path}"
 
     fun playable(e: AudioEntry): MediaItem = MediaItem.Builder()
         .setMediaId(e.mediaId)
-        .setUri(Uri.parse(urlFor(e.path)))
+        .setUri(Uri.parse(urlFor(e)))
         .apply { if (e.cacheKey != null) setCustomCacheKey(e.cacheKey) }
         .setMediaMetadata(
             MediaMetadata.Builder()
@@ -74,6 +74,7 @@ class AudioItems(private val context: Context, private val api: ServerApi) {
                 m.title?.toString()?.take(200) ?: "Untitled",
                 m.artist?.toString()?.take(120),
                 m.albumTitle?.toString()?.take(120),
+                homeNetwork = true,
                 // Only this one extra of the caller's is carried over.
                 noSeek = m.extras?.getBoolean(DlnaMediaSourceFactory.NO_SEEK) == true,
             )

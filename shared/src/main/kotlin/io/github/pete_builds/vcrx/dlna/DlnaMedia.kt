@@ -52,6 +52,14 @@ object DlnaUri {
 
     fun isMarked(s: String): Boolean = s.startsWith(PREFIX, ignoreCase = true)
 
+    /**
+     * What the player opens for [url]. Only a queue that Home network allowed ([homeNetwork]) keeps
+     * a marked address. Any other came from the VCRX server and is looked up there ([onServer]),
+     * marked or not: nobody checked that this person may have it.
+     */
+    fun address(url: String, homeNetwork: Boolean, onServer: (String) -> String?): String? =
+        if (homeNetwork) url.takeIf(::isMarked) else onServer(url)
+
     /** A marked address always goes the DLNA way, valid or not (the DLNA source then refuses an invalid one). */
     fun route(uri: String): Route = if (isMarked(uri)) Route.Dlna else Route.Normal
 
