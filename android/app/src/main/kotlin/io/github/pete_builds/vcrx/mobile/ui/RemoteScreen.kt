@@ -42,6 +42,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -76,8 +77,10 @@ import io.github.pete_builds.vcrx.remote.RemoteCommand
 import io.github.pete_builds.vcrx.remote.RemoteController
 import io.github.pete_builds.vcrx.remote.RemoteDevice
 import io.github.pete_builds.vcrx.remote.RemotePlayback
+import io.github.pete_builds.vcrx.remote.RemotePress
 import io.github.pete_builds.vcrx.remote.RemoteTrack
 import io.github.pete_builds.vcrx.remote.RemoteType
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -221,17 +224,20 @@ private fun Controls(controller: RemoteController, tv: RemoteDevice, devices: Li
         val act = { command: RemoteCommand -> send(command.copy(playbackId = playback.id)) }
         Scrubber(controller, playback, RemoteType.SEEK in tv.can) { act(RemoteCommand(RemoteType.SEEK, positionMs = it)) }
         Transport(tv, playback, act)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (playback.skip.isNotEmpty() && RemoteType.SKIP in tv.can) {
-                BrandButton(if (playback.skip == "intro") "Skip Intro" else "Skip Credits", onClick = { act(RemoteCommand(RemoteType.SKIP)) })
+        // A list opened for one episode closes when another starts.
+        key(playback.id) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (playback.skip.isNotEmpty() && RemoteType.SKIP in tv.can) {
+                    BrandButton(if (playback.skip == "intro") "Skip Intro" else "Skip Credits", onClick = { act(RemoteCommand(RemoteType.SKIP)) })
+                }
+                if (playback.audio.size > 1 && RemoteType.AUDIO in tv.can) {
+                    TrackButton("Audio", playback.audio, null) { act(RemoteCommand(RemoteType.AUDIO, trackId = it)) }
+                }
+                if (playback.subtitles.isNotEmpty() && RemoteType.SUBTITLE in tv.can) {
+                    TrackButton("Subtitles", playback.subtitles, "Off") { act(RemoteCommand(RemoteType.SUBTITLE, trackId = it)) }
+                }
+                playback.item?.takeIf { tv.movable }?.let { MoveButton(controller, tv, playback, it, devices, scope, onMoved) }
             }
-            if (playback.audio.size > 1 && RemoteType.AUDIO in tv.can) {
-                TrackButton("Audio", playback.audio, null) { act(RemoteCommand(RemoteType.AUDIO, trackId = it)) }
-            }
-            if (playback.subtitles.isNotEmpty() && RemoteType.SUBTITLE in tv.can) {
-                TrackButton("Subtitles", playback.subtitles, "Off") { act(RemoteCommand(RemoteType.SUBTITLE, trackId = it)) }
-            }
-            playback.item?.let { MoveButton(controller, tv, playback, it, devices, onMoved) }
         }
     }
     Volume(controller, tv, send)
@@ -277,6 +283,7 @@ private fun NowOnTv(tv: RemoteDevice, playback: RemotePlayback?) {
 private fun Scrubber(controller: RemoteController, playback: RemotePlayback, enabled: Boolean, onSeek: (Long) -> Unit) {
     val duration = playback.durationMs?.takeIf { it > 0 } ?: return
     if (playback.positionMs == null) return
+    val scrub = remember { Scrub() }
     var drag by remember(playback.id) { mutableStateOf<Float?>(null) }
     // Where the thumb was let go, shown until the TV says where it is.
     var asked by remember(playback.positionAt) { mutableStateOf<Long?>(null) }
@@ -291,9 +298,12 @@ private fun Scrubber(controller: RemoteController, playback: RemotePlayback, ena
     Column {
         BrandSlider(
             value = (shown.toFloat() / duration).coerceIn(0f, 1f),
-            onChange = { drag = it },
+            onChange = {
+                scrub.move(playback.id, it)
+                drag = scrub.shown(playback.id)
+            },
             onDone = {
-                drag?.let {
+                scrub.release(playback.id)?.let {
                     val to = (it * duration).toLong()
                     asked = to
                     onSeek(to)
@@ -358,9 +368,8 @@ private fun TrackButton(label: String, tracks: List<RemoteTrack>, off: String?, 
 }
 
 @Composable
-private fun MoveButton(controller: RemoteController, tv: RemoteDevice, playback: RemotePlayback, item: Item, devices: List<RemoteDevice>, onMoved: (Long) -> Unit) {
+private fun MoveButton(controller: RemoteController, tv: RemoteDevice, playback: RemotePlayback, item: Item, devices: List<RemoteDevice>, scope: CoroutineScope, onMoved: (Long) -> Unit) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     var open by remember { mutableStateOf(false) }
     QuietButton("Move to…", onClick = { open = true })
     if (!open) return
@@ -375,13 +384,15 @@ private fun MoveButton(controller: RemoteController, tv: RemoteDevice, playback:
         scope.launch {
             orSay(context) {
                 say(context, "Starting on ${to.name}")
-                controller.transfer(tv.id, playback.id, to.id)
-                say(context, "Playing on ${to.name}")
+                say(context, moved(tv.name, to.name, controller.transfer(tv.id, playback.id, to.id)))
                 onMoved(to.id)
             }
         }
     }
 }
+
+/** What to say after a move: both may play when the first TV was not [stopped]. */
+internal fun moved(from: String, to: String, stopped: Boolean) = if (stopped) "Playing on $to" else "Playing on $to. $from did not stop."
 
 /** The TV's volume, and the phone's volume keys for it while this is on screen. */
 @Composable
@@ -390,8 +401,8 @@ private fun Volume(controller: RemoteController, tv: RemoteDevice, send: (Remote
     val context = LocalContext.current
     val steps = remember(tv.id) { VolumeSteps() }
     // Only the newest level matters: a held key does not queue up presses.
-    val levels = remember(tv.id) { Channel<RemoteCommand>(Channel.CONFLATED) }
-    LaunchedEffect(tv.id) { for (command in levels) orSay(context) { controller.send(tv.id, command) } }
+    val levels = remember(tv.id) { Channel<RemotePress>(Channel.CONFLATED) }
+    LaunchedEffect(tv.id) { for (press in levels) orSay(context) { controller.send(tv.id, press) } }
     val set = { command: RemoteCommand -> levels.trySend(controller.pressed(command)); Unit }
     val reported by rememberUpdatedState(volume)
     val activity = LocalActivity.current as? MainActivity

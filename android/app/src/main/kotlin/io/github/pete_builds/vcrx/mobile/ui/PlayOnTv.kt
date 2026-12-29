@@ -51,7 +51,7 @@ class SendToTv(private val controller: RemoteController, private val scope: Coro
     fun send(itemId: Long, positionMs: () -> Long?, onPlaying: () -> Unit) {
         val play: suspend (RemoteDevice) -> Unit = { tv ->
             say("Starting on ${tv.name}")
-            controller.open(tv.id, itemId, positionMs())
+            controller.open(tv.id, itemId, positionMs)
             say("Playing on ${tv.name}")
             onPlaying()
         }

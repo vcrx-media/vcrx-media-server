@@ -32,7 +32,7 @@ class SendToTvTest {
     private fun tv(id: Int, name: String) = """{"id":$id,"name":"$name","profile":"sam","online":true,"can":["open"]}"""
 
     /** The TV takes until [started] to show a picture. */
-    private fun paired(vararg tvs: String, opened: () -> Pair<Int, String> = { 200 to "" }) {
+    private fun paired(vararg tvs: String, opened: () -> Pair<Int, String> = { 204 to "" }) {
         server.answer = {
             if (it.path.endsWith("/devices")) {
                 200 to """{"now":1000,"devices":[${tvs.joinToString()}]}"""
@@ -74,6 +74,30 @@ class SendToTvTest {
         press()
         until { said.lastOrNull() == "The TV could not play it." && !sender.busy }
         assertEquals(0, stoppedHere)
+    }
+
+    /** On its way is not playing. */
+    @Test
+    fun anAnswerThatDoesNotSayItPlaysLeavesTheFilmHerePlaying() = runBlocking {
+        paired(tv(4, "Den TV")) { 202 to "" }
+        started.countDown()
+        press()
+        until { server.commands().size == 1 && !sender.busy }
+        assertEquals(0, stoppedHere)
+    }
+
+    /** What plays here goes on while the viewer chooses. */
+    @Test
+    fun theTvStartsWhereTheFilmIsWhenItIsChosen() = runBlocking {
+        paired(tv(4, "Den TV"), tv(5, "Attic TV"))
+        started.countDown()
+        var here = 61_000L
+        sender.send(7, { here }) { stoppedHere++ }
+        until { sender.choices.size == 2 && !sender.busy }
+        here = 95_000
+        sender.choose(sender.choices[0])
+        until { stoppedHere == 1 && !sender.busy }
+        assertEquals(95_000L, server.commands().single().positionMs)
     }
 
     @Test

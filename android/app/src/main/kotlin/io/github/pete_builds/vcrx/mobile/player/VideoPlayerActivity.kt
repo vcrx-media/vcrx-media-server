@@ -586,7 +586,7 @@ class VideoPlayerActivity : ComponentActivity() {
         val tv = intent.getLongExtra(EXTRA_TV, 0)
         app.appScope.launch {
             try {
-                // Asked first, so the command's time is the server's.
+                // The time is asked for first: a slow answer to that must not make the stop too old to send.
                 RemoteController(app.api).apply { refresh() }.send(tv, RemoteCommand(RemoteType.STOP, playbackId = playbackId))
             } catch (e: ApiException) {
                 // It ended there by itself, or the TV has gone: nothing left to stop.
