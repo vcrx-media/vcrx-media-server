@@ -122,6 +122,20 @@ var noItemRoutes = map[string]string{
 	// Podcast categories: Apple's genre names and the caller's own picks of them.
 	"GET /api/v1/podcasts/categories": "the podcast categories and the caller's own picks, genre names only",
 	"PUT /api/v1/podcasts/categories": "saves the caller's own picked podcast categories, genre ids only",
+	// The phone remote, the TV's own side: TestRemote* cover it.
+	"POST /api/v1/remote/pair":       "spends a TV's pairing code; what the TV plays is in the same form as GET /remote/devices, which is probed",
+	"GET /api/v1/remote/tv/events":   "commands sent to the caller's own TV: a title in one was checked against both policies when it was sent",
+	"PUT /api/v1/remote/tv/state":    "the caller's own TV reports; answers nothing",
+	"POST /api/v1/remote/tv/results": "the caller's own TV answers a command; answers nothing",
+	"POST /api/v1/remote/tv/code":    "a pairing code for the caller's own TV",
+	"DELETE /api/v1/remote/tv/code":  "takes back the caller's own pairing code",
+	"DELETE /api/v1/remote/tv":       "ends remote control of the caller's own TV",
+}
+
+// streamRoutes never finish, so the walk's plain calls cannot probe them. Each
+// names the test that shows it stops naming hidden titles.
+var streamRoutes = map[string]string{
+	"GET /api/v1/remote/events": "TestRemoteHidesWhatTheControllerMayNotSee",
 }
 
 // externalRoutes take ids that name something outside this server's library
@@ -602,6 +616,7 @@ func (w *walkFixture) probes(sessions []string, adminSession, listen, bookListen
 	ps := append(append(w.musicProbes(listen), w.bookProbes(bookListen)...), w.liveProbes()...)
 	if !w.isToken() {
 		ps = append(ps, w.podcastProbes()...)
+		ps = append(ps, w.remoteProbes()...)
 	}
 	return append(ps, w.videoProbes(sessions, adminSession)...)
 }
@@ -1079,6 +1094,9 @@ func checkCoverage(t *testing.T, routes []route, ps []probe, kind string) {
 			if rt.access != accounts {
 				t.Errorf("%s reads from outside the library but answers more than accounts and profiles: make it accounts, or probe it", key)
 			}
+			continue
+		}
+		if _, ok := streamRoutes[key]; ok {
 			continue
 		}
 		if _, ok := noItemRoutes[key]; ok {

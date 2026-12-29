@@ -99,9 +99,24 @@ type Device struct {
 	ID, Name, Model, Platform, Client, ClientVersion string
 }
 
+// SessionKey tells one sign-in from every other there ever was. Session.ID does
+// not: the database gives a deleted session's id to a later one. So anything
+// kept in memory about a sign-in goes by this. It is the token's hash, and
+// prints and encodes as nothing useful so that it stays out of logs and answers.
+type SessionKey [sha256.Size]byte
+
+func (SessionKey) String() string { return "[session]" }
+
+// GoString is String for %#v.
+func (SessionKey) GoString() string { return "[session]" }
+
+// MarshalText is String for JSON and structured logs.
+func (SessionKey) MarshalText() ([]byte, error) { return []byte("[session]"), nil }
+
 // Session is an authenticated request's identity.
 type Session struct {
 	ID        int64
+	Key       SessionKey
 	User      User
 	Device    Device
 	ExpiresAt int64
@@ -363,7 +378,7 @@ func (s *Store) issue(ctx context.Context, u User, dev Device, ip string) (strin
 		return "", Session{}, err
 	}
 	id, _ := res.LastInsertId()
-	return token, Session{ID: id, User: u, Device: dev, ExpiresAt: exp}, nil
+	return token, Session{ID: id, Key: sum, User: u, Device: dev, ExpiresAt: exp}, nil
 }
 
 // Authenticate resolves a bearer token. Sliding expiry: each use within the last
@@ -373,7 +388,7 @@ func (s *Store) Authenticate(ctx context.Context, token, ip string) (Session, er
 		return Session{}, ErrInvalidToken
 	}
 	sum := sha256.Sum256([]byte(token))
-	var sess Session
+	sess := Session{Key: sum}
 	var dn, devID, devName, devModel, platform, client, clientVer sql.NullString
 	var lastSeen int64
 	var isToken bool
