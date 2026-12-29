@@ -219,7 +219,7 @@ export async function guideChecks({ s, base, evaluate, press, fail, net, onEvent
     await state(`history.forward(); ${ready}`);
 
     // Another channel from the player, outside the group the guide is on.
-    await evaluate(`[...document.querySelectorAll(".guide-group")].find((b) => b.textContent === "Odd").click(); ${grid}.focus();`);
+    await evaluate(`[...document.querySelectorAll(".live-group")].find((b) => b.textContent === "Odd").click(); ${grid}.focus();`);
     await key("Home");
     await key("Enter");
     await evaluate(wait(`document.querySelector(".player .error-box")`));
@@ -360,10 +360,8 @@ export async function guideChecks({ s, base, evaluate, press, fail, net, onEvent
     await press("Escape", "Escape", 27);
     now = await look(`lines().length === 2 && star(1)`);
     expect("and Escape returns there", now.group === "Favorites" && now.lines === 2, now);
-    const under = await evaluate(`history.back(); await new Promise((r) => setTimeout(r, 400)); const at = location.hash;
-      history.forward(); await new Promise((r) => setTimeout(r, 400)); return at;`);
-    expect("Back from the list does not play the channel again", !/^#\/live\/\d/.test(under), under);
-    await look(`lines().length === 2 && star(1)`);
+    const under = await evaluate(`return navigation.entries().slice(0, navigation.currentEntry.index).map((e) => new URL(e.url).hash);`);
+    expect("Back from the list does not play the channel again", !under.some((u) => /^#\/live\/\d/.test(u)), under);
     await click(star(1));
     now = await look(`lines().length === 1`);
     expect("a channel taken off in Favorites goes, and the next star has the keyboard", now.first === "Sample 3" && now.focus === "Sample 3 in Favorites", now);
