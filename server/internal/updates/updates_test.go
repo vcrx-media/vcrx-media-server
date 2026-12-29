@@ -264,6 +264,43 @@ func TestCheckFindsAndDownloads(t *testing.T) {
 	}
 }
 
+// With test releases on, a newer test release hides neither a finished server
+// version nor a finished release's apps.
+func TestATestReleaseHidesNothingFinished(t *testing.T) {
+	h := newHost(t)
+	h.publish("v0.5.1", nil, "tv")
+	h.publish("v0.6.0", nil, "tv")
+	for _, tag := range []string{"v0.7.0-rc.1", "v0.7.0-rc.2", "v0.7.0-rc.3", "v0.7.0-rc.4"} {
+		h.publish(tag, map[string]any{"prerelease": true})
+	}
+	f := newFixture(t, h, Settings{Enabled: true, Prerelease: true, IntervalHours: 24})
+	f.check()
+	f.restart() // it is kept, too
+	st := f.Status()
+	if st.Latest == nil || st.Latest.Version != "0.7.0-rc.4" || st.Server != "available" {
+		t.Errorf("the newest release: %+v, %s", st.Latest, st.Server)
+	}
+	if st.Update == nil || st.Update.Version != "0.6.0" || st.Update.Notes == "" {
+		t.Errorf("the version to update this server to: %+v", st.Update)
+	}
+	if got := f.offered("tv"); got != "0.6.0" {
+		t.Errorf("the TV app offered is %q", got)
+	}
+	f.opt.Version = "v0.6.0"
+	f.restart()
+	if st := f.Status(); st.Update != nil {
+		t.Errorf("a server on the newest finished version is told to update to %+v", st.Update)
+	}
+	if err := f.Save(context.Background(), Settings{Prerelease: true, IntervalHours: 24}); err != nil {
+		t.Fatal(err)
+	}
+	f.opt.Version = "v0.5.1"
+	f.restart()
+	if st := f.Status(); st.Update != nil {
+		t.Errorf("checks are off, yet it says %+v", st.Update)
+	}
+}
+
 // The apps are attached by hand after a release appears: first none, then the
 // files without their checksums, then all of it.
 func TestAppsNotAttachedYet(t *testing.T) {

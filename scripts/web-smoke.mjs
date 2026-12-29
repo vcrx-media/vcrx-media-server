@@ -2596,7 +2596,8 @@ async function updateSettings(s, evaluate) {
     const real = window.fetch;
     let asked = 0;
     const st = { ...(await (await real("/api/v1/admin/updates")).json()), enabled: true, checking: true, server: "available", install: "docker", apps: [], problems: [],
-      latest: { version: "9.9.9-rc.1", prerelease: true, url: "https://example.com/", published_at: "2026-10-30T12:00:00Z", notes: "Invented." } };
+      latest: { version: "9.9.9-rc.1", prerelease: true, url: "https://example.com/", published_at: "2026-10-30T12:00:00Z", notes: "Invented." }, update: null };
+    const release = (change) => { st.latest = { ...st.latest, ...change }; st.update = st.latest.prerelease ? null : st.latest; };
     const answer = () => new Response(JSON.stringify(st), { headers: { "Content-Type": "application/json" } });
     let hold = null; // when set, a poll's answer waits for it
     window.fetch = async (url, opts) => {
@@ -2617,7 +2618,11 @@ async function updateSettings(s, evaluate) {
     try {
       if (!(await open())) return { why: "no test release shown" };
       const out = { test: $(".updates-available").textContent, testPick: !!$(".updates-available select") };
-      st.latest = { ...st.latest, version: "9.9.8", prerelease: false };
+      // A finished version is out too: it is what this server can be updated to.
+      st.update = { ...st.latest, version: "9.9.7", prerelease: false };
+      out.finished = !!(await wait(() => / 9\\.9\\.7 is out/.test($(".updates-available h2").textContent)))
+        && pick("synology").includes("9.9.7") && $(".updates-latest").textContent.includes("9.9.9-rc.1");
+      release({ version: "9.9.8", prerelease: false });
       out.newer = !!(await wait(() => / 9\\.9\\.8 is out/.test($(".updates-available h2").textContent)));
       out.clone = pick("clone");
       out.commands = [...document.querySelectorAll(".updates-steps pre")].map((p) => p.textContent);
@@ -2631,11 +2636,25 @@ async function updateSettings(s, evaluate) {
       out.kept = notes.isConnected && notes.open && document.activeElement === list;
 
       // The same version, with new notes, and then marked as a test release.
-      st.latest = { ...st.latest, notes: "Rewritten." };
+      release({ notes: "Rewritten." });
       out.notes = !!(await wait(() => $(".updates-notes pre").textContent === "Rewritten."));
       out.notesKept = $(".updates-notes").open && $(".updates-available select")?.value === "clone";
-      st.latest = { ...st.latest, prerelease: true };
+      release({ prerelease: true });
       out.flag = !!(await wait(() => $(".updates-wait")));
+
+      // A check that goes on keeps the button, its focus and an error already said.
+      st.error = "An invented error.";
+      const said = await wait(() => $(".updates-error"));
+      const button = $(".updates-check");
+      button.focus();
+      const until = asked + 2;
+      st.last_checked = 1_800_000_000_000;
+      await wait(() => asked >= until);
+      await new Promise((r) => setTimeout(r, 200));
+      out.button = button.isConnected && document.activeElement === button && button.textContent === "Checking";
+      out.error = !!said && said === $(".updates-error");
+      st.error = "";
+      out.errorGone = !!(await wait(() => !$(".updates-error")));
 
       // The folder's problems follow what the server says, both ways.
       st.problems = ["An invented problem."];
@@ -2644,15 +2663,15 @@ async function updateSettings(s, evaluate) {
       out.solved = !!(await wait(() => !$(".updates-problems")));
 
       // A poll asked before a save, answered after it: the save stands.
-      let release;
-      hold = new Promise((r) => { release = r; });
+      let answerNow;
+      hold = new Promise((r) => { answerNow = r; });
       const before = asked;
       await wait(() => asked > before);
       $(".updates-form input[name=enabled]").click();
       $(".updates-form button[type=submit]").click();
       const off = () => $(".updates-latest").textContent.includes("checks are off");
       out.saved = !!(await wait(off));
-      release();
+      answerNow();
       hold = null;
       await new Promise((r) => setTimeout(r, 300));
       out.stands = off();
@@ -2660,6 +2679,9 @@ async function updateSettings(s, evaluate) {
     } finally { window.fetch = real; location.hash = "#/settings/home"; }`);
   if (c.why) return fail("updates", c.why);
   if (c.polls < 2 || !c.kept) fail("updates", `a running check closed the notes or took the focus: ${JSON.stringify(c)}`);
+  if (!c.finished) fail("updates", "a newer test release hid the finished version");
+  if (!c.button) fail("updates", "a running check took the focus from its button");
+  if (!c.error || !c.errorGone) fail("updates", `an error was drawn again, or stayed: ${JSON.stringify(c)}`);
   if (!c.newer) fail("updates", "a newer version found by the check was not shown");
   if (c.testPick || !/wait for the finished release/.test(c.test) || /docker compose|deploy\.sh|install\.sh|brew /.test(c.test)) fail("updates", `a test release has no server to install, yet the page says: ${c.test}`);
   if (c.commands.join() !== "deploy/deploy.sh --release v9.9.8,deploy/deploy.sh" || !/released image/.test(c.clone) || !/built from source/.test(c.clone)) fail("updates", `steps for a clone: ${c.clone}`);

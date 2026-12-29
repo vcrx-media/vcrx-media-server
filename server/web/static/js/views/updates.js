@@ -73,7 +73,29 @@ export async function updatesTab(body) {
     return done;
   };
 
-  const statusBox = h("div", {}), updateBox = h("div", {}), problemsBox = h("div", {});
+  // One button for as long as the page is open: a new one would lose the focus,
+  // and so would a disabled one, so it only says that a check is running.
+  const check = h("button", { class: "btn updates-check", type: "button" });
+  check.addEventListener("click", async () => {
+    if (st.checking || writing) return;
+    try {
+      await write("/admin/updates/check", { method: "POST" });
+    } catch (e) {
+      toast(e.message);
+    }
+    drawState();
+  });
+  const drawCheck = () => {
+    check.disabled = !st.enabled;
+    check.setAttribute("aria-disabled", String(!st.enabled || st.checking));
+    const text = st.checking ? "Checking" : "Check now";
+    if (check.textContent !== text) check.textContent = text;
+  };
+
+  // What the server can be updated to; if there is only a test release, that.
+  const news = () => st.update || (st.server === "available" ? st.latest : null);
+
+  const errorBoxes = h("div", {}), statusBox = h("div", {}), updateBox = h("div", {}), problemsBox = h("div", {});
   // Draws box again only when what it is about has changed.
   const drawn = new Map();
   const redraw = (box, about, draw) => {
@@ -82,31 +104,23 @@ export async function updatesTab(body) {
     drawn.set(box, key);
   };
   const drawState = () => {
-    statusBox.replaceChildren(status());
-    redraw(updateBox, st.server === "available" ? st.latest : null, serverUpdate);
+    redraw(errorBoxes, st.error || null, () =>
+      h("p", { class: "notice updates-error", role: "alert" }, "The last check did not finish. ", st.error));
+    redraw(statusBox, [st.enabled, st.latest, st.server, st.installed, st.last_checked, st.apps, st.apps_pending], status);
+    drawCheck();
+    redraw(updateBox, news(), serverUpdate);
     redraw(problemsBox, st.problems.length ? st.problems : null, () =>
       h("ul", { class: "notice updates-problems", role: "alert" }, st.problems.map((p) => h("li", {}, p))));
     follow();
   };
 
   const status = () => {
-    const check = h("button", { class: "btn updates-check", type: "button", disabled: !st.enabled || st.checking }, st.checking ? "Checking" : "Check now");
-    check.addEventListener("click", async () => {
-      check.disabled = true;
-      try {
-        await write("/admin/updates/check", { method: "POST" });
-      } catch (e) {
-        toast(e.message);
-      }
-      drawState();
-    });
     const newest = !st.enabled ? "Not checked: checks are off"
       : !st.latest ? (st.last_checked ? "No release found" : "Not checked yet")
         : [link(st.latest.url, st.latest.version), st.latest.prerelease ? " (test release)" : "",
           st.server === "current" ? ", and this server is up to date" : "",
           st.server === "unknown" ? ". This server runs a build of its own, so the two cannot be compared" : ""];
-    return h("div", { class: "updates-status" },
-      st.error ? h("p", { class: "notice updates-error", role: "alert" }, "The last check did not finish. ", st.error) : null,
+    return h("div", {},
       h("dl", {},
         h("dt", {}, "This server"), h("dd", {}, st.installed),
         h("dt", {}, "Newest release"), h("dd", { class: "updates-latest" }, newest),
@@ -117,11 +131,11 @@ export async function updatesTab(body) {
             ? `${a.version} ready for the app (${size(a.size)}, ${a.source === "folder" ? "from the folder below" : "downloaded"})`
             : "None on this server")];
         })),
-      st.apps_pending ? h("p", { class: "muted" }, `The apps for ${st.latest.version} are not on its release page yet. They are often added a little later.`) : null,
-      h("div", {}, check));
+      st.apps_pending ? h("p", { class: "muted" }, `The apps for ${st.latest.version} are not on its release page yet. They are often added a little later.`) : null);
   };
 
   const serverUpdate = () => {
+    const r = news();
     const steps = h("div", {});
     const pick = h("select", { name: "install", "aria-label": "How this server was installed" },
       h("option", { value: "" }, "Choose"),
@@ -131,7 +145,7 @@ export async function updatesTab(body) {
       steps.replaceChildren(how
         ? h("div", {},
           how.either ? h("p", {}, how.either) : null,
-          h(how.either ? "ul" : "ol", { class: "updates-steps" }, how.steps(st.latest).map(([text, command]) => h("li", {}, text, command ? h("pre", {}, command) : null))),
+          h(how.either ? "ul" : "ol", { class: "updates-steps" }, how.steps(r).map(([text, command]) => h("li", {}, text, command ? h("pre", {}, command) : null))),
           h("p", { class: "muted" }, "Anything playing stops while the server restarts. It copies its database before it changes the format. ",
             link(docs + how.guide, "The whole guide"), "."))
         : h("p", { class: "muted" }, "Choose how you installed VCRX to see the steps."));
@@ -139,13 +153,13 @@ export async function updatesTab(body) {
     pick.addEventListener("change", () => { install = pick.value; drawSteps(); });
     drawSteps();
     return h("section", { class: "section updates-available" },
-      h("h2", {}, `VCRX ${st.latest.version} is out`),
-      h("p", { class: "muted" }, "Released ", when(st.latest.published_at), ". ", link(st.latest.url, "Release page"), "."),
+      h("h2", {}, `VCRX ${r.version} is out`),
+      h("p", { class: "muted" }, "Released ", when(r.published_at), ". ", link(r.url, "Release page"), "."),
       // The notes are someone's text from the internet: shown as it is, never as markup.
-      st.latest.notes ? h("details", { class: "updates-notes", open: !!updateBox.querySelector(".updates-notes")?.open }, h("summary", {}, "What is new"), h("pre", {}, st.latest.notes)) : null,
+      r.notes ? h("details", { class: "updates-notes", open: !!updateBox.querySelector(".updates-notes")?.open }, h("summary", {}, "What is new"), h("pre", {}, r.notes)) : null,
       h("h3", {}, "Update this server"),
       // Only finished releases have an image, a download or a formula.
-      st.latest.prerelease ? h("p", { class: "updates-wait" }, "This is a test release, for the apps only. There is no server version of it to install: wait for the finished release.")
+      r.prerelease ? h("p", { class: "updates-wait" }, "This is a test release, for the apps only. There is no server version of it to install: wait for the finished release.")
         : [h("label", { class: "updates-how" }, "Installed with ", pick), steps]);
   };
 
@@ -177,7 +191,7 @@ export async function updatesTab(body) {
       h("h2", {}, "Updates"),
       h("p", { class: "notice" }, "Off, this server never looks for updates. On, it reads the VCRX release page on GitHub and downloads the newest TV and phone apps, ",
         "so your apps can get them from this server. GitHub sees this server's internet address and that it runs VCRX, and nothing about your library or who uses it."),
-      form, statusBox, updateBox),
+      form, h("div", { class: "updates-status" }, errorBoxes, statusBox, h("div", {}, check)), updateBox),
     h("section", { class: "section updates-folder" },
       h("h2", {}, "Without the internet"),
       h("p", { class: "muted" }, "Put the app files from a release page and its SHA256SUMS.txt in this folder on the server. They are offered to your apps with checks on or off."),
