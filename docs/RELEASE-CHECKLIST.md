@@ -35,6 +35,8 @@ For every server deploy and every TV APK. A box is ticked only when the step ran
       exactly these names (`vcrx-tv-vX.Y.Z.apk`, `vcrx-phone-vX.Y.Z.apk`).
       After any re-run of the `GitHub release` job, append the app checksums again: the action replaces
       `SHA256SUMS.txt` with the server downloads alone.
+- [ ] If `apiVersion` in `server/internal/api/handlers.go` changed: `API_VERSION` in `shared/.../update/UpdateOffer.kt` too, and
+      `needs_server_api` in both manifests when the apps no longer work with older servers.
 - [ ] The Mac install points at the release: `scripts/release-formula.sh vX.Y.Z`, then commit
       `Formula/vcrx.rb` in a pull request and merge it.
 - [ ] The version running now is noted, so there is something to go back to.

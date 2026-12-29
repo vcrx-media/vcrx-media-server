@@ -444,7 +444,9 @@ func TestPicksTellNothingOfAnothersHistory(t *testing.T) {
 		var out []string
 		f.c.alikeCache = alikeCache{}
 		for _, w := range queries {
-			b, err := json.Marshal(f.picks(f.admin, w, others...))
+			p := f.picks(f.admin, w, others...)
+			p.Restricted = false // says only that the request named others
+			b, err := json.Marshal(p)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -792,5 +794,109 @@ func TestPicksAlwaysHaveAReason(t *testing.T) {
 		f.friendID, started)
 	if r := reasonsOf(f.picks(f.friend, PicksQuery{}), "Half Seen"); r != "You have started it before" {
 		t.Errorf("reasons %q", r)
+	}
+}
+
+// Titles picked before are asked about again before a client shows them: what
+// is no longer open to everyone goes, and the rest say how far the caller is.
+func TestPicksAskedAboutAgain(t *testing.T) {
+	f := newHomeFx(t)
+	one := f.movie("One", mo{rating: "PG", genres: []string{"Comedy"}})
+	two := f.movie("Two", mo{rating: "PG"})
+	three := f.movie("Three", mo{rating: "PG"})
+	f.movie("Other", mo{rating: "PG"})
+	sh, eps := f.show("Serial", mo{}, []int{2}, []time.Duration{day})
+	f.exec(`UPDATE items SET content_rating = 'TV-PG' WHERE id = ?`, sh)
+	again := func(w PicksQuery, others ...policy.Policy) []string {
+		t.Helper()
+		w.Only, w.HideRecent = []int64{two, sh, one, three}, true
+		p := f.picks(f.friend, w, others...)
+		if len(p.Relaxed) > 0 || p.More {
+			t.Errorf("dropped %v, more %v: want neither", relaxedOf(p), p.More)
+		}
+		var got []string
+		for _, x := range p.Picks {
+			got = append(got, x.Item.Title)
+		}
+		return got
+	}
+	want := func(what string, got []string, want ...string) {
+		t.Helper()
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: %q, want %q", what, got, want)
+		}
+	}
+	// In the order asked, nothing else, and choices nothing fits are not held against them.
+	want("all of them", again(PicksQuery{Mood: "funny", Genre: "Western", Seen: "again", Unfinished: true}, f.kid), "Two", "Serial", "One", "Three")
+
+	// Begun since: still there, with the place to go on from, and the show's next episode.
+	f.exec(`INSERT INTO watch_state (user_id, item_id, position_ms, last_played_at, updated_at) VALUES (?, ?, 600000, ?, ?)`, f.friendID, two, f.now.UnixMilli(), f.now.UnixMilli())
+	f.watched(f.friendID, eps[0][0], 0)
+	p := f.picks(f.friend, PicksQuery{Only: []int64{two, sh}, HideRecent: true, Seen: "unwatched"})
+	if len(p.Picks) != 2 || p.Picks[0].Item.Watch.PositionMs != 600000 || p.Picks[1].Episode.ID != eps[0][1] {
+		t.Fatalf("after watching: %+v", p.Picks)
+	}
+
+	// Each limit that is never dropped, changed since.
+	f.exec(`UPDATE items SET content_rating = 'R' WHERE id = ?`, one)
+	want("one is now rated R, with the kid", again(PicksQuery{}, f.kid), "Two", "Serial", "Three")
+	want("one is now rated R, for kids", again(PicksQuery{Audience: "kids"}), "Two", "Serial", "Three")
+	want("control: the friend alone", again(PicksQuery{}), "Two", "Serial", "One", "Three")
+	lower := f.kid
+	lower.MaxContentRating = "G"
+	want("the kid's limit is lower", again(PicksQuery{}, lower))
+	if err := f.c.DismissPick(context.Background(), f.friend, f.friendID, three, true); err != nil {
+		t.Fatal(err)
+	}
+	want("dismissed since", again(PicksQuery{}), "Two", "Serial", "One")
+	f.runs(two, 200)
+	want("longer than the limit", again(PicksQuery{MaxMinutes: 150}), "Serial", "One")
+	for what, only := range map[string][]int64{"none left": {three}, "none asked about": {}} {
+		if p := f.picks(f.friend, PicksQuery{Only: only}); len(p.Picks) > 0 || p.Empty != "gone" || p.Message == "" {
+			t.Errorf("%s: %d picks, empty %q, message %q", what, len(p.Picks), p.Empty, p.Message)
+		}
+	}
+}
+
+// The answer says when what plays by itself must not follow a pick, and rates
+// what would play, so that every client goes by the same rule.
+func TestPicksSayWhatTheyAreRatedAndForWhom(t *testing.T) {
+	f := newHomeFx(t)
+	f.movie("Film", mo{rating: "PG"})
+	f.movie("Unknown", mo{})
+	sh, eps := f.show("Serial", mo{}, []int{2}, []time.Duration{day})
+	f.exec(`UPDATE items SET content_rating = 'TV-PG' WHERE id = ?`, sh)
+	rated := func() string {
+		var out []string
+		for _, x := range f.picks(f.admin, PicksQuery{Limit: 12}).Picks {
+			r := "none"
+			if x.ContentRating != nil {
+				r = *x.ContentRating
+			}
+			out = append(out, x.Item.Title+" "+r)
+		}
+		slices.Sort(out)
+		return strings.Join(out, ", ")
+	}
+	if got := rated(); got != "Film PG, Serial TV-PG, Unknown none" {
+		t.Errorf("rated %q", got)
+	}
+	f.exec(`UPDATE items SET content_rating = 'TV-14' WHERE id = ?`, eps[0][0])
+	if got := rated(); got != "Film PG, Serial TV-14, Unknown none" {
+		t.Errorf("an episode with its own rating: %q", got)
+	}
+	for _, c := range []struct {
+		audience   string
+		others     []policy.Policy
+		restricted bool
+	}{
+		{"", nil, false}, {"solo", nil, false}, {"two", nil, false}, {"friends", nil, false},
+		{"family", nil, true}, {"kids", nil, true}, {"", []policy.Policy{f.friend}, true},
+	} {
+		for _, w := range []PicksQuery{{Audience: c.audience}, {Audience: c.audience, Only: []int64{f.ids["Film"]}}} {
+			if p := f.picks(f.admin, w, c.others...); p.Restricted != c.restricted {
+				t.Errorf("audience %q with %d others, asked again %v: restricted %v", c.audience, len(c.others), w.Only != nil, p.Restricted)
+			}
+		}
 	}
 }

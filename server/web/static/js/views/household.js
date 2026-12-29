@@ -81,7 +81,12 @@ function profileRow(p, redraw) {
     kid.addEventListener("change", () => save({ kid: kid.checked }, kid.checked ? `${p.name} is a kid's profile` : `${p.name} is no longer a kid's profile`));
     const rating = ratingSelect(p.max_content_rating, `Highest content rating for ${p.name}`);
     rating.addEventListener("change", () => save({ max_content_rating: rating.value }, `Saved ${p.name}'s rating limit`));
-    ratingBlock = h("div", { class: "checks" }, h("label", { class: "check" }, kid, "Kid's profile"), rating);
+    // Anyone else decides this for themselves, on the picks page.
+    const shared = h("input", { type: "checkbox", checked: p.shared_picks });
+    shared.addEventListener("change", () => save({ shared_picks: shared.checked },
+      shared.checked ? `Others can include ${p.name} in picks` : `Others can no longer include ${p.name} in picks`));
+    ratingBlock = h("div", { class: "checks" }, h("label", { class: "check" }, kid, "Kid's profile"), rating,
+      p.kid ? h("label", { class: "check" }, shared, "Include in “What should we watch?”") : null);
   }
 
   const file = h("input", { type: "file", accept: "image/jpeg,image/png,image/gif", hidden: true });

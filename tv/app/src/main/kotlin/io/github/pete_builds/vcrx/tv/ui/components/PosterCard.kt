@@ -123,7 +123,6 @@ fun Artwork(
     peerId: Long? = null,
 ) {
     val context = LocalContext.current
-    val api = context.graph.api
     Box(
         modifier
             .fillMaxSize()
@@ -139,7 +138,7 @@ fun Artwork(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(12.dp),
         )
-        val url = if (hasArt) api.artworkUrl(itemId, kind, requestWidth, peerId) else null
+        val url = if (hasArt) context.graph.api.artworkUrl(itemId, kind, requestWidth, peerId) else null
         if (url != null) {
             AsyncImage(
                 model = url,

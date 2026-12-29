@@ -4308,7 +4308,7 @@ paths:
       summary: >-
         Move what this TV plays to another paired TV. The other starts where this one last said it was, and only
         when it plays does this one stop. When it does not start, this one is left playing and the answer is the
-        same as for a failed open command.
+        same as for a failed open command. A TV that does not report stop in can is refused with 409 not_supported.
       parameters: [{ $ref: "#/components/parameters/PairingID" }]
       requestBody:
         required: true
@@ -4332,7 +4332,7 @@ paths:
                 required: [position_ms, source_stopped]
                 properties:
                   position_ms: { type: integer }
-                  source_stopped: { type: boolean, description: "False when the first TV had gone or moved on by itself, or no longer lets the caller control it." }
+                  source_stopped: { type: boolean, description: "True once the first TV has reported that it no longer plays this. False when it did not say so within three seconds, or no longer lets the caller control it: it may still be playing, so tell the viewer." }
         "400": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
@@ -5207,9 +5207,10 @@ components:
         seed: { type: [integer, "null"], description: Repeats an answer. Leave out for a new shuffle; the answer says which seed it used. }
         exclude: { type: array, maxItems: 1000, items: { type: integer }, description: "Item ids already shown, for a fresh set. Their other copies are left out too." }
         limit: { type: integer, minimum: 1, maximum: 12, default: 3 }
+        only: { type: [array, "null"], maxItems: 12, items: { type: integer }, description: "Item ids picked before. Leave out, or null, to ask for new picks: an empty list asks about none and is answered with none (empty is gone). The answer is which of them may still be shown, in this order, with their watch state now; exclude, limit and the choices that can be dropped do not count, relaxed is empty and more false. Ask this before showing kept picks again: access may have changed." }
     Picks:
       type: object
-      required: [seed, picks, relaxed, more]
+      required: [seed, picks, relaxed, more, restricted]
       properties:
         seed: { type: integer }
         picks: { type: array, items: { $ref: "#/components/schemas/Pick" } }
@@ -5223,14 +5224,16 @@ components:
               choice: { type: string, enum: [decade, min_rating, hide_recent, mood, genre, unfinished, seen, kind] }
               text: { type: string }
         more: { type: boolean, description: Another request that excludes these too would find others. }
-        empty: { type: string, enum: [ran_out, time, audience, dismissed, together, nothing], description: "Why there are no picks. ran_out: every title that fits is in exclude, so start again without it." }
+        restricted: { type: boolean, description: "Picked for kids, for a family or for others too. When one of these plays, start no trailer before it and no episode after it unless somebody asks: what comes by itself goes by the caller's access alone." }
+        empty: { type: string, enum: [ran_out, time, audience, dismissed, together, nothing, gone], description: "Why there are no picks. ran_out: every title that fits is in exclude, so start again without it. gone: none of only may be shown any more." }
         message: { type: string, description: The same as a sentence to show. }
     Pick:
       type: object
-      required: [item, episode, genres, reasons, confidence]
+      required: [item, episode, content_rating, genres, reasons, confidence]
       properties:
         item: { $ref: "#/components/schemas/ItemSummary" }
         episode: { oneOf: [{ $ref: "#/components/schemas/ItemSummary" }, { type: "null" }], description: "For a show, the episode to play: the caller's next one. Null for a movie." }
+        content_rating: { type: [string, "null"], description: "The age rating of what would play: the episode's own, else its show's. Null when not known." }
         overview: { type: string }
         genres: { type: array, items: { type: string } }
         reasons:

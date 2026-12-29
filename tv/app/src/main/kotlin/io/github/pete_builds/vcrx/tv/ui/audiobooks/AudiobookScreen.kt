@@ -49,7 +49,7 @@ import io.github.pete_builds.vcrx.tv.ui.components.Label
 import io.github.pete_builds.vcrx.tv.ui.components.LoadState
 import io.github.pete_builds.vcrx.tv.ui.components.LoadStateContent
 import io.github.pete_builds.vcrx.tv.ui.graphViewModel
-import io.github.pete_builds.vcrx.tv.ui.music.SquareArt
+import io.github.pete_builds.vcrx.tv.ui.music.ShrinkingArt
 import io.github.pete_builds.vcrx.tv.ui.music.clock
 import io.github.pete_builds.vcrx.tv.ui.theme.Accent
 import io.github.pete_builds.vcrx.tv.ui.theme.Gray
@@ -114,44 +114,10 @@ fun AudiobookScreen(bookId: Long) {
         val started = book.progress.inProgress
         val here = playing.book?.bookId == book.id
         Row(Modifier.fillMaxSize().padding(start = 48.dp, top = 40.dp, end = 32.dp), horizontalArrangement = Arrangement.spacedBy(40.dp)) {
-            Column(Modifier.width(300.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                SquareArt(if (book.hasCover) graph.api.audiobookCoverUrl(book.id, 640) else null, book.title)
-                Spacer(Modifier.height(10.dp))
-                Label("Audiobook", color = Accent)
-                Text(book.title, style = MaterialTheme.typography.headlineSmall, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                Text(book.author, style = MaterialTheme.typography.titleMedium, color = Gray, maxLines = 1)
-                val facts = listOfNotNull(
-                    clock((book.durationS * 1000).toLong()).takeIf { book.durationS > 0 },
-                    if (book.chapters.size == 1) "1 chapter" else "${book.chapters.size} chapters",
-                    book.year?.toString(),
-                ).joinToString(" · ")
-                Text(facts, style = MaterialTheme.typography.bodyMedium, color = Gray)
-                listOfNotNull(book.narrator?.let { "Read by $it" }, book.seriesLine()).forEach {
-                    Text(it, style = MaterialTheme.typography.bodySmall, color = Gray, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                }
-                book.progress?.let { p ->
-                    val line = if (p.finished) "Finished" else if (started) "${clock((p.positionS * 1000).toLong())} listened" else null
-                    line?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Accent) }
-                }
-                error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Accent) }
-                Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    BrandButton(
-                        if (started) "Resume" else "Play",
-                        onClick = { play(fromStart = !started) },
-                        primary = true,
-                        icon = Icons.Filled.PlayArrow,
-                        modifier = Modifier.focusRequester(playButton),
-                    )
-                    if (started) BrandButton("From the start", onClick = { play(fromStart = true) })
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (book.progress?.finished == true) {
-                        BrandButton("Not finished", onClick = { vm.setFinished(false) })
-                    } else {
-                        BrandButton("Mark finished", onClick = { vm.setFinished(true) })
-                    }
-                }
-            }
+            BookHeader(
+                book, if (book.hasCover) graph.api.audiobookCoverUrl(book.id, 640) else null, error, playButton,
+                onPlay = { play(fromStart = !started) }, onRestart = { play(fromStart = true) }, onFinished = vm::setFinished,
+            )
             LazyColumn(contentPadding = PaddingValues(bottom = 48.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 book.description?.let { d ->
                     item { Text(d, style = MaterialTheme.typography.bodyMedium, color = Gray, maxLines = 6, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(bottom = 16.dp)) }
@@ -168,5 +134,57 @@ fun AudiobookScreen(bookId: Long) {
             }
         }
         LaunchedEffect(book.id) { runCatching { playButton.requestFocus() } }
+    }
+}
+
+/** The cover, the facts and the buttons, left of the chapters. */
+@Composable
+internal fun BookHeader(
+    book: AudiobookDetail,
+    cover: String?,
+    error: String?,
+    playButton: FocusRequester,
+    onPlay: () -> Unit,
+    onRestart: () -> Unit,
+    onFinished: (Boolean) -> Unit,
+) {
+    val started = book.progress.inProgress
+    Column(Modifier.width(340.dp).padding(bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        ShrinkingArt(cover, book.title)
+        Spacer(Modifier.height(10.dp))
+        Label("Audiobook", color = Accent)
+        Text(book.title, style = MaterialTheme.typography.headlineSmall, maxLines = 3, overflow = TextOverflow.Ellipsis)
+        Text(book.author, style = MaterialTheme.typography.titleMedium, color = Gray, maxLines = 1)
+        val facts = listOfNotNull(
+            clock((book.durationS * 1000).toLong()).takeIf { book.durationS > 0 },
+            if (book.chapters.size == 1) "1 chapter" else "${book.chapters.size} chapters",
+            book.year?.toString(),
+        ).joinToString(" · ")
+        Text(facts, style = MaterialTheme.typography.bodyMedium, color = Gray)
+        listOfNotNull(book.narrator?.let { "Read by $it" }, book.seriesLine()).forEach {
+            Text(it, style = MaterialTheme.typography.bodySmall, color = Gray, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+        book.progress?.let { p ->
+            val line = if (p.finished) "Finished" else if (started) "${clock((p.positionS * 1000).toLong())} listened" else null
+            line?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Accent) }
+        }
+        error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Accent) }
+        Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            BrandButton(
+                if (started) "Resume" else "Play",
+                onClick = onPlay,
+                primary = true,
+                icon = Icons.Filled.PlayArrow,
+                modifier = Modifier.focusRequester(playButton),
+            )
+            if (started) BrandButton("From the start", onClick = onRestart)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (book.progress?.finished == true) {
+                BrandButton("Not finished", onClick = { onFinished(false) })
+            } else {
+                BrandButton("Mark finished", onClick = { onFinished(true) })
+            }
+        }
     }
 }

@@ -34,11 +34,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
+import io.github.pete_builds.vcrx.compose.HomeRowMark
 import io.github.pete_builds.vcrx.mobile.R
 import io.github.pete_builds.vcrx.mobile.graph
 import io.github.pete_builds.vcrx.net.ApiException
 import io.github.pete_builds.vcrx.net.Item
 import io.github.pete_builds.vcrx.net.ServerApi
+import io.github.pete_builds.vcrx.net.keeping
 import kotlinx.coroutines.delay
 
 fun ServerApi.cardArt(item: Item, width: Int = 342): String? = when {
@@ -59,7 +61,7 @@ fun HomeScreen(onItem: (Long) -> Unit) {
                 Column {
                     Text(row.title, style = SectionTitle, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
                     val wide = row.items.all { it.kind == "episode" }
-                    LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    LazyRow(HomeRowMark, contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         items(row.items, key = { it.id }) { item ->
                             PosterCard(item, graph.api.cardArt(item), onClick = { onItem(item.id) }, width = if (wide) 220.dp else 120.dp, wide = wide)
                         }
@@ -145,21 +147,34 @@ fun LibraryScreen(libraryId: Long, onItem: (Long) -> Unit) {
     }
 }
 
+/**
+ * The titles a search shows. A new answer comes in through [show] only, which keeps
+ * the objects of the titles already there, so the next letter leaves their cards alone.
+ */
+internal class SearchResults {
+    var titles by mutableStateOf<List<Item>>(emptyList())
+        private set
+
+    fun show(answer: List<Item>) {
+        titles = answer.keeping(titles)
+    }
+}
+
 /** Search the libraries; answers as you type. */
 @Composable
 fun SearchScreen(onItem: (Long) -> Unit) {
     val graph = LocalContext.current.graph
     var query by rememberSaveable { mutableStateOf("") }
-    var results by remember { mutableStateOf<List<Item>>(emptyList()) }
+    val results = remember { SearchResults() }
     var error by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(query) {
         if (query.isBlank()) {
-            results = emptyList()
+            results.show(emptyList())
             return@LaunchedEffect
         }
         delay(350)
         try {
-            results = graph.api.search(query.trim())
+            results.show(graph.api.search(query.trim()))
             error = null
         } catch (e: ApiException) {
             error = e.message
@@ -177,8 +192,8 @@ fun SearchScreen(onItem: (Long) -> Unit) {
         error?.let { Text(it, color = Brand.Error, modifier = Modifier.padding(horizontal = 16.dp)) }
         when {
             query.isBlank() -> Message("Movies, shows and episodes")
-            results.isEmpty() -> Message("No matches yet")
-            else -> ItemGrid(results, onItem)
+            results.titles.isEmpty() -> Message("No matches yet")
+            else -> ItemGrid(results.titles, onItem)
         }
     }
 }

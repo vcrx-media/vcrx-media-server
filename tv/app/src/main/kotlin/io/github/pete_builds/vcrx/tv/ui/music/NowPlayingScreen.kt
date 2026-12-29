@@ -34,10 +34,13 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import io.github.pete_builds.vcrx.tv.graph
 import io.github.pete_builds.vcrx.tv.music.MusicPlayer
+import io.github.pete_builds.vcrx.tv.music.MusicState
 import io.github.pete_builds.vcrx.music.Repeat
+import io.github.pete_builds.vcrx.net.MusicTrack
 import io.github.pete_builds.vcrx.net.albumCoverUrl
 import io.github.pete_builds.vcrx.tv.ui.components.AppIcons
 import io.github.pete_builds.vcrx.tv.ui.components.BrandButton
+import io.github.pete_builds.vcrx.tv.ui.components.BrandIconButton
 import io.github.pete_builds.vcrx.tv.ui.components.BrandRow
 import io.github.pete_builds.vcrx.tv.ui.components.EmptyView
 import io.github.pete_builds.vcrx.tv.ui.components.Label
@@ -48,7 +51,8 @@ import io.github.pete_builds.vcrx.tv.ui.theme.Accent
 
 /**
  * Now Playing: the cover, the track, a progress bar and the controls on the
- * left, the queue on the right. The music carries on when Back leaves this
+ * left, the queue on the right. The controls always have their full height and the
+ * cover takes what is left (ButtonRoomTest). The music carries on when Back leaves this
  * screen; Stop ends it.
  */
 @Composable
@@ -57,7 +61,6 @@ fun NowPlayingScreen() {
     val graph = context.graph
     val player = remember { MusicPlayer.get(graph, context) }
     val s by player.state.collectAsState()
-    val playPause = remember { FocusRequester() }
     val track = s.current
 
     if (track == null) {
@@ -68,9 +71,16 @@ fun NowPlayingScreen() {
         PodcastNowPlaying(s, player)
         return
     }
+    NowPlayingContent(s, track, if (track.hasCover) graph.api.albumCoverUrl(track.albumId, 640) else null) { it(player) }
+}
+
+/** The page itself, apart from the player, so a test can measure it. [press] hands a button's action the player. */
+@Composable
+internal fun NowPlayingContent(s: MusicState, track: MusicTrack, cover: String?, press: (MusicPlayer.() -> Unit) -> Unit) {
+    val playPause = remember { FocusRequester() }
     Row(Modifier.fillMaxSize().padding(start = 48.dp, top = 40.dp, end = 32.dp, bottom = 32.dp), horizontalArrangement = Arrangement.spacedBy(40.dp)) {
-        Column(Modifier.width(420.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            SquareArt(if (track.hasCover) graph.api.albumCoverUrl(track.albumId, 640) else null, track.albumTitle, Modifier.width(300.dp))
+        Column(Modifier.width(470.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            ShrinkingArt(cover, track.albumTitle)
             Text(track.title, style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(track.artistName, style = MaterialTheme.typography.titleMedium, color = Gray, maxLines = 1)
             Text(track.albumTitle, style = MaterialTheme.typography.bodyMedium, color = Gray, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -80,36 +90,33 @@ fun NowPlayingScreen() {
                 Text(clock(s.durationMs), style = MaterialTheme.typography.labelSmall, color = Gray)
             }
             s.message?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Accent, maxLines = 2) }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                BrandButton("Back", onClick = player::previous, icon = MusicIcons.Previous)
+            val seekable = track.stream?.seekable == true
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                BrandIconButton(MusicIcons.Previous, "Previous track", onClick = { press { previous() } })
+                if (seekable) BrandButton("10 s", onClick = { press { seekBy(-10_000) } }, icon = AppIcons.Rewind)
                 BrandButton(
                     if (s.playing) "Pause" else "Play",
-                    onClick = player::toggle,
+                    onClick = { press { toggle() } },
                     primary = true,
                     icon = if (s.playing) AppIcons.Pause else Icons.Filled.PlayArrow,
                     modifier = Modifier.focusRequester(playPause),
                 )
-                BrandButton("Next", onClick = player::next, icon = MusicIcons.Next, enabled = s.position + 1 < s.queue.size || s.repeat == Repeat.All)
+                if (seekable) BrandButton("30 s", onClick = { press { seekBy(30_000) } }, icon = AppIcons.Forward)
+                BrandIconButton(MusicIcons.Next, "Next track", onClick = { press { next() } }, enabled = s.position + 1 < s.queue.size || s.repeat == Repeat.All)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                BrandButton(if (s.shuffle) "Shuffle on" else "Shuffle", onClick = { player.setShuffle(!s.shuffle) }, primary = s.shuffle, icon = MusicIcons.Shuffle)
+                BrandButton(if (s.shuffle) "Shuffle on" else "Shuffle", onClick = { press { setShuffle(!s.shuffle) } }, primary = s.shuffle, icon = MusicIcons.Shuffle)
                 BrandButton(
                     when (s.repeat) {
                         Repeat.Off -> "Repeat"
                         Repeat.All -> "Repeat all"
                         Repeat.One -> "Repeat one"
                     },
-                    onClick = { player.cycleRepeat() },
+                    onClick = { press { cycleRepeat() } },
                     primary = s.repeat != Repeat.Off,
                     icon = MusicIcons.Repeat,
                 )
-                BrandButton("Stop", onClick = player::stop)
-            }
-            if (track.stream?.seekable == true) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    BrandButton("10 s", onClick = { player.seekBy(-10_000) }, icon = AppIcons.Rewind)
-                    BrandButton("30 s", onClick = { player.seekBy(30_000) }, icon = AppIcons.Forward)
-                }
+                BrandButton("Stop", onClick = { press { stop() } })
             }
         }
         Column(Modifier.fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -117,7 +124,7 @@ fun NowPlayingScreen() {
             val list = rememberLazyListState()
             LazyColumn(state = list, contentPadding = PaddingValues(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 itemsIndexed(s.queue, key = { i, t -> "$i:${t.id}" }) { i, t ->
-                    BrandRow(onClick = { player.jumpTo(i) }, selected = i == s.position) {
+                    BrandRow(onClick = { press { jumpTo(i) } }, selected = i == s.position) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text(t.title, maxLines = 1, overflow = TextOverflow.Ellipsis)

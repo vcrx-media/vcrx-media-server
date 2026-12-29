@@ -35,6 +35,7 @@ fun httpError(status: Int, body: String?, json: Json): ApiException {
 }
 
 private fun defaultMessage(status: Int): String = when (status) {
+    in 300..399 -> "The server pointed to another address, which this app does not follow. Check the server's address."
     401 -> "Please sign in again."
     403 -> "You do not have access to this."
     404 -> "Not found on the server."
@@ -76,8 +77,8 @@ const val BUSY_MESSAGE =
 
 /**
  * What a request that broke off throws. A cancelled one ends as cancelled instead:
- * the read of a body goes on after the cancel, and its failure is not news to
- * whoever has asked for something else since. Every catch of an IOException in the
+ * the cancel closes the call, and the failure that follows is not news to whoever
+ * has asked for something else since. Every catch of an IOException in the
  * API client goes through here.
  */
 internal suspend fun unreachable(cause: IOException): ApiException.Unreachable {

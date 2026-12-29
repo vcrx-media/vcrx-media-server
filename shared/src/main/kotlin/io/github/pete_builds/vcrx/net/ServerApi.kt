@@ -4,6 +4,11 @@ import java.io.IOException
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.KSerializer
@@ -19,7 +24,9 @@ import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okio.Buffer
+import okio.BufferedSource
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 
 /**
  * The /api/v1 routes the apps use, some of them only one app. Every call throws
@@ -33,6 +40,14 @@ class ServerApi(
     private val clientName: String = "app",
     private val onUnauthorized: (ApiException.Unauthorized) -> Unit,
 ) {
+    /** The server's address now, null before there is one. */
+    val server: String? get() = baseUrl()
+
+    /** This same API that follows no redirect, for what may come from this server and nowhere else. */
+    internal val staying: ServerApi by lazy {
+        ServerApi(client.newBuilder().followRedirects(false).followSslRedirects(false).build(), baseUrl, json, currentToken, clientName, onUnauthorized)
+    }
+
     /** Checks that [baseUrl] is a VCRX server, before it is saved. Sends no token. */
     suspend fun serverInfo(baseUrl: String): ServerInfo {
         val url = ServerAddress.resolve(baseUrl, "/api/v1/server")
@@ -271,30 +286,34 @@ class ServerApi(
      */
     suspend fun speedTest(bytes: Long): Pair<Long, Long> {
         val request = Request.Builder().url(url("/api/v1/speedtest").newBuilder().setQueryParameter("bytes", bytes.toString()).build()).build()
-        return try {
-            withContext(Dispatchers.IO) {
-                val started = System.nanoTime()
-                client.newCall(request).await().use { response ->
-                    if (!response.isSuccessful) {
-                        val error = httpError(response.code, response.body.string(), json)
-                        if (error is ApiException.Unauthorized) unauthorized(error, response.request.header("Authorization"))
-                        throw error
-                    }
-                    val source = response.body.source()
-                    val buffer = Buffer()
-                    var total = 0L
-                    while (true) {
-                        val read = source.read(buffer, 64 * 1024)
-                        if (read < 0) break
-                        total += read
-                        buffer.clear()
-                    }
-                    total to (System.nanoTime() - started) / 1_000_000
-                }
+        val started = System.nanoTime()
+        return stream(request) { source ->
+            val buffer = Buffer()
+            var total = 0L
+            while (true) {
+                val read = source.read(buffer, 64 * 1024)
+                if (read < 0) break
+                total += read
+                buffer.clear()
             }
-        } catch (e: IOException) {
-            throw unreachable(e)
+            total to (System.nanoTime() - started) / 1_000_000
         }
+    }
+
+    /** Runs [request] and hands the body to [read] on the IO dispatcher as it arrives, for answers too large to hold. */
+    internal suspend fun <T> stream(request: Request, read: (BufferedSource) -> T): T = try {
+        withContext(Dispatchers.IO) {
+            client.newCall(request).read { response ->
+                if (!response.isSuccessful) {
+                    val error = httpError(response.code, response.body.string(), json)
+                    if (error is ApiException.Unauthorized) unauthorized(error, response.request.header("Authorization"))
+                    throw error
+                }
+                read(response.body.source())
+            }
+        }
+    } catch (e: IOException) {
+        throw unreachable(e)
     }
 
     /**
@@ -337,12 +356,44 @@ class ServerApi(
         return answer.body
     }
 
+    /**
+     * One of the server's event streams, read until it ends (then the flow completes)
+     * or fails. The server sends something every ten seconds, so thirty of silence is a
+     * dead connection. Cancelling the collector closes it at once.
+     */
+    internal fun events(path: String): Flow<ServerEvent> = channelFlow {
+        val call = client.newBuilder().readTimeout(30, TimeUnit.SECONDS).callTimeout(0, TimeUnit.SECONDS).build()
+            .newCall(Request.Builder().url(url(path)).header("Accept", "text/event-stream").build())
+        // A blocked read hears nothing of a cancelled coroutine; closing the call ends it.
+        val closer = launch { try { awaitCancellation() } finally { call.cancel() } }
+        try {
+            call.await().use { response ->
+                if (!response.isSuccessful) {
+                    val error = httpError(response.code, response.body.string(), json)
+                    if (error is ApiException.Unauthorized) unauthorized(error, response.request.header("Authorization"))
+                    throw error
+                }
+                val source = response.body.source()
+                var name = ""
+                while (true) {
+                    val line = source.readUtf8Line() ?: break
+                    if (line.startsWith("event: ")) name = line.substring(7)
+                    else if (line.startsWith("data: ")) send(ServerEvent(name, line.substring(6)))
+                }
+            }
+        } catch (e: IOException) {
+            throw unreachable(e)
+        } finally {
+            closer.cancel()
+        }
+    }.flowOn(Dispatchers.IO)
+
     private class Exchange(val status: Int, val body: ByteArray, val retryAfter: Int?, val authorization: String?)
 
     /** Runs the call and returns the raw answer, for the routes that are not JSON. */
     private suspend fun exchange(request: Request): Exchange = try {
         withContext(Dispatchers.IO) {
-            client.newCall(request).await().use { response ->
+            client.newCall(request).read { response ->
                 Exchange(
                     response.code,
                     response.body.bytes(),
@@ -372,10 +423,10 @@ class ServerApi(
      * dispatcher: callers are often on Main, and a body larger than OkHttp's first
      * buffer is still on the socket.
      */
-    internal suspend fun <T> send(request: Request, serializer: KSerializer<T>?, authRoute: Boolean = true): T {
+    internal suspend fun <T> send(request: Request, serializer: KSerializer<T>?, authRoute: Boolean = true, only: Int? = null): T {
         val (status, body, authorization) = try {
             withContext(Dispatchers.IO) {
-                client.newCall(request).await().use { response ->
+                client.newCall(request).read { response ->
                     Triple(response.code, response.body.string(), response.request.header("Authorization"))
                 }
             }
@@ -387,6 +438,7 @@ class ServerApi(
             if (error is ApiException.Unauthorized && authRoute) unauthorized(error, authorization)
             throw error
         }
+        if (only != null && status != only) throw ApiException.BadResponse("The server did not say whether it was done.")
         @Suppress("UNCHECKED_CAST")
         if (serializer == null) return Unit as T
         return try {
@@ -403,6 +455,9 @@ class ServerApi(
         val EMPTY_BODY: RequestBody = ByteArray(0).toRequestBody(null)
     }
 }
+
+/** One event of a server event stream; [data] is JSON. */
+internal data class ServerEvent(val name: String, val data: String)
 
 /** One answer from a subtitle URL. */
 sealed interface SubtitleAnswer {
@@ -426,6 +481,19 @@ private suspend fun Call.await(): Response = suspendCancellableCoroutine { conti
             }
         },
     )
+}
+
+/**
+ * Waits for the answer and hands it to [block], which reads the body on this thread.
+ * That read blocks and knows nothing of coroutines, so a cancel or a time limit
+ * closes the call under it: a server that sends a few bytes at a time holds nobody.
+ */
+private suspend fun <T> Call.read(block: (Response) -> T): T {
+    val response = await()
+    return suspendCancellableCoroutine { continuation ->
+        continuation.invokeOnCancellation { cancel() }
+        continuation.resumeWith(runCatching { response.use(block) })
+    }
 }
 
 /** Which session a 401 was about, from the Authorization header the request went out with. */
