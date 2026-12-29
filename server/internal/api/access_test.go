@@ -106,6 +106,7 @@ var noItemRoutes = map[string]string{
 	// Skip Intro: the caller's own choice of button, auto or off.
 	"GET /api/v1/me/playback-settings": "the caller's own playback settings",
 	"PUT /api/v1/me/playback-settings": "the caller's own playback settings",
+	"PUT /api/v1/me/shared-picks":      "the caller's own choice to be included in the household's picks; TestSharedPicks* cover who may",
 	"GET /api/v1/speedtest":            "random filler bytes for timing the connection; reads nothing from the library",
 	// Before a movie: the admin's own bumper clips, by a name from preroll_dir.
 	"GET /api/v1/preroll":  "a clip from the admin's preroll_dir, not a library title; invited devices are refused",
@@ -695,6 +696,37 @@ func (w *walkFixture) finishedASeriesStart(t *testing.T) func() {
 	}
 }
 
+// finishedThePilot marks the visible show's one visible episode as finished by
+// the friend. What it returns puts their place back.
+func (w *walkFixture) finishedThePilot(t *testing.T) func() {
+	t.Helper()
+	exec := func(q string) {
+		t.Helper()
+		if _, err := w.db.Exec(q, w.friendID, w.episodeID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO watch_state (user_id, item_id, played, play_count, last_played_at, updated_at) VALUES (?, ?, 1, 1, 5, 5)
+		ON CONFLICT (user_id, item_id) DO UPDATE SET played = 1, play_count = 1, last_played_at = 5`)
+	return func() { exec(`DELETE FROM watch_state WHERE user_id = ? AND item_id = ?`) }
+}
+
+// dismissedHidden has the friend's dismissed list hold the titles about to be
+// hidden, which the restricted friend could no longer dismiss.
+func (w *walkFixture) dismissedHidden(t *testing.T) func() {
+	t.Helper()
+	for _, id := range []int64{w.vaultMovie, w.horrorMovie, w.ratedMovie} {
+		if _, err := w.db.Exec(`INSERT INTO picks_dismissed (user_id, item_id, dismissed_at) VALUES (?, ?, 1)`, w.friendID, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return func() {
+		if _, err := w.db.Exec(`DELETE FROM picks_dismissed WHERE user_id = ?`, w.friendID); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 // podcastProbes cover podcasts, for accounts and profiles (invited devices and
 // linked servers are refused every podcast route, checked in the walk). The
 // restricted friend's ceiling is under R, which hides a show marked explicit:
@@ -850,6 +882,9 @@ func (w *walkFixture) videoProbes(sessions []string, adminSession string) []prob
 			at("PUT /api/v1/items/{item_id}/watched", id).with(map[string]any{"played": true}),
 			at("DELETE /api/v1/items/{item_id}/progress", id))
 	}
+	for _, id := range []int64{w.vaultMovie, w.horrorMovie, w.ratedMovie, w.horrorShow} {
+		ps = append(ps, at("PUT /api/v1/picks/dismissed/{item_id}", id), at("DELETE /api/v1/picks/dismissed/{item_id}", id))
+	}
 	for _, id := range []int64{w.horrorShow, w.horrorSeason, w.strictSeason} {
 		ps = append(ps, at("GET /api/v1/items/{item_id}/children", id))
 	}
@@ -964,6 +999,14 @@ func (w *walkFixture) videoProbes(sessions []string, adminSession string) []prob
 		at("GET /api/v1/rows/{row_id}", fmt.Sprintf("continue_watching:%d", w.vault)),
 		at("GET /api/v1/rows/{row_id}", fmt.Sprintf("continue_watching:%d", w.movies)).after(w.finishedASeriesStart).hides("Zebra Night"),
 		at("GET /api/v1/rows/{row_id}", fmt.Sprintf("continue_watching:%d", w.vault)).after(w.finishedASeriesStart),
+		// What should we watch: the picks, and the genres to choose from.
+		at("GET /api/v1/picks/options").hides("Slasher"),
+		at("POST /api/v1/picks").with(map[string]any{"genre": "Slasher", "kind": "movie", "limit": 12}).hides("Zebra Vault", "Zebra Night", "Zebra Rated"),
+		at("POST /api/v1/picks").with(map[string]any{"kind": "episode", "limit": 12}).hides("Zebra Street"),
+		// The friend started the visible show, so its next episode would be
+		// the hidden TV-MA one.
+		at("POST /api/v1/picks").with(map[string]any{"kind": "episode", "seen": "unwatched"}).after(w.finishedThePilot).hides("Zebra Special"),
+		at("GET /api/v1/picks/dismissed").after(w.dismissedHidden).hides("Zebra Vault", "Zebra Night", "Zebra Rated"),
 		// A collection's first members only, as the TV's collection rows ask.
 		at("GET /api/v1/collections/{collection_id}", w.mixedCollection).query("limit=20").hides("Zebra Night"),
 	)
