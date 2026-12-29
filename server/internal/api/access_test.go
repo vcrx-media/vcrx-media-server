@@ -1351,6 +1351,57 @@ func TestContentRatingCeiling(t *testing.T) {
 	}
 }
 
+// A kid's profile never sees an episode marked NR or Unrated, whatever its show
+// is rated; one with no rating of its own still goes by its show's. An adult
+// with the same ceiling, and a kid with none, see it as before.
+func TestKidsDoNotSeeNotRatedEpisodes(t *testing.T) {
+	t.Parallel()
+	w := newWalkFixture(t)
+	w.open()
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := w.db.Exec(q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	get := func(path string) resp { return w.do("GET", path, w.friendTok, nil) }
+	sees := func(item int64) bool { return get(fmt.Sprintf("/api/v1/items/%d", item)).code == 200 }
+	play := func() int {
+		return w.do("POST", "/api/v1/playback/sessions", w.friendTok, map[string]any{"item_id": w.episodeID, "capabilities": tclCaps()}).code
+	}
+	for _, c := range []struct {
+		kid     bool
+		ceiling any
+		rating  any
+		want    bool
+	}{
+		{true, "PG-13", "NR", false}, {true, "PG-13", "Unrated", false}, {true, "PG-13", " nr ", false}, {true, "PG-13", "FSK 12", false},
+		{true, "PG-13", nil, true}, {true, "PG-13", "", true}, {true, "PG-13", "TV-PG", true}, {true, "PG-13", "TV-MA", false},
+		{false, "PG-13", "NR", true}, {true, nil, "NR", true},
+	} {
+		w.setAccess([]int64{w.movies, w.tv}, map[string]any{"max_content_rating": c.ceiling, "allow_transcode": true})
+		exec(`UPDATE users SET kid = ? WHERE id = ?`, c.kid, w.friendID)
+		// Every other episode is over the ceiling, so the show stands on this one.
+		exec(`UPDATE items SET content_rating = 'TV-MA' WHERE kind = 'episode' AND id <> ?
+			AND parent_id IN (SELECT id FROM items WHERE parent_id = ?)`, w.episodeID, w.showID)
+		exec(`UPDATE items SET content_rating = ? WHERE id = ?`, c.rating, w.episodeID)
+		if got := sees(w.episodeID); got != c.want {
+			t.Errorf("kid %v, ceiling %v, an episode rated %v: visible %v, want %v", c.kid, c.ceiling, c.rating, got, c.want)
+		}
+		code := http.StatusNotFound
+		if c.want {
+			code = http.StatusCreated
+		}
+		if got := play(); got != code {
+			t.Errorf("kid %v, ceiling %v, playing an episode rated %v: got %d, want %d", c.kid, c.ceiling, c.rating, got, code)
+		}
+		// With no ceiling the TV-MA episodes hold the show up by themselves.
+		if got := sees(w.showID); c.ceiling != nil && got != c.want {
+			t.Errorf("kid %v, its show with only an episode rated %v: visible %v, want %v", c.kid, c.rating, got, c.want)
+		}
+	}
+}
+
 // Marking a show watched marks only the episodes the caller can see.
 func TestWatchedShowSkipsHiddenEpisodes(t *testing.T) {
 	t.Parallel()
