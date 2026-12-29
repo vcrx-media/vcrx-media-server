@@ -7,6 +7,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.focus.FocusRequester
 import io.github.pete_builds.vcrx.compose.CompositionCounter
 import io.github.pete_builds.vcrx.net.LiveChannel
 import org.junit.Assert.assertEquals
@@ -17,6 +18,7 @@ class LiveRecompositionTest {
     private val channels = List(12) { LiveChannel(id = it + 1L, number = "${it + 1}", name = "Channel ${it + 1}", group = if (it < 6) "News" else "Movies") }
     private var favourites by mutableStateOf(setOf(1L))
     private val focus = BrowseFocus().apply { toContent = false }
+    private val guideButton = FocusRequester()
     private lateinit var hold: (String, Long) -> Unit
 
     private fun flip(id: Long) {
@@ -29,9 +31,14 @@ class LiveRecompositionTest {
         val rows = remember(favourites) { LiveRows.build(channels, favourites, emptyList()) }
         val onHold = holding(rows)
         hold = onHold
-        rows.forEach { row ->
-            row.channels.forEach { c ->
-                key(row.id, c.id) { LiveCard(row.id, c, now = 0, favourite = c.id in favourites, first = false, focus, { _, _ -> }, onHold) }
+        // Keyed as the lists on the page are.
+        rows.forEachIndexed { index, row ->
+            key(row.id) {
+                row.channels.forEachIndexed { i, c ->
+                    key(c.id) {
+                        LiveCard(row.id, c, now = 0, c.id in favourites, first = index == 0 && i == 0, focus, { _, _ -> }, onHold, above = if (index == 0) guideButton else null)
+                    }
+                }
             }
         }
     }
@@ -45,6 +52,17 @@ class LiveRecompositionTest {
         // Its star in the News row, and its new card among the Favourites.
         assertEquals(2, cardsAfterHolding(3))
         assertEquals(1, cardsAfterHolding(3))
+    }
+
+    /** The Favorites row comes in above the others: only the row that was first is drawn again, as Up no longer goes to Guide from it. */
+    @Test
+    fun theFirstFavouriteLeavesTheRowsBelowAlone() {
+        favourites = emptySet()
+        countInBrowse({
+            Cards { rows -> rememberFavouriteToggle(rows, focus, rememberLazyListState(), remember { HashMap() }, { favourites }, ::flip) }
+        }) {
+            assertEquals(1 + 6, cardsAfterHolding(3))
+        }
     }
 
     @Test

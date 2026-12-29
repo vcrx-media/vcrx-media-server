@@ -5,41 +5,37 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.github.pete_builds.vcrx.compose.CompositionCounter
+import io.github.pete_builds.vcrx.net.ApiJson
 import io.github.pete_builds.vcrx.net.Item
-import io.github.pete_builds.vcrx.net.WatchState
+import io.github.pete_builds.vcrx.net.ItemsResponse
+import io.github.pete_builds.vcrx.net.keeping
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-/** One title's progress or watched mark redraws its own card on Home and in a grid, and no other. */
+/**
+ * Search is the phone's one list that changes while it is on screen: Home and a
+ * library load again from nothing. The next letter draws the titles it adds, and
+ * leaves the cards it keeps alone.
+ */
 class BrowseRecompositionTest {
-    private val tapes = List(12) { Item(id = it + 1L, kind = "movie", title = "Tape ${it + 1}", runtimeMs = 6_000_000) }
-    private var shown by mutableStateOf(tapes)
+    private val tapes = List(12) { Item(id = it + 1L, kind = "movie", title = "Tape ${it + 1}", genres = listOf("Drama"), runtimeMs = 6_000_000) }
+    private var shown by mutableStateOf(tapes.take(10))
     private val open: (Long) -> Unit = {}
 
-    private fun change(id: Long, watch: WatchState) {
-        shown = shown.map { if (it.id == id) it.copy(watch = watch) else it }
-    }
+    /** What the search gives: new objects each time, changed or not. */
+    private fun answer(items: List<Item>): List<Item> =
+        ApiJson.decodeFromString<ItemsResponse>(ApiJson.encodeToString(ItemsResponse(items))).items
 
-    /** One film's progress, then watched, then the same answer from the server again. */
-    private fun CompositionCounter.cardsDrawn(): List<Int> = listOf(
-        during { change(5, WatchState(positionMs = 1_200_000)) },
-        during { change(5, WatchState(played = true)) },
-        during { shown = shown.map { it.copy() } },
-    ).map { it["PosterCard"] ?: 0 }
-
-    @Test
-    fun onlyTheCardThatChangedIsRedrawn() = CompositionCounter.of({
-        // As HomeScreen and ItemGrid call it.
+    private fun cardsDrawn(expected: Int, change: () -> Unit) = CompositionCounter.of({
+        // As ItemGrid calls it.
         shown.forEach { item -> key(item.id) { PosterCard(item, null, onClick = { open(item.id) }) } }
     }) {
-        assertEquals(listOf(1, 1, 0), cardsDrawn())
+        assertEquals(expected, during(change)["PosterCard"] ?: 0)
     }
 
     @Test
-    fun controlACardThatHoldsTheWholeListIsRedrawnWithEveryOther() = CompositionCounter.of({
-        val all = shown
-        all.forEach { item -> key(item.id) { PosterCard(item, null, onClick = { open(all.first().id) }) } }
-    }) {
-        assertEquals(listOf(12, 12, 0), cardsDrawn())
-    }
+    fun aSearchDrawsOnlyTheTitlesItAdds() = cardsDrawn(2) { shown = answer(tapes.drop(3)).keeping(shown) }
+
+    @Test
+    fun controlNewObjectsForTheSameTitlesRedrawEveryCard() = cardsDrawn(9) { shown = answer(tapes.drop(3)) }
 }

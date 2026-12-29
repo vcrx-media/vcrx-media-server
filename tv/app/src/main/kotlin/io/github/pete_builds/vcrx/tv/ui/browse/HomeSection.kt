@@ -159,7 +159,7 @@ class HomeViewModel(private val graph: AppGraph) : ViewModel() {
         loadFriends()
         viewModelScope.launch {
             state = try {
-                LoadState.Ready(HomeRows.toShow(graph.api.home())).also {
+                LoadState.Ready(HomeRows.toShow(graph.api.home(), (state as? LoadState.Ready)?.value.orEmpty())).also {
                     loadedAt = SystemClock.elapsedRealtime()
                     // Played since? Details come again, for resume points.
                     details.clear()

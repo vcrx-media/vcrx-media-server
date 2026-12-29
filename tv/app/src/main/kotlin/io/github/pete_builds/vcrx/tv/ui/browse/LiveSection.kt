@@ -332,7 +332,7 @@ fun LiveSection(focus: BrowseFocus) {
                                             onFocused = tookFocus,
                                             onHold = toggle,
                                             // Up from the first row reaches the Guide button, wherever the card is.
-                                            Modifier.focusProperties { if (index == 0) up = guideButton },
+                                            above = if (index == 0) guideButton else null,
                                         )
                                     }
                                 }
@@ -394,7 +394,8 @@ internal fun LiveCard(
     focus: BrowseFocus,
     onFocused: (rowId: String, channelId: Long) -> Unit,
     onHold: (rowId: String, channelId: Long) -> Unit,
-    modifier: Modifier = Modifier,
+    /** Where Up goes from the first row. Never the row's place: that moves when a row comes or goes, and would redraw every card. */
+    above: FocusRequester? = null,
 ) {
     val context = LocalContext.current
     ChannelCard(
@@ -409,7 +410,8 @@ internal fun LiveCard(
             focus.restoreRowId = rowId
             context.startActivity(LivePlayerActivity.intent(context, c.id))
         },
-        modifier = itemFocus(focus, c.id, first = first, rowId = rowId).then(modifier),
+        modifier = itemFocus(focus, c.id, first = first, rowId = rowId)
+            .then(if (above != null) Modifier.focusProperties { up = above } else Modifier),
     )
 }
 

@@ -34,18 +34,21 @@ Compose draws a screen again by running the functions whose data changed. When a
 
 | What changes | What is drawn again | The control |
 |---|---|---|
-| One film's progress or watched mark, in a Home row of 12 (TV) | 1 card | 12 cards |
-| The same, in a poster grid (TV) | 1 card | |
-| The same, on Home and in a grid (phone) | 1 card | 12 cards |
-| The server sends the same titles again (both) | nothing | |
+| After playback the server sends Home again, with one film's progress or watched mark changed, in a row of 12 (TV) | 1 card | 12 cards |
+| It sends Home again with nothing changed (TV) | nothing | |
+| Scrolling a poster grid loads its next titles (TV) | the new cards | |
+| The next letter of a search keeps 7 titles and adds 2 (phone) | 2 cards | 9 cards |
 | Focus moves along a Home row (TV) | the hero | the hero and the list of rows |
 | An IPTV channel becomes a favorite (TV) | its 2 cards | all 14 cards |
+| The first favorite, which adds a row above the others (TV) | its new card and the row that was first | |
 | The clock moves while the player's bar shows (TV) | the progress line and its times | |
 | The same, behind an open track list (TV) | nothing in the list | |
 
-Three of these were wrong on the TV until 2026-12-29 and are fixed: a Home card held its whole row, so one card's change redrew the row; Home's list of rows was built again on each press; and one new favorite redrew the whole IPTV lineup. The phone's cards needed no change.
+These were wrong until 2026-12-29 and are fixed. Every answer from the server is decoded into new objects, and Compose compares a title by its object, so each answer redrew every card: now `keeping` puts back the objects of the titles that did not change. It is used for Home and a library's rows on the TV, and for search on the phone. On the TV, a Home card also held its whole row, Home's list of rows was built again on each press, and one new favorite redrew the whole IPTV lineup.
 
-The player's clock moves twice a second. On both apps each move ran the function of the whole bar again; now it runs only the part with the progress and the times. Counted for one move that changes no digit: 18 composables before and 8 now on the TV, 30 and 19 on the phone. The TV's buttons were left alone before too, so the gain is small. The phone's figures were counted once by hand, with plain colours for the icons, because its player cannot be composed in a unit test. `PlayerClockTest` reads the source instead.
+Elsewhere a list starts from nothing when it loads again, so all its cards are new: Home and a library on the phone, and a poster grid in a new order or a search on the TV.
+
+The player's clock moves twice a second. On both apps each move ran the function of the whole bar again; now it runs only the part with the progress and the times. Counted for one move that changes no digit: 18 composables before and 8 now on the TV, 30 and 19 on the phone. The TV's buttons were left alone before too, so the gain is small. The phone's figures were counted once by hand, with plain colours for the icons, because its player cannot be composed in a unit test. `PlayerClockTest` reads the source instead. The TV's Skip button reads the clock too, as a function of its own beside the bar, and is not in these counts.
 
 A lazy row makes its cards while the screen is measured, which does not happen in these tests: they call the cards one by one, as the row does.
 
@@ -108,7 +111,7 @@ scripts/app-perf.sh 192.168.1.50:5555          # the TV app, 10 cold starts
 scripts/app-perf.sh <device> phone 5           # the phone app, 5 cold starts
 ```
 
-Install a release build and sign in first: a debug build is slower. Nothing should be playing, because the script closes the app and opens it again. It changes nothing else, and talks only to the device you name.
+Install a release build and sign in first: a debug build is slower. The app must open on Home, past the profile picker, with more titles in a row than fit: the script waits up to 30 tries for that and stops if it does not come. Nothing should be playing, because the script closes the app and opens it again. It changes nothing else, and talks only to the device you name.
 
 | It prints | What it is |
 |---|---|

@@ -31,6 +31,7 @@ import io.github.pete_builds.vcrx.net.ApiException
 import io.github.pete_builds.vcrx.net.HomeRow
 import io.github.pete_builds.vcrx.net.Item
 import io.github.pete_builds.vcrx.net.Library
+import io.github.pete_builds.vcrx.net.keepingRows
 import io.github.pete_builds.vcrx.tv.ui.components.BrandButton
 import io.github.pete_builds.vcrx.tv.ui.components.CardShape
 import io.github.pete_builds.vcrx.tv.ui.components.EmptyView
@@ -85,7 +86,7 @@ class LibraryRowsViewModel(private val graph: AppGraph, private val library: Lib
                     }
                 }
                 loadedAt = SystemClock.elapsedRealtime()
-                LoadState.Ready(rows)
+                LoadState.Ready(rows.keepingRows((state as? LoadState.Ready)?.value.orEmpty()))
             } catch (e: ApiException) {
                 if (quiet && state is LoadState.Ready) state else LoadState.Failed(e)
             }
