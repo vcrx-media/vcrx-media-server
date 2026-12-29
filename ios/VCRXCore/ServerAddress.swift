@@ -2,13 +2,13 @@ import Foundation
 
 /// Turns what someone typed into a server's base URL. The same rules as the
 /// Android apps' ServerAddress, cut to what the trial needs.
-enum ServerAddress {
+public enum ServerAddress {
     static let defaultPort = 3750
 
     /// "192.168.1.20", "media.local:3750" or "https://media.example.com/vcrx"
     /// as a base URL without a trailing slash. A bare host gets http and port
     /// 3750; https without a port keeps 443. Nil when it cannot be an address.
-    static func normalize(_ input: String) -> URL? {
+    public static func normalize(_ input: String) -> URL? {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !text.contains(where: \.isWhitespace) else { return nil }
         guard var parts = URLComponents(string: text.contains("://") ? text : "http://" + text),

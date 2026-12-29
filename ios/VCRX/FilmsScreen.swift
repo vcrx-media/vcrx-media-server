@@ -1,23 +1,19 @@
 import SwiftUI
+import VCRXCore
 
 struct FilmsScreen: View {
-    let api: ServerAPI
     let signOut: () -> Void
-
-    @State private var films: [Film]?
-    @State private var problem = ""
+    @State private var films: FilmList
     @State private var playing: Film?
-    @State private var events: EventSender
 
     init(api: ServerAPI, signOut: @escaping () -> Void) {
-        self.api = api
         self.signOut = signOut
-        _events = State(initialValue: EventSender(api: api))
+        _films = State(initialValue: FilmList(api: api))
     }
 
     var body: some View {
         NavigationStack {
-            List(films ?? []) { film in
+            List(films.films ?? []) { film in
                 Button { playing = film } label: {
                     HStack {
                         Text(film.title)
@@ -28,15 +24,15 @@ struct FilmsScreen: View {
                 .foregroundStyle(.primary)
             }
             .overlay {
-                if !problem.isEmpty {
+                if !films.problem.isEmpty {
                     ContentUnavailableView {
                         Text("No films")
                     } description: {
-                        Text(problem)
+                        Text(films.problem)
                     } actions: {
-                        Button("Try again") { Task { await load() } }
+                        Button("Try again") { Task { await films.load(refused: signOut) } }
                     }
-                } else if films == nil {
+                } else if films.films == nil {
                     BlinkingCursor()
                 }
             }
@@ -45,23 +41,9 @@ struct FilmsScreen: View {
             .navigationTitle("Films")
             .toolbar { Button("Sign out", action: signOut) }
         }
-        .task {
-            await events.sendSavedStops()
-            await load()
-        }
+        .task { await films.load(refused: signOut) }
         .fullScreenCover(item: $playing) { film in
-            PlayerScreen(film: film, api: api, events: events)
-        }
-    }
-
-    private func load() async {
-        problem = ""
-        do {
-            films = try await api.films()
-        } catch APIError.refused(401, _, _) {
-            signOut()
-        } catch {
-            problem = error.localizedDescription
+            PlayerScreen(film: film, api: films.api, events: films.events)
         }
     }
 }

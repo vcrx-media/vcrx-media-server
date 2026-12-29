@@ -1,5 +1,5 @@
 import XCTest
-@testable import VCRX
+@testable import VCRXCore
 
 final class ServerAddressTests: XCTestCase {
     func testWhatPeopleType() {

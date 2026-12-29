@@ -1,4 +1,4 @@
-import AVFoundation
+@preconcurrency import AVFoundation
 import Observation
 
 /// Plays one film. The server decides how it comes:
@@ -11,31 +11,49 @@ import Observation
 /// When the stream breaks (the network, a restarted server) it is opened again
 /// where it stopped, with growing pauses, until `giveUpAfter`.
 @MainActor @Observable
-final class FilmPlayer {
-    enum State: Equatable { case loading, playing, paused, reconnecting, ended, failed(String) }
+public final class FilmPlayer {
+    public enum State: Equatable {
+        case loading, playing, paused, reconnecting, ended, failed(String)
 
-    enum Subtitle: Hashable {
+        /// Read out after the time, and by the playback tests.
+        public var name: String {
+            switch self {
+            case .loading: "loading"
+            case .playing: "playing"
+            case .paused: "paused"
+            case .reconnecting: "reconnecting"
+            case .ended: "ended"
+            case .failed: "failed"
+            }
+        }
+    }
+
+    public enum Subtitle: Hashable, Sendable {
         case text(Int)
         /// A picture subtitle, which the server draws into the film.
         case picture(Int)
     }
 
-    struct SubtitleChoice: Identifiable { let id: Subtitle; let name: String }
+    public struct SubtitleChoice: Identifiable { public let id: Subtitle; public let name: String }
+    public struct AudioChoice: Identifiable { public let id: Int; public let name: String }
 
-    private(set) var state = State.loading
+    public private(set) var state = State.loading
     /// Where the film is. It changes once a second, so the screen is not drawn again for every tick.
-    private(set) var positionMs = 0
-    private(set) var durationMs: Int?
+    public private(set) var positionMs = 0
+    public private(set) var durationMs: Int?
     /// How the server serves the film, such as "direct_play" or "remux", and why.
-    private(set) var decision = ""
+    public private(set) var decision = ""
     private(set) var reason = ""
-    private(set) var subtitles: [SubtitleChoice] = []
-    private(set) var subtitle: Subtitle?
+    public private(set) var subtitles: [SubtitleChoice] = []
+    public private(set) var subtitle: Subtitle?
+    /// The film's audio tracks, and the one that plays, by their number in the file.
+    public private(set) var audios: [AudioChoice] = []
+    public private(set) var audio: Int?
     /// The subtitle line to draw now.
-    private(set) var line = ""
-    private(set) var subtitleProblem = ""
+    public private(set) var line = ""
+    public private(set) var subtitleProblem = ""
 
-    let player = AVPlayer()
+    public let player = AVPlayer()
 
     private let api: ServerAPI
     private let events: EventSender
@@ -77,7 +95,7 @@ final class FilmPlayer {
     private static let openLimit = Duration.seconds(45)
     private static let giveUpAfter = Duration.seconds(120)
 
-    init(film: Film, api: ServerAPI, events: EventSender, capabilities: Capabilities = .ofThisDevice()) {
+    public init(film: Film, api: ServerAPI, events: EventSender, capabilities: Capabilities = .ofThisDevice()) {
         filmId = film.id
         self.api = api
         self.events = events
@@ -86,16 +104,16 @@ final class FilmPlayer {
 
     // MARK: What the viewer does
 
-    func start() {
+    public func start() {
         observe()
         begin { try await self.newSession(at: nil) }
     }
 
-    func togglePlay() {
+    public func togglePlay() {
         if wantsToPlay { pause() } else { play() }
     }
 
-    func seek(to ms: Int) {
+    public func seek(to ms: Int) {
         guard session != nil else { return }
         let end = durationMs.map { max(0, $0 - 1000) } ?? .max
         let target = min(max(0, ms), end)
@@ -104,9 +122,9 @@ final class FilmPlayer {
         open(at: target)
     }
 
-    func skip(by ms: Int) { seek(to: placeMs + ms) }
+    public func skip(by ms: Int) { seek(to: placeMs + ms) }
 
-    func choose(_ choice: Subtitle?) {
+    public func choose(_ choice: Subtitle?) {
         guard let session, choice != subtitle else { return }
         let drawn = session.burnedSubtitleId
         subtitle = choice
@@ -136,15 +154,22 @@ final class FilmPlayer {
         }
     }
 
+    /// A converted stream holds one audio track, so another one is a new stream.
+    public func chooseAudio(_ track: Int) {
+        guard session != nil, track != audio else { return }
+        audio = track
+        if isConverted { open(at: placeMs) } else if let item = player.currentItem { Task { await selectAudio(in: item) } }
+    }
+
     /// After `failed`.
-    func tryAgain() {
+    public func tryAgain() {
         wantsToPlay = true
         forgetTrouble()
         let at = decision.isEmpty ? nil : placeMs
         if session == nil { begin { try await self.newSession(at: at) } } else { open(at: placeMs) }
     }
 
-    func stop() {
+    public func stop() {
         opening += 1
         work?.cancel()
         watching.forEach { $0.cancel() }
@@ -212,6 +237,7 @@ final class FilmPlayer {
         reason = new.reason
         durationMs = new.version.durationMs
         listSubtitles(of: new)
+        listAudio(of: new)
         try await openStream(at: ms ?? new.resumePositionMs)
     }
 
@@ -238,7 +264,7 @@ final class FilmPlayer {
         case "progressive":
             streamStartMs = 0
         case "hls":
-            let stream = try await api.startStream(session, at: ms)
+            let stream = try await api.startStream(session, at: ms, audio: audio)
             guard mine == opening else { return }
             streamStartMs = stream.startMs
             path = stream.url
@@ -260,6 +286,8 @@ final class FilmPlayer {
             // ignores the time before the place.
             item.seek(to: Self.time(ms - streamStartMs), toleranceBefore: .zero, toleranceAfter: .zero, completionHandler: nil)
         }
+        if session.stream.protocol == "progressive", audio != nil { await selectAudio(in: item) }
+        guard mine == opening else { return }
         player.replaceCurrentItem(with: item)
         movedAt = .now
         settle()
@@ -410,16 +438,32 @@ final class FilmPlayer {
     // MARK: Subtitles
 
     private func listSubtitles(of session: PlaybackSession) {
-        func name(_ language: String?, _ title: String?) -> String {
-            let named = language.flatMap { Locale.current.localizedString(forLanguageCode: $0) } ?? "Unknown language"
-            return title.map { "\(named), \($0)" } ?? named
-        }
         subtitles = (session.webvttSubtitles ?? []).map { SubtitleChoice(id: .text($0.trackId), name: name($0.language, $0.title)) }
         if session.subtitleBurn == true || session.burnedSubtitleId != nil {
             subtitles += (session.version.subtitleTracks ?? []).filter(\.isImageBased).map {
                 SubtitleChoice(id: .picture($0.id), name: name($0.language, $0.title) + " (picture)")
             }
         }
+    }
+
+    private func name(_ language: String?, _ title: String?) -> String {
+        let named = language.flatMap { Locale.current.localizedString(forLanguageCode: $0) } ?? "Unknown language"
+        return title.map { "\(named), \($0)" } ?? named
+    }
+
+    // MARK: Audio
+
+    private func listAudio(of session: PlaybackSession) {
+        let tracks = (session.version.audioTracks ?? []).filter { $0.index != nil }
+        audios = tracks.map { AudioChoice(id: $0.index!, name: name($0.language, $0.title)) }
+        if !audios.contains(where: { $0.id == audio }) { audio = (tracks.first(where: \.isDefault) ?? tracks.first)?.index }
+    }
+
+    /// In a file AVPlayer reads itself, the tracks are its audio options, in the same order.
+    private func selectAudio(in item: AVPlayerItem) async {
+        guard let place = audios.firstIndex(where: { $0.id == audio }), audios.count > 1,
+              let group = try? await item.asset.loadMediaSelectionGroup(for: .audible), group.options.count == audios.count else { return }
+        item.select(group.options[place], in: group)
     }
 
     private func show(_ cues: [Cue]) {

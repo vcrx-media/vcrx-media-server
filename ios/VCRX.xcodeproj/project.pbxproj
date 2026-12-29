@@ -7,30 +7,52 @@
 	objects = {
 
 /* Begin PBXContainerItemProxy section */
-		00000000000000000000001C = {isa = PBXContainerItemProxy; containerPortal = 000000000000000000000001; proxyType = 1; remoteGlobalIDString = 00000000000000000000000A; remoteInfo = VCRX; };
-		000000000000000000000026 = {isa = PBXContainerItemProxy; containerPortal = 000000000000000000000001; proxyType = 1; remoteGlobalIDString = 00000000000000000000000A; remoteInfo = VCRX; };
+		000000000000000000002A28 = {isa = PBXContainerItemProxy; containerPortal = 000000000000000000000001; proxyType = 1; remoteGlobalIDString = 000000000000000000000028; remoteInfo = VCRXCore; };
+		000000000000000000005228 = {isa = PBXContainerItemProxy; containerPortal = 000000000000000000000001; proxyType = 1; remoteGlobalIDString = 000000000000000000000028; remoteInfo = VCRXCore; };
+		00000000000000000000340A = {isa = PBXContainerItemProxy; containerPortal = 000000000000000000000001; proxyType = 1; remoteGlobalIDString = 00000000000000000000000A; remoteInfo = VCRX; };
+		000000000000000000003E0A = {isa = PBXContainerItemProxy; containerPortal = 000000000000000000000001; proxyType = 1; remoteGlobalIDString = 00000000000000000000000A; remoteInfo = VCRX; };
+		000000000000000000005C32 = {isa = PBXContainerItemProxy; containerPortal = 000000000000000000000001; proxyType = 1; remoteGlobalIDString = 000000000000000000000032; remoteInfo = VCRXTV; };
 /* End PBXContainerItemProxy section */
+
+/* Begin PBXBuildFile section */
+		00000000000000000000300A /* VCRXCore.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 000000000000000000000029 /* VCRXCore.framework */; };
+		000000000000000000003014 /* VCRXCore.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 000000000000000000000029 /* VCRXCore.framework */; };
+		000000000000000000003032 /* VCRXCore.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 000000000000000000000029 /* VCRXCore.framework */; };
+/* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
 		000000000000000000000004 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		000000000000000000000029 /* VCRXCore.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = VCRXCore.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		00000000000000000000000B /* VCRX.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = VCRX.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		000000000000000000000033 /* VCRXTV.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = VCRXTV.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		000000000000000000000015 /* VCRXTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = VCRXTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		00000000000000000000001F /* VCRXUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = VCRXUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		00000000000000000000003D /* VCRXTVUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = VCRXTVUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
-		00000000000000000000000C /* VCRX */ = {isa = PBXFileSystemSynchronizedRootGroup; path = VCRX; sourceTree = "<group>"; };
-		000000000000000000000016 /* VCRXTests */ = {isa = PBXFileSystemSynchronizedRootGroup; path = VCRXTests; sourceTree = "<group>"; };
-		000000000000000000000020 /* VCRXUITests */ = {isa = PBXFileSystemSynchronizedRootGroup; path = VCRXUITests; sourceTree = "<group>"; };
+		000000000000000000000064 /* Brand */ = {isa = PBXFileSystemSynchronizedRootGroup; path = Brand; sourceTree = "<group>"; };
+		000000000000000000000065 /* VCRXCore */ = {isa = PBXFileSystemSynchronizedRootGroup; path = VCRXCore; sourceTree = "<group>"; };
+		000000000000000000000066 /* VCRX */ = {isa = PBXFileSystemSynchronizedRootGroup; path = VCRX; sourceTree = "<group>"; };
+		000000000000000000000067 /* VCRXTV */ = {isa = PBXFileSystemSynchronizedRootGroup; path = VCRXTV; sourceTree = "<group>"; };
+		000000000000000000000068 /* VCRXTests */ = {isa = PBXFileSystemSynchronizedRootGroup; path = VCRXTests; sourceTree = "<group>"; };
+		000000000000000000000069 /* VCRXUITests */ = {isa = PBXFileSystemSynchronizedRootGroup; path = VCRXUITests; sourceTree = "<group>"; };
+		00000000000000000000006A /* VCRXTVUITests */ = {isa = PBXFileSystemSynchronizedRootGroup; path = VCRXTVUITests; sourceTree = "<group>"; };
+		00000000000000000000006B /* PlaybackTestKit */ = {isa = PBXFileSystemSynchronizedRootGroup; path = PlaybackTestKit; sourceTree = "<group>"; };
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXGroup section */
 		000000000000000000000002 = {
 			isa = PBXGroup;
 			children = (
-				00000000000000000000000C /* VCRX */,
-				000000000000000000000016 /* VCRXTests */,
-				000000000000000000000020 /* VCRXUITests */,
+				000000000000000000000064 /* Brand */,
+				000000000000000000000065 /* VCRXCore */,
+				000000000000000000000066 /* VCRX */,
+				000000000000000000000067 /* VCRXTV */,
+				000000000000000000000068 /* VCRXTests */,
+				000000000000000000000069 /* VCRXUITests */,
+				00000000000000000000006A /* VCRXTVUITests */,
+				00000000000000000000006B /* PlaybackTestKit */,
 				000000000000000000000004 /* Info.plist */,
 				000000000000000000000003 /* Products */,
 			);
@@ -39,9 +61,12 @@
 		000000000000000000000003 /* Products */ = {
 			isa = PBXGroup;
 			children = (
+				000000000000000000000029 /* VCRXCore.framework */,
 				00000000000000000000000B /* VCRX.app */,
+				000000000000000000000033 /* VCRXTV.app */,
 				000000000000000000000015 /* VCRXTests.xctest */,
 				00000000000000000000001F /* VCRXUITests.xctest */,
+				00000000000000000000003D /* VCRXTVUITests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -49,23 +74,67 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
-		00000000000000000000000A /* VCRX */ = {
+		000000000000000000000028 /* VCRXCore */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = 00000000000000000000000F;
+			buildConfigurationList = 00000000000000000000002D;
 			buildPhases = (
-				00000000000000000000000D /* Sources */,
-				00000000000000000000000E /* Resources */,
+				00000000000000000000002B /* Sources */,
+				00000000000000000000002C /* Resources */,
 			);
 			buildRules = (
 			);
 			dependencies = (
 			);
 			fileSystemSynchronizedGroups = (
-				00000000000000000000000C /* VCRX */,
+				000000000000000000000065 /* VCRXCore */,
+			);
+			name = VCRXCore;
+			productName = VCRXCore;
+			productReference = 000000000000000000000029 /* VCRXCore.framework */;
+			productType = "com.apple.product-type.framework";
+		};
+		00000000000000000000000A /* VCRX */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 00000000000000000000000F;
+			buildPhases = (
+				00000000000000000000000D /* Sources */,
+				00000000000000000000400A /* Frameworks */,
+				00000000000000000000000E /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				000000000000000000001A28,
+			);
+			fileSystemSynchronizedGroups = (
+				000000000000000000000066 /* VCRX */,
+				000000000000000000000064 /* Brand */,
 			);
 			name = VCRX;
 			productName = VCRX;
 			productReference = 00000000000000000000000B /* VCRX.app */;
+			productType = "com.apple.product-type.application";
+		};
+		000000000000000000000032 /* VCRXTV */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 000000000000000000000037;
+			buildPhases = (
+				000000000000000000000035 /* Sources */,
+				000000000000000000004032 /* Frameworks */,
+				000000000000000000000036 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				000000000000000000004228,
+			);
+			fileSystemSynchronizedGroups = (
+				000000000000000000000067 /* VCRXTV */,
+				000000000000000000000064 /* Brand */,
+			);
+			name = VCRXTV;
+			productName = VCRXTV;
+			productReference = 000000000000000000000033 /* VCRXTV.app */;
 			productType = "com.apple.product-type.application";
 		};
 		000000000000000000000014 /* VCRXTests */ = {
@@ -73,15 +142,16 @@
 			buildConfigurationList = 000000000000000000000019;
 			buildPhases = (
 				000000000000000000000017 /* Sources */,
+				000000000000000000004014 /* Frameworks */,
 				000000000000000000000018 /* Resources */,
 			);
 			buildRules = (
 			);
 			dependencies = (
-				00000000000000000000001D,
+				00000000000000000000240A,
 			);
 			fileSystemSynchronizedGroups = (
-				000000000000000000000016 /* VCRXTests */,
+				000000000000000000000068 /* VCRXTests */,
 			);
 			name = VCRXTests;
 			productName = VCRXTests;
@@ -98,14 +168,36 @@
 			buildRules = (
 			);
 			dependencies = (
-				000000000000000000000027,
+				000000000000000000002E0A,
 			);
 			fileSystemSynchronizedGroups = (
-				000000000000000000000020 /* VCRXUITests */,
+				000000000000000000000069 /* VCRXUITests */,
+				00000000000000000000006B /* PlaybackTestKit */,
 			);
 			name = VCRXUITests;
 			productName = VCRXUITests;
 			productReference = 00000000000000000000001F /* VCRXUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+		00000000000000000000003C /* VCRXTVUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 000000000000000000000041;
+			buildPhases = (
+				00000000000000000000003F /* Sources */,
+				000000000000000000000040 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				000000000000000000004C32,
+			);
+			fileSystemSynchronizedGroups = (
+				00000000000000000000006A /* VCRXTVUITests */,
+				00000000000000000000006B /* PlaybackTestKit */,
+			);
+			name = VCRXTVUITests;
+			productName = VCRXTVUITests;
+			productReference = 00000000000000000000003D /* VCRXTVUITests.xctest */;
 			productType = "com.apple.product-type.bundle.ui-testing";
 		};
 /* End PBXNativeTarget section */
@@ -123,6 +215,9 @@
 					00000000000000000000001E = {
 						TestTargetID = 00000000000000000000000A;
 					};
+					00000000000000000000003C = {
+						TestTargetID = 000000000000000000000032;
+					};
 				};
 			};
 			buildConfigurationList = 000000000000000000000005;
@@ -138,28 +233,46 @@
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
+				000000000000000000000028 /* VCRXCore */,
 				00000000000000000000000A /* VCRX */,
+				000000000000000000000032 /* VCRXTV */,
 				000000000000000000000014 /* VCRXTests */,
 				00000000000000000000001E /* VCRXUITests */,
+				00000000000000000000003C /* VCRXTVUITests */,
 			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
+		00000000000000000000002C /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 		00000000000000000000000E /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		000000000000000000000036 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 		000000000000000000000018 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 		000000000000000000000022 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		000000000000000000000040 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
+		00000000000000000000002B /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 		00000000000000000000000D /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		000000000000000000000035 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 		000000000000000000000017 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 		000000000000000000000021 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		00000000000000000000003F /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXSourcesBuildPhase section */
 
+/* Begin PBXFrameworksBuildPhase section */
+		00000000000000000000400A /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (00000000000000000000300A /* VCRXCore.framework in Frameworks */); runOnlyForDeploymentPostprocessing = 0; };
+		000000000000000000004014 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (000000000000000000003014 /* VCRXCore.framework in Frameworks */); runOnlyForDeploymentPostprocessing = 0; };
+		000000000000000000004032 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (000000000000000000003032 /* VCRXCore.framework in Frameworks */); runOnlyForDeploymentPostprocessing = 0; };
+/* End PBXFrameworksBuildPhase section */
+
 /* Begin PBXTargetDependency section */
-		00000000000000000000001D = {isa = PBXTargetDependency; target = 00000000000000000000000A /* VCRX */; targetProxy = 00000000000000000000001C; };
-		000000000000000000000027 = {isa = PBXTargetDependency; target = 00000000000000000000000A /* VCRX */; targetProxy = 000000000000000000000026; };
+		000000000000000000001A28 = {isa = PBXTargetDependency; target = 000000000000000000000028 /* VCRXCore */; targetProxy = 000000000000000000002A28; };
+		000000000000000000004228 = {isa = PBXTargetDependency; target = 000000000000000000000028 /* VCRXCore */; targetProxy = 000000000000000000005228; };
+		00000000000000000000240A = {isa = PBXTargetDependency; target = 00000000000000000000000A /* VCRX */; targetProxy = 00000000000000000000340A; };
+		000000000000000000002E0A = {isa = PBXTargetDependency; target = 00000000000000000000000A /* VCRX */; targetProxy = 000000000000000000003E0A; };
+		000000000000000000004C32 = {isa = PBXTargetDependency; target = 000000000000000000000032 /* VCRXTV */; targetProxy = 000000000000000000005C32; };
 /* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
@@ -185,6 +298,7 @@
 				SWIFT_TREAT_WARNINGS_AS_ERRORS = YES;
 				SWIFT_VERSION = 6.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
+				TVOS_DEPLOYMENT_TARGET = 26.0;
 			};
 			name = Debug;
 		};
@@ -206,7 +320,32 @@
 				SWIFT_TREAT_WARNINGS_AS_ERRORS = YES;
 				SWIFT_VERSION = 6.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
+				TVOS_DEPLOYMENT_TARGET = 26.0;
 				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		00000000000000000000002E /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				DEFINES_MODULE = YES;
+				MACH_O_TYPE = staticlib;
+				PRODUCT_BUNDLE_IDENTIFIER = "io.github.pete-builds.vcrx.ios.core";
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator appletvos appletvsimulator";
+				TARGETED_DEVICE_FAMILY = "1,2,3";
+			};
+			name = Debug;
+		};
+		00000000000000000000002F /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				DEFINES_MODULE = YES;
+				MACH_O_TYPE = staticlib;
+				PRODUCT_BUNDLE_IDENTIFIER = "io.github.pete-builds.vcrx.ios.core";
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator appletvos appletvsimulator";
+				TARGETED_DEVICE_FAMILY = "1,2,3";
 			};
 			name = Release;
 		};
@@ -246,6 +385,38 @@
 			};
 			name = Release;
 		};
+		000000000000000000000038 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				INFOPLIST_FILE = Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = VCRX;
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "VCRX plays films from the VCRX server on your home network.";
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UIUserInterfaceStyle = Dark;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = "io.github.pete-builds.vcrx.tvos";
+				SDKROOT = appletvos;
+				TARGETED_DEVICE_FAMILY = 3;
+			};
+			name = Debug;
+		};
+		000000000000000000000039 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				INFOPLIST_FILE = Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = VCRX;
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "VCRX plays films from the VCRX server on your home network.";
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UIUserInterfaceStyle = Dark;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = "io.github.pete-builds.vcrx.tvos";
+				SDKROOT = appletvos;
+				TARGETED_DEVICE_FAMILY = 3;
+			};
+			name = Release;
+		};
 		00000000000000000000001A /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -280,13 +451,36 @@
 			};
 			name = Release;
 		};
+		000000000000000000000042 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				PRODUCT_BUNDLE_IDENTIFIER = "io.github.pete-builds.vcrx.tvos.uitests";
+				SDKROOT = appletvos;
+				TARGETED_DEVICE_FAMILY = 3;
+				TEST_TARGET_NAME = VCRXTV;
+			};
+			name = Debug;
+		};
+		000000000000000000000043 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				PRODUCT_BUNDLE_IDENTIFIER = "io.github.pete-builds.vcrx.tvos.uitests";
+				SDKROOT = appletvos;
+				TARGETED_DEVICE_FAMILY = 3;
+				TEST_TARGET_NAME = VCRXTV;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
 		000000000000000000000005 = {isa = XCConfigurationList; buildConfigurations = (000000000000000000000006 /* Debug */, 000000000000000000000007 /* Release */); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		00000000000000000000002D = {isa = XCConfigurationList; buildConfigurations = (00000000000000000000002E /* Debug */, 00000000000000000000002F /* Release */); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
 		00000000000000000000000F = {isa = XCConfigurationList; buildConfigurations = (000000000000000000000010 /* Debug */, 000000000000000000000011 /* Release */); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		000000000000000000000037 = {isa = XCConfigurationList; buildConfigurations = (000000000000000000000038 /* Debug */, 000000000000000000000039 /* Release */); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
 		000000000000000000000019 = {isa = XCConfigurationList; buildConfigurations = (00000000000000000000001A /* Debug */, 00000000000000000000001B /* Release */); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
 		000000000000000000000023 = {isa = XCConfigurationList; buildConfigurations = (000000000000000000000024 /* Debug */, 000000000000000000000025 /* Release */); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		000000000000000000000041 = {isa = XCConfigurationList; buildConfigurations = (000000000000000000000042 /* Debug */, 000000000000000000000043 /* Release */); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
 /* End XCConfigurationList section */
 	};
 	rootObject = 000000000000000000000001 /* Project object */;

@@ -1,4 +1,5 @@
 import SwiftUI
+import VCRXCore
 
 struct SignInScreen: View {
     let signedIn: (ServerAPI) -> Void
@@ -67,12 +68,7 @@ struct SignInScreen: View {
 
 extension Device {
     @MainActor static var this: Device {
-        let key = "device"
-        let id = UserDefaults.standard.string(forKey: key) ?? UUID().uuidString
-        UserDefaults.standard.set(id, forKey: key)
         let device = UIDevice.current
-        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
-        return Device(id: id, name: device.name, model: device.model, platform: device.userInterfaceIdiom == .pad ? "ipados" : "ios",
-                      client: "vcrx-ios", clientVersion: version ?? "0")
+        return .current(name: device.name, model: device.model, platform: device.userInterfaceIdiom == .pad ? "ipados" : "ios", client: "vcrx-ios")
     }
 }

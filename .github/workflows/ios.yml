@@ -1,4 +1,4 @@
-# iPhone and iPad playback trial: builds ios/ and plays real films in a simulator,
+# iPhone, iPad and Apple TV playback trial: builds ios/ and plays real films in a simulator,
 # from a real VCRX dev server with invented films on the same machine (docs/IOS.md).
 # iPhone runs on the current iOS and iPad on the one before. Both runners are
 # GitHub's standard ones; a label that ends in -large or -xlarge costs money.
@@ -35,12 +35,19 @@ jobs:
       matrix:
         include:
           - runner: xcode-27
+            platform: iOS
             device: iPhone 17
           - runner: macos-26
+            platform: iOS
             device: iPad (A16)
+          - runner: macos-26
+            platform: tvOS
+            device: Apple TV 4K (3rd generation)
     runs-on: ${{ matrix.runner }}
     env:
       DEVICE: ${{ matrix.device }}
+      PLATFORM: ${{ matrix.platform }}
+      SCHEME: ${{ matrix.platform == 'tvOS' && 'VCRXTV' || 'VCRX' }}
       # xcodebuild writes its lines at once, so a hung test shows where it hung.
       NSUnbufferedIO: "YES"
     # Under the hour that ci-gate waits.
@@ -95,20 +102,22 @@ jobs:
       - name: Build
         run: |
           set -o pipefail
-          xcodebuild build-for-testing -project ios/VCRX.xcodeproj -scheme VCRX \
-            -destination "generic/platform=iOS Simulator" ARCHS=arm64 \
+          xcodebuild build-for-testing -project ios/VCRX.xcodeproj -scheme "$SCHEME" \
+            -destination "generic/platform=$PLATFORM Simulator" ARCHS=arm64 \
             -derivedDataPath "$RUNNER_TEMP/build" CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- \
             | xcbeautify --renderer github-actions
 
       # Last: these machines have 7 GB of memory, and everything crawls beside a simulator.
       - name: Start the simulator
-        run: ios/trial/simulator.sh iOS "$DEVICE" > "$RUNNER_TEMP/simulator"
+        run: ios/trial/simulator.sh "$PLATFORM" "$DEVICE" > "$RUNNER_TEMP/simulator"
 
       - name: Wait for the simulator
         timeout-minutes: 12
         run: xcrun simctl bootstatus "$(cat "$RUNNER_TEMP/simulator")"
 
+      # They test the code both apps share, so once for each iOS is enough.
       - name: Unit tests
+        if: matrix.platform == 'iOS'
         timeout-minutes: 10
         run: |
           set -o pipefail
@@ -122,7 +131,7 @@ jobs:
         timeout-minutes: 30
         run: |
           set -o pipefail
-          xcodebuild test-without-building -project ios/VCRX.xcodeproj -scheme VCRX -only-testing:VCRXUITests \
+          xcodebuild test-without-building -project ios/VCRX.xcodeproj -scheme "$SCHEME" -only-testing:"${SCHEME}UITests" \
             -destination "id=$(cat "$RUNNER_TEMP/simulator")" -destination-timeout 300 -parallel-testing-enabled NO \
             -test-timeouts-enabled YES -default-test-execution-time-allowance 420 \
             -derivedDataPath "$RUNNER_TEMP/build" -resultBundlePath "$RUNNER_TEMP/play.xcresult" \
@@ -144,6 +153,6 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
-          name: evidence-${{ matrix.runner }}
+          name: evidence-${{ matrix.platform }}-${{ matrix.runner }}
           path: ${{ runner.temp }}/evidence
           retention-days: 14

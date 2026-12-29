@@ -3,10 +3,10 @@ import Security
 
 /// The sign-in: the token in the Keychain, on this device only, and the
 /// server's address in the app's settings.
-enum TokenStore {
+public enum TokenStore {
     private static let addressKey = "server"
 
-    static func load() -> ServerAPI? {
+    public static func load() -> ServerAPI? {
         guard let base = UserDefaults.standard.url(forKey: addressKey) else { return nil }
         var query = item
         query[kSecReturnData] = true
@@ -17,7 +17,7 @@ enum TokenStore {
 
     /// False when the Keychain refuses: the sign-in then lasts until the app ends.
     @discardableResult
-    static func save(_ api: ServerAPI) -> Bool {
+    public static func save(_ api: ServerAPI) -> Bool {
         clear()
         guard let token = api.token else { return false }
         var query = item
@@ -28,7 +28,7 @@ enum TokenStore {
         return true
     }
 
-    static func clear() {
+    public static func clear() {
         SecItemDelete(item as CFDictionary)
         UserDefaults.standard.removeObject(forKey: addressKey)
     }

@@ -63,7 +63,7 @@ struct PlaybackReporter {
 
 /// Sends events in order. A stop holds the resume place, so it is saved first
 /// and sent again until the server has it, also after the app was closed.
-actor EventSender {
+public actor EventSender {
     private struct Saved: Codable { let sessionId: String; let event: PlaybackEvent }
     private static let key = "unsent-stops"
 
@@ -72,7 +72,7 @@ actor EventSender {
     private var last: Task<Void, Never>?
     private var retrying = false
 
-    init(api: ServerAPI, retryAfter: Duration = .seconds(15)) {
+    public init(api: ServerAPI, retryAfter: Duration = .seconds(15)) {
         self.api = api
         self.retryAfter = retryAfter
     }
@@ -87,7 +87,7 @@ actor EventSender {
     }
 
     /// Sends the stops the server has not had, now and then every `retryAfter`.
-    func sendSavedStops() {
+    public func sendSavedStops() {
         guard !retrying else { return }
         retrying = true
         Task {

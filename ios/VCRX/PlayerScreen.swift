@@ -1,5 +1,6 @@
 import AVFoundation
 import SwiftUI
+import VCRXCore
 
 struct PlayerScreen: View {
     let film: Film
@@ -13,11 +14,11 @@ struct PlayerScreen: View {
 
     var body: some View {
         ZStack {
-            Picture(player: model.player).ignoresSafeArea().accessibilityIdentifier("picture")
+            FilmPicture(player: model.player).ignoresSafeArea().accessibilityIdentifier("picture")
             VStack(spacing: 12) {
                 TopBar(film: film, model: model) { dismiss() }
                 Spacer()
-                SubtitleLine(model: model)
+                SubtitleLine(model: model, font: .title3)
                 Controls(model: model)
             }
             .padding()
@@ -73,24 +74,17 @@ private struct TopBar: View {
                 }
             }
             .accessibilityIdentifier("subtitles")
+            if model.audios.count > 1 {
+                Menu("Audio", systemImage: "waveform") {
+                    ForEach(model.audios) { choice in
+                        Button(choice.name, systemImage: choice.id == model.audio ? "checkmark" : "") { model.chooseAudio(choice.id) }
+                    }
+                }
+                .accessibilityIdentifier("audio")
+            }
         }
         .labelStyle(.iconOnly)
         .font(.title3)
-    }
-}
-
-private struct SubtitleLine: View {
-    let model: FilmPlayer
-
-    var body: some View {
-        if !model.line.isEmpty {
-            Text(model.line)
-                .font(.title3).multilineTextAlignment(.center)
-                .padding(.horizontal, 8).padding(.vertical, 2)
-                .background(.black.opacity(0.7))
-                .accessibilityIdentifier("subtitle")
-        }
-        if !model.subtitleProblem.isEmpty { Text(model.subtitleProblem).font(.caption) }
     }
 }
 
@@ -107,14 +101,14 @@ private struct Controls: View {
             }
             .font(.title)
             HStack {
-                Text(Self.clock(shown)).accessibilityIdentifier("position").accessibilityValue(stateName)
+                Text(clock(shown)).accessibilityIdentifier("position").accessibilityValue(model.state.name)
                 Slider(value: Binding { Double(shown) } set: { dragged = $0 }, in: 0...Double(max(1, model.durationMs ?? 1))) { editing in
                     guard !editing, let place = dragged else { return }
                     model.seek(to: Int(place))
                     dragged = nil
                 }
                 .accessibilityIdentifier("place")
-                Text(Self.clock(model.durationMs ?? 0)).accessibilityIdentifier("duration")
+                Text(clock(model.durationMs ?? 0)).accessibilityIdentifier("duration")
             }
             .font(.callout.monospacedDigit())
         }
@@ -133,41 +127,4 @@ private struct Controls: View {
 
     private var shown: Int { dragged.map(Int.init) ?? model.positionMs }
     private var isPaused: Bool { model.state == .paused || model.state == .ended }
-
-    /// Read out after the time, and by the playback test.
-    private var stateName: String {
-        switch model.state {
-        case .loading: "loading"
-        case .playing: "playing"
-        case .paused: "paused"
-        case .reconnecting: "reconnecting"
-        case .ended: "ended"
-        case .failed: "failed"
-        }
-    }
-
-    private static func clock(_ ms: Int) -> String {
-        let seconds = ms / 1000
-        return String(format: "%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60)
-    }
-}
-
-/// The film's picture alone: VCRX draws its own controls, because a converted
-/// stream knows only its own piece of the film.
-private struct Picture: UIViewRepresentable {
-    let player: AVPlayer
-
-    final class LayerView: UIView {
-        override class var layerClass: AnyClass { AVPlayerLayer.self }
-    }
-
-    func makeUIView(context: Context) -> LayerView {
-        let view = LayerView()
-        view.isAccessibilityElement = true
-        view.accessibilityLabel = "Film"
-        (view.layer as? AVPlayerLayer)?.player = player
-        return view
-    }
-
-    func updateUIView(_ view: LayerView, context: Context) {}
 }

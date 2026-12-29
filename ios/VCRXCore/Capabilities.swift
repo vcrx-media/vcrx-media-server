@@ -4,7 +4,7 @@ import VideoToolbox
 /// What this device plays, in the server's words (ffprobe's names). It claims a
 /// format only when AVFoundation says yes for it. `isPlayable` is that question,
 /// so a test can answer it.
-struct Capabilities: Encodable, Equatable {
+public struct Capabilities: Encodable, Equatable, Sendable {
     struct Video: Encodable, Equatable {
         let codec: String
         let profiles: [String]
@@ -26,7 +26,7 @@ struct Capabilities: Encodable, Equatable {
     /// The app has no choice of audio track, so the default one has to decode.
     let defaultAudioOnly = true
 
-    static func ofThisDevice() -> Capabilities {
+    public static func ofThisDevice() -> Capabilities {
         Capabilities(hdr: AVPlayer.eligibleForHDRPlayback, av1: VTIsHardwareDecodeSupported(kCMVideoCodecType_AV1)) {
             AVURLAsset.isPlayableExtendedMIMEType($0)
         }
