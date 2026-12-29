@@ -22,7 +22,9 @@ import org.junit.Test
 /** The whole hand check against the fake device and a server that answers as VCRX does. */
 class CastCheckTest {
     private val device = FakeCastDevice()
-    private val times = CastConnection.Times(answerMs = 400, openMs = 400, pingMs = 50)
+
+    /** Long waits: on a busy machine nothing here may run out by itself. A test of a limit shortens that one. */
+    private val times = CastConnection.Times(answerMs = 20_000, openMs = 20_000, pingMs = 50, silenceMs = 20_000)
     private val asked = CopyOnWriteArrayList<String>()
     private val lines = CopyOnWriteArrayList<String>()
     private var ticketStatus = 201
@@ -43,11 +45,15 @@ class CastCheckTest {
         { "http://192.168.1.20:3750" }, ApiJson, { null },
     ) {}
 
-    private fun check(connect: suspend (CastTrace) -> CastDevice = { t -> CastConnection.over({ 1_000 }, null, times, t) { device.connect() } }) = runBlocking {
+    private fun check(
+        times: CastConnection.Times = this.times,
+        startMs: Long = 20_000,
+        connect: suspend (CastTrace) -> CastDevice = { t -> CastConnection.over({ 1_000 }, null, times, t) { device.connect() } },
+    ) = runBlocking {
         CastCheck(
             connect,
             media = { CastStart.of(api, "http://192.168.1.20:3750".toHttpUrl(), Item(id = 4, kind = "movie", title = "Glass Harbour"), "Chromecast").media },
-            say = { lines += it }, startMs = 500, playMs = 100,
+            say = { lines += it }, startMs = startMs, playMs = 100,
         ).run()
     }
 
@@ -77,7 +83,7 @@ class CastCheckTest {
         closeOn("GET_STATUS")
         assertTrue(check().text.startsWith("REFUSED at step 3"))
         device.instead = { true }
-        assertTrue(check().text.startsWith("REFUSED at step 3"))
+        assertTrue(check(times.copy(answerMs = 300)).text.startsWith("REFUSED at step 3"))
         device.instead = { b -> (b.text("type") == "LAUNCH").also { if (it) device.say("""{"type":"LAUNCH_ERROR","requestId":${b.text("requestId")},"reason":"NOT_ALLOWED"}""", "receiver") } }
         assertTrue(check().text.startsWith("REFUSED at step 4"))
         assertTrue("$lines", "Open: got LAUNCH_ERROR NOT_ALLOWED on receiver" in lines)
@@ -90,7 +96,7 @@ class CastCheckTest {
         assertTrue(check().text.let { it.startsWith("The device ACCEPTED") && "identity check is not the problem" in it })
         device.next("STOP")
         device.instead = { b -> (b.text("type") == "LOAD").also { if (it) device.playing("BUFFERING", b.text("requestId")!!) } }
-        assertTrue(check().text.let { it.startsWith("The device ACCEPTED") && "did not start" in it })
+        assertTrue(check(startMs = 300).text.let { it.startsWith("The device ACCEPTED") && "did not start" in it })
         device.next("STOP")
         device.instead = { false }
         ticketStatus = 404
