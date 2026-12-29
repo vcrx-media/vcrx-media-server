@@ -206,9 +206,9 @@ Found while building or reviewing the items above. None loses data; most need an
 
 - ~~Web: the "Playback failed" box stays after a seek that then works.~~ (fixed)
 - ~~Web: after leaving in the middle of a subtitle switch, its message can still show on the next page.~~ (fixed)
-- Phone: a seek while a converted film is paused starts it.
+- ~~Phone: a seek while a converted film is paused starts it.~~ (fixed)
 - Phone: Home pressed while a converted stream loads closes the player instead of opening the small window.
-- Phone: after a failed seek the error shows while the old stream plays on.
+- ~~Phone: after a failed seek the error shows while the old stream plays on.~~ (fixed)
 - ~~Phone: a text subtitle picked before the first stream opens is replaced by the forced one.~~ (fixed)
 - ~~Phone: a drag on the music slider is not reset when the song changes under it.~~ (fixed)
 - A drawn-in picture subtitle on a narrow phone video is small; nobody has looked at one.

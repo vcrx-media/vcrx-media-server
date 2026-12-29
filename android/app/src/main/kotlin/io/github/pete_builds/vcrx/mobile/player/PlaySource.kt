@@ -1,6 +1,9 @@
 package io.github.pete_builds.vcrx.mobile.player
 
+import io.github.pete_builds.vcrx.net.PlaybackSession
 import io.github.pete_builds.vcrx.net.SubtitleSource
+import io.github.pete_builds.vcrx.player.SkipAction
+import io.github.pete_builds.vcrx.player.SkipMarkers
 
 /** Where a video plays from. */
 enum class PlaySource {
@@ -47,6 +50,10 @@ object PhonePlaybackPolicy {
         tracks.firstOrNull { it.isForced }?.let(choose)
         open()
     }
+
+    /** The Skip button's action. None behind an error: an intro skipped by itself would start the film again there. */
+    fun skipAt(session: PlaybackSession?, positionMs: Long, durationMs: Long, failed: Boolean): SkipAction? =
+        if (session == null || failed) null else SkipMarkers.actionAt(session.markers, positionMs, durationMs, hasNext = false, mode = session.skipMarkers)
 
     /** Picture in picture only for video that is playing; never for music or a paused screen. */
     fun enterPip(isPlaying: Boolean, isVideo: Boolean): Boolean = isPlaying && isVideo

@@ -1,6 +1,12 @@
 package io.github.pete_builds.vcrx.mobile.player
 
+import io.github.pete_builds.vcrx.net.Marker
+import io.github.pete_builds.vcrx.net.PlaybackSession
+import io.github.pete_builds.vcrx.net.PlaybackSettings
+import io.github.pete_builds.vcrx.net.StreamInfo
 import io.github.pete_builds.vcrx.net.SubtitleSource
+import io.github.pete_builds.vcrx.net.Version
+import io.github.pete_builds.vcrx.player.SkipMarkers
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -41,6 +47,17 @@ class PhonePlaybackPolicyTest {
         assertEquals("another track picked", spanish, shown)
         PhonePlaybackPolicy.openWithSubtitle(tracks, choose) { shown = null }
         assertNull("Off picked", shown)
+    }
+
+    @Test
+    fun nothingIsSkippedBehindAnError() {
+        val session = PlaybackSession(
+            sessionId = "s", itemId = 1, version = Version(id = 1), stream = StreamInfo(url = "/stream"),
+            markers = listOf(Marker(SkipMarkers.INTRO, startMs = 0, endMs = 60_000, autoSkip = true)), skipMarkers = PlaybackSettings.AUTO,
+        )
+        assertEquals(60_000L, PhonePlaybackPolicy.skipAt(session, 5_000, 600_000, failed = false)?.targetMs)
+        assertNull(PhonePlaybackPolicy.skipAt(session, 5_000, 600_000, failed = true))
+        assertNull(PhonePlaybackPolicy.skipAt(null, 5_000, 600_000, failed = false))
     }
 
     @Test

@@ -92,7 +92,6 @@ import io.github.pete_builds.vcrx.mobile.ui.formatTime
 import io.github.pete_builds.vcrx.player.PlaybackReporter
 import io.github.pete_builds.vcrx.player.SeekSteps
 import io.github.pete_builds.vcrx.player.SkipAction
-import io.github.pete_builds.vcrx.player.SkipMarkers
 import io.github.pete_builds.vcrx.player.StreamKinds
 import io.github.pete_builds.vcrx.player.StreamTimeline
 import kotlinx.coroutines.Job
@@ -263,10 +262,10 @@ class VideoPlayerActivity : ComponentActivity() {
             // A seek or another session made while this was asked for has taken over.
             if (timeline !== t || !t.land(seek, answer.startMs)) return
             pendingMs = null
-            setStream(answer.url, 0, player.playWhenReady)
+            setStream(answer.url, 0)
         } else {
             pendingMs = null
-            setStream(s.stream.url, startAt, player.playWhenReady)
+            setStream(s.stream.url, startAt)
         }
     }
 
@@ -354,25 +353,16 @@ class VideoPlayerActivity : ComponentActivity() {
      * to playing without it, and returns true; anything else is shown.
      */
     private fun streamFailed(message: String, stopped: Boolean = false): Boolean {
-        if (stopped) burn?.close()
-        if (burn?.failed() == true) {
-            player.stop()
-            toast(PICTURE_SUBTITLES_REFUSED)
-            return true
-        }
-        // A pick still waiting must not bring a failed playback back.
-        burn?.close()
-        error = message
-        return false
+        val covered = player.streamGone(burn, stopped)
+        if (covered) toast(PICTURE_SUBTITLES_REFUSED) else error = message
+        return covered
     }
 
     private fun toast(message: String) = Toast.makeText(this, message, Toast.LENGTH_LONG).show()
 
-    private fun setStream(path: String, startMs: Long, play: Boolean = true) {
+    private fun setStream(path: String, startMs: Long) {
         val url = app.api.absoluteUrl(path) ?: throw ApiException.BadResponse("No server is configured.")
-        player.setMediaItem(MediaItem.fromUri(url), startMs)
-        player.prepare()
-        player.playWhenReady = play
+        player.show(url, startMs)
     }
 
     private suspend fun startDownload(key: String, fromStart: Boolean = false) {
@@ -449,8 +439,7 @@ class VideoPlayerActivity : ComponentActivity() {
         durationMs = dur() ?: 0
         playing = player.isPlaying
         cue = subtitles.at(positionMs)
-        val s = session
-        skip = if (s == null) null else SkipMarkers.actionAt(s.markers, positionMs, durationMs, hasNext = false, mode = s.skipMarkers)
+        skip = PhonePlaybackPolicy.skipAt(session, positionMs, durationMs, failed = error != null)
         skip?.let { a -> if (a.auto && autoSkipped.add(a.kind)) seekTo(a.targetMs) }
     }
 
