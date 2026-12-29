@@ -93,6 +93,9 @@ class PlaybackController(
     override var buffering by mutableStateOf(false)
         private set
 
+    override var ready by mutableStateOf(false)
+        private set
+
     override var paused by mutableStateOf(false)
         private set
 
@@ -530,6 +533,7 @@ class PlaybackController(
         override fun onPlaybackStateChanged(state: Int) {
             updateKeepScreenOn()
             buffering = state == Player.STATE_BUFFERING
+            ready = state == Player.STATE_READY
             when (state) {
                 Player.STATE_READY -> burn?.played()
                 Player.STATE_BUFFERING -> if (player.playWhenReady) reporter?.onBuffering(seeker.position(), seeker.duration())

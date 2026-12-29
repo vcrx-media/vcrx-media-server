@@ -24,8 +24,6 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import io.github.pete_builds.vcrx.net.ApiException
 import io.github.pete_builds.vcrx.net.ServerApi
-import io.github.pete_builds.vcrx.net.tvCode
-import io.github.pete_builds.vcrx.net.tvDropCode
 import io.github.pete_builds.vcrx.net.tvRemovePhone
 import io.github.pete_builds.vcrx.remote.RemotePhone
 import io.github.pete_builds.vcrx.remote.TvCode
@@ -37,8 +35,6 @@ import io.github.pete_builds.vcrx.tv.ui.components.LoadingCursor
 import io.github.pete_builds.vcrx.tv.ui.components.QrCode
 import io.github.pete_builds.vcrx.tv.ui.graphViewModel
 import io.github.pete_builds.vcrx.tv.ui.theme.Gray
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
@@ -50,7 +46,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** Shows a pairing code for as long as the page is open and the server can reach this TV. */
-class PhoneRemoteViewModel(val remote: TvRemote, private val api: ServerApi, private val background: CoroutineScope) : ViewModel() {
+class PhoneRemoteViewModel(val remote: TvRemote, private val api: ServerApi) : ViewModel() {
     var code by mutableStateOf<TvCode?>(null)
         private set
 
@@ -63,7 +59,6 @@ class PhoneRemoteViewModel(val remote: TvRemote, private val api: ServerApi, pri
 
     /** The page is on screen. The app behind another one still has the page, and nobody there sees a code. */
     private val shown = MutableStateFlow(false)
-    private var dropping: Job? = null
 
     fun shows(page: Boolean) {
         shown.value = page
@@ -82,14 +77,12 @@ class PhoneRemoteViewModel(val remote: TvRemote, private val api: ServerApi, pri
         viewModelScope.launch {
             combine(remote.live, shown) { up, seen -> up && seen }.distinctUntilChanged().collectLatest { wanted ->
                 if (!wanted) return@collectLatest
-                // The last one goes first, or it would take the new one with it.
-                dropping?.join()
                 try {
                     keepCode()
                 } finally {
                     // Also one that the server made and nobody has seen yet.
                     code = null
-                    dropping = background.launch { try { api.tvDropCode() } catch (_: ApiException) { } }
+                    remote.dropCode()
                 }
             }
         }
@@ -98,7 +91,7 @@ class PhoneRemoteViewModel(val remote: TvRemote, private val api: ServerApi, pri
     private suspend fun keepCode() {
         while (true) {
             try {
-                val fresh = api.tvCode()
+                val fresh = remote.newCode()
                 code = fresh
                 val before = remote.phones.value
                 val paired = withTimeoutOrNull((fresh.expiresIn - RENEW_S).coerceAtLeast(RENEW_S) * 1_000L) {
@@ -139,7 +132,7 @@ internal fun newlyPaired(before: List<RemotePhone>, now: List<RemotePhone>): Rem
     now.firstOrNull { phone -> before.none { it.id == phone.id && it.pairedAt == phone.pairedAt } }
 
 @Composable
-internal fun PhoneRemoteSettings(vm: PhoneRemoteViewModel = graphViewModel { PhoneRemoteViewModel(it.phoneRemote, it.api, it.appScope) }) {
+internal fun PhoneRemoteSettings(vm: PhoneRemoteViewModel = graphViewModel { PhoneRemoteViewModel(it.phoneRemote, it.api) }) {
     LifecycleStartEffect(vm) {
         vm.shows(true)
         onStopOrDispose { vm.shows(false) }

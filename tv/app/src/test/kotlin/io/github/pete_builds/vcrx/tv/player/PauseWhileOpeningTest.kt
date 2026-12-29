@@ -49,7 +49,12 @@ class PauseWhileOpeningTest {
             }
             return film
         } finally {
-            wants = (app.graph.playback.value as PlaybackController).player.playWhenReady
+            val film = app.graph.playback.value as PlaybackController
+            wants = film.player.playWhenReady
+            // As when a paused film changes to picture subtitles.
+            film.player.stop()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertFalse("an empty player is not ready", film.ready)
             activity.destroy()
             server.close()
         }

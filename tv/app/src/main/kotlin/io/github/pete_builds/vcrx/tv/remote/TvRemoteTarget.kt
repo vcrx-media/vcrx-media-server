@@ -179,7 +179,7 @@ class TvRemoteTarget(private val playing: StateFlow<PlaybackRemote?>, private va
                 when (opened.phase) {
                     is Phase.Refused, is Phase.Failed -> return false
                     // Paused by the phone on the way, it is there all the same.
-                    Phase.Playing -> if (opened.isPlaying || (opened.paused && !opened.buffering)) {
+                    Phase.Playing -> if (opened.isPlaying || (opened.paused && opened.ready)) {
                         plays = true
                         return true
                     }

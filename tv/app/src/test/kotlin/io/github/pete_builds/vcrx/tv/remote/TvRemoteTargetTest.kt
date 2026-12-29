@@ -202,7 +202,7 @@ class TvRemoteTargetTest {
     @Test
     fun aSentTitleThatThePhonePausesOnTheWayIsThere() = runTest {
         val opening = opening()
-        val film = FakeRemote(Phase.Starting).apply { isPlaying = false; paused = true }
+        val film = FakeRemote(Phase.Starting).apply { isPlaying = false; paused = true; ready = false }
         opens(film)
         advanceTimeBy(500)
         assertEquals("paused", target.status().playback?.state)
@@ -211,6 +211,9 @@ class TvRemoteTargetTest {
         advanceTimeBy(500)
         assertFalse(opening.isCompleted)
         film.buffering = false
+        advanceTimeBy(500)
+        assertFalse("the player is empty while another stream is asked for", opening.isCompleted)
+        film.ready = true
         advanceTimeBy(500)
         assertTrue(opening.await())
         assertEquals(emptyList<String>(), film.calls)
