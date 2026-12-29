@@ -112,4 +112,10 @@ class SendToTvTest {
         assertTrue(server.calls.any { it.path.contains("/devices/5/") })
         assertFalse(server.calls.any { it.path.contains("/devices/4/") })
     }
+
+    @Test
+    fun aMoveSaysWhenTheFirstTvMayStillPlay() {
+        assertEquals("Playing on Attic TV", moved("Den TV", "Attic TV", stopped = true))
+        assertEquals("Playing on Attic TV. Den TV did not stop.", moved("Den TV", "Attic TV", stopped = false))
+    }
 }

@@ -283,8 +283,7 @@ private fun NowOnTv(tv: RemoteDevice, playback: RemotePlayback?) {
 private fun Scrubber(controller: RemoteController, playback: RemotePlayback, enabled: Boolean, onSeek: (Long) -> Unit) {
     val duration = playback.durationMs?.takeIf { it > 0 } ?: return
     if (playback.positionMs == null) return
-    val scrub = remember { Scrub() }
-    var drag by remember(playback.id) { mutableStateOf<Float?>(null) }
+    val drag = remember { SliderDrag() }
     // Where the thumb was let go, shown until the TV says where it is.
     var asked by remember(playback.positionAt) { mutableStateOf<Long?>(null) }
     var at by remember { mutableLongStateOf(controller.positionOf(playback) ?: 0L) }
@@ -294,21 +293,17 @@ private fun Scrubber(controller: RemoteController, playback: RemotePlayback, ena
             delay(TICK_MS)
         }
     }
-    val shown = drag?.let { (it * duration).toLong() } ?: asked ?: at
+    val shown = drag.at(playback.id)?.let { (it * duration).toLong() } ?: asked ?: at
     Column {
         BrandSlider(
             value = (shown.toFloat() / duration).coerceIn(0f, 1f),
-            onChange = {
-                scrub.move(playback.id, it)
-                drag = scrub.shown(playback.id)
-            },
+            onChange = { drag.move(playback.id, it) },
             onDone = {
-                scrub.release(playback.id)?.let {
+                drag.end(playback.id)?.let {
                     val to = (it * duration).toLong()
                     asked = to
                     onSeek(to)
                 }
-                drag = null
             },
             enabled = enabled,
         )

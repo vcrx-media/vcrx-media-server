@@ -85,11 +85,13 @@ internal class RemoteLink(
         var wait = FIRST_WAIT_MS
         while (true) {
             var full = false
+            var worked = false
             try {
                 coroutineScope {
                     stream = launch {
                         open().collect {
                             wait = FIRST_WAIT_MS
+                            worked = true
                             onLive(true)
                             try {
                                 onEvent(it)
@@ -104,7 +106,8 @@ internal class RemoteLink(
                 full = e is ApiException.Http && e.status == 503
             }
             onLive(false)
-            while (hurry.tryReceive().isSuccess) Unit // asked for while it was still open
+            // Asked for while it was still open, which is over. After an attempt that failed it is for now.
+            if (worked) while (hurry.tryReceive().isSuccess) Unit
             val pause = if (full) MAX_WAIT_MS else wait
             withTimeoutOrNull(pause + random.nextLong(pause / 2)) { hurry.receive() }
             wait = (wait * 2).coerceAtMost(MAX_WAIT_MS)

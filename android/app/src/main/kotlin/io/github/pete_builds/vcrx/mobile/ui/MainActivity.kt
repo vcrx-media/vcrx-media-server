@@ -30,7 +30,9 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarDefaults
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
@@ -52,8 +54,12 @@ import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
@@ -138,6 +144,27 @@ private object Routes {
 
 private data class Tab(val route: String, val label: String, val icon: @Composable () -> Painter)
 
+private const val MORE_LABEL = "More"
+
+/** What a phone's bottom bar shows, measured on this screen with the viewer's own font size. */
+@Composable
+private fun fitBar(tabs: List<Tab>): NavTabs.Fitted {
+    val style = MaterialTheme.typography.labelMedium
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val insets = NavigationBarDefaults.windowInsets
+    val direction = LocalLayoutDirection.current
+    val width = with(density) { LocalConfiguration.current.screenWidthDp.dp.roundToPx() } - insets.getLeft(density, direction) - insets.getRight(density, direction)
+    // NavigationBar puts 8 dp between its items.
+    val gap = with(density) { 8.dp.roundToPx() }
+    val labels = tabs.associate { it.route to it.label } + (NavTabs.MORE to MORE_LABEL)
+    return remember(labels, style, measurer, density, width) {
+        NavTabs.fit(tabs.map { it.route }, style, room = { (width - gap * (it - 1)) / it }) { bar, label ->
+            bar.maxOf { measurer.measure(labels.getValue(it), label, softWrap = false, maxLines = 1).size.width }
+        }
+    }
+}
+
 private fun NavHostController.reset(route: String) = navigate(route) {
     popUpTo(0) { inclusive = true }
     launchSingleTop = true
@@ -221,7 +248,7 @@ private fun App(openRequest: String?, consumed: () -> Unit) {
     }
     val topLevel = tabs.any { it.route == route }
     val wide = LocalConfiguration.current.screenWidthDp >= 600
-    val (barRoutes, moreRoutes) = NavTabs.split(tabs.map { it.route })
+    val (barRoutes, moreRoutes, barLabel) = fitBar(tabs)
     var moreOpen by remember { mutableStateOf(false) }
     val openPlaying = { nav.navigate(Routes.NOW_PLAYING) }
 
@@ -256,7 +283,7 @@ private fun App(openRequest: String?, consumed: () -> Unit) {
                                         selected = route == t.route,
                                         onClick = { nav.tab(t.route) },
                                         icon = { Icon(t.icon(), null) },
-                                        label = { Text(t.label) },
+                                        label = { Text(t.label, style = barLabel, maxLines = 1, softWrap = false) },
                                         colors = NavigationBarItemDefaults.colors(indicatorColor = Brand.Tint, selectedIconColor = Brand.Green),
                                     )
                                 } else {
@@ -281,7 +308,7 @@ private fun App(openRequest: String?, consumed: () -> Unit) {
                                                 }
                                             }
                                         },
-                                        label = { Text("More") },
+                                        label = { Text(MORE_LABEL, style = barLabel, maxLines = 1, softWrap = false) },
                                         colors = NavigationBarItemDefaults.colors(indicatorColor = Brand.Tint, selectedIconColor = Brand.Green),
                                     )
                                 }

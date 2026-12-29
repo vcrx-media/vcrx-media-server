@@ -6,6 +6,7 @@ import java.io.IOException
 import kotlin.random.Random
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
@@ -106,6 +107,44 @@ class RemoteLinkTest {
         link.retryNow()
         runCurrent()
         assertEquals(6, opened.size)
+        job.cancel()
+    }
+
+    /** Wi-Fi returns while the last attempt is still running into its timeout. */
+    @Test
+    fun theNetworkComingBackDuringAnAttemptIsNotForgotten() = runTest {
+        val link = link { n ->
+            flow {
+                if (n > 5) awaitCancellation()
+                delay(5_000)
+                down()
+            }
+        }
+        val job = launch { link.run { } }
+        advanceTimeBy(36_000) // the fifth began at 35 s, and 16 s of waiting would follow it
+        assertEquals(5, opened.size)
+        link.retryNow()
+        advanceTimeBy(5_000)
+        assertEquals(listOf(0L, 6, 13, 22, 35, 40).map { it * 1000 }, opened)
+        job.cancel()
+    }
+
+    /** The app came to the front while all was well: no reason to hurry when the server stops an hour later. */
+    @Test
+    fun aRequestFromWhenTheStreamWasOpenDoesNotCutALaterWait() = runTest {
+        val link = link {
+            flow {
+                emit(ServerEvent("ping", ""))
+                delay(10_000)
+            }
+        }
+        val job = launch { link.run { } }
+        advanceTimeBy(5_000)
+        link.retryNow()
+        advanceTimeBy(5_500)
+        assertEquals(1, opened.size)
+        advanceTimeBy(1_000)
+        assertEquals(2, opened.size)
         job.cancel()
     }
 

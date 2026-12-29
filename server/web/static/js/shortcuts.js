@@ -14,6 +14,15 @@ const GROUPS = [
     [["Enter"], "Open the highlighted title, or all results"],
     [["Esc"], "Close the list of titles"],
   ]],
+  ["IPTV guide", [
+    [["←", "→"], "The programme before or after"],
+    [["↑", "↓"], "Another channel; ↑ from the first reaches the groups"],
+    [["Page Up", "Page Down"], "A screen of channels"],
+    [["Shift + ←", "Shift + →"], "A day back or forward"],
+    [["Home"], "Back to now"],
+    [["Enter"], "Watch what is on now, or show a later programme's details"],
+    [["Esc"], "Leave the guide"],
+  ]],
   ["Music", [
     [["Space"], "Play or pause the music, on any page"],
   ]],
