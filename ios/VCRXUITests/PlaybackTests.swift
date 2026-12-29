@@ -1,0 +1,335 @@
+import XCTest
+
+/// Plays real films from a real VCRX server, through the gate in
+/// ios/trial/gate.py, and reads the screen as a person would.
+@MainActor
+final class PlaybackTests: XCTestCase {
+    private let app = XCUIApplication()
+    private let server = Server()
+
+    private let direct = "Long Causeway", converted = "Salt Marsh Ferry"
+
+    override func setUp() async throws {
+        continueAfterFailure = false
+        try await server.signIn()
+    }
+
+    override func tearDown() async throws {
+        shot("end of \(name)")
+        app.terminate()
+    }
+
+    // MARK: 1 to 4: play, subtitles, seek, pause, resume, stop
+
+    func testFilmAsItIs() async throws { try await watch(direct, sentAs: ["direct_play"]) }
+
+    func testConvertedFilm() async throws { try await watch(converted, sentAs: ["remux", "audio_transcode"]) }
+
+    private func watch(_ title: String, sentAs decisions: Set<String>) async throws {
+        try await open(title)
+        try plays(from: 0)
+        XCTAssertTrue(decisions.contains(decision), "sent as \(decision)")
+        try showsPicture()
+
+        choose(subtitle: "English")
+        for _ in 0..<4 {
+            try subtitleMatchesPlace()
+            pause(1.3)
+        }
+        shot("\(title), subtitle on")
+        choose(subtitle: "Off")
+        pause(1)
+        XCTAssertFalse(app.staticTexts["subtitle"].exists, "the subtitle stays after Off")
+
+        let before = place
+        app.buttons["forward"].tap()
+        try plays(from: before + 30, within: 8)
+        choose(subtitle: "English")
+        pause(1)
+        try subtitleMatchesPlace()
+        let after = place
+        app.buttons["back"].tap()
+        try plays(from: after - 10, within: 8)
+        XCTAssertLessThan(place, after + 5)
+        try subtitleMatchesPlace()
+
+        app.buttons["play-pause"].tap()
+        pause(1)
+        let still = place
+        pause(4)
+        XCTAssertEqual(place, still, "the film moves while it is paused")
+        app.buttons["play-pause"].tap()
+        try plays(from: still, within: 3)
+        try showsPicture()
+
+        // The server hears of it while it plays, not only at the end.
+        pause(12)
+        let playing = try await server.savedPlace(of: title)
+        XCTAssertEqual(Double(playing), Double(place), accuracy: 13)
+
+        let last = place
+        app.buttons["close"].tap()
+        pause(2)
+        let saved = try await server.savedPlace(of: title)
+        XCTAssertEqual(Double(saved), Double(last), accuracy: 3)
+
+        // The app was closed: it is still signed in, and starts the film there.
+        app.terminate()
+        app.launch()
+        tapFilm(title)
+        try plays(from: saved, within: 4)
+        shot("\(title), resumed")
+    }
+
+    // MARK: Films AVPlayer cannot take as they are
+
+    /// Moving pictures no Apple device decodes: the server makes H.264 of them.
+    func testOldFilmIsTranscoded() async throws {
+        try await open("Tin Kettle Road")
+        try plays(from: 0)
+        XCTAssertEqual(decision, "transcode")
+        try showsPicture()
+        app.buttons["forward"].tap()
+        try plays(from: 30, within: 12)
+        try showsPicture()
+    }
+
+    func testTenBitHevcInHLS() async throws {
+        try await open("Ten Stars")
+        try plays(from: 0)
+        shot("Ten Stars, sent as \(decision)")
+        XCTAssertTrue(["remux", "transcode"].contains(decision), "sent as \(decision)")
+        try showsPicture()
+    }
+
+    /// AVPlayer plays the sound of HEVC marked hev1 over a black picture. The app
+    /// has to see that and ask the server to repackage it.
+    func testHevcMarkedHev1ShowsAPicture() async throws {
+        try await open("Blue Cinder")
+        try plays(from: 0)
+        shot("Blue Cinder, sent as \(decision)")
+        XCTAssertNotEqual(decision, "direct_play")
+        try showsPicture()
+        choose(subtitle: "English")
+        pause(1)
+        XCTAssertEqual(app.staticTexts["subtitle"].label, "Styled line at the top")
+        shot("Blue Cinder, a styled subtitle")
+    }
+
+    func testPictureSubtitleIsDrawnByTheServer() async throws {
+        try await open("Copper Valley")
+        try plays(from: 0)
+        XCTAssertNotEqual(decision, "transcode")
+        let before = place
+        choose(subtitle: "French (picture)")
+        try plays(from: before, within: 8, wait: 40) { self.decision == "transcode" }
+        choose(subtitle: "Off")
+        try plays(from: before, within: 20, wait: 40) { self.decision != "transcode" }
+    }
+
+    // MARK: 5: trouble in mid film
+
+    func testNetworkGoneForTenSeconds() async throws {
+        for title in [direct, converted] {
+            try await open(title)
+            try plays(from: 0)
+            pause(3)
+            try await server.ask("cut?seconds=10")
+            pause(10)
+            let after = place
+            // It shows that it waits, or has enough of the film to go on; it never gives up.
+            XCTAssertNotEqual(state, "failed")
+            try plays(from: after, within: 6, wait: 40)
+            pause(12)
+            XCTAssertGreaterThan(place, after + 8, "it plays, but not steadily")
+            try showsPicture()
+            app.terminate()
+        }
+    }
+
+    func testServerRestarted() async throws {
+        for title in [direct, converted] {
+            try await open(title)
+            try plays(from: 0)
+            pause(3)
+            // Answers once the server is up again.
+            try await server.ask("restart")
+            let after = place
+            XCTAssertNotEqual(state, "failed")
+            // Long enough to use up what the player held from before.
+            try reaches(after + 40, wait: 100)
+            try showsPicture()
+            app.buttons["close"].tap()
+            pause(2)
+            let saved = try await server.savedPlace(of: title)
+            XCTAssertGreaterThan(saved, after, "the place was not saved after the restart")
+            app.terminate()
+        }
+    }
+
+    /// The server deletes a converted stream that nobody asks for in two minutes.
+    func testLongPause() async throws {
+        try await open(converted)
+        try plays(from: 0)
+        app.buttons["play-pause"].tap()
+        pause(1)
+        let still = place
+        pause(150)
+        app.buttons["play-pause"].tap()
+        try plays(from: still, within: 6, wait: 40)
+        try reaches(still + 30, wait: 60)
+        try showsPicture()
+    }
+
+    // MARK: Reading the screen
+
+    /// Forgets where the film was, starts the app, signs in if it has to, and opens the film.
+    private func open(_ title: String) async throws {
+        try await server.forgetPlace(of: title)
+        app.launch()
+        if app.textFields["address"].waitForExistence(timeout: 5) { signIn() }
+        tapFilm(title)
+    }
+
+    private func signIn() {
+        for (field, text) in [(app.textFields["address"], "127.0.0.1:3803"), (app.textFields["username"], "dev"),
+                              (app.secureTextFields["password"], "devpassword")] {
+            field.tap()
+            field.typeText(text)
+        }
+        app.buttons["sign-in"].tap()
+    }
+
+    private func tapFilm(_ title: String) {
+        let film = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
+        XCTAssertTrue(film.waitForExistence(timeout: 20), "\(title) is not in the list")
+        for _ in 0..<8 where !film.isHittable { app.swipeUp() }
+        film.tap()
+        XCTAssertTrue(app.staticTexts["position"].waitForExistence(timeout: 10), "the player did not open")
+    }
+
+    private func choose(subtitle: String) {
+        app.buttons["subtitles"].firstMatch.tap()
+        let choice = app.buttons[subtitle].firstMatch
+        XCTAssertTrue(choice.waitForExistence(timeout: 5), "no subtitle \(subtitle)")
+        choice.tap()
+    }
+
+    /// Where the film is, in seconds, from the clock on the screen.
+    private var place: Int {
+        app.staticTexts["position"].label.split(separator: ":").reduce(0) { $0 * 60 + (Int($1) ?? 0) }
+    }
+
+    private var state: String { app.staticTexts["position"].value as? String ?? "" }
+    private var decision: String { app.staticTexts["decision"].label }
+
+    /// Waits until the film plays, at `start` or up to `within` seconds past it,
+    /// and then moves on for two seconds more.
+    private func plays(from start: Int, within: Int = 5, wait: TimeInterval = 30, and rule: () -> Bool = { true }) throws {
+        let end = Date.now + wait
+        while !(state == "playing" && rule()) {
+            guard Date.now < end else { return XCTFail("after \(Int(wait)) s it is \(state) at \(place)") }
+            pause(0.2)
+        }
+        let first = place
+        XCTAssertGreaterThanOrEqual(first, start - 1)
+        XCTAssertLessThanOrEqual(first, start + within)
+        try reaches(first + 2, wait: 10)
+    }
+
+    private func reaches(_ goal: Int, wait: TimeInterval) throws {
+        let end = Date.now + wait
+        while place < goal {
+            guard Date.now < end else { return XCTFail("after \(Int(wait)) s it is \(state) at \(place), not \(goal)") }
+            pause(0.2)
+        }
+    }
+
+    /// The trial's subtitles say the second they belong to, one for every two seconds.
+    private func subtitleMatchesPlace() throws {
+        let line = app.staticTexts["subtitle"]
+        XCTAssertTrue(line.waitForExistence(timeout: 10), "no subtitle")
+        let second = try XCTUnwrap(line.label.split(separator: " ").last.flatMap { Int($0) }, line.label)
+        XCTAssertEqual(Double(second), Double(place), accuracy: 3, "the subtitle is for another place")
+    }
+
+    /// The test pattern is on the screen and changes. A black picture with sound fails.
+    private func showsPicture() throws {
+        let first = try samples()
+        pause(1)
+        let second = try samples()
+        let bright = first.filter { $0 > 60 }.count
+        XCTAssertGreaterThan(bright, first.count / 4, "the picture is black")
+        let changed = zip(first, second).filter { abs($0 - $1) > 12 }.count
+        XCTAssertGreaterThan(changed, first.count / 100, "the picture stands still")
+    }
+
+    /// The brightness of a grid of points in the middle of the picture.
+    private func samples() throws -> [Int] {
+        let image = try XCTUnwrap(app.screenshot().image.cgImage)
+        let side = 60
+        var grey = [UInt8](repeating: 0, count: side * side)
+        // A film 16 wide and 9 high fills the width of an upright screen; its middle half
+        // is clear of the controls.
+        let width = Double(image.width), height = Double(image.height)
+        let high = min(width * 9 / 16, height) / 2
+        let middle = try XCTUnwrap(image.cropping(to: CGRect(x: width / 4, y: (height - high) / 2, width: width / 2, height: high)))
+        let context = try XCTUnwrap(CGContext(data: &grey, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side,
+                                              space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
+        context.draw(middle, in: CGRect(x: 0, y: 0, width: side, height: side))
+        return grey.map(Int.init)
+    }
+
+    private func shot(_ name: String) {
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
+    private func pause(_ seconds: TimeInterval) { RunLoop.current.run(until: .now + seconds) }
+}
+
+/// What the test asks the server itself, and the gate, not through the app.
+private final class Server {
+    private let base = "http://127.0.0.1:3802/api/v1"
+    private var token = ""
+
+    func signIn() async throws {
+        let device = ["id": "ios-playback-test", "name": "Playback test", "platform": "ios", "client": "test", "client_version": "0"]
+        let answer = try await call("POST", "\(base)/auth/login", ["username": "dev", "password": "devpassword", "device": device])
+        token = try XCTUnwrap(answer["token"] as? String)
+    }
+
+    /// The place the server has saved, in seconds.
+    func savedPlace(of title: String) async throws -> Int {
+        let film = try await call("GET", "\(base)/items/\(try await id(of: title))")
+        return ((film["watch"] as? [String: Any])?["position_ms"] as? Int ?? 0) / 1000
+    }
+
+    func forgetPlace(of title: String) async throws {
+        _ = try await call("DELETE", "\(base)/items/\(try await id(of: title))/progress")
+    }
+
+    func ask(_ what: String) async throws { _ = try await call("POST", "http://127.0.0.1:3804/\(what)") }
+
+    private func id(of title: String) async throws -> Int {
+        let query = try XCTUnwrap(title.addingPercentEncoding(withAllowedCharacters: .alphanumerics))
+        let found = try await call("GET", "\(base)/search?q=\(query)")["items"] as? [[String: Any]]
+        return try XCTUnwrap(found?.first { $0["title"] as? String == title }?["id"] as? Int, "the server has no \(title)")
+    }
+
+    private func call(_ method: String, _ url: String, _ body: [String: Any]? = nil) async throws -> [String: Any] {
+        var request = URLRequest(url: try XCTUnwrap(URL(string: url)), timeoutInterval: 90)
+        request.httpMethod = method
+        if !token.isEmpty { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        if let body {
+            request.httpBody = try JSONSerialization.data(withJSONObject: body)
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
+        let (data, response) = try await URLSession.shared.data(for: request)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200..<300).contains(status) else { throw NSError(domain: "\(method) \(url)", code: status) }
+        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+    }
+}

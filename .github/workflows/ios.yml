@@ -1,0 +1,115 @@
+# iPhone and iPad playback trial: builds ios/ and plays real films in a simulator,
+# from a real VCRX dev server with invented films on the same machine (docs/IOS.md).
+# iPhone runs on the current iOS and iPad on the one before. Both runners are
+# GitHub's standard ones; a label that ends in -large or -xlarge costs money.
+name: ios
+
+# As tv.yml: a pull request runs this once, a push only on main.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "ios/**"
+      - "scripts/dev-server.sh"
+      - "server/api/openapi.yaml"
+      - ".github/workflows/ios.yml"
+  pull_request:
+    paths:
+      - "ios/**"
+      - "scripts/dev-server.sh"
+      - "server/api/openapi.yaml"
+      - ".github/workflows/ios.yml"
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  play:
+    name: build and play on ${{ matrix.device }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: xcode-27
+            device: iPhone 17
+          - runner: macos-26
+            device: iPad (A16)
+    runs-on: ${{ matrix.runner }}
+    # Under the hour that ci-gate waits.
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+
+      - name: What this machine has
+        run: |
+          sw_vers
+          xcodebuild -version
+          xcrun simctl list devices available
+          go version
+
+      - name: ffmpeg
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
+        run: brew install --quiet ffmpeg && ffmpeg -version | head -1
+
+      - name: Start the server and make the films
+        run: nohup python3 ios/trial/gate.py "$RUNNER_TEMP/trial" > "$RUNNER_TEMP/gate.log" 2>&1 &
+
+      - name: Build
+        env:
+          DEVICE: ${{ matrix.device }}
+        run: |
+          set -o pipefail
+          xcodebuild build-for-testing -project ios/VCRX.xcodeproj -scheme VCRX \
+            -destination "platform=iOS Simulator,name=$DEVICE" \
+            -derivedDataPath "$RUNNER_TEMP/build" CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- \
+            | xcbeautify --renderer github-actions
+
+      - name: Wait for the server
+        run: |
+          for _ in $(seq 1 300); do
+            curl -sf http://127.0.0.1:3804/ready && exit 0
+            sleep 2
+          done
+          cat "$RUNNER_TEMP/gate.log" "$RUNNER_TEMP/trial/server.log"
+          exit 1
+
+      - name: Unit tests, then play the films
+        env:
+          DEVICE: ${{ matrix.device }}
+        run: |
+          set -o pipefail
+          xcodebuild test-without-building -project ios/VCRX.xcodeproj -scheme VCRX \
+            -destination "platform=iOS Simulator,name=$DEVICE" -parallel-testing-enabled NO \
+            -derivedDataPath "$RUNNER_TEMP/build" -resultBundlePath "$RUNNER_TEMP/result.xcresult" \
+            | tee "$RUNNER_TEMP/test.log" | xcbeautify --renderer github-actions
+
+      - name: Screenshots and logs
+        if: ${{ !cancelled() }}
+        run: |
+          out="$RUNNER_TEMP/evidence"
+          mkdir -p "$out"
+          [ ! -d "$RUNNER_TEMP/result.xcresult" ] ||
+            xcrun xcresulttool export attachments --path "$RUNNER_TEMP/result.xcresult" --output-path "$out/screens"
+          for log in gate.log test.log trial/server.log; do
+            [ ! -f "$RUNNER_TEMP/$log" ] || cp "$RUNNER_TEMP/$log" "$out/"
+          done
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: evidence-${{ matrix.runner }}
+          path: ${{ runner.temp }}/evidence
+          retention-days: 14
