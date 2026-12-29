@@ -6,10 +6,14 @@ import io.github.pete_builds.vcrx.net.PlaybackEvent
 import io.github.pete_builds.vcrx.net.Track
 import io.github.pete_builds.vcrx.player.PlaybackReporter
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -75,41 +79,73 @@ class CastPlayer(
 
     private val problems = MutableStateFlow<String?>(null)
 
-    /** Why casting ended by itself, until the next start. */
+    /** What went wrong by itself, until the next start: why casting ended, or what it goes on without. */
     val problem: StateFlow<String?> = problems.asStateFlow()
 
     /** One title on the device. */
     private class Title(val item: Item, val start: CastStart, val reporter: PlaybackReporter, val ending: CastEnding) {
+        val lengthMs = start.session.version.durationMs
         var media = start.media
-        var reports = CastReports(reporter, media.startMs, start.session.version.durationMs)
+        var reports = CastReports(reporter, media.startMs, lengthMs)
         var audio: Int? = null
         var next: Item? = null
         var ended = false
+
+        /** The device has not taken [media] yet: the connection went before it did. */
+        var toLoad = false
+
+        /** How often the connection was tried again since the title last played. */
+        var tries = 0
     }
 
-    private var device: CastDevice? = null
-    private var title: Title? = null
-    private var following: Job? = null
-    private var waiting: Job? = null
+    /**
+     * The one owner of what is cast, from a start to its end: the device, the title and every
+     * job about them. Its work runs one after another in the player's own scope ([own]), so no
+     * two jobs change it at once, and a screen that closes does not stop it halfway. The end
+     * takes the whole of it away at once ([leave]): nothing of it can touch the next one.
+     */
+    private inner class Casting(val found: FoundCastDevice) {
+        val job = SupervisorJob(scope.coroutineContext[Job])
+        val work = CoroutineScope(scope.coroutineContext + job)
+        val turns = Mutex()
+        var device: CastDevice? = null
+        var title: Title? = null
+        var following: Job? = null
+        var waiting: Job? = null
+        var moves = 0
 
-    /** Moves on with every start and end, so work of an earlier one that comes back late does nothing. */
+        val live get() = casting === this
+        val lost get() = device?.state?.value?.phase == CastState.Phase.Lost
+
+        /** Runs [block] when the work before it is done, to its end even when the caller is gone. Null when casting ended first. */
+        suspend fun <T> own(block: suspend () -> T): T? {
+            val done = CompletableDeferred<Result<T>>()
+            work.launch { done.complete(runCatching { turns.withLock { block() } }) }
+                .invokeOnCompletion { done.complete(Result.failure(CancellationException("casting ended"))) }
+            val result = done.await()
+            return if (result.exceptionOrNull() is CancellationException) null else result.getOrThrow()
+        }
+    }
+
+    private var casting: Casting? = null
+
+    /** Stops and lets go of the device after an end. */
+    private var leaving: Job? = null
+
+    /** Moves on with every start and end asked for, so a start that had to wait knows it is no longer wanted. */
     private var turn = 0
 
-    private val moving = Mutex()
-    private var moves = 0
-
-    /** Plays [item] on [found] from [fromMs], or the saved place. Throws [CastException] or [ApiException] when it cannot. */
+    /**
+     * Plays [item] on [found] from [fromMs], or the saved place. Throws [CastException] or
+     * [ApiException] when it cannot. Returns without playing when an end or another start comes first.
+     */
     suspend fun start(found: FoundCastDevice, item: Item, fromMs: Long? = null) {
-        end()
-        problems.value = null
         val mine = ++turn
-        val d = connect(found, null)
-        if (mine != turn) {
-            d.close()
-            throw CancellationException("another start took over")
-        }
-        device = d
-        play(found, d, item, fromMs)
+        endCurrent()
+        if (mine != turn) return
+        problems.value = null
+        val c = Casting(found).also { casting = it }
+        c.own { begin(c, item, fromMs) }
     }
 
     /** Ends casting each time [session] moves on: a sign-out, or another person's sign-in or profile. */
@@ -117,114 +153,136 @@ class CastPlayer(
         scope.launch { session.drop(1).collect { end() } }
     }
 
-    private suspend fun play(found: FoundCastDevice, d: CastDevice, item: Item, fromMs: Long?) {
-        val mine = turn
+    /** Connects when there is no connection, and plays [item]. When that fails, casting ends. */
+    private suspend fun begin(c: Casting, item: Item, fromMs: Long?) {
         try {
-            val start = open(item, found.model, fromMs)
-            val session = start.session
-            val t = Title(
-                item, start,
-                PlaybackReporter { e -> send(session.sessionId, e) },
-                CastEnding(start.media.startMs + start.media.positionMs, session.version.durationMs, clock, awake),
-            )
-            if (mine != turn) {
-                // Ended while the server was asked: the session it made must not stay open.
-                t.reporter.stop(start.media.startMs + start.media.positionMs, session.version.durationMs)
-                throw CancellationException("casting ended meanwhile")
+            if (c.device?.state?.value?.phase?.over != false) c.device = connect(c.found, null)
+            // Not cut short: a session the server makes must be known here, to be ended again.
+            withContext(NonCancellable) {
+                val start = open(item, c.found.model, fromMs)
+                val session = start.session
+                val place = start.media.startMs + start.media.positionMs
+                val t = Title(item, start, PlaybackReporter { e -> send(session.sessionId, e) }, CastEnding(place, session.version.durationMs, clock, awake))
+                if (c.live) c.title = t else t.reporter.stop(place, t.lengthMs)
             }
-            title = t
-            load(found, d, t)
-            scope.launch {
+            currentCoroutineContext().ensureActive()
+            val t = c.title!!
+            load(c, t)
+            c.work.launch {
                 t.next = try {
-                    if (item.kind == "episode") nextOf(session.itemId) else null
+                    if (item.kind == "episode") nextOf(t.start.session.itemId) else null
                 } catch (_: ApiException) {
                     null
                 }
             }
         } catch (e: Exception) {
-            if (mine == turn) withContext(NonCancellable) { end() }
+            if (c.live) endCurrent()
             throw e
         }
     }
 
-    private suspend fun load(found: FoundCastDevice, d: CastDevice, t: Title) {
-        following?.cancel()
+    private suspend fun load(c: Casting, t: Title) {
+        c.following?.cancel()
         // Its subtitle choice stays through a move: the tracks have the same numbers.
         val chosen = current.value?.takeIf { it.item.id == t.item.id }?.subtitle
         val loading = CastState(CastState.Phase.Buffering, t.media.positionMs, clock())
+        t.toLoad = true
         t.ending.on(loading)
-        val version = t.start.session.version
         current.value = Now(
-            found, t.item, loading, t.media.startMs, version.durationMs, t.media.subtitles, chosen,
-            audioTracks = if (t.start.from == null) emptyList() else version.audioTracks.filter { it.index != null },
+            c.found, t.item, loading, t.media.startMs, t.lengthMs, t.media.subtitles, chosen,
+            audioTracks = if (t.start.from == null) emptyList() else t.start.session.version.audioTracks.filter { it.index != null },
             audio = t.audio,
         )
+        val d = c.device!!
         d.load(t.media)
-        if (title !== t) return
-        follow(found, d, t)
-        if (chosen != null) d.showSubtitle(chosen)
-    }
-
-    private fun follow(found: FoundCastDevice, d: CastDevice, t: Title) {
-        following?.cancel()
-        following = scope.launch {
-            t.reports.follow(d.state, t.start.session.heartbeatIntervalMs, { on(t, it) }, clock)
-            if (title !== t) return@launch
-            // Its end is known already: the player going away changes nothing.
-            if (d.state.value.phase == CastState.Phase.Lost && !t.ended) reconnect(found, d, t) else if (!t.ended) end()
+        t.toLoad = false
+        follow(c, t)
+        if (chosen == null) return
+        try {
+            d.showSubtitle(chosen)
+        } catch (_: CastException) {
+            // The film plays, which matters more. A lost connection is seen by the one who follows.
+            current.update { it?.copy(subtitle = null) }
+            if (!c.lost) problems.value = NO_SUBTITLE
         }
     }
 
-    private fun on(t: Title, state: CastState) {
-        if (title !== t || t.ended) return
-        val before = current.value?.state?.phase
+    /** Loads the stream of a title that was playing. The stream before it is gone, so what fails here ends casting, but for a lost connection. */
+    private suspend fun reload(c: Casting, t: Title) {
+        try {
+            load(c, t)
+        } catch (e: CastException) {
+            if (!c.live) return
+            if (!c.lost) {
+                endCurrent()
+                throw e
+            }
+            // It is loaded once the connection is back.
+            follow(c, t)
+        }
+    }
+
+    private fun follow(c: Casting, t: Title) {
+        val d = c.device!!
+        c.following?.cancel()
+        c.following = c.work.launch {
+            t.reports.follow(d.state, t.start.session.heartbeatIntervalMs, { on(c, t, it) }, clock)
+            // Its end is known already: the player going away changes nothing.
+            if (t.ended) return@launch
+            if (c.lost) reconnect(c, t) else leave(c)
+        }
+    }
+
+    private fun on(c: Casting, t: Title, state: CastState) {
+        // A new connection knows no place yet: what was known stays.
+        if (!c.live || t.ended || state.phase == CastState.Phase.Connecting) return
         t.ending.on(state)
         current.update { it?.copy(state = state, away = state.phase == CastState.Phase.Lost) }
         when (state.phase) {
-            CastState.Phase.Finished -> finished(t, state)
+            CastState.Phase.Playing -> t.tries = 0
+            CastState.Phase.Finished -> finished(c, t, state)
             CastState.Phase.Failed -> {
                 problems.value = state.message
-                scope.launch { end() }
+                leave(c)
             }
             // Stopped on the device, with its player left open.
-            CastState.Phase.Ready -> if (before != CastState.Phase.Connecting) scope.launch { end() }
+            CastState.Phase.Ready -> leave(c)
             else -> Unit
         }
     }
 
     /** Once for each title, whatever the device repeats. */
-    private fun finished(t: Title, state: CastState) {
+    private fun finished(c: Casting, t: Title, state: CastState) {
         t.ended = true
         val next = t.next
         if (next == null) {
-            scope.launch { end() }
+            leave(c)
             return
         }
         val seconds = if (t.ending.reached(t.media.startMs, state.saidDurationMs)) countdown() else null
         current.update { it?.copy(upNext = UpNext(next, seconds)) }
         if (seconds == null) return
-        waiting = scope.launch {
+        c.waiting = c.work.launch {
             for (left in seconds downTo 1) {
                 current.update { it?.copy(upNext = UpNext(next, left)) }
                 delay(1_000)
             }
-            waiting = null
             playNext()
         }
     }
 
     /** Up next's Play now, and the end of its countdown. */
     suspend fun playNext() {
-        val n = current.value ?: return
-        val next = n.upNext?.next ?: return
-        val d = device ?: return
-        waiting?.cancel()
-        waiting = null
+        val c = casting ?: return
+        val next = current.value?.upNext?.next ?: return
         // A second press finds nothing to play.
-        current.value = n.copy(upNext = null)
-        following?.cancel()
+        current.update { it?.copy(upNext = null) }
         try {
-            if (d.state.value.phase.over) start(n.device, next) else play(n.device, d, next, null)
+            c.own {
+                c.waiting?.cancel()
+                c.following?.cancel()
+                begin(c, next, null)
+            }
         } catch (e: CastException) {
             problems.value = e.message
         } catch (e: ApiException) {
@@ -238,119 +296,130 @@ class CastPlayer(
 
     suspend fun setVolume(level: Double) = asked { it.setVolume(level) }
 
-    suspend fun showSubtitle(id: Int?) = asked {
-        it.showSubtitle(id)
-        current.update { n -> n?.copy(subtitle = id) }
+    suspend fun showSubtitle(id: Int?) {
+        val c = casting ?: return
+        c.own {
+            asked {
+                it.showSubtitle(id)
+                current.update { n -> n?.copy(subtitle = id) }
+            }
+        }
     }
 
-    /** To [positionMs] of the title. While one move is under way, only the newest of the others is made. */
+    /** To [positionMs] of the title. While one move is under way, only the newest of the others is made. Refused while the connection is lost. */
     suspend fun seek(positionMs: Long) {
-        val mine = ++moves
-        moving.withLock { if (mine == moves) move(positionMs, title?.audio) }
+        val c = casting ?: return
+        val mine = ++c.moves
+        c.own { if (mine == c.moves) move(c, positionMs, c.title?.audio) }
     }
 
     /** Another audio track, of stream index [index], from the same place on. */
-    suspend fun chooseAudio(index: Int) = moving.withLock { if (title?.start?.from != null) move(null, index) }
+    suspend fun chooseAudio(index: Int) {
+        val c = casting ?: return
+        c.own { if (c.title?.start?.from != null) move(c, null, index) }
+    }
 
     /** Without a [positionMs] the place stays. */
-    private suspend fun move(positionMs: Long?, audio: Int?) {
+    private suspend fun move(c: Casting, positionMs: Long?, audio: Int?) {
         val n = current.value ?: return
-        val t = title?.takeIf { !it.ended } ?: return
-        val d = device ?: return
+        val t = c.title?.takeIf { !it.ended } ?: return
+        if (c.lost) throw CastException("The connection to the Cast device is lost. Try again when it is back.")
         val from = n.positionAt(clock())
-        val to = (positionMs ?: from).coerceIn(0, (n.durationMs ?: Long.MAX_VALUE).coerceAtLeast(0))
+        val to = (positionMs ?: from).coerceIn(0, (t.lengthMs ?: Long.MAX_VALUE).coerceAtLeast(0))
         val again = t.start.from
         if (again == null) {
-            d.seek(to)
+            c.device!!.seek(to)
             t.ending.moved(to)
             t.reports.onSeek(from, to)
             return
         }
         val media = again(to, audio)
-        if (title !== t || t.ended) return
+        if (t.ended) return
         if (positionMs != null) {
-            t.reporter.onSeek(from, media.startMs + media.positionMs, n.durationMs)
+            t.reporter.onSeek(from, media.startMs + media.positionMs, t.lengthMs)
             // Only a move by the person: the place kept for another audio track is the device's word.
             t.ending.moved(to)
         }
         t.audio = audio
         t.media = media
-        t.reports = CastReports(t.reporter, media.startMs, n.durationMs)
-        try {
-            load(n.device, d, t)
-        } catch (e: CastException) {
-            // The stream before it is gone, so there is nothing to go back to.
-            if (title === t) withContext(NonCancellable) { end() }
-            throw e
-        }
+        t.reports = CastReports(t.reporter, media.startMs, t.lengthMs)
+        reload(c, t)
     }
 
     private suspend fun asked(call: suspend (CastDevice) -> Unit) {
-        if (title?.ended == false) device?.let { call(it) }
+        val c = casting ?: return
+        if (c.title?.ended == false) c.device?.let { call(it) }
     }
 
-    private suspend fun reconnect(found: FoundCastDevice, lost: CastDevice, t: Title) {
-        val session = lost.session
-        for (wait in retryMs) {
-            delay(wait)
-            if (title !== t) return
-            if (session == null || rejoin(found, session, t)) return
+    private suspend fun reconnect(c: Casting, t: Title) {
+        while (t.tries < retryMs.size) {
+            delay(retryMs[t.tries++])
+            if (c.own { rejoin(c, t) } != false) return
         }
     }
 
     /** Tries the lost device once more, when the person asks. */
     suspend fun reconnect() {
-        val n = current.value?.takeIf { it.away } ?: return
-        val t = title ?: return
-        device?.session?.let { rejoin(n.device, it, t) }
+        val c = casting ?: return
+        val t = c.title ?: return
+        c.own { rejoin(c, t) }
     }
 
-    /** True when there is nothing left to try. */
-    private suspend fun rejoin(found: FoundCastDevice, session: String, t: Title): Boolean {
-        val d = try {
-            connect(found, session)
+    /** False when it is worth trying again. */
+    private suspend fun rejoin(c: Casting, t: Title): Boolean {
+        if (c.title !== t || t.ended || !c.lost) return true
+        val session = c.device?.session ?: return true
+        try {
+            c.device = connect(c.found, session)
+            current.update { it?.copy(away = false) }
+            if (t.toLoad) reload(c, t) else follow(c, t)
         } catch (e: CastException) {
-            if (!e.gone || title !== t) return title !== t
+            if (c.live && !e.gone) return false
             problems.value = e.message
-            // Not from the job that end() cancels.
-            scope.launch { end() }
-            return true
+            if (c.live) endCurrent()
         }
-        if (title !== t || current.value?.away != true) {
-            d.close()
-            return true
-        }
-        device = d
-        current.update { it?.copy(away = false) }
-        scope.launch { if (title === t) follow(found, d, t) }
         return true
     }
 
     /** Ends casting and returns the place in the title, for the phone to play on from. */
     suspend fun end(): Long? {
         turn++
-        val n = current.value
-        val t = title
-        val d = device
-        val place = n?.positionAt(clock())
-        following?.cancel()
-        waiting?.cancel()
-        following = null
-        waiting = null
-        title = null
-        device = null
+        return endCurrent()
+    }
+
+    /** Returns once the device is let go, so a new player is never closed by the stop of the one before. */
+    private suspend fun endCurrent(): Long? {
+        val place = casting?.let(::leave)
+        withContext(NonCancellable) { leaving?.join() }
+        return place
+    }
+
+    private fun leave(c: Casting): Long? {
+        if (!c.live) return null
+        val place = current.value?.positionAt(clock())
+        casting = null
         current.value = null
-        if (t != null) t.reporter.stop(place ?: (t.media.startMs + t.media.positionMs), t.start.session.version.durationMs)
-        if (d != null) {
-            withContext(NonCancellable) {
-                try {
-                    if (!d.state.value.phase.over) d.stop()
-                } catch (_: CastException) {
-                    // It is let go all the same; its ticket ends with the session.
-                }
-                d.close()
-            }
+        c.title?.let { it.reporter.stop(place ?: (it.media.startMs + it.media.positionMs), it.lengthMs) }
+        c.job.cancel()
+        val before = leaving
+        leaving = scope.launch {
+            before?.join()
+            letGo(c)
         }
         return place
+    }
+
+    private suspend fun letGo(c: Casting) {
+        val d = c.device ?: return
+        try {
+            if (!d.state.value.phase.over) d.stop()
+        } catch (_: CastException) {
+            // It is let go all the same; its ticket ends with the session.
+        }
+        d.close()
+    }
+
+    private companion object {
+        const val NO_SUBTITLE = "The subtitles could not be turned on. The film plays on without them."
     }
 }

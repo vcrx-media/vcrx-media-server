@@ -20,8 +20,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import okhttp3.OkHttpClient
@@ -99,7 +101,7 @@ class CastConnectionTest {
         assertEquals(JsonArray(emptyList()), device.next("EDIT_TRACKS_INFO").second["activeTrackIds"])
         c.setVolume(3.0)
         assertEquals("""{"level":1.0}""", device.next("SET_VOLUME").second["volume"].toString())
-        assertEquals(0.5, c.state.value.volume!!, 0.0)
+        assertEquals(1.0, c.state.value.volume!!, 0.0)
         c.stop()
         assertEquals("s-1", device.next("STOP").second.text("sessionId"))
         assertEquals(Phase.Stopped, c.state.value.phase)
@@ -109,32 +111,6 @@ class CastConnectionTest {
     fun aPlayerThatOpensLateIsWaitedFor() = runBlocking {
         device.instead = { it.text("type") == "LAUNCH" && true.also { _ -> device.status(it.text("requestId")!!); device.running = true; device.status() } }
         assertEquals("s-1", connect().session)
-    }
-
-    /** The film before is still on while the next one loads, and its end is not the end of the next. */
-    @Test
-    fun whatIsSaidOfTheFilmBeforeIsNotOfThisOne() = runBlocking {
-        val c = connect()
-        c.load(media())
-        val asked = CompletableDeferred<String>()
-        device.instead = { b ->
-            (b.text("type") == "LOAD").also {
-                if (it) {
-                    device.playing("PLAYING", at = "55")
-                    device.playing("IDLE", reason = "FINISHED")
-                    asked.complete(b.text("requestId")!!)
-                }
-            }
-        }
-        val loading = async { c.load(media(at = 3_000)) }
-        // Lets the load go first, on this one thread.
-        val id = asked.await()
-        device.allRead()
-        assertEquals(Phase.Buffering, c.state.value.phase)
-        assertEquals(3_000L, c.state.value.positionMs)
-        device.playing("PLAYING", id, at = "3", media = 8)
-        loading.await()
-        assertEquals(3_000L, c.await(Phase.Playing).positionMs)
     }
 
     @Test
@@ -275,6 +251,99 @@ class CastConnectionTest {
         device.session = "s-2"
         assertEquals("The Cast device has stopped playing.", refused("another player") { connect(session = "s-1") })
         assertNull("nothing was opened over it", device.got.filter { it.text!!.contains("LAUNCH") }.drop(1).firstOrNull())
+    }
+
+    /** The phone was away and the film ended meanwhile: the player is open, with nothing in it. */
+    @Test
+    fun aPlayerWithNothingOnIsNotTakenUp() = runBlocking {
+        val first = connect()
+        first.load(media())
+        first.close()
+        device.nothingOn = true
+        assertEquals("The Cast device has stopped playing.", refused("nothing") { connect(session = "s-1") })
+    }
+
+    @Test
+    fun atAnEndThePlaceIsWhereItLastWas() = runBlocking {
+        for ((reason, phase) in mapOf("CANCELLED" to Phase.Ready, "FINISHED" to Phase.Finished, "ERROR" to Phase.Failed)) {
+            val c = connect()
+            c.load(media(at = 20_000))
+            c.await(Phase.Playing)
+            now += 5_000
+            device.playing("IDLE", at = "0", reason = reason)
+            assertEquals(reason, 25_000L, c.await(phase).positionMs)
+            c.close()
+        }
+    }
+
+    /** The volume answers a change of the volume, so a player that is only open says Ready twice. */
+    @Test
+    fun aVolumeChangeBeforeAnythingPlaysReportsNoStop() = runBlocking {
+        val events = LinkedBlockingQueue<String>()
+        val reports = CastReports(PlaybackReporter { events += it.type }, startMs = 0, fileMs = 60_000)
+        val c = connect()
+        val following = async { reports.follow(c.state, 60_000) { now } }
+        yield()
+        c.setVolume(0.9)
+        device.allRead()
+        repeat(20) { yield() }
+        assertEquals(emptyList<String>(), events.toList())
+        c.load(media())
+        c.await(Phase.Playing)
+        repeat(20) { yield() }
+        c.stop()
+        following.await()
+        assertEquals("the same session still reports", listOf("start", "stop"), events.toList())
+    }
+
+    /** What the film before still says while the next one loads, also in answer to a request of its own. */
+    @Test
+    fun whatIsSaidOfTheFilmBeforeIsNotOfThisOne() = runBlocking {
+        val c = connect()
+        c.load(media())
+        val pause = CompletableDeferred<String>()
+        val load = CompletableDeferred<String>()
+        device.instead = { b ->
+            when (b.text("type")) {
+                "PAUSE" -> pause.complete(b.text("requestId")!!)
+                "LOAD" -> load.complete(b.text("requestId")!!)
+                else -> false
+            }
+        }
+        val pausing = async { c.pause() }
+        val pauseId = pause.await()
+        val loading = async { c.load(media(at = 3_000)) }
+        // Lets the load go first, on this one thread.
+        val id = load.await()
+        device.playing("PLAYING", at = "55")
+        device.playing("PAUSED", pauseId, at = "56")
+        device.playing("IDLE", reason = "FINISHED")
+        device.allRead()
+        assertEquals(Phase.Buffering, c.state.value.phase)
+        assertEquals(3_000L, c.state.value.positionMs)
+        pausing.await()
+        device.playing("PLAYING", id, at = "3", media = 8)
+        loading.await()
+        assertEquals(3_000L, c.await(Phase.Playing).positionMs)
+    }
+
+    @Test
+    fun aCancelWhileItConnectsLeavesNoSocketOpen() = runBlocking {
+        val reaching = CompletableDeferred<Unit>()
+        val reached = CompletableDeferred<Unit>()
+        var made: Socket? = null
+        val connecting = launch {
+            CastConnection.over({ now }, null, quick) {
+                reaching.complete(Unit)
+                runBlocking { reached.await() }
+                device.connect().also { made = it }
+            }
+        }
+        reaching.await()
+        connecting.cancel()
+        reached.complete(Unit)
+        connecting.join()
+        assertTrue(made!!.isClosed)
     }
 
     @Test

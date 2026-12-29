@@ -67,11 +67,13 @@ The code is in `android/app/src/main/kotlin/io/github/pete_builds/vcrx/mobile/ca
 
 **Limits it keeps.** It connects only to an address on the home network that is not the phone's own, and checks that again just before it connects. A message may be 64 KiB at most. An answer may take 10 seconds, opening the player 30, and a device that says nothing for 15 seconds is given up. It reads only the fields it uses.
 
-**What the device is asked to play.** H.264 up to 1080p at 30 pictures a second with stereo AAC, unless the device names a model that is known to do more. HDR is converted to normal colour and surround sound to stereo, for every model. The names that models give themselves were not found in Google's pages, so the list of names needs a check by hand; a name that is not in the list gets the safe form.
+**What the device is asked to play.** H.264 up to 1080p at 30 pictures a second with stereo AAC, unless the device names a model that is known to do more. Surround sound is converted to stereo for every model. HEVC is asked for in 8 bits only, so 10-bit HEVC, which HDR films use, is converted to normal colour for every model too: the phone cannot see whether the TV behind the device shows HDR. The names that models give themselves were not found in Google's pages, so the list of names needs a check by hand; a name that is not in the list gets the safe form.
+
+**What that costs.** A 4K HDR film is converted on the server, also for a device that could play it as it is. On a server that converts on its processor this may be too slow to watch. It has not been measured yet. The way out later is to ask for 10-bit HEVC on the models that take it, once it is known what each of them does on a TV without HDR.
 
 **Progress.** The phone reports the place in the film while it is connected. When it loses the device or is closed, the device plays on, and what it plays until the phone is back is not reported. The place then stays where the phone last saw it.
 
-**When the connection is lost.** The phone tries four times, after 1, 3, 10 and 30 seconds, and then waits until the person asks. It takes up only the player it opened itself. When another player runs in its place, casting ends here and the saved place stays where the phone last knew it. While the connection is lost the phone cannot stop the device; ending the session ends its ticket.
+**When the connection is lost.** The phone tries four times, after 1, 3, 10 and 30 seconds, and then waits until the person asks. It takes up only the player it opened itself. When another player runs in its place, casting ends here and the saved place stays where the phone last knew it. While the connection is lost a move is refused, and a move that was cut off is made when the connection is back. The phone cannot stop the device then; ending the session ends its ticket.
 
 **The next episode.** The phone decides, never the device. When the device says that an episode is finished, that is only a hint.
 
@@ -84,7 +86,7 @@ Whether it goes on by itself, and after how many seconds, follows the TV app's r
 
 **Signing out** ends casting, and so does another person's sign-in or profile on this phone.
 
-**Audio and subtitles.** For a title that the server converts, another audio track can be chosen: the stream starts again from the same place with that track. When the device plays the file itself only its default track plays, because Google's player offers no choice. An embedded subtitle that is not ready when the title starts is not offered for that start.
+**Audio and subtitles.** For a title that the server converts, another audio track can be chosen: the stream starts again from the same place with that track. When the device plays the file itself only its default track plays, because Google's player offers no choice. When the subtitles cannot be turned on again after a move, the film plays on without them and the phone says so. An embedded subtitle that is not ready when the title starts is not offered for that start.
 
 **Where the protocol comes from.** It was written from these pages, not from another project's code:
 

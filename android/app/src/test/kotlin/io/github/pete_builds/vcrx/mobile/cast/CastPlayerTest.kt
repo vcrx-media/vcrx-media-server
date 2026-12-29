@@ -43,6 +43,12 @@ class CastPlayerTest {
     private val asked = CompletableDeferred<Unit>()
     private var answer = CompletableDeferred(Unit)
 
+    @Volatile private var unreachable = false
+    private var connects = 0
+
+    /** What a rejoin finds, in place of the fake device. */
+    private var rejoined: (session: String?) -> CastDevice? = { null }
+
     /** The sessions opened, by item, and what was reported on each. */
     private val opened = CopyOnWriteArrayList<Long>()
     private val audios = CopyOnWriteArrayList<Int?>()
@@ -67,11 +73,25 @@ class CastPlayerTest {
         return if (converted) CastStart(session, media(item.id, at, 0)) { to, audio -> audios += audio; media(item.id, to - 1_000, 1_000) } else CastStart(session, media(item.id, 0, at), null)
     }
 
+    private fun loads() = device.got.count { it.text!!.contains("\"LOAD\"") }
+
+    /** Holds the next load: completes with its request, and answers when the test says so. */
+    private fun holdLoad() = CompletableDeferred<String>().also { held ->
+        device.instead = { b ->
+            (b.text("type") == "LOAD").also {
+                if (it) {
+                    device.instead = { false }
+                    held.complete(b.text("requestId")!!)
+                }
+            }
+        }
+    }
+
     private fun run(test: suspend CoroutineScope.(CastPlayer) -> Unit) = runBlocking {
         val scope = CoroutineScope(coroutineContext + Job())
         val player = CastPlayer(
             scope,
-            connect = { _, session -> CastConnection.over({ clock }, session, CastConnection.Times(answerMs = 20_000, openMs = 20_000, silenceMs = 20_000)) { device.connect() } },
+            connect = { _, session -> connects++; if (unreachable) throw CastException("The Cast device could not be reached.") else rejoined(session) ?: CastConnection.over({ clock }, session, CastConnection.Times(answerMs = 20_000, openMs = 20_000, silenceMs = 20_000)) { device.connect() } },
             open = { item, _, from -> openSession(item, from) },
             nextOf = { id -> episode(id + 1).takeIf { id < 9 } },
             countdown = { countdown },
@@ -351,6 +371,140 @@ class CastPlayerTest {
         assertEquals(emptyList<String>(), device.got.filter { it.text!!.contains("\"STOP\"") }.map { it.text })
     }
 
+    /** The episode ended while the phone was away: the player is open, with nothing in it. */
+    @Test
+    fun nothingLeftToTakeUpEndsAtTheLastKnownPlace() = run { p ->
+        p.start(found, episode(4), fromMs = 40_000)
+        p.playing(4)
+        playFor(20_000)
+        device.nothingOn = true
+        device.hangUp()
+        p.now.first { it == null }
+        assertEquals("The Cast device has stopped playing.", p.problem.value)
+        assertEquals("not the place it started at", listOf(60_000L), stops("p4"))
+    }
+
+    @Test
+    fun aConnectionThatKnowsNoPlaceYetReplacesNone() = run { p ->
+        val blank = MutableStateFlow(CastState())
+        rejoined = { session -> session?.let { object : CastDevice by NoDevice { override val state = blank } } }
+        p.start(found, episode(4), fromMs = 40_000)
+        p.playing(4)
+        playFor(20_000)
+        device.hangUp()
+        p.now.first { it!!.away }
+        p.now.first { !it!!.away }
+        repeat(20) { yield() }
+        assertEquals(60_000L, p.end())
+        assertEquals(listOf(60_000L), stops("p4"))
+    }
+
+    @Test
+    fun aMoveWhileTheConnectionIsLostIsRefusedAndEndsNothing() {
+        for (c in listOf(false, true)) {
+            converted = c
+            sent.clear()
+            run { p ->
+                p.start(found, episode(4), fromMs = 40_000)
+                p.playing(4)
+                unreachable = true
+                device.hangUp()
+                p.now.first { it!!.away }
+                try {
+                    p.seek(300_000)
+                    fail("it moved")
+                } catch (e: CastException) {
+                    assertTrue(e.message!!, "lost" in e.message!!)
+                }
+                assertTrue("still cast", p.now.value!!.away)
+                assertEquals(emptyList<Long>(), stops("p4"))
+                unreachable = false
+                p.now.first { p.reconnect(); !it!!.away }
+                p.playing(4)
+                p.seek(300_000)
+                p.playing(4)
+                assertEquals("converted $c", 300_000L, p.now.value!!.positionAt(clock))
+            }
+        }
+    }
+
+    /** The connection goes while the new stream is on its way to the device. */
+    @Test
+    fun aMoveCutOffByALostConnectionIsMadeWhenItIsBack() {
+        converted = true
+        run { p ->
+            p.start(found, episode(4))
+            p.playing(4)
+            val before = loads()
+            device.instead = { b -> (b.text("type") == "LOAD").also { if (it) { device.instead = { false }; device.hangUp() } } }
+            p.seek(300_000)
+            p.now.first { loads() == before + 2 && !it!!.away && it.state.phase == Phase.Playing }
+            settle()
+            assertEquals(300_000L, p.now.value!!.positionAt(clock))
+            assertEquals(emptyList<Long>(), stops("p4"))
+        }
+    }
+
+    /** One that hangs up at every load is not tried for ever. */
+    @Test
+    fun aDeviceThatAlwaysHangsUpIsLeftAlone() {
+        converted = true
+        run { p ->
+            p.start(found, episode(4))
+            p.playing(4)
+            val before = loads()
+            device.instead = { b -> (b.text("type") == "LOAD").also { if (it) device.hangUp() } }
+            p.seek(300_000)
+            p.now.first { loads() == before + 3 && it!!.away }
+            // Longer than both waits between the tries.
+            delay(300)
+            assertEquals("once, and the two tries", before + 3, loads())
+            assertTrue("it waits for the person", p.now.value!!.away)
+        }
+    }
+
+    /** The screen that asked for the move closes before the device has answered. */
+    @Test
+    fun aMoveGoesOnWithoutTheScreenThatAskedForIt() {
+        converted = true
+        run { p ->
+            p.start(found, episode(4))
+            p.playing(4)
+            val held = holdLoad()
+            val screen = launch { p.seek(300_000) }
+            val id = held.await()
+            screen.cancel()
+            screen.join()
+            device.playing("PLAYING", id, at = "1")
+            p.playing(4)
+            assertEquals(300_000L, p.now.value!!.positionAt(clock))
+            // It is followed: what the person does on the TV arrives, and is reported.
+            device.playing("PAUSED")
+            p.now.first { it!!.state.phase == Phase.Paused }
+            assertTrue("$sent", sent.any { it.second == "pause" })
+        }
+    }
+
+    @Test
+    fun subtitlesThatFailLeaveTheFilmOn() {
+        converted = true
+        run { p ->
+            p.start(found, episode(4))
+            p.playing(4)
+            p.showSubtitle(1)
+            assertEquals(1, p.now.value!!.subtitle)
+            device.instead = { b ->
+                (b.text("type") == "EDIT_TRACKS_INFO").also { if (it) device.say("""{"type":"INVALID_REQUEST","requestId":${b.text("requestId")}}""", "media", "t-s-1") }
+            }
+            p.seek(300_000)
+            p.playing(4)
+            assertEquals(300_000L, p.now.value!!.positionAt(clock))
+            assertNull("and it says so", p.now.value!!.subtitle)
+            assertEquals("The subtitles could not be turned on. The film plays on without them.", p.problem.value)
+            assertEquals(emptyList<Long>(), stops("p4"))
+        }
+    }
+
     @Test
     fun whatCannotStartLeavesNothingBehind() = run { p ->
         refuse = ApiException.BadResponse("Not allowed")
@@ -379,6 +533,26 @@ class CastPlayerTest {
         p.playing(4)
     }
 
+    /** Both wait for the end of what plays; only the one asked for last goes on. */
+    @Test
+    fun ofTwoStartsTheLastOnePlays() = run { p ->
+        p.start(found, episode(4))
+        p.playing(4)
+        val stopping = CompletableDeferred<String>()
+        device.instead = { b -> (b.text("type") == "STOP").also { if (it) { device.instead = { false }; stopping.complete(b.text("requestId")!!) } } }
+        val starts = listOf(launch { p.start(found, episode(6)) }, launch { p.start(found, episode(8)) })
+        val id = stopping.await()
+        settle()
+        assertEquals("nothing is opened before the old player is closed", 1, connects)
+        device.running = false
+        device.status(id)
+        starts.forEach { it.join() }
+        p.playing(8)
+        assertEquals(listOf(4L, 8L), opened)
+        assertEquals(1, stops("p4").size)
+        assertEquals(emptyList<Long>(), stops("p8"))
+    }
+
     @Test
     fun stoppedWhileTheServerIsAskedLeavesNothingBehind() = run { p ->
         answer = CompletableDeferred()
@@ -401,6 +575,8 @@ class CastPlayerTest {
         assertNotNull("this session goes on", p.now.value)
         session.value++
         p.now.first { it == null }
+        // Waiting for the message holds this one thread, so what sends it goes first.
+        repeat(20) { yield() }
         device.next("STOP")
         assertEquals(1, stops("p4").size)
     }
@@ -417,6 +593,28 @@ class CastPlayerTest {
         }
         assertNotNull(p.problem.value)
         assertEquals("no next episode after a stop", setOf(4L), opened.toSet())
+    }
+
+    /** Answers nothing and does nothing. */
+    private object NoDevice : CastDevice {
+        override val state = MutableStateFlow(CastState())
+        override val session = "s-1"
+
+        override suspend fun load(media: CastMedia) = Unit
+
+        override suspend fun play() = Unit
+
+        override suspend fun pause() = Unit
+
+        override suspend fun seek(positionMs: Long) = Unit
+
+        override suspend fun showSubtitle(id: Int?) = Unit
+
+        override suspend fun setVolume(level: Double) = Unit
+
+        override suspend fun stop() = Unit
+
+        override fun close() = Unit
     }
 
     private companion object {

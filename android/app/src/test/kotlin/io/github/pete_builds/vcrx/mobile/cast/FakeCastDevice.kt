@@ -28,6 +28,11 @@ class FakeCastDevice(private val server: ServerSocket = ServerSocket(0, 5, InetA
 
     @Volatile var running = false
 
+    /** Its player is open, with nothing in it. */
+    @Volatile var nothingOn = false
+
+    @Volatile private var volume = "0.5"
+
     /** Where the last load or move put it. */
     @Volatile private var place = "0"
 
@@ -66,8 +71,11 @@ class FakeCastDevice(private val server: ServerSocket = ServerSocket(0, 5, InetA
         when (type) {
             "LAUNCH" -> { running = true; status(id) }
             "STOP" -> { running = false; status(id) }
-            "GET_STATUS" -> if (m.destination == "receiver-0") status(id) else playing("PLAYING", id)
-            "SET_VOLUME" -> status(id)
+            "GET_STATUS" -> if (m.destination == "receiver-0") status(id) else if (nothingOn) nothing(id) else playing("PLAYING", id)
+            "SET_VOLUME" -> {
+                volume = (body["volume"] as JsonObject).text("level")!!
+                status(id)
+            }
             "PAUSE" -> playing("PAUSED", id)
             else -> {
                 body["currentTime"]?.let { place = it.toString() }
@@ -78,13 +86,15 @@ class FakeCastDevice(private val server: ServerSocket = ServerSocket(0, 5, InetA
 
     fun status(id: String = "0", app: String = CastConnection.PLAYER_APP) {
         val apps = if (running) """{"appId":"$app","sessionId":"$session","transportId":"t-$session"}""" else ""
-        say("""{"type":"RECEIVER_STATUS","requestId":$id,"status":{"applications":[$apps],"volume":{"level":0.5}}}""", "receiver")
+        say("""{"type":"RECEIVER_STATUS","requestId":$id,"status":{"applications":[$apps],"volume":{"level":$volume}}}""", "receiver")
     }
 
     fun playing(state: String, id: String = "0", at: String = "12.5", media: Int = 7, reason: String? = null) {
         val why = reason?.let { ""","idleReason":"$it"""" }.orEmpty()
         say("""{"type":"MEDIA_STATUS","requestId":$id,"status":[{"mediaSessionId":$media,"playerState":"$state","currentTime":$at$why}]}""", "media", "t-$session")
     }
+
+    private fun nothing(id: String) = say("""{"type":"MEDIA_STATUS","requestId":$id,"status":[]}""", "media", "t-$session")
 
     fun say(text: String, namespace: String, from: String = "receiver-0", to: String = phone) =
         raw(CastWire.frame(CastMessage(from, to, "urn:x-cast:com.google.cast.$namespace", text)))
