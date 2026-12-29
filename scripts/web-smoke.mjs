@@ -820,6 +820,9 @@ async function main() {
   await audiobookDashboard(s, evaluate, ids, { reset: () => { exceptions = []; }, first: () => exceptions[0] }, net);
   await podcasts(s, evaluate, ids, { reset: () => { exceptions = []; }, first: () => exceptions[0] });
   await podcastDashboard(s, evaluate, ids, { reset: () => { exceptions = []; }, first: () => exceptions[0] }, net);
+  exceptions = [];
+  await guideChecks({ s, base, evaluate, press, fail, net, exceptions: () => exceptions,
+    onEvent: (fn) => listeners.push((m) => { if (m.sessionId === sessionId) fn(m); }) });
   await liveMusicArchive(s, evaluate, ids, { reset: () => { exceptions = []; }, first: () => exceptions[0] });
   // Extras: Harbor Lights has a -trailer file and two extras folders, and Quiet
   // Street a theme.mp3 (scripts/dev-server.sh). None may become a title of its
@@ -1391,9 +1394,6 @@ async function main() {
     if (!del.ok) fail("subtitles delete", del.why);
   }
   await dlnaSettings(s, evaluate);
-  exceptions = [];
-  await guideChecks({ s, base, evaluate, press, fail, net, exceptions: () => exceptions,
-    onEvent: (fn) => listeners.push((m) => { if (m.sessionId === sessionId) fn(m); }) });
   await profilePicker(s, evaluate, () => exceptions, (v) => { exceptions = v; });
   await inviteLoop(s, evaluate, () => exceptions, (v) => { exceptions = v; });
   await invitedListening(s, evaluate, ids);
