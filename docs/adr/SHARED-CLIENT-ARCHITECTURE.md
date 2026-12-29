@@ -132,6 +132,7 @@ What it costs, plainly:
 - There will be a third app to build, test and keep up to date, in a second language.
 - Building it needs a Mac with Xcode. CI can use GitHub's macOS machines, which are [free for a public repo](https://docs.github.com/en/actions/reference/runners/github-hosted-runners).
 - Giving it to anyone else needs a paid Apple membership. The server and the Android apps would still need no account anywhere.
+- Updates of the build tools get slower. JetBrains [lists the versions](https://kotlinlang.org/docs/multiplatform/multiplatform-compatibility-guide.html) it tests each Kotlin release with. For 2.4.21 that is the Android Gradle plugin up to 9.3.1 and Gradle up to 9.7.0. This repo already has 9.5.0 and 9.8.2. The module builds with them, but a later update of either can break it before JetBrains supports that version. Then the update waits.
 - If the trial fails, or nobody uses the app, the module is work the Android apps did not need.
 
 ## The steps
