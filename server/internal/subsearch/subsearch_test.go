@@ -353,6 +353,44 @@ func TestQuotaExhaustedStopsDownloadsAndTheAutoPass(t *testing.T) {
 	_ = nv
 }
 
+// A quota known to be used up is a pause like any other: said once, when it
+// starts, however many passes find it so.
+func TestAUsedUpQuotaIsLoggedOnce(t *testing.T) {
+	e := newEnv(t)
+	var log strings.Builder
+	e.svc.Log = slog.New(slog.NewTextHandler(&log, nil))
+	e.fake.Remaining = 0
+	_, v := e.movie("The Film", "tt1234567", 200_000)
+	if _, err := e.svc.Search(context.Background(), v, []string{"en"}, false); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = e.svc.Download(context.Background(), v, 8000002, 0)
+	q := e.svc.Provider.LastQuota()
+	if !q.Known || q.Remaining > 0 || !q.ResetAt.After(e.now) {
+		t.Fatalf("the quota is not known to be used up: %+v", q)
+	}
+	if err := e.svc.InitAuto(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	said := func() int { return strings.Count(log.String(), "automatic subtitle fetch paused") }
+	for range 3 {
+		if _, err := e.svc.autoRound(context.Background()); err == nil {
+			t.Fatal("a pass with no quota left did not stop")
+		}
+		if n := said(); n != 1 {
+			t.Fatalf("said %d times:\n%s", n, log.String())
+		}
+	}
+	// Used up again the next day: said again.
+	e.now = q.ResetAt.Add(time.Minute)
+	e.fake.Remaining = 0
+	e.movie("New Film", "tt7654321", 200_000)
+	_, _ = e.svc.autoRound(context.Background())
+	if n := said(); n != 2 {
+		t.Fatalf("after the reset, said %d times in all, want 2:\n%s", n, log.String())
+	}
+}
+
 func TestAutoFetchOncePerNewVersionWithBackoff(t *testing.T) {
 	e := newEnv(t)
 	e.fake.NoIDResults = true
@@ -652,6 +690,7 @@ func TestOneRefusedFileDoesNotStopTheRest(t *testing.T) {
 	}{
 		{"one refused", map[int64]bool{1000001: true}, 2, 1, false},
 		{"two refused", map[int64]bool{1000001: true, 1000002: true}, 0, 1, true},
+		{"two refused with a download between them", map[int64]bool{1000001: true, 1000003: true}, 1, 2, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			e := newEnv(t)

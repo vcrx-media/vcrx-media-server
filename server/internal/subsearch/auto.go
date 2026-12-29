@@ -92,13 +92,20 @@ func (s *Service) RunAuto(ctx context.Context, interval time.Duration) {
 		case <-s.kick:
 		case <-t.C:
 		}
-		// A pause is logged once, when it starts.
-		if n, err := s.AutoPass(ctx); err != nil && !s.now().Before(s.pauseUntil) {
-			s.Log.Info("automatic subtitle fetch paused", "fetched", n, "why", err.Error())
-		} else if n > 0 {
-			s.Log.Info("automatic subtitle fetch", "fetched", n)
-		}
+		_, _ = s.autoRound(ctx)
 	}
+}
+
+// autoRound is one pass and what the log says of it. A pause is logged once,
+// when it starts.
+func (s *Service) autoRound(ctx context.Context) (int, error) {
+	n, err := s.AutoPass(ctx)
+	if err != nil && !s.now().Before(s.pauseUntil) {
+		s.Log.Info("automatic subtitle fetch paused", "fetched", n, "why", err.Error())
+	} else if n > 0 {
+		s.Log.Info("automatic subtitle fetch", "fetched", n)
+	}
+	return n, err
 }
 
 type candidate struct {
@@ -115,11 +122,13 @@ func (s *Service) AutoPass(ctx context.Context) (int, error) {
 	if !s.CanDownload() {
 		return 0, ErrOff
 	}
-	if q := s.Provider.LastQuota(); q.Known && q.Remaining <= 0 && q.ResetAt.After(s.now()) {
-		return 0, &opensubtitles.QuotaError{Quota: q}
-	}
 	if s.now().Before(s.pauseUntil) {
 		return 0, s.pauseWhy
+	}
+	if q := s.Provider.LastQuota(); q.Known && q.Remaining <= 0 && q.ResetAt.After(s.now()) {
+		err := &opensubtitles.QuotaError{Quota: q}
+		s.pause(err)
+		return 0, err
 	}
 	var after int64
 	var v string
@@ -166,7 +175,7 @@ func (s *Service) AutoPass(ctx context.Context) (int, error) {
 		}
 		if errors.Is(err, opensubtitles.ErrDownloadRefused) {
 			// The search and the login worked, so this may be about the one
-			// file. A second one in the same pass is about the account.
+			// file. A second one with no download between is about the account.
 			if refused++; refused > 1 {
 				s.pause(err)
 				return fetched, err
@@ -187,6 +196,7 @@ func (s *Service) AutoPass(ctx context.Context) (int, error) {
 		}
 		if result == "downloaded" {
 			fetched++
+			refused = 0
 		}
 		if err := s.recordAttempt(ctx, c, result); err != nil {
 			return fetched, err

@@ -424,6 +424,45 @@ func TestInspectSubtitleLooksAgain(t *testing.T) {
 	}
 }
 
+// A run that failed (a file caught mid-copy, a share that went away) says
+// nothing about the track, so it is soon asked again. A run that worked and
+// found no size, or ran out of time, is not.
+func TestAFailedLookAtASubtitleIsSoonForgotten(t *testing.T) {
+	tool := func(script string) string {
+		t.Helper()
+		path := filepath.Join(t.TempDir(), "tool")
+		if err := os.WriteFile(path, []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil { //nolint:gosec // a script to run
+			t.Fatal(err)
+		}
+		return path
+	}
+	for _, c := range []struct {
+		name, codec, script string
+		keep                time.Duration
+	}{
+		{"PGS, failed", pgsCodec, "exit 1", failedFor},
+		{"PGS, failed after some output", pgsCodec, "printf PG; exit 1", failedFor},
+		{"PGS, no size", pgsCodec, "exit 0", unsureFor},
+		{"PGS, out of time", pgsCodec, "exec sleep 30", unsureFor},
+		{"VobSub, failed", "dvd_subtitle", "exit 1", failedFor},
+		{"VobSub, no size", "dvd_subtitle", "echo N/A,N/A", unsureFor},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			path := tool(c.script)
+			s := New(path, path, 2, nil)
+			film := filepath.Join(t.TempDir(), "film.mkv")
+			if err := s.InspectSubtitle(context.Background(), burnOptions(film, Subtitle{Codec: c.codec, Index: 2}, 320, 180, 0)); err != nil {
+				t.Fatal(err)
+			}
+			f, ok := s.facts[film+"\x002"]
+			if left := time.Until(f.until); !ok || left > c.keep || left < c.keep/2 {
+				t.Errorf("kept for %v, want %v", left.Round(time.Second), c.keep)
+			}
+		})
+	}
+}
+
 // Reading where a sidecar starts gives up, so a file that does not answer does
 // not hold one of the few places for looking.
 func TestInspectSubtitleSidecarThatDoesNotAnswer(t *testing.T) {
