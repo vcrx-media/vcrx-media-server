@@ -45,6 +45,10 @@ func (s *Server) notFoundOr(w http.ResponseWriter, r *http.Request, err error) {
 		writeError(w, http.StatusNotFound, "not_found", "Not found.")
 		return
 	}
+	if errors.Is(err, auth.ErrInvalidToken) { // the sign-in ended while this request ran
+		writeSignInAgain(w)
+		return
+	}
 	s.internal(w, r, err)
 }
 
@@ -592,7 +596,7 @@ func (s *Server) startPlayback(w http.ResponseWriter, r *http.Request) {
 	}
 	ri := info(r)
 	sess := ri.Session
-	client := playback.Client{UserID: sess.User.ID, Username: sess.Name(), IsAdmin: sess.User.IsAdmin, AuthSessionID: sess.ID,
+	client := playback.Client{UserID: sess.User.ID, Username: sess.Name(), IsAdmin: sess.User.IsAdmin, SignIn: sess.Key,
 		DeviceID: sess.Device.ID, DeviceName: sess.Device.Name, DeviceModel: sess.Device.Model, Platform: sess.Device.Platform,
 		ClientName: sess.Device.Client, ClientVersion: sess.Device.ClientVersion, IP: ri.IP,
 		PrincipalKind: sess.Kind(), TokenID: sess.TokenID}

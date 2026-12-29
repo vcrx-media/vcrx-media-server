@@ -527,8 +527,9 @@ func (s *Server) liveTarget(w http.ResponseWriter, r *http.Request) (live.WatchT
 }
 
 // viewer is who is watching: one per signed-in device, so the same account on
-// a TV and a phone are two viewers of a pull.
-func viewer(r *http.Request) string { return strconv.FormatInt(info(r).Session.ID, 10) }
+// a TV and a phone are two viewers of a pull. It goes by the sign-in's key, as
+// the row id of one that ended is given to a later one. Never log it.
+func viewer(r *http.Request) string { return string(info(r).Session.Key[:]) }
 
 // liveLeave takes the caller off a channel's pull. The pull stops when its
 // last viewer leaves, so changing channel frees a stream at once instead of
