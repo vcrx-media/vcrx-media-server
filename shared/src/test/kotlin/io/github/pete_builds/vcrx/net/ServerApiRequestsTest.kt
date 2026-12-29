@@ -77,6 +77,16 @@ class ServerApiRequestsTest {
         assertEquals("http://192.168.1.20:3750/api/v1/peers/3/items/7/artwork/poster?width=480", api.artworkUrl(7, "poster", 480, peerId = 3))
     }
 
+    /** A page's author and series lists cover the whole library, so only the dashboard, which shows them, asks for them. */
+    @Test
+    fun onlyTheAudiobookDashboardAsksForTheAuthorAndSeriesLists() {
+        val api = api("""{"books":[],"total":0}""")
+        runBlocking { api.allAudiobooks(4, "added") }
+        assertEquals("/api/v1/audiobooks/libraries/4/books?sort=added&limit=500&offset=0&facets=0", lastPath())
+        runBlocking { api.audiobooks(4, "added", 20) }
+        assertEquals("/api/v1/audiobooks/libraries/4/books?sort=added&limit=20&offset=0", lastPath())
+    }
+
     /** The one body the TV encoded by hand; it now goes through the same helper, with the same bytes. */
     @Test
     fun aBooksPlaceIsSentAsJson() {
