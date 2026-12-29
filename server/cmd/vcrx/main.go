@@ -63,6 +63,7 @@ import (
 	"github.com/pete-builds/vcrx-media-server/server/internal/policy"
 	"github.com/pete-builds/vcrx-media-server/server/internal/preroll"
 	"github.com/pete-builds/vcrx-media-server/server/internal/probe"
+	"github.com/pete-builds/vcrx-media-server/server/internal/remote"
 	"github.com/pete-builds/vcrx-media-server/server/internal/remux"
 	"github.com/pete-builds/vcrx-media-server/server/internal/subsearch"
 	"github.com/pete-builds/vcrx-media-server/server/internal/subtitles"
@@ -580,6 +581,9 @@ func serve() error {
 	// polls with an unknown code, and ten wrong codes typed by an admin, per
 	// address per window.
 	srv.Invites, srv.Pairings, srv.PairLimiter = &invites.Store{DB: a.db}, &invites.Pairings{}, auth.NewLimiter(10, 15*time.Minute)
+	// Phones that control a TV: the pairings, the codes TVs show, and who is
+	// connected.
+	srv.Remotes, srv.RemoteCodes, srv.RemoteHub = &remote.Store{DB: a.db}, &remote.Codes{}, &remote.Hub{}
 	// Lent tapes; their expiry is swept with the devices' every minute.
 	srv.Loans = &loans.Store{DB: a.db, Invites: srv.Invites}
 	// Friends' servers: link with a server invite, stream from each other,

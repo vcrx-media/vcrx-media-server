@@ -32,6 +32,7 @@ import (
 	"github.com/pete-builds/vcrx-media-server/server/internal/notify"
 	"github.com/pete-builds/vcrx-media-server/server/internal/playback"
 	"github.com/pete-builds/vcrx-media-server/server/internal/preroll"
+	"github.com/pete-builds/vcrx-media-server/server/internal/remote"
 	"github.com/pete-builds/vcrx-media-server/server/internal/remux"
 	"github.com/pete-builds/vcrx-media-server/server/internal/subsearch"
 	"github.com/pete-builds/vcrx-media-server/server/internal/subtitles"
@@ -144,6 +145,11 @@ type Server struct {
 	Invites     *invites.Store
 	Pairings    *invites.Pairings
 	PairLimiter *auth.Limiter
+	// Remotes are the phones and browsers paired with TVs, RemoteCodes the
+	// codes TVs are showing, and RemoteHub who is connected (remote.go).
+	Remotes     *remote.Store
+	RemoteCodes *remote.Codes
+	RemoteHub   *remote.Hub
 	// Loans are lent tapes: one movie, on a printed card, for a day to a week.
 	Loans *loans.Store
 	// AllowedHosts are names, besides IP addresses and localhost, that a
@@ -205,7 +211,8 @@ const (
 	friendsServers
 	// accounts routes answer accounts and household profiles, never an
 	// invited device or a linked server: podcasts, which are a person's own
-	// subscriptions and make the server fetch what they type.
+	// subscriptions and make the server fetch what they type, and the phone
+	// remote (remote.go).
 	accounts
 )
 
@@ -367,7 +374,7 @@ func (s *Server) Routes() []route {
 		{"PUT", "/api/v1/admin/mdns", adminOnly, s.adminSetMDNS},
 		{"GET", "/api/v1/admin/items/{item_id}/subtitles", adminOnly, s.adminItemSubtitles},
 		{"DELETE", "/api/v1/admin/subtitles/{stream_id}", adminOnly, s.adminDeleteSubtitle},
-	}, append(append(append(s.musicRoutes(), s.audiobookRoutes()...), s.liveRoutes()...), append(s.podcastRoutes(), s.lmaRoutes()...)...)...)
+	}, append(append(append(s.musicRoutes(), s.audiobookRoutes()...), s.liveRoutes()...), append(append(s.podcastRoutes(), s.lmaRoutes()...), s.remoteRoutes()...)...)...)
 }
 
 // Handler builds the mux with middleware applied.
@@ -397,7 +404,7 @@ func nosniff(next http.Handler) http.Handler {
 // HTTPServer wraps Handler with timeouts that suit long range requests: no write
 // timeout, since a stream may run for hours, but bounded header reads.
 func (s *Server) HTTPServer(addr string) *http.Server {
-	return &http.Server{
+	hs := &http.Server{
 		Addr:              addr,
 		Handler:           s.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
@@ -405,4 +412,10 @@ func (s *Server) HTTPServer(addr string) *http.Server {
 		IdleTimeout:       120 * time.Second,
 		MaxHeaderBytes:    64 << 10,
 	}
+	if s.RemoteHub != nil {
+		// Event streams never finish by themselves. Ending them as shutdown
+		// starts leaves its grace period to the requests that do.
+		hs.RegisterOnShutdown(s.RemoteHub.Close)
+	}
+	return hs
 }

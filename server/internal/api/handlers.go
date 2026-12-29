@@ -315,6 +315,7 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 		s.internal(w, r, err)
 		return
 	}
+	s.dropRemote(info(r).Session.ID)
 	s.clearSessionCookie(w, r)
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -343,10 +344,13 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 		// hidden from it (#187). Other servers' files on the home network
 		// carry neither, so the apps hide Home network.
 		ContentLimited bool `json:"content_limited"`
+		// Remote: this server has the phone remote and the caller may use it.
+		Remote bool `json:"remote"`
 	}{userJSON: toUserJSON(sess.User), Kind: sess.Kind(), ContentLimited: !unrestricted(info(r).Policy)}
 	if s.podcastsOn() && sess.TokenID == 0 && !sess.Peer {
 		out.Podcasts, out.PodcastSearch = true, s.Podcasts.Service.Search
 	}
+	out.Remote = s.RemoteHub != nil && sess.TokenID == 0 && !sess.Peer
 	out.LiveMusicArchive = s.LMA != nil && sess.TokenID == 0 && !sess.Peer
 	if s.liveOn() && info(r).Policy.CanWatchLive() {
 		has, err := s.Live.Store.HasChannels(r.Context())
