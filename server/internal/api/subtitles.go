@@ -21,18 +21,19 @@ func (s *Server) subtitle(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	s.serveSubtitle(w, r, id, r.URL.Query().Get("format") == "vtt", 0)
+	s.serveSubtitle(w, r, id, 0, r.URL.Query().Get("format") == "vtt", 0)
 }
 
-// serveSubtitle serves track id if the caller may play its file. As WebVTT it
-// is moved by the caller's own subtitle delay and by shiftMs.
-func (s *Server) serveSubtitle(w http.ResponseWriter, r *http.Request, id int64, vtt bool, shiftMs int64) {
+// serveSubtitle serves track id if the caller may play its file. Unless of is
+// 0 the track must belong to that version: a scan can give its id to another
+// file's track, so the one query asks for both. As WebVTT it is moved by the caller's own subtitle delay and by shiftMs.
+func (s *Server) serveSubtitle(w http.ResponseWriter, r *http.Request, id, of int64, vtt bool, shiftMs int64) {
 	var versionID int64
 	var index sql.NullInt64
 	var codec, ext *string
 	var external, imageBased, downloaded bool
 	if err := s.DB.QueryRowContext(r.Context(), `SELECT version_id, stream_index, codec, external_path, is_external, is_image_based,
-			downloaded_id IS NOT NULL FROM media_streams WHERE id = ? AND kind = 'subtitle'`, id).Scan(&versionID, &index, &codec, &ext,
+			downloaded_id IS NOT NULL FROM media_streams WHERE id = ?1 AND kind = 'subtitle' AND (?2 = 0 OR version_id = ?2)`, id, of).Scan(&versionID, &index, &codec, &ext,
 		&external, &imageBased, &downloaded); err != nil {
 		writeError(w, http.StatusNotFound, "not_found", "Not found.")
 		return
