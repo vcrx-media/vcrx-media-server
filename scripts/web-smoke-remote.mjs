@@ -195,6 +195,11 @@ export async function phoneRemote({ s, evaluate, base, movie, fail, exceptions, 
     if (await page(`Number($('${label("Position")}').value)`) >= 5000) bad("the bar stands where the finger left it in the episode before");
     await evaluate(`const b = document.querySelector('${label("Position")}'); b.value = 6000; b.dispatchEvent(new Event("input")); b.dispatchEvent(new Event("change"));`);
     await dropped("a drag", "seek");
+    // The same when the finger was down but had not moved yet.
+    await evaluate(`document.querySelector('${label("Position")}').dispatchEvent(new Event("pointerdown"));`);
+    await turn();
+    await evaluate(`const b = document.querySelector('${label("Position")}'); b.value = 6000; b.dispatchEvent(new Event("input")); b.dispatchEvent(new Event("change"));`);
+    await dropped("a drag that began late", "seek");
     await evaluate(`document.querySelector('${label("Subtitles")}').dispatchEvent(new Event("pointerdown"));`);
     await turn();
     await evaluate(`const b = document.querySelector('${label("Subtitles")}'); b.value = "en"; b.dispatchEvent(new Event("change"));`);
