@@ -76,7 +76,7 @@ class AppUpdaterTest {
                 .body(if (isFile) apk.toResponseBody() else body.toResponseBody()).build()
         }.build()
         val api = ServerApi(client, { "http://192.168.1.20:3750" }, ApiJson, { null }) {}
-        return AppUpdater(api, "tv", "0.5.1", installer, memory, UpdateDownload(api, dir, open = disk), scope, now = { 1_000 })
+        return AppUpdater(api, "tv", "0.5.1", installer, memory, UpdateDownload(api, dir, open = { disk(it) }), scope, now = { 1_000 })
     }
 
     private suspend fun AppUpdater.end(): InstallStep = withTimeout(20_000) { step.first { it is InstallStep.Stopped || it == InstallStep.Idle } }
@@ -173,9 +173,14 @@ class AppUpdaterTest {
         coroutineContext[kotlinx.coroutines.Job]!!.children.forEach { it.join() }
         assertEquals(InstallStep.Idle, updater.step.value)
         assertEquals(0, installer.installed.size)
+        // Install works again. The steps go by faster than a watcher may see them, so the
+        // disk notes the one it is opened in, and the end is the end of the coroutine.
+        var during: InstallStep? = null
+        disk = { file -> file.outputStream().also { during = updater.step.value } }
         updater.install(file)
-        withTimeout(20_000) { updater.step.first { it is InstallStep.Downloading } }
-        assertEquals("and Install works again", InstallStep.Idle, updater.end())
+        coroutineContext[kotlinx.coroutines.Job]!!.children.forEach { it.join() }
+        assertTrue("$during", during is InstallStep.Downloading)
+        assertEquals(InstallStep.Idle, updater.step.value)
         assertEquals(1, installer.installed.size)
     }
 

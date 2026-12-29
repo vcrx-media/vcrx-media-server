@@ -10,9 +10,10 @@ import java.io.IOException
 import java.io.OutputStream
 import java.net.ProtocolException
 import java.security.MessageDigest
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
-import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
 import okhttp3.MediaType
 import okhttp3.OkHttpClient
@@ -121,14 +122,24 @@ class UpdateDownloadTest {
         assertEquals(0, dir.listFiles()!!.size)
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun leavingTheScreenDeletesTheHalfFile() = runBlocking {
-        val started = CompletableDeferred<Unit>()
-        val slow = api(ByteArray(0)) { Thread.sleep(5); 0L }
-        val job = async { UpdateDownload(slow, dir, open = { f -> f.outputStream().also { started.complete(Unit) } }).fetch(file) }
-        started.await()
-        assertTrue(File(dir, "update.apk").exists())
-        job.cancelAndJoin()
+        val half = CompletableDeferred<Unit>()
+        val left = CompletableDeferred<Unit>()
+        // Half of the file arrives, and nothing more until the person has left.
+        val slow = api(apk.copyOf(apk.size / 2)) {
+            half.complete(Unit)
+            runBlocking { left.await() }
+            -1L
+        }
+        val job = async { UpdateDownload(slow, dir).fetch(file) }
+        half.await()
+        assertTrue(File(dir, "update.apk").length() > 0)
+        job.cancel()
+        left.complete(Unit)
+        job.join()
+        assertTrue("it ended because the person left", job.isCancelled && job.getCompletionExceptionOrNull() is CancellationException)
         assertEquals(0, dir.listFiles()!!.size)
     }
 
