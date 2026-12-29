@@ -242,6 +242,10 @@ class ServerApi(
     suspend fun peerChildren(peerId: Long, itemId: Long): List<Item> =
         get("${apiBase(peerId)}/items/$itemId/children", ItemsResponse.serializer()).items
 
+    /** Lets a Cast device play the open session [sessionId], which this sign-in started. An older server answers 404. */
+    suspend fun castTicket(sessionId: String): CastTicket =
+        send(Request.Builder().url(url("/api/v1/playback/sessions/$sessionId/cast")).post(EMPTY_BODY).build(), CastTicket.serializer())
+
     /** For a converted session: where a stream asked for at [positionMs] starts, and its URL. */
     suspend fun convertedStart(seekPath: String, positionMs: Long): ConvertedStart {
         val url = url(seekPath).newBuilder().setQueryParameter("position_ms", positionMs.coerceAtLeast(0).toString()).build()
