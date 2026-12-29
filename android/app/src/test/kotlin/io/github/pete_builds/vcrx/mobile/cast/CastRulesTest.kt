@@ -49,6 +49,16 @@ class CastRulesTest {
         assertTrue(CastProfiles.of("Chromecast Ultra").videoCodecs.any { it.codec == "hevc" })
     }
 
+    /** The phone cannot see whether the TV shows HDR, so no model is asked to: the server converts it. */
+    @Test
+    fun noModelIsSentHdr() {
+        for (model in listOf("Some new TV", "Chromecast Ultra", "Google TV Streamer", "Google Nest Hub", "Google Nest Hub Max")) {
+            val p = CastProfiles.of(model)
+            assertEquals(model, emptyList<String>(), p.hdrTypes)
+            for (v in p.videoCodecs) assertEquals("$model ${v.codec}", 8 to false, v.maxBitDepth to v.profiles.any { "10" in it })
+        }
+    }
+
     /** The phone's and the TV's own requests must not carry the Cast fields: an older server refuses them. */
     @Test
     fun onlyACastDeviceSendsTheCastFields() {
@@ -122,6 +132,17 @@ class CastRulesTest {
         reports.onSeek(20_000, 40_000)
         reports.on(CastState(Phase.Playing, 40_000, 30_000), 30_000)
         assertEquals(listOf("start" to 105_000L, "progress" to 115_000L, "pause" to 120_000L, "seek" to 140_000L, "resume" to 140_000L), sent())
+    }
+
+    @Test
+    fun newsBeforeAnythingPlaysIsNotAStop() {
+        reports.on(CastState(Phase.Ready, volume = 0.5), 0)
+        reports.on(CastState(Phase.Ready, volume = 0.7), 0)
+        assertEquals(emptyList<Any>(), sent())
+        // The stop that is one still counts.
+        reports.on(CastState(Phase.Playing, 5_000, 0), 0)
+        reports.on(CastState(Phase.Ready), 2_000)
+        assertEquals(listOf("start" to 105_000L, "stop" to 107_000L), sent())
     }
 
     @Test

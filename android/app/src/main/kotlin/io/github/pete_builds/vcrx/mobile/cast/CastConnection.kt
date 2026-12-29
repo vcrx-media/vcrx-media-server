@@ -15,6 +15,7 @@ import kotlin.random.Random
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -72,6 +73,9 @@ class CastConnection private constructor(private val socket: Socket, private val
 
     @Volatile private var media: Int? = null
 
+    /** The load the device has not answered yet. Until it does, what it says is still about the film before. */
+    @Volatile private var loading: Int? = null
+
     /** Identifies this phone to the player among other senders. */
     private val sender = "sender-" + Random.nextInt(1, 1_000_000)
 
@@ -93,6 +97,8 @@ class CastConnection private constructor(private val socket: Socket, private val
             val left = players(status).firstOrNull { it.session == session } ?: throw CastException("The Cast device has stopped playing.")
             follow(left)
             ask(left.transport, MEDIA) { put("type", "GET_STATUS") }
+            // The player is still open, but what it played is over: there is nothing to take up.
+            if (current.value.phase == CastState.Phase.Connecting) throw CastException("The Cast device has stopped playing.")
             return
         }
         opened = CompletableDeferred()
@@ -116,12 +122,18 @@ class CastConnection private constructor(private val socket: Socket, private val
     val session: String? get() = player?.session
 
     override suspend fun load(media: CastMedia) {
+        val request = ids.incrementAndGet()
+        loading = request
         this.media = null
         current.update { CastState(CastState.Phase.Buffering, media.positionMs, clock(), media.durationMs, it.volume) }
-        command("LOAD", needsMedia = false) {
-            put("media", media.information())
-            put("autoplay", true)
-            put("currentTime", media.positionMs / 1000.0)
+        try {
+            command("LOAD", needsMedia = false, request) {
+                put("media", media.information())
+                put("autoplay", true)
+                put("currentTime", media.positionMs / 1000.0)
+            }
+        } finally {
+            if (loading == request) loading = null
         }
     }
 
@@ -161,20 +173,19 @@ class CastConnection private constructor(private val socket: Socket, private val
         failWaiting(CastException(GONE))
     }
 
-    private suspend fun command(type: String, needsMedia: Boolean = true, fields: JsonObjectBuilder.() -> Unit = {}) {
+    private suspend fun command(type: String, needsMedia: Boolean = true, request: Int = ids.incrementAndGet(), fields: JsonObjectBuilder.() -> Unit = {}) {
         val p = player ?: throw CastException(GONE)
-        val id = media
-        if (needsMedia && id == null) throw CastException("The Cast device is not playing anything.")
-        ask(p.transport, MEDIA) {
+        val session = media
+        if (needsMedia && session == null) throw CastException("The Cast device is not playing anything.")
+        ask(p.transport, MEDIA, id = request) {
             put("type", type)
-            if (needsMedia) put("mediaSessionId", id)
+            if (needsMedia) put("mediaSessionId", session)
             fields()
         }
     }
 
-    private suspend fun ask(to: String, namespace: String, waitMs: Long = times.answerMs, fields: JsonObjectBuilder.() -> Unit): JsonObject {
+    private suspend fun ask(to: String, namespace: String, waitMs: Long = times.answerMs, id: Int = ids.incrementAndGet(), fields: JsonObjectBuilder.() -> Unit): JsonObject {
         if (current.value.phase.over) throw CastException(current.value.message ?: GONE)
-        val id = ids.incrementAndGet()
         val answer = CompletableDeferred<JsonObject>()
         waiting[id] = answer
         try {
@@ -257,6 +268,9 @@ class CastConnection private constructor(private val socket: Socket, private val
     }
 
     private fun media(type: String, body: JsonObject) {
+        val answers = (body["requestId"] as? JsonPrimitive)?.intOrNull
+        fun isOfTheFilmBefore() = loading.let { it != null && it != answers }
+        if (isOfTheFilmBefore()) return
         if (type == "LOAD_FAILED") current.update { it.copy(phase = CastState.Phase.Failed, message = CANNOT_PLAY) }
         if (type != "MEDIA_STATUS") return
         val status = (body["status"] as? JsonArray)?.firstOrNull() as? JsonObject ?: return
@@ -279,9 +293,12 @@ class CastConnection private constructor(private val socket: Socket, private val
             else -> return
         }
         current.update {
+            // Asked again here: a load may have begun since, and its state must not be written over.
+            if (isOfTheFilmBefore()) return
             it.copy(
                 phase = phase,
-                positionMs = status.number("currentTime")?.let(::milliseconds) ?: it.positionAt(clock()),
+                // At an end the place is where it last was: a device then says 0.
+                positionMs = status.number("currentTime")?.takeIf { !idle }?.let(::milliseconds) ?: it.positionAt(clock()),
                 atMs = clock(),
                 message = if (phase == CastState.Phase.Failed) CANNOT_PLAY else null,
             )
@@ -333,22 +350,28 @@ class CastConnection private constructor(private val socket: Socket, private val
 
         /** For tests too, with any [socket]. */
         internal suspend fun over(clock: () -> Long, session: String? = null, times: Times = Times(), socket: () -> Socket): CastConnection {
-            val connected = withContext(Dispatchers.IO) {
-                try {
-                    socket().apply { soTimeout = times.silenceMs }
-                } catch (e: IOException) {
-                    throw CastException("The Cast device could not be reached.", e)
-                }
-            }
-            val connection = CastConnection(connected, clock, times)
+            // Kept from the moment it is made: a cancel in between drops what the block returns.
+            var made: Socket? = null
             var done = false
             try {
-                connection.start()
-                connection.open(session)
-                done = true
-                return connection
+                withContext(Dispatchers.IO) {
+                    try {
+                        socket().also { made = it }.soTimeout = times.silenceMs
+                    } catch (e: IOException) {
+                        throw CastException("The Cast device could not be reached.", e)
+                    }
+                }
+                val connection = CastConnection(made!!, clock, times)
+                try {
+                    connection.start()
+                    connection.open(session)
+                    done = true
+                    return connection
+                } finally {
+                    if (!done) connection.close()
+                }
             } finally {
-                if (!done) connection.close()
+                if (!done) withContext(NonCancellable + Dispatchers.IO) { runCatching { made?.close() } }
             }
         }
 
