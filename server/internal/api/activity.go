@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -110,6 +112,13 @@ func (g *streamRegistry) remove(session string, cancel *context.CancelFunc) {
 	if g.converted[session] == cancel {
 		delete(g.converted, session)
 	}
+}
+
+// sessions lists the playback sessions with an open response.
+func (g *streamRegistry) sessions() []string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return slices.Collect(maps.Keys(g.open))
 }
 
 // cancel stops every open response for a session and reports how many there were.

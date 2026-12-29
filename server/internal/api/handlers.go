@@ -309,6 +309,18 @@ func clip(s string, n int) string {
 	return s
 }
 
+// endSignIn ends a sign-in on purpose, and with it what that device plays and
+// its part in remote control.
+func (s *Server) endSignIn(ctx context.Context, session auth.SessionKey) error {
+	open, err := s.Auth.Logout(ctx, session)
+	if err != nil {
+		return err
+	}
+	s.cutStreams(open)
+	s.dropRemote(session)
+	return nil
+}
+
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 	if sess := info(r).Session; sess.TokenID != 0 {
 		// An invited device has no password to sign back in with: signing
@@ -318,11 +330,10 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if err := s.Auth.Logout(r.Context(), info(r).Session.Key); err != nil {
+	if err := s.endSignIn(r.Context(), info(r).Session.Key); err != nil {
 		s.internal(w, r, err)
 		return
 	}
-	s.dropRemote(info(r).Session.Key)
 	s.clearSessionCookie(w, r)
 	w.WriteHeader(http.StatusNoContent)
 }

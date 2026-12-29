@@ -368,12 +368,18 @@ func (s *Server) cutStreams(sessions []string) int {
 }
 
 // CutExpiredDevices stops the open streams of devices whose token has expired:
-// the next request is refused anyway, and this ends a film already playing.
+// the next request is refused anyway, and this ends a film already playing. It
+// also cuts what a command (`vcrx user passwd`) ended without this server.
 // The server runs it every minute.
 func (s *Server) CutExpiredDevices(ctx context.Context) int {
 	// Lent tapes first, so a borrower's film ends with "Be kind, rewind."
 	// rather than the plain expired-invite message.
 	n := 0
+	for _, id := range s.streams.sessions() {
+		if _, ended := s.Playback.Terminated(ctx, id); ended {
+			n += s.cutStreams([]string{id})
+		}
+	}
 	if s.Loans != nil {
 		due, err := s.Loans.SweepExpired(ctx)
 		if err != nil {

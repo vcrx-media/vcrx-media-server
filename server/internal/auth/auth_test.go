@@ -88,7 +88,7 @@ func TestLoginTokenLifecycle(t *testing.T) {
 	if _, err := s.Authenticate(ctx, tok+"x", "ip"); !errors.Is(err, ErrInvalidToken) {
 		t.Fatalf("tampered token: %v", err)
 	}
-	if err := s.Logout(ctx, sess.Key); err != nil {
+	if _, err := s.Logout(ctx, sess.Key); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.Authenticate(ctx, tok, "ip"); !errors.Is(err, ErrInvalidToken) {
@@ -112,7 +112,8 @@ func TestNothingIsWrittenToASignInThatGotTheSameID(t *testing.T) {
 			if _, err := s.DB.Exec(strings.ReplaceAll(taken, "100", strconv.FormatInt(gone.ID, 10))); err != nil {
 				return err
 			}
-			return s.Logout(ctx, gone.Key)
+			_, err = s.Logout(ctx, gone.Key)
+			return err
 		},
 		"an invited device signing in": func(s *Store, guest, token int64) error {
 			if _, err := s.DB.Exec(`CREATE TRIGGER t AFTER INSERT ON auth_sessions BEGIN ` + strings.ReplaceAll(taken, "100", "NEW.id") + ` END`); err != nil {

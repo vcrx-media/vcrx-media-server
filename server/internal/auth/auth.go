@@ -230,8 +230,9 @@ func (s *Store) SetPassword(ctx context.Context, userID int64, password string) 
 	if _, err := tx.ExecContext(ctx, `UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?`, hash, db.NowMs(), userID); err != nil {
 		return err
 	}
-	// A password change signs out every device.
-	if _, err := tx.ExecContext(ctx, `DELETE FROM auth_sessions WHERE user_id = ?`, userID); err != nil {
+	// A password change signs out every device. It is made by a command, so the
+	// server finds out about the playbacks this ends within a minute.
+	if _, err := endSignIns(ctx, tx, `user_id = ?`, userID, "This account's password was changed.", "password change"); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -468,10 +469,18 @@ func (s *Store) session(ctx context.Context, key SessionKey) (seen, error) {
 }
 
 // Logout ends a sign-in, found by its key as every write to one is: by now its
-// id may be another's.
-func (s *Store) Logout(ctx context.Context, session SessionKey) error {
-	_, err := s.DB.ExecContext(ctx, `DELETE FROM auth_sessions WHERE token_hash = ?`, session[:])
-	return err
+// id may be another's. It returns the playbacks that ended with it.
+func (s *Store) Logout(ctx context.Context, session SessionKey) ([]string, error) {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	open, err := endSignIns(ctx, tx, `token_hash = ?`, session[:], "This device was signed out.", "sign-out")
+	if err != nil {
+		return nil, err
+	}
+	return open, tx.Commit()
 }
 
 // PurgeExpired deletes expired sessions.

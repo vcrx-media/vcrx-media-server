@@ -361,8 +361,9 @@ paths:
     post:
       operationId: logout
       summary: >-
-        Revoke the token used for this request. On an invited device this gives the invite up: the device is
-        revoked and needs a new invite.
+        Revoke the token used for this request, and stop the films, extras, music and audiobooks that are
+        still being sent under it. On an invited device this gives the invite up: the device is revoked and
+        needs a new invite.
       responses:
         "204": { description: Logged out }
   /api/v1/me:
