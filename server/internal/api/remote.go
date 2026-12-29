@@ -8,7 +8,6 @@ import (
 
 	"github.com/pete-builds/vcrx-media-server/server/internal/auth"
 	"github.com/pete-builds/vcrx-media-server/server/internal/catalog"
-	"github.com/pete-builds/vcrx-media-server/server/internal/household"
 	"github.com/pete-builds/vcrx-media-server/server/internal/remote"
 )
 
@@ -71,12 +70,8 @@ func (s *Server) remotePair(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "same_device", "Enter this code on your phone, not on the TV.")
 		return
 	}
-	theirs, err := s.Household.Get(r.Context(), tv.UserID)
-	can := noReach
-	if err == nil {
-		can, err = s.reachOf(r.Context(), ri.Session.User.ID, remote.End{UserID: tv.UserID, IsAdmin: theirs.IsAdmin})
-	}
-	if err != nil && !errors.Is(err, household.ErrNotFound) {
+	can, err := s.reachOf(r.Context(), ri.Session.User.ID, tv.UserID)
+	if err != nil {
 		s.internal(w, r, err)
 		return
 	}

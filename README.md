@@ -112,6 +112,7 @@ Adding users, backups, updates, building from source and the optional services (
 |---|---|
 | [Installing and running](docs/INSTALL.md) | Setup, users and access, the CLI, configuration, backups and restore, updating, optional services |
 | [Features](docs/FEATURES.md) | The web app, playback, Home, music, audiobooks, collections, overlays, trailers, Skip Intro, activity and notifications |
+| [What should we watch?](docs/RECOMMENDATIONS.md) | How picks are chosen, and what stays private when picking together |
 | [Security and privacy](docs/SECURITY-AND-PRIVACY.md) | Sign-in, invites, linked servers, and exactly what leaves your network |
 | [Internet access](docs/INTERNET-ACCESS.md) | Reaching VCRX from outside your home through Caddy |
 | [Playback compatibility](docs/PLAYBACK-COMPATIBILITY.md) | What happens to each kind of file on each kind of client, and what has been tested |

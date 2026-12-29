@@ -44,6 +44,13 @@ func TestRemoteBrowsingNeedsAllTheTVShows(t *testing.T) {
 	t.Parallel()
 	f := newRemoteFixture(t)
 	f.profile(map[string]any{"name": "Sam"})
+	household := func(user string, in bool) {
+		t.Helper()
+		if _, err := f.db.Exec(`UPDATE users SET household = ? WHERE username = ?`, in, user); err != nil {
+			t.Fatal(err)
+		}
+	}
+	household("friend", true)
 	f.limits("Sam", admin.UserPolicy{}, "Movies", "TV")
 	f.limits("friend", admin.UserPolicy{}, "Movies", "TV")
 	phone := f.signIn("friend", "Phone")
@@ -70,7 +77,7 @@ func TestRemoteBrowsingNeedsAllTheTVShows(t *testing.T) {
 		for _, d := range list.Devices {
 			can := " " + strings.Join(d.Can, " ") + " "
 			if d.ID == id && (strings.Contains(can, " key ") != ok || strings.Contains(can, " text ") != ok ||
-				!strings.Contains(can, " open ") || !strings.Contains(can, " seek ") || !strings.Contains(can, " volume ")) {
+				!strings.Contains(can, " open ") || !strings.Contains(can, " pause ") || !strings.Contains(can, " volume ")) {
 				t.Errorf("%s: can is %s", what, can)
 			}
 		}
@@ -79,13 +86,12 @@ func TestRemoteBrowsingNeedsAllTheTVShows(t *testing.T) {
 		}
 	}
 	browse("equal libraries", phone, sam, true)
-	browse("every library there is, on an admin's TV", phone, den, true)
+	browse("every library there is, on an admin's TV with its Activity", phone, den, false)
 	browse("own TV", phone, own, true)
 	browse("an admin", f.adminTok, adminOnSam, true)
 
 	f.limits("friend", admin.UserPolicy{}, "Movies")
 	browse("fewer libraries", phone, sam, false)
-	browse("fewer libraries than an admin", phone, den, false)
 	browse("own TV with fewer libraries", phone, own, true)
 
 	res := "1080p"
@@ -93,11 +99,40 @@ func TestRemoteBrowsingNeedsAllTheTVShows(t *testing.T) {
 	browse("a lower resolution limit", phone, sam, false)
 	f.limits("Sam", admin.UserPolicy{MaxResolution: &res}, "Movies", "TV")
 	browse("the same resolution limit", phone, sam, true)
+	lower := "720p"
+	f.limits("friend", admin.UserPolicy{MaxResolution: &lower}, "Movies", "TV")
+	browse("two limits, the phone's lower", phone, sam, false)
+
+	// What has a permission of its own: IPTV, and the household's friends' servers.
+	f.limits("friend", admin.UserPolicy{}, "Movies", "TV")
+	f.limits("Sam", admin.UserPolicy{AllowLiveTV: true}, "Movies", "TV")
+	browse("no IPTV, on a TV with it", phone, sam, false)
+	f.limits("friend", admin.UserPolicy{AllowLiveTV: true}, "Movies", "TV")
+	browse("IPTV on both", phone, sam, true)
+	browse("all but Activity, on an admin's TV", phone, den, false)
+	household("friend", false)
+	browse("outside the household, on its TV", phone, sam, false)
+	household("pete", false)
+	browse("an admin outside the household, on its TV", f.adminTok, adminOnSam, false)
+	household("Sam", false)
+	browse("nobody in the household", phone, sam, true)
+	household("pete", true)
 
 	f.limits("friend", admin.UserPolicy{DenyLabels: []string{"Horror"}}, "Movies", "TV")
 	f.refused("denied labels", f.command(phone, sam, map[string]any{"type": "pause", "playback_id": "p1"}), 404, "not_paired")
 	f.refused("denied labels, pairing", f.call("POST", "/api/v1/remote/pair", phone, map[string]any{"code": samTV.code()}), 403, "profile_not_allowed")
 	browse("own TV with denied labels", phone, own, true)
+
+	// The same cap is not the same view: a kid's also hides unrated episodes.
+	rating := "PG"
+	f.limits("Sam", admin.UserPolicy{MaxContentRating: &rating}, "Movies", "TV")
+	f.limits("friend", admin.UserPolicy{MaxContentRating: &rating}, "Movies", "TV")
+	if _, err := f.db.Exec(`UPDATE users SET kid = 1 WHERE username = 'friend'`); err != nil {
+		t.Fatal(err)
+	}
+	f.refused("a kid under the TV's own cap", f.call("POST", "/api/v1/remote/pair", phone, map[string]any{"code": samTV.code()}), 403, "profile_not_allowed")
+	f.limits("friend", admin.UserPolicy{}, "Movies", "TV")
+	f.refused("a kid with no cap", f.call("POST", "/api/v1/remote/pair", phone, map[string]any{"code": samTV.code()}), 403, "profile_not_allowed")
 }
 
 // The database gives a deleted sign-in's id to the next one.

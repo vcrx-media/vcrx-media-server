@@ -211,8 +211,8 @@ const (
 	friendsServers
 	// accounts routes answer accounts and household profiles, never an
 	// invited device or a linked server: podcasts, which are a person's own
-	// subscriptions and make the server fetch what they type, and the phone
-	// remote (remote.go).
+	// subscriptions and make the server fetch what they type, a profile's
+	// choice to share picks, and the phone remote (remote.go).
 	accounts
 )
 
@@ -253,6 +253,13 @@ func (s *Server) Routes() []route {
 		{"GET", "/api/v1/layout/home", signedIn, s.homeLayout},
 		{"PUT", "/api/v1/layout/home", signedIn, s.setHomeLayout},
 		{"DELETE", "/api/v1/layout/home", signedIn, s.resetHomeLayout},
+		// What should we watch? (picks.go)
+		{"GET", "/api/v1/picks/options", signedIn, s.picksOptions},
+		{"POST", "/api/v1/picks", signedIn, s.picks},
+		{"GET", "/api/v1/picks/dismissed", signedIn, s.dismissedPicks},
+		{"PUT", "/api/v1/picks/dismissed/{item_id}", signedIn, s.dismissPick},
+		{"DELETE", "/api/v1/picks/dismissed/{item_id}", signedIn, s.undismissPick},
+		{"PUT", "/api/v1/me/shared-picks", accounts, s.setSharedPicks},
 		{"GET", "/api/v1/libraries", signedIn, s.libraries},
 		{"GET", "/api/v1/libraries/{library_id}/items", signedIn, s.libraryItems},
 		{"GET", "/api/v1/libraries/{library_id}/collections", signedIn, s.libraryCollections},

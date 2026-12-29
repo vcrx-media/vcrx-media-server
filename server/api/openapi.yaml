@@ -480,6 +480,81 @@ paths:
       responses:
         "200": { description: The layout now in effect, content: { application/json: { schema: { $ref: "#/components/schemas/HomeLayout" } } } }
 
+  /api/v1/picks/options:
+    get:
+      operationId: getPicksOptions
+      summary: >-
+        What a "What should we watch?" screen offers this caller: the genres and decades of titles they may see, and
+        the household profiles that agreed to be included. people is empty and sharing null outside the household.
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/PicksOptions" } } } }
+  /api/v1/picks:
+    post:
+      operationId: getPicks
+      summary: >-
+        A few titles to watch, chosen on this server from its own data, each with why. Every pick passes the policy of
+        the caller and of everyone in with. Reads the caller's own history only, never another person's. Changes
+        nothing. The same request, seed, library and history give the same answer.
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/PicksRequest" } } }
+      responses:
+        "200": { description: The picks. None is an answer too; see empty., content: { application/json: { schema: { $ref: "#/components/schemas/Picks" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "403":
+          description: "not_household: only a household member may include others. not_sharing: someone in with has not agreed, or is not in the household."
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+  /api/v1/picks/dismissed:
+    get:
+      operationId: listDismissedPicks
+      summary: The titles the caller dismissed from their picks, newest first, at most 200.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/ItemSummary" } }
+  /api/v1/picks/dismissed/{item_id}:
+    put:
+      operationId: dismissPick
+      summary: Keep a movie or show, and its other copies, out of the caller's own picks.
+      parameters: [{ $ref: "#/components/parameters/ItemID" }]
+      responses:
+        "204": { description: Dismissed }
+        "404": { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: undismissPick
+      summary: Let a dismissed title back into the caller's picks.
+      parameters: [{ $ref: "#/components/parameters/ItemID" }]
+      responses:
+        "204": { description: Not dismissed }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/v1/me/shared-picks:
+    put:
+      operationId: setSharedPicks
+      summary: >-
+        Whether other household members may include the caller when they ask what to watch together. Off until set.
+        Household members only.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [shared]
+              properties:
+                shared: { type: boolean }
+      responses:
+        "204": { description: Saved }
+        "400": { $ref: "#/components/responses/Error" }
+        "403":
+          description: "ask_admin: a kid's profile's is set by an admin. not_household or accounts_only: not a household member."
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
   /api/v1/libraries:
     get:
       operationId: listLibraries
@@ -1341,6 +1416,7 @@ paths:
                 household: { type: boolean }
                 kid: { type: boolean, description: Admins cannot be kids. Turning it on with no ceiling set sets PG. }
                 max_content_rating: { type: string, enum: ["", G, PG, PG-13, R, NC-17], description: '"" removes the ceiling.' }
+                shared_picks: { type: boolean, description: "For a kid's profile only: whether others may include it in their picks. Anyone else decides for themselves." }
       responses:
         "204": { description: Saved }
         "400": { $ref: "#/components/responses/Error" }
@@ -4596,6 +4672,7 @@ components:
             managed: { type: boolean, description: No password; reached only by switching. }
             disabled: { type: boolean }
             max_content_rating: { type: string, description: '"" for no ceiling.' }
+            shared_picks: { type: boolean, description: Others may include it when they ask what to watch together. }
     ProfileInput:
       type: object
       required: [name]
@@ -4922,6 +4999,84 @@ components:
         library_id: { type: [integer, "null"], description: "Set on a library's Recently Added row." }
         see_all: { type: boolean, description: "Whether GET /api/v1/rows/{row_id} offers more." }
         items: { type: array, items: { $ref: "#/components/schemas/ItemSummary" } }
+    PicksRequest:
+      type: object
+      description: Every field is optional; {} asks for anything.
+      properties:
+        mood: { type: string, enum: ["", funny, relaxing, exciting, emotional, suspenseful, thought_provoking, nostalgic, surprise] }
+        audience: { type: string, enum: ["", solo, two, family, friends, kids], description: "kids offers only titles and episodes rated PG or milder, for every caller. family leaves out anything rated above PG-13." }
+        max_minutes: { type: integer, minimum: 0, maximum: 1440, description: "Every pick, or the episode to play, is shorter than this. 0 for any length. Never dropped." }
+        kind: { type: string, enum: ["", movie, episode] }
+        genre: { type: string, description: One of PicksOptions.genres. }
+        min_rating: { type: number, minimum: 0, maximum: 10 }
+        decade: { type: integer, description: "First year of a decade: 1990 for 1990 to 1999. 0 for any." }
+        seen: { type: string, enum: ["", unwatched, again], description: "By the caller's own history: titles not watched, or ones they finished." }
+        hide_recent: { type: boolean, description: Leave out titles the caller watched in the last 30 days. }
+        unfinished: { type: boolean, description: "Only the next film of a series, or episode of a show, the caller has started." }
+        with: { type: array, maxItems: 10, items: { type: integer }, description: Other profiles watching, from PicksOptions.people. }
+        seed: { type: [integer, "null"], description: Repeats an answer. Leave out for a new shuffle; the answer says which seed it used. }
+        exclude: { type: array, maxItems: 1000, items: { type: integer }, description: "Item ids already shown, for a fresh set. Their other copies are left out too." }
+        limit: { type: integer, minimum: 1, maximum: 12, default: 3 }
+    Picks:
+      type: object
+      required: [seed, picks, relaxed, more]
+      properties:
+        seed: { type: integer }
+        picks: { type: array, items: { $ref: "#/components/schemas/Pick" } }
+        relaxed:
+          type: array
+          description: Choices dropped because nothing fitted them all, with a sentence to show. Access, the audience, the time limit and dismissed titles are never dropped.
+          items:
+            type: object
+            required: [choice, text]
+            properties:
+              choice: { type: string, enum: [decade, min_rating, hide_recent, mood, genre, unfinished, seen, kind] }
+              text: { type: string }
+        more: { type: boolean, description: Another request that excludes these too would find others. }
+        empty: { type: string, enum: [ran_out, time, audience, dismissed, together, nothing], description: "Why there are no picks. ran_out: every title that fits is in exclude, so start again without it." }
+        message: { type: string, description: The same as a sentence to show. }
+    Pick:
+      type: object
+      required: [item, episode, genres, reasons, confidence]
+      properties:
+        item: { $ref: "#/components/schemas/ItemSummary" }
+        episode: { oneOf: [{ $ref: "#/components/schemas/ItemSummary" }, { type: "null" }], description: "For a show, the episode to play: the caller's next one. Null for a movie." }
+        overview: { type: string }
+        genres: { type: array, items: { type: string } }
+        reasons:
+          type: array
+          description: Why it was picked, the strongest first, at most three.
+          items:
+            type: object
+            required: [kind, text]
+            properties:
+              kind: { type: string, enum: [audience, next, again, started, mood, alike, rating, time, unknown, new] }
+              text: { type: string }
+        confidence: { type: string, enum: [high, medium, low], description: "How much is known of its genres, rating and running time: all, all but one, or less." }
+    PicksOptions:
+      type: object
+      required: [genres, decades, people, sharing]
+      properties:
+        genres: { type: array, items: { type: string } }
+        decades: { type: array, items: { type: integer }, description: "First years, newest first." }
+        people:
+          type: array
+          items:
+            type: object
+            required: [id, name, kid, color, avatar_url]
+            properties:
+              id: { type: integer }
+              name: { type: string }
+              kid: { type: boolean }
+              color: { type: string }
+              avatar_url: { type: [string, "null"] }
+        sharing:
+          type: [object, "null"]
+          description: Whether others may include the caller, and whether the caller may change it (an admin does for a kid's profile).
+          required: [on, can_change]
+          properties:
+            on: { type: boolean }
+            can_change: { type: boolean }
     HomeLayoutRow:
       type: object
       required: [key, title, description, enabled]

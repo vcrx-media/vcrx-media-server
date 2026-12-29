@@ -29,12 +29,10 @@ const (
 // reachOf decides what a controller signed in as one user may do with a TV
 // signed in as another, however they came to be paired. A kid's profile, or
 // one with a rating cap or label rules, controls only its own: through an
-// adult's TV it would reach everything the adult may watch. One that merely has
-// fewer libraries, or a lower resolution limit that hides titles, plays and
-// pauses but does not browse. It is asked again on every command, so an
-// account made a kid's loses its TVs at once.
-func (s *Server) reachOf(ctx context.Context, controller int64, tv remote.End) (reach, error) {
-	if controller == tv.UserID {
+// adult's TV it would reach everything the adult may watch. It is asked again
+// on every command, so an account made a kid's loses its TVs at once.
+func (s *Server) reachOf(ctx context.Context, controller, tv int64) (reach, error) {
+	if controller == tv {
 		return fullReach, nil
 	}
 	c, err := s.Household.Get(ctx, controller)
@@ -44,49 +42,53 @@ func (s *Server) reachOf(ctx context.Context, controller int64, tv remote.End) (
 	if err != nil {
 		return noReach, err
 	}
-	pol, err := policy.Load(ctx, s.DB, c.ID, c.IsAdmin)
-	if err != nil || pol.IsAdmin {
-		return fullReach, err
-	}
-	if !unrestricted(pol) || len(pol.DenyLabels) > 0 {
-		return noReach, nil
-	}
-	theirs, err := policy.Load(ctx, s.DB, tv.UserID, tv.IsAdmin)
+	mine, err := policy.Load(ctx, s.DB, c.ID, c.IsAdmin)
 	if err != nil {
 		return noReach, err
 	}
-	if theirs.IsAdmin {
-		if theirs.LibraryIDs, err = s.allLibraries(ctx); err != nil {
-			return noReach, err
-		}
+	if !unrestricted(mine) || (!mine.IsAdmin && len(mine.DenyLabels) > 0) {
+		return noReach, nil
 	}
-	for _, id := range theirs.LibraryIDs {
-		if !pol.CanSeeLibrary(id) {
-			return playOnly, nil
-		}
+	t, err := s.Household.Get(ctx, tv)
+	if errors.Is(err, household.ErrNotFound) {
+		return noReach, nil
 	}
-	if pol.MaxResolution != "" && (theirs.IsAdmin || theirs.MaxResolution == "" ||
-		policy.ResolutionRank(pol.MaxResolution) < policy.ResolutionRank(theirs.MaxResolution)) {
+	if err != nil {
+		return noReach, err
+	}
+	theirs, err := policy.Load(ctx, s.DB, t.ID, t.IsAdmin)
+	if err != nil {
+		return noReach, err
+	}
+	// Friends' servers are the household's only.
+	if (t.Household && !c.Household) || !seesAllOf(mine, theirs) {
 		return playOnly, nil
 	}
 	return fullReach, nil
 }
 
-func (s *Server) allLibraries(ctx context.Context) ([]int64, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT id FROM libraries`)
-	if err != nil {
-		return nil, err
+// seesAllOf reports whether everything the TV app shows under one policy may
+// also be seen under another, whose rating cap and labels reachOf has ruled
+// out. A new permission to see something belongs here. Podcasts, the Live Music
+// Archive and other servers on the home network are open to every account
+// without such a cap, and music and audiobooks go by library.
+func seesAllOf(mine, theirs policy.Policy) bool {
+	if mine.IsAdmin {
+		return true
 	}
-	defer func() { _ = rows.Close() }()
-	var ids []int64
-	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
+	if theirs.IsAdmin { // every library, and Activity: what everyone watches
+		return false
+	}
+	if theirs.CanWatchLive() && !mine.CanWatchLive() {
+		return false
+	}
+	for _, id := range theirs.LibraryIDs {
+		if !mine.CanSeeLibrary(id) {
+			return false
 		}
-		ids = append(ids, id)
 	}
-	return ids, rows.Err()
+	return mine.MaxResolution == "" || (theirs.MaxResolution != "" &&
+		policy.ResolutionRank(mine.MaxResolution) >= policy.ResolutionRank(theirs.MaxResolution))
 }
 
 // covers decides whether a pairing survives its TV switching to another
@@ -94,7 +96,7 @@ func (s *Server) allLibraries(ctx context.Context) ([]int64, error) {
 // profile itself with nothing to enter. So a profile with a PIN is covered
 // only for its owner's own phone, and an admin's never for a non-admin's.
 func (s *Server) covers(ctx context.Context, controller int64, tv auth.User) (bool, error) {
-	if can, err := s.reachOf(ctx, controller, remote.End{UserID: tv.ID, IsAdmin: tv.IsAdmin}); err != nil || can == noReach || controller == tv.ID {
+	if can, err := s.reachOf(ctx, controller, tv.ID); err != nil || can == noReach || controller == tv.ID {
 		return can != noReach, err
 	}
 	c, err := s.Household.Get(ctx, controller)
@@ -164,7 +166,7 @@ func (s *Server) remotesOf(ctx context.Context, session auth.SessionKey) ([]remo
 	}
 	out := make([]remoteTV, 0, len(ps))
 	for _, p := range ps {
-		can, err := s.reachOf(ctx, p.Controller.UserID, p.TV)
+		can, err := s.reachOf(ctx, p.Controller.UserID, p.TV.UserID)
 		if err != nil {
 			return nil, err
 		}
