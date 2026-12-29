@@ -77,9 +77,9 @@ Titles and their facts are read once and kept for two minutes, so a film added t
 
 | Request | First press | Later presses, median | Database queries, later presses |
 |---|---|---|---|
-| Anything, as an admin | 62 ms | 21 ms | 18 |
-| Not watched, not recent | 80 ms | 34 ms | 19 |
-| Four choices that nothing fits | 81 ms | 36 ms | 21 |
-| A kid's profile where no title has a rating, so all are checked | 182 ms | 143 ms | 36 |
+| Anything, as an admin | 70 ms | 22 ms | 18 |
+| Not watched, not recent | 88 ms | 36 ms | 19 |
+| Four choices that nothing fits | 84 ms | 42 ms | 21 |
+| A kid's profile where no title has a rating, so all are checked | 201 ms | 153 ms | 36 |
 
 These are times inside the server's code. Network time, a small home server, phones and TVs were not measured.
