@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.runtime.Composable
@@ -26,6 +27,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -275,6 +277,7 @@ internal fun HomeRowList(
     modifier: Modifier = Modifier,
 ) {
     val list = rememberLazyListState()
+    StartsOver(list, focus)
     val scope = rememberCoroutineScope()
     val rowScroll = LocalBringIntoViewSpec.current
     // The row with focus sits at the top of the list, right under the
@@ -318,6 +321,19 @@ internal fun HomeRowList(
             }
             homeRows(extrasAt, rows.drop(extrasAt), extras.size)
         }
+    }
+}
+
+/**
+ * Takes a list back to its start when its first card is to take focus: while it is
+ * scrolled away that card does not exist, so nothing would. Home pressed on a phone,
+ * or in the rail, comes here from anywhere on Home. It draws nothing again.
+ */
+@Composable
+internal fun StartsOver(list: LazyListState, focus: BrowseFocus) {
+    LaunchedEffect(list, focus) {
+        // In a job of its own: another scroll cancels this one, and must not end the watch.
+        snapshotFlow { focus.toContent && focus.restoreItemId == null }.collect { if (it) launch { list.scrollToItem(0) } }
     }
 }
 
@@ -381,8 +397,11 @@ internal fun HomeRowView(
 
 @Composable
 private fun HomeRowCards(row: HomeRow, focus: BrowseFocus, firstRow: Boolean, onFocused: (Item) -> Unit, actions: AppActions, shape: CardShape, modifier: Modifier) {
+    val state = rememberLazyListState()
+    if (firstRow) StartsOver(state, focus)
     LazyRow(
         modifier = modifier.focusRestorer(),
+        state = state,
         contentPadding = PaddingValues(horizontal = 24.dp),
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
@@ -427,7 +446,9 @@ fun itemFocus(focus: BrowseFocus, itemId: Long, first: Boolean, rowId: String? =
     LaunchedEffect(take) {
         // Not in the frame a click navigates away in (browseInFront).
         if (take && lifecycle.inFrontNow()) {
-            runCatching { requester.requestFocus() }
+            // The page and the row each send focus that comes in to the card they remember
+            // (focusRestorer). Once it is inside, the next request reaches this card.
+            repeat(3) { runCatching { requester.requestFocus() } }
             focus.toContent = false
             if (restoring) {
                 focus.restoreItemId = null

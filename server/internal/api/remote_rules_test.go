@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -351,6 +352,27 @@ func TestRemoteTransferOutlivesThePhone(t *testing.T) {
 	f.call("POST", "/api/v1/remote/tv/results", b.tok, map[string]any{"id": c.ID, "ok": true})
 	if a.ev.next("command", &c); c.Type != "stop" {
 		t.Errorf("the first TV got %+v", c)
+	}
+}
+
+// Pairing again spends the TV's code, so the TV must hear of it to show a new one.
+func TestRemoteTVHearsOfAPhoneThatPairsAgain(t *testing.T) {
+	t.Parallel()
+	f := newRemoteFixture(t)
+	var ms atomic.Int64 // both pairings can fall in one millisecond
+	ms.Store(time.Now().UnixMilli())
+	f.srv.Remotes.Now = func() time.Time { return time.UnixMilli(ms.Load()) }
+	f.serve()
+	tv := f.tv("pete", "Den TV")
+	phone := f.signIn("pete", "Phone")
+	var first, again struct{ Phones []remotePhoneJSON }
+	tv.pair(phone)
+	tv.ev.next("phones", &first)
+	ms.Add(1)
+	tv.pair(phone)
+	tv.ev.next("phones", &again)
+	if len(again.Phones) != 1 || again.Phones[0].ID != first.Phones[0].ID || again.Phones[0].PairedAt <= first.Phones[0].PairedAt {
+		t.Errorf("the TV was told %+v, then %+v", first, again)
 	}
 }
 

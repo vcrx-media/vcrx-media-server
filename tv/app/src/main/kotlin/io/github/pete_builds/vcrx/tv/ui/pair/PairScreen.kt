@@ -1,19 +1,13 @@
 package io.github.pete_builds.vcrx.tv.ui.pair
 
 import android.content.Context
-import android.graphics.BitmapFactory
-import android.util.Base64
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -22,13 +16,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.FilterQuality
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
@@ -45,6 +34,7 @@ import io.github.pete_builds.vcrx.net.RedeemRequest
 import io.github.pete_builds.vcrx.tv.ui.LocalAppActions
 import io.github.pete_builds.vcrx.tv.ui.components.BrandButton
 import io.github.pete_builds.vcrx.tv.ui.components.Label
+import io.github.pete_builds.vcrx.tv.ui.components.QrCode
 import io.github.pete_builds.vcrx.tv.ui.components.TvTextField
 import io.github.pete_builds.vcrx.tv.ui.components.Wordmark
 import io.github.pete_builds.vcrx.tv.ui.connect.ErrorLine
@@ -153,12 +143,6 @@ class PairViewModel(private val graph: AppGraph) : ViewModel() {
     }
 }
 
-/** The PNG the server drew, or null when it is missing or not an image. */
-private fun decodeQr(base64: String): ImageBitmap? = runCatching {
-    val bytes = Base64.decode(base64, Base64.DEFAULT)
-    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
-}.getOrNull()
-
 @Composable
 fun PairScreen() {
     val actions = LocalAppActions.current
@@ -173,16 +157,7 @@ fun PairScreen() {
         Row(horizontalArrangement = Arrangement.spacedBy(48.dp), verticalAlignment = Alignment.CenterVertically) {
             val s = vm.state
             val qrPng = (s as? PairingState.Showing)?.qrPng
-            val qr = remember(qrPng) { qrPng?.let { decodeQr(it) } }
-            Box(
-                Modifier.size(280.dp).clip(RoundedCornerShape(12.dp)).background(if (qr != null) Color.White else Color.Transparent),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (qr != null) {
-                    // Nearest-neighbour scaling keeps every module of the code sharp.
-                    Image(qr, contentDescription = "QR code to pair this TV", modifier = Modifier.size(264.dp), filterQuality = FilterQuality.None)
-                }
-            }
+            QrCode(qrPng, "QR code to pair this TV")
             Column(Modifier.width(560.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 Wordmark(height = 48.dp)
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {

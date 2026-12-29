@@ -33,6 +33,7 @@ import io.github.pete_builds.vcrx.tv.graph
 import io.github.pete_builds.vcrx.tv.settings.Preferences
 import io.github.pete_builds.vcrx.tv.settings.SubtitleStyle
 import java.util.Locale
+import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -65,6 +66,7 @@ class PlaybackController(
     /** Nothing follows it: see [io.github.pete_builds.vcrx.tv.ui.AppActions.alone]. */
     private val alone: Boolean = false,
 ) : PlaybackRemote {
+    override val playbackId: String = UUID.randomUUID().toString()
     private val graph = activity.graph
     private val scope: CoroutineScope = activity.lifecycleScope
 
@@ -91,6 +93,12 @@ class PlaybackController(
     override var buffering by mutableStateOf(false)
         private set
 
+    override var ready by mutableStateOf(false)
+        private set
+
+    override var paused by mutableStateOf(false)
+        private set
+
     /** This item's intro and credits, and the viewer's choice for them ([SkipMarkers]): button, auto or off. */
     private var markers by mutableStateOf<List<Marker>>(emptyList())
     private var skipMode by mutableStateOf(PlaybackSettings.BUTTON)
@@ -113,6 +121,7 @@ class PlaybackController(
     val player: ExoPlayer = films.player
 
     private var session: PlaybackSession? = null
+    override val sessionId: String? get() = session?.sessionId?.takeIf { extraId == null && friend == null }
     private var reporter: PlaybackReporter? = null
 
     /** Changes of the picture subtitle drawn in by the server, for the playback on screen. */
@@ -167,12 +176,15 @@ class PlaybackController(
     )
 
     init {
+        // From the start, and never again by what opens: a pause on the way holds.
+        player.playWhenReady = true
         player.addListener(listener())
     }
 
     /** Opens a session and starts playing. [startAtMs] overrides the saved position, for retries. */
     fun start(startAtMs: Long? = null) {
         if (released) return
+        player.playWhenReady = true
         dlna?.let {
             playHomeNetwork(it, startAtMs ?: 0L)
             return
@@ -215,6 +227,7 @@ class PlaybackController(
         val capabilities = pendingCapabilities ?: return
         pendingCapabilities = null
         phase = Phase.Starting
+        player.playWhenReady = true
         scope.launch {
             try {
                 open(capabilities, if (resume) ask.positionMs else 0L)
@@ -285,7 +298,6 @@ class PlaybackController(
     /** Puts [next] on screen at the place the viewer is now, and stops the old session. */
     private fun switchTo(next: PlaybackSession) {
         val at = seeker.shownPosition()
-        val playing = player.playWhenReady
         reporter?.stop(at, seeker.duration())
         reporter = null
         heartbeat?.cancel()
@@ -294,7 +306,6 @@ class PlaybackController(
         player.clearMediaItems()
         if (phase != Phase.Playing) phase = Phase.Starting
         play(next.copy(resumePositionMs = at), replaces = true)
-        player.playWhenReady = playing
     }
 
     private fun switchRefused(why: ApiException?, dead: Boolean) {
@@ -393,7 +404,6 @@ class PlaybackController(
         convertedAudioIndex = PlaybackPolicy.convertedAudioIndex(created.version.audioTracks, prefs.audio, deviceLanguage)
         streamLabel = StreamKinds.label(created)
         report(created)
-        player.playWhenReady = true
         seeker.openConverted(created)
         startReporting(created)
         val audioLanguage = PlaybackPolicy.convertedAudioLanguage(created.version.audioTracks, convertedAudioIndex)
@@ -515,6 +525,7 @@ class PlaybackController(
         }
 
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            paused = !playWhenReady
             updateKeepScreenOn()
             if (!playWhenReady) reporter?.onPaused(seeker.position(), seeker.duration())
         }
@@ -522,6 +533,7 @@ class PlaybackController(
         override fun onPlaybackStateChanged(state: Int) {
             updateKeepScreenOn()
             buffering = state == Player.STATE_BUFFERING
+            ready = state == Player.STATE_READY
             when (state) {
                 Player.STATE_READY -> burn?.played()
                 Player.STATE_BUFFERING -> if (player.playWhenReady) reporter?.onBuffering(seeker.position(), seeker.duration())

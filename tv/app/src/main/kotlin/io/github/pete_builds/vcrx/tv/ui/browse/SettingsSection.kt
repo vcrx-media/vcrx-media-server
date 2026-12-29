@@ -44,10 +44,11 @@ import io.github.pete_builds.vcrx.update.updateSummary
  * it is set to now. Subtitles come first: they are what people change most.
  */
 @Composable
-fun SettingsSection(focus: BrowseFocus) {
+fun SettingsSection(focus: BrowseFocus, phoneRemote: Boolean) {
     val graph = LocalContext.current.graph
     val actions = LocalAppActions.current
     val prefs by graph.preferences.flow.collectAsState()
+    val remoteOn by graph.phoneRemote.on.collectAsState()
     val update by graph.updater.answer.collectAsState()
     LaunchedEffect(Unit) { graph.updater.look() }
     val first = remember { FocusRequester() }
@@ -62,11 +63,12 @@ fun SettingsSection(focus: BrowseFocus) {
             Label("Settings", style = MaterialTheme.typography.labelMedium, color = Gray)
             Text("${graph.settings.username ?: "Unknown user"} on $server", style = MaterialTheme.typography.titleLarge)
         }
-        SettingsPage.entries.forEach { page ->
+        SettingsPage.entries.filter { it != SettingsPage.PhoneRemote || phoneRemote }.forEach { page ->
             val value = when (page) {
                 SettingsPage.Account -> graph.settings.username
                 SettingsPage.Updates -> updateSummary(update)
                 SettingsPage.About -> app
+                SettingsPage.PhoneRemote -> if (remoteOn) "On" else "Off"
                 else -> summary(page, prefs)
             }
             SettingRow(
@@ -93,6 +95,7 @@ private fun icon(page: SettingsPage): ImageVector = when (page) {
     SettingsPage.Audio -> AppIcons.Audio
     SettingsPage.Video -> AppIcons.Movie
     SettingsPage.Home -> Icons.Filled.Home
+    SettingsPage.PhoneRemote -> AppIcons.Phone
     SettingsPage.Account -> Icons.Filled.Person
     SettingsPage.Updates -> Icons.Filled.Refresh
     SettingsPage.About -> Icons.Filled.Info

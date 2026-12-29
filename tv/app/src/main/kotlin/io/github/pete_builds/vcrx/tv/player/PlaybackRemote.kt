@@ -17,16 +17,28 @@ import io.github.pete_builds.vcrx.player.SkipAction
  * that reads them follows them.
  */
 interface PlaybackRemote {
+    /** This playback's own name: another one of the same title has another. */
+    val playbackId: String
+
     /** The item's id on this server, or on [friend]'s; -1 for a file from the home network. */
     val itemId: Long
     val friend: Friend?
     val title: String
+
+    /** The playback session on this server; null for an extra, a friend's title, a file from the home network, and before it opens. */
+    val sessionId: String?
 
     val phase: Phase
 
     /** The picture is moving: false while paused and while waiting for data. */
     val isPlaying: Boolean
     val buffering: Boolean
+
+    /** The player has the picture at its place: it plays, or would at once. */
+    val ready: Boolean
+
+    /** The viewer paused it, or it is to open paused. */
+    val paused: Boolean
     val positionMs: Long
 
     /** 0 while the length is not known. */
