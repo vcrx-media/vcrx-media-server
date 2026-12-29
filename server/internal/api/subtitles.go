@@ -21,7 +21,12 @@ func (s *Server) subtitle(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	vtt := r.URL.Query().Get("format") == "vtt"
+	s.serveSubtitle(w, r, id, r.URL.Query().Get("format") == "vtt", 0)
+}
+
+// serveSubtitle serves track id if the caller may play its file. As WebVTT it
+// is moved by the caller's own subtitle delay and by shiftMs.
+func (s *Server) serveSubtitle(w http.ResponseWriter, r *http.Request, id int64, vtt bool, shiftMs int64) {
 	var versionID int64
 	var index sql.NullInt64
 	var codec, ext *string
@@ -52,7 +57,7 @@ func (s *Server) subtitle(w http.ResponseWriter, r *http.Request) {
 	}
 	offset := int64(0)
 	if vtt {
-		offset = s.subtitleOffset(r.Context(), info(r).Session.User.ID, versionID)
+		offset = s.subtitleOffset(r.Context(), info(r).Session.User.ID, versionID) + shiftMs
 	}
 	if vtt && (imageBased || codec == nil || !subtitles.TextCodec(*codec) || s.Subtitles == nil) {
 		writeError(w, http.StatusUnprocessableEntity, "not_text", "This subtitle is a picture format and cannot be shown as text.")

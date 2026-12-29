@@ -606,6 +606,33 @@ func (w *walkFixture) probes(sessions []string, adminSession, listen, bookListen
 	return append(ps, w.videoProbes(sessions, adminSession)...)
 }
 
+// castProbes read the friend's sessions with tickets made while their policy
+// was open: a ticket carries no permission of its own.
+func (w *walkFixture) castProbes(sessions []string) []probe {
+	var ps []probe
+	ticket := func(session string) string {
+		var out struct {
+			BaseURL string `json:"base_url"`
+		}
+		w.do("POST", "/api/v1/playback/sessions/"+session+"/cast", w.friendTok, nil).json(w.t, &out)
+		return strings.TrimPrefix(out.BaseURL, castPrefix)
+	}
+	for _, s := range sessions {
+		tk := ticket(s)
+		ps = append(ps, at("POST /api/v1/playback/sessions/{session_id}/cast", s),
+			at("GET /api/v1/cast/{ticket}/file", tk).past("This session is converted"),
+			at("GET /api/v1/cast/{ticket}/hls/{run}/index.m3u8", tk, "1").past("stream has ended"),
+			at("GET /api/v1/cast/{ticket}/hls/{run}/{segment}", tk, "1", "seg-00001.m4s").past("No such segment"))
+	}
+	for i, v := range w.hiddenVersions {
+		ps = append(ps, at("GET /api/v1/cast/{ticket}/subtitles/{stream_id}", ticket(w.sessionOn(sessions, "version_id", v)), w.hiddenSubs[i]))
+	}
+	for _, id := range []int64{w.vaultMovie, w.horrorMovie, w.ratedMovie} {
+		ps = append(ps, at("GET /api/v1/cast/{ticket}/artwork/{kind}", ticket(w.sessionOn(sessions, "item_id", id)), "poster"))
+	}
+	return ps
+}
+
 // subscribePodcasts subscribes the friend, while their policy is open, to a
 // show marked explicit. The admin subscribes too, so the friend's own
 // unsubscribe probe leaves the show on the server for the friend to come back.
@@ -964,6 +991,9 @@ func (w *walkFixture) videoProbes(sessions []string, adminSession string) []prob
 		sessionProbes(s, "")
 	}
 	sessionProbes(adminSession, f.adminTok)
+	if !w.isToken() {
+		ps = append(ps, w.castProbes(sessions)...)
+	}
 	for _, route := range []string{"GET /api/v1/libraries/{library_id}/items", "GET /api/v1/libraries/{library_id}/collections",
 		"GET /api/v1/libraries/{library_id}/filters"} {
 		ps = append(ps, at(route, w.vault))
@@ -1065,9 +1095,9 @@ func checkCoverage(t *testing.T, routes []route, ps []probe, kind string) {
 				t.Errorf("%s says it is probed in the walk as the peer, but no probe calls it", key)
 			}
 			continue
-		case accounts:
+		case accounts, castTicketOnly:
 			if kind == "token" || kind == "peer" {
-				continue // refused outright; checked in the walk
+				continue // refused outright, so no ticket either; checked in the walk
 			}
 		case friendsServers:
 			if friendsServerRoutes[key] == "" {

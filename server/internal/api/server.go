@@ -174,6 +174,8 @@ type Server struct {
 	PeerCache  *federation.Cache
 
 	streams streamRegistry
+	// casts are the tickets Cast devices play with.
+	casts castTickets
 	// unlisted are streams with no playback session row here (see streaming).
 	unlisted recentStreams
 	// buckets hold each linked server's bandwidth cap, shared by all its
@@ -212,6 +214,9 @@ const (
 	// subscriptions and make the server fetch what they type, and a profile's
 	// choice to share picks.
 	accounts
+	// castTicketOnly routes answer a Cast device by the ticket in the URL and
+	// read no sign-in (cast.go).
+	castTicketOnly
 )
 
 type route struct {
@@ -282,6 +287,13 @@ func (s *Server) Routes() []route {
 		{"GET", "/api/v1/playback/sessions/{session_id}/hls/{run}/index.m3u8", signedIn, s.hlsPlaylist},
 		{"HEAD", "/api/v1/playback/sessions/{session_id}/hls/{run}/index.m3u8", signedIn, s.hlsPlaylist},
 		{"GET", "/api/v1/playback/sessions/{session_id}/hls/{run}/{segment}", signedIn, s.hlsSegment},
+		// Google Cast: a ticket for one session, and what a TV reads with it.
+		{"POST", "/api/v1/playback/sessions/{session_id}/cast", accounts, s.startCast},
+		{"GET", "/api/v1/cast/{ticket}/file", castTicketOnly, s.castFile},
+		{"GET", "/api/v1/cast/{ticket}/hls/{run}/index.m3u8", castTicketOnly, s.hlsPlaylist},
+		{"GET", "/api/v1/cast/{ticket}/hls/{run}/{segment}", castTicketOnly, s.hlsSegment},
+		{"GET", "/api/v1/cast/{ticket}/subtitles/{stream_id}", castTicketOnly, s.castSubtitle},
+		{"GET", "/api/v1/cast/{ticket}/artwork/{kind}", castTicketOnly, s.castArtwork},
 		{"GET", "/api/v1/versions/{version_id}/file", signedIn, s.streamVersion},
 		{"HEAD", "/api/v1/versions/{version_id}/file", signedIn, s.streamVersion},
 		{"GET", "/api/v1/extras/{extra_id}/file", signedIn, s.streamExtra},
@@ -394,6 +406,7 @@ func (s *Server) Handler() http.Handler {
 	for _, rt := range s.Routes() {
 		mux.Handle(rt.Method+" "+rt.Path, s.gate(rt))
 	}
+	mux.HandleFunc("OPTIONS "+castPrefix, castPreflight)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "No such API route.")
 	})

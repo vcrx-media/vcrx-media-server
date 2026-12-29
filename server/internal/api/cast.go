@@ -1,0 +1,326 @@
+package api
+
+import (
+	"cmp"
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"errors"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/pete-builds/vcrx-media-server/server/internal/auth"
+	"github.com/pete-builds/vcrx-media-server/server/internal/playback"
+	"github.com/pete-builds/vcrx-media-server/server/internal/policy"
+)
+
+// Google Cast (docs/CAST.md). A Cast device cannot send a sign-in, so the
+// phone asks for a ticket: a random value in the URL that reads one playback
+// session's stream, its text subtitles and its title's artwork, and nothing
+// else. Every use asks again whether the sign-in that made it still holds, the
+// session is still open and the policy still allows the title. Tickets are kept
+// in memory only, as hashes, so a restart ends them all.
+
+const (
+	castPrefix = "/api/v1/cast/"
+	// castTicketLife is long enough for a film paused over an evening.
+	castTicketLife = 12 * time.Hour
+	// castTicketsPerSession: a phone that lost its ticket asks for another
+	// while the TV still plays from the first.
+	castTicketsPerSession = 4
+)
+
+// castRecheck is how often an answer still being sent asks again whether its
+// ticket holds.
+const castRecheck = 30 * time.Second
+
+type castTicket struct {
+	session string // the playback session
+	user    int64
+	signIn  int64 // the auth session that started it and asked for the ticket
+	expires time.Time
+}
+
+type castTickets struct {
+	mu  sync.Mutex
+	all map[[sha256.Size]byte]castTicket
+	// Tests set these.
+	now     func() time.Time
+	recheck time.Duration
+}
+
+func (c *castTickets) clock() time.Time {
+	if c.now != nil {
+		return c.now()
+	}
+	return time.Now()
+}
+
+// issue makes a ticket and forgets the expired ones and, beyond
+// castTicketsPerSession, the session's oldest.
+func (c *castTickets) issue(session string, user, signIn int64) (string, time.Time) {
+	b := make([]byte, 32)
+	_, _ = rand.Read(b)
+	secret := base64.RawURLEncoding.EncodeToString(b)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	now := c.clock()
+	n := 0
+	var oldest [sha256.Size]byte
+	var first time.Time
+	for k, t := range c.all {
+		switch {
+		case !now.Before(t.expires):
+			delete(c.all, k)
+		case t.session == session:
+			if n++; first.IsZero() || t.expires.Before(first) {
+				oldest, first = k, t.expires
+			}
+		}
+	}
+	if n >= castTicketsPerSession {
+		delete(c.all, oldest)
+	}
+	if c.all == nil {
+		c.all = map[[sha256.Size]byte]castTicket{}
+	}
+	t := castTicket{session: session, user: user, signIn: signIn, expires: now.Add(castTicketLife)}
+	c.all[sha256.Sum256([]byte(secret))] = t
+	return secret, t.expires
+}
+
+func (c *castTickets) find(secret string) (castTicket, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	t, ok := c.all[sha256.Sum256([]byte(secret))]
+	return t, ok && c.clock().Before(t.expires)
+}
+
+// startCast gives the caller a ticket for an open session that this same
+// sign-in started.
+func (s *Server) startCast(w http.ResponseWriter, r *http.Request) {
+	ri := info(r)
+	if !limiterLAN(ri.IP) {
+		writeError(w, http.StatusForbidden, "lan_only", "Casting works only on the server's own home network.")
+		return
+	}
+	id := r.PathValue("session_id")
+	ss, err := s.Playback.ForStream(r.Context(), ri.Session.User.ID, id)
+	if err == nil {
+		var ok bool
+		if ok, err = s.canPlaySession(r.Context(), ri.Policy, ss); err == nil && (!ok || ss.AuthSessionID != ri.Session.ID) {
+			err = playback.ErrSessionNotFound
+		}
+	}
+	switch {
+	case errors.Is(err, playback.ErrSessionNotFound):
+		writeError(w, http.StatusNotFound, "not_found", "Unknown playback session.")
+		return
+	case err != nil:
+		s.internal(w, r, err)
+		return
+	case ss.Ended:
+		writeError(w, http.StatusConflict, "session_ended", "That playback session has already ended. Start a new one.")
+		return
+	}
+	secret, expires := s.casts.issue(id, ri.Session.User.ID, ri.Session.ID)
+	writeJSON(w, http.StatusCreated, map[string]any{"base_url": castPrefix + secret, "expires_at": expires.UnixMilli()})
+}
+
+// errCastEnded means a ticket no longer opens anything.
+var errCastEnded = errors.New("the ticket has ended")
+
+// castCheck asks everything a ticket depends on again.
+func (s *Server) castCheck(ctx context.Context, t castTicket) (auth.Session, policy.Policy, playback.StreamSession, error) {
+	var ss playback.StreamSession
+	sess, err := s.Auth.ByID(ctx, t.signIn)
+	if errors.Is(err, auth.ErrInvalidToken) || (err == nil && sess.User.ID != t.user) {
+		return sess, policy.Policy{}, ss, errCastEnded
+	}
+	if err != nil {
+		return sess, policy.Policy{}, ss, err
+	}
+	pol, err := policy.Load(ctx, s.DB, sess.User.ID, sess.User.IsAdmin)
+	if err != nil {
+		return sess, pol, ss, err
+	}
+	ss, err = s.Playback.ForStream(ctx, t.user, t.session)
+	// The playback session loses its sign-in when that is deleted. The id alone
+	// proves nothing: the database may give it to the next sign-in.
+	if errors.Is(err, playback.ErrSessionNotFound) || (err == nil && (ss.Ended || ss.AuthSessionID != t.signIn)) {
+		return sess, pol, ss, errCastEnded
+	}
+	if err != nil {
+		return sess, pol, ss, err
+	}
+	ok, err := s.canPlaySession(ctx, pol, ss)
+	if err == nil && !ok {
+		err = errCastEnded
+	}
+	return sess, pol, ss, err
+}
+
+// castHeaders let the page a Cast device runs, which comes from Google, read
+// the answer. Google asks for the origin itself and not "*". No cookie or
+// sign-in is ever read on these routes, so any origin may be told: the ticket
+// is the permission.
+func castHeaders(w http.ResponseWriter, r *http.Request) {
+	h := w.Header()
+	h.Set("Referrer-Policy", "no-referrer")
+	h.Add("Vary", "Origin")
+	if origin := r.Header.Get("Origin"); origin != "" {
+		h.Set("Access-Control-Allow-Origin", origin)
+		h.Set("Access-Control-Allow-Methods", "GET, HEAD")
+		h.Set("Access-Control-Allow-Headers", "Content-Type, Accept-Encoding, Range")
+		h.Set("Access-Control-Expose-Headers", "Content-Length, Content-Range, Accept-Ranges")
+	}
+}
+
+// castPreflight answers a browser's question before a request with a Range
+// header. It is the same for every path and says nothing about the ticket.
+func castPreflight(w http.ResponseWriter, r *http.Request) {
+	castHeaders(w, r)
+	w.Header().Set("Access-Control-Max-Age", "600")
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// castGate stands in for sign-in on the ticket's routes, and then runs the
+// handler as the person who asked for the ticket, under their policy.
+func (s *Server) castGate(w http.ResponseWriter, r *http.Request, next http.HandlerFunc) {
+	castHeaders(w, r)
+	ri := info(r)
+	if !limiterLAN(ri.IP) {
+		writeError(w, http.StatusForbidden, "lan_only", "Casting works only on the server's own home network.")
+		return
+	}
+	t, ok := s.casts.find(r.PathValue("ticket"))
+	var err error
+	if ok {
+		ri.Session, ri.Policy, _, err = s.castCheck(r.Context(), t)
+	}
+	if !ok || errors.Is(err, errCastEnded) {
+		writeError(w, http.StatusNotFound, "not_found", "Not found.")
+		return
+	}
+	if err != nil {
+		s.internal(w, r, err)
+		return
+	}
+	ri.Authed = true
+	r.SetPathValue("session_id", t.session)
+	s.castAlive(r.Context(), t)
+	// One answer may be sent for as long as the film runs.
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	go s.castWatch(ctx, cancel, t)
+	next(w, r.WithContext(ctx))
+}
+
+// castWatch ends an answer still being sent once its ticket no longer holds.
+func (s *Server) castWatch(ctx context.Context, cancel context.CancelFunc, t castTicket) {
+	tick := time.NewTicker(cmp.Or(s.casts.recheck, castRecheck))
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+		_, _, _, err := s.castCheck(ctx, t)
+		if errors.Is(err, errCastEnded) || !s.casts.clock().Before(t.expires) {
+			cancel()
+			return
+		}
+		s.castAlive(ctx, t)
+	}
+}
+
+// castAlive keeps the session open while the TV reads its stream, also when
+// the phone has gone and reports nothing.
+func (s *Server) castAlive(ctx context.Context, t castTicket) {
+	if err := s.Playback.KeepAlive(ctx, t.session); err != nil && ctx.Err() == nil {
+		s.Log.Warn("cast: keep the session open", "session", t.session, "err", err)
+	}
+}
+
+// castSession is the session castGate has just checked.
+func (s *Server) castSession(w http.ResponseWriter, r *http.Request) (playback.StreamSession, bool) {
+	ss, err := s.Playback.ForStream(r.Context(), info(r).Session.User.ID, r.PathValue("session_id"))
+	if err != nil {
+		s.internal(w, r, err)
+		return ss, false
+	}
+	return ss, true
+}
+
+// castFile is the file of a session that plays it directly.
+func (s *Server) castFile(w http.ResponseWriter, r *http.Request) {
+	ss, ok := s.castSession(w, r)
+	if !ok {
+		return
+	}
+	if ss.Decision != playback.DirectPlay {
+		writeError(w, http.StatusNotFound, "not_found", "This session is converted: play its HLS stream.")
+		return
+	}
+	r.URL = &url.URL{Path: r.URL.Path, RawQuery: url.Values{"session": {r.PathValue("session_id")}}.Encode()}
+	if ss.ExtraID != 0 {
+		r.SetPathValue("extra_id", strconv.FormatInt(ss.ExtraID, 10))
+		s.streamExtra(w, r)
+		return
+	}
+	r.SetPathValue("version_id", strconv.FormatInt(ss.VersionID, 10))
+	s.streamVersion(w, r)
+}
+
+// castSubtitle is one of the session's text subtitles as WebVTT. A converted
+// stream starts at zero wherever in the film it began; start_ms is where, so
+// the subtitles start there too.
+func (s *Server) castSubtitle(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r, "stream_id")
+	if !ok {
+		return
+	}
+	ss, ok := s.castSession(w, r)
+	if !ok {
+		return
+	}
+	var one bool
+	if err := s.DB.QueryRowContext(r.Context(), `SELECT EXISTS (SELECT 1 FROM media_streams WHERE id = ? AND version_id = ? AND kind = 'subtitle')`,
+		id, ss.VersionID).Scan(&one); err != nil {
+		s.internal(w, r, err)
+		return
+	}
+	if !one {
+		writeError(w, http.StatusNotFound, "not_found", "Not found.")
+		return
+	}
+	s.serveSubtitle(w, r, id, true, -max(0, int64(queryInt(r, "start_ms", 0))))
+}
+
+// castArtwork is a picture of the title the session plays.
+func (s *Server) castArtwork(w http.ResponseWriter, r *http.Request) {
+	ss, ok := s.castSession(w, r)
+	if !ok {
+		return
+	}
+	r.SetPathValue("item_id", strconv.FormatInt(ss.ItemID, 10))
+	s.artwork(w, r)
+}
+
+// logPath is a request's path as it may be logged: without a Cast ticket.
+func logPath(r *http.Request) string {
+	rest, ok := strings.CutPrefix(r.URL.Path, castPrefix)
+	if !ok {
+		return r.URL.Path
+	}
+	if _, what, ok := strings.Cut(rest, "/"); ok {
+		return castPrefix + "-/" + what
+	}
+	return castPrefix + "-"
+}

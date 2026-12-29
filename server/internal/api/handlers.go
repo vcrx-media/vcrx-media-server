@@ -290,7 +290,7 @@ func loginKeys(ip, username string) []string {
 	return []string{auth.IPKey(ip), auth.UserKey(username)}
 }
 
-// limiterLAN is IsLAN without Tailscale, for sign-in limits only. A tailnet
+// limiterLAN is IsLAN without Tailscale, for sign-in limits and Cast tickets. A tailnet
 // peer may be anywhere, so its failures count with the internet's. Admin and
 // webhook gating keep IsLAN, which admits Tailscale IPv6 (a unique local
 // address), so Pete keeps reaching admin over Tailscale.

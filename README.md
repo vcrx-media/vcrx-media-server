@@ -118,6 +118,7 @@ Adding users, backups, updates, building from source and the optional services (
 | [Playback compatibility](docs/PLAYBACK-COMPATIBILITY.md) | What happens to each kind of file on each kind of client, and what has been tested |
 | [TV app](tv/README.md) | Building, installing and using the Google TV app |
 | [Android app](android/README.md) | Building and sideloading the phone and tablet app, downloads, Android Auto |
+| [Google Cast](docs/CAST.md) | How a Cast device is let in, what Google requires, and what is not built yet |
 | [Updates](docs/APP-UPDATES.md) | New releases, and app updates with or without the internet |
 | [Development](docs/DEVELOPMENT.md) | Building and testing the server and the web app |
 
