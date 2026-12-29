@@ -19,13 +19,14 @@ Everything goes through your own server. Nothing needs the internet, and the two
 - **A pairing joins two sign-ins,** the controller's and the TV's. It ends when either signs out, is revoked, expires, has its password changed or its account disabled. Streams already open end within ten seconds, commands are refused at once.
 - **Either end can remove it,** and so can an admin (`/api/v1/admin/remotes`).
 - **A TV can turn remote control off.** It then does not open its stream, and a TV without a stream cannot be controlled: nothing on the server can reach it.
-- **A limited profile controls only its own.** A kid's profile, or one with a rating cap or a label allow list, pairs only with a TV using that same profile. Through an adult's TV it would reach everything the adult may watch. This is checked again on every command, so an account that is made a kid's later loses its TVs at once.
+- **A limited profile controls only its own.** A kid's profile, or one with a rating cap or label rules (allowed or denied), pairs only with a TV using that same profile. Through an adult's TV it would reach everything the adult may watch. This is checked again on every command, so an account that is made a kid's later loses its TVs at once.
+- **A profile that sees less than the TV plays, but does not browse.** With fewer libraries than the TV's profile, or a lower resolution limit (which hides titles that exist only above it), a phone keeps play, pause, volume and sending titles it can see itself. It gets no direction buttons and no typing: those would show titles on the TV that are hidden from it. `can` leaves them out, and the server refuses them with 403 `no_browsing`. An admin, and anyone on a TV using their own profile, has everything. This too is checked on every command.
 - **Invited devices and linked servers are refused every route.** An invited device is a guest with a scope an admin chose, on hardware the household does not control. Letting it steer a TV would give it that TV's profile, which is more than its scope. A linked server is not a person in the room. If a guest wants to control a TV, make them an account.
-- **Codes** are eight letters, last five minutes, work once, and are kept only as a hash and only in memory. All live codes are compared in constant time. Ten wrong codes per address per 15 minutes lock the address out, and wrong ones are counted before they are looked at. A TV may make ten codes in 15 minutes. The QR code is an address like `http://192.168.1.10:3750/#/remote/pair/BCDFGHJK`: a browser never sends the part after `#`, so the code reaches no log.
+- **Codes** are eight letters, last five minutes, work once, and are kept only as a hash and only in memory. A code belongs to the one sign-in that asked for it, and never to a later one. All live codes are compared in constant time. Ten wrong codes per address per 15 minutes lock the address out, and wrong ones are counted before they are looked at. A TV may make ten codes in 15 minutes. The QR code is an address like `http://192.168.1.10:3750/#/remote/pair/BCDFGHJK`: a browser never sends the part after `#`, so the code reaches no log.
 
 ### When the TV changes profile
 
-A profile switch is a new sign-in on the TV. The server carries a pairing over to it only when the pairing covers the new profile:
+A profile switch is a new sign-in on the TV. The server carries a pairing over to it only when the phone may control that profile at all and one of these holds:
 
 - the phone is signed in as that same person, or
 - both are in the household and the phone's profile could switch to the new one with nothing to enter, by the same rule as the profile picker.
@@ -101,7 +102,7 @@ Ignore events and fields you do not know. If nothing at all arrives for 30 secon
 |---|---|---|
 | `hello` | `connection`, `now`, `report_every_ms`, `phones` | Report at once, with this `connection` and `seq` 1 |
 | `command` | a command, see below | Carry it out, in order |
-| `phones` | `phones`: `id`, `name`, `user`, `paired_at` | Update the paired list. If a code is on screen and the list grew, pairing worked |
+| `phones` | `phones`: `id`, `name`, `user`, `paired_at` | Update the paired list. It also comes, within ten seconds, when a phone signed out, expired or changed profile. If a code is on screen and the list grew, pairing worked |
 | `ping` | `now` | Nothing |
 
 **Reports.** `PUT /api/v1/remote/tv/state` with everything each time: after `hello`, on every change (at most about four a second, the latest wins), and at least every `report_every_ms` (15 s) even when idle. Send one at a time, with a rising `seq`. A report the server does not hear for 40 seconds makes the TV offline; its stream is closed within ten seconds more, so **a TV that lost power is gone after 50 seconds at most**. On 409 `not_connected`, open the stream again.
@@ -117,7 +118,7 @@ Ignore events and fields you do not know. If nothing at all arrives for 30 secon
 - `playback.id` is new for every playback, the next episode included. `session_id` is the VCRX playback session; leave it out for anything else.
 - `playback` is null when nothing plays.
 
-**Commands.** Before acting, drop a command whose `expires_at` has passed, or whose `playback_id` is not what plays now. For `open`, answer `POST /api/v1/remote/tv/results` with `{"id":"…","ok":true}` once the picture is up, or `false` when it cannot play. Do not start a title after its command has expired.
+**Commands.** Before acting, drop a command whose `expires_at` has passed, or whose `playback_id` is not what plays now. For `open`, answer `POST /api/v1/remote/tv/results` with `{"id":"…","ok":true}` once the picture is up, or `false` when it cannot play. Do not start a title after its command has expired, and stop trying at that moment: the server sets `expires_at` a second before it stops waiting for the answer, which can be earlier than the phone asked for.
 
 **Pairing screen.** `POST /api/v1/remote/tv/code` gives `code`, `url`, `qr_png` and `expires_in`. Ask for a new one shortly before it runs out, and after a reconnect, since a restarted server has forgotten it. `DELETE /api/v1/remote/tv/code` when the screen closes. `DELETE /api/v1/remote/tv/phones/{id}` removes a phone.
 
@@ -146,6 +147,7 @@ While `state` is `playing`, the position now is `position_ms` plus the server's 
 | `text` | `text`, up to 200 characters | Goes to the TV's search |
 | `volume` | `level` 0 to 100, `muted`, or both | |
 
+- Fields a type does not use are dropped, never passed on.
 - `id` is new and random for every press. The server remembers it until it expires, and a repeat gets 409 `duplicate_command`. After a network error, sending the very same request again is safe: a duplicate means the first one arrived.
 - `expires_at` is at most 30 seconds ahead. Use 5 seconds, and 20 for `open`.
 - **Order:** send the next command after the last one is answered, and the TV gets them in that order. `open` is the exception, since it answers only when the title plays. While a finger drags the scrubber, keep only the newest `seek`.
@@ -155,11 +157,11 @@ Nothing is stored for a TV that is away. A command for it is refused with 409 `t
 
 ### Moving playback
 
-- **TV to TV:** `POST /api/v1/remote/devices/{id}/transfer` with `playback_id` and `to`, the other pairing. The server takes the position from the first TV's last report, starts the second, and stops the first only when the second plays. If the second fails or does not answer, the first plays on.
+- **TV to TV:** `POST /api/v1/remote/devices/{id}/transfer` with `playback_id` and `to`, the other pairing. The server takes the position from the first TV's last report, starts the second, and stops the first only when the second plays. It checks again at that point that this phone may still control the first TV; if not, the first plays on and the answer says `"source_stopped":false`. If the second fails or does not answer, the first plays on.
 - **This device to a TV:** send `open` with your own position. Stop only on 204.
 - **A TV to this device:** start here at the TV's position. When it plays, send `stop` with the TV's `playback_id`.
 
-One case is left to the viewer: a TV that starts after the 20 seconds are over plays alongside the first. A TV app that follows the rule about expired commands does not do this.
+One case is left to the viewer: when the second TV's answer is lost on the way, both play. A TV app that follows the rule about expired commands does not start late.
 
 ## Limits
 

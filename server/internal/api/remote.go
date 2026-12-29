@@ -6,7 +6,9 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/pete-builds/vcrx-media-server/server/internal/auth"
 	"github.com/pete-builds/vcrx-media-server/server/internal/catalog"
+	"github.com/pete-builds/vcrx-media-server/server/internal/household"
 	"github.com/pete-builds/vcrx-media-server/server/internal/remote"
 )
 
@@ -65,16 +67,20 @@ func (s *Server) remotePair(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	attempt.Refund()
-	if tv.Session == ri.Session.ID {
+	if tv.Session == ri.Session.Key {
 		writeError(w, http.StatusBadRequest, "same_device", "Enter this code on your phone, not on the TV.")
 		return
 	}
-	allowed, err := s.mayDrive(r.Context(), ri.Session.User.ID, tv.UserID)
-	if err != nil {
+	theirs, err := s.Household.Get(r.Context(), tv.UserID)
+	can := noReach
+	if err == nil {
+		can, err = s.reachOf(r.Context(), ri.Session.User.ID, remote.End{UserID: tv.UserID, IsAdmin: theirs.IsAdmin})
+	}
+	if err != nil && !errors.Is(err, household.ErrNotFound) {
 		s.internal(w, r, err)
 		return
 	}
-	if !allowed {
+	if can == noReach {
 		writeError(w, http.StatusForbidden, "profile_not_allowed", "This profile can only control a TV that is using the same profile.")
 		return
 	}
@@ -92,7 +98,7 @@ func (s *Server) remotePair(w http.ResponseWriter, r *http.Request) {
 	}
 	s.RemoteHub.PairingsChanged(p.TV.Session, p.Controller.Session)
 	s.Log.Info("remote paired", "pairing", p.ID, "tv", p.TV.Device, "controller", p.Controller.Device, "user", ri.Session.User.Username)
-	d, err := s.remoteDevice(r.Context(), ri, p)
+	d, err := s.remoteDevice(r.Context(), ri, remoteTV{p, can})
 	if err != nil {
 		s.internal(w, r, err)
 		return
@@ -135,13 +141,16 @@ func deviceName(e remote.End) string {
 	return "Unnamed device"
 }
 
-func (s *Server) remoteDevice(ctx context.Context, ri *reqInfo, p remote.Pairing) (remoteDeviceJSON, error) {
+func (s *Server) remoteDevice(ctx context.Context, ri *reqInfo, p remoteTV) (remoteDeviceJSON, error) {
 	d := remoteDeviceJSON{ID: p.ID, Name: deviceName(p.TV), Profile: p.TV.UserName, PairedAt: p.CreatedAt, Can: []string{}}
 	rep, online := s.RemoteHub.Last(p.TV.Session)
 	if !online {
 		return d, nil
 	}
 	d.Online, d.Can, d.Volume = true, rep.Can, rep.Volume
+	if p.reach != fullReach {
+		d.Can = remote.NoBrowsing(d.Can)
+	}
 	pb := rep.Playback
 	if pb == nil {
 		return d, nil
@@ -152,7 +161,7 @@ func (s *Server) remoteDevice(ctx context.Context, ri *reqInfo, p remote.Pairing
 		return d, err
 	}
 	if item == nil {
-		d.Can = remote.Blind(rep.Can)
+		d.Can = remote.Blind(d.Can)
 		return d, nil
 	}
 	at := rep.At.UnixMilli()
@@ -169,7 +178,7 @@ type remoteDevicesJSON struct {
 	Devices []remoteDeviceJSON `json:"devices"`
 }
 
-func (s *Server) remoteSnapshot(ctx context.Context, ri *reqInfo, ps []remote.Pairing) (remoteDevicesJSON, error) {
+func (s *Server) remoteSnapshot(ctx context.Context, ri *reqInfo, ps []remoteTV) (remoteDevicesJSON, error) {
 	out := remoteDevicesJSON{Now: time.Now().UnixMilli(), Devices: make([]remoteDeviceJSON, 0, len(ps))}
 	for _, p := range ps {
 		d, err := s.remoteDevice(ctx, ri, p)
@@ -183,7 +192,7 @@ func (s *Server) remoteSnapshot(ctx context.Context, ri *reqInfo, ps []remote.Pa
 
 func (s *Server) remoteDevices(w http.ResponseWriter, r *http.Request) {
 	ri := info(r)
-	ps, err := s.remotesOf(r.Context(), ri.Session.ID)
+	ps, err := s.remotesOf(r.Context(), ri.Session.Key)
 	if err != nil {
 		s.internal(w, r, err)
 		return
@@ -197,7 +206,7 @@ func (s *Server) remoteDevices(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) remoteUnpair(w http.ResponseWriter, r *http.Request) {
-	me := info(r).Session.ID
+	me := info(r).Session.Key
 	s.removePairing(w, r, "removed by the controller", func(p remote.Pairing) bool { return p.Controller.Session == me })
 }
 
@@ -228,10 +237,10 @@ func (s *Server) remoteErr(w http.ResponseWriter, r *http.Request, err error) {
 
 // open sends a title to a TV and waits until it plays. It writes the refusal
 // when it does not.
-func (s *Server) open(ctx context.Context, w http.ResponseWriter, r *http.Request, tv int64, c remote.Command) bool {
+func (s *Server) open(ctx context.Context, w http.ResponseWriter, r *http.Request, tv auth.SessionKey, c remote.Command) bool {
 	ctx, cancel := context.WithTimeout(ctx, openTimeout)
 	defer cancel()
-	a, err := s.RemoteHub.Ask(ctx, info(r).Session.ID, tv, c)
+	a, err := s.RemoteHub.Ask(ctx, info(r).Session.Key, tv, c)
 	switch {
 	case err != nil:
 		s.remoteErr(w, r, err)
@@ -267,6 +276,10 @@ func (s *Server) remoteCommand(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	if p.reach != fullReach && remote.Browses(c.Type) {
+		writeError(w, http.StatusForbidden, "no_browsing", "That TV shows more than this profile may see, so you can only play and pause here.")
+		return
+	}
 	blind := false
 	if remote.OnPlayback(c.Type) {
 		rep, _ := s.RemoteHub.Last(p.TV.Session)
@@ -277,7 +290,7 @@ func (s *Server) remoteCommand(w http.ResponseWriter, r *http.Request) {
 		}
 		blind = item == nil
 	}
-	if err := s.RemoteHub.Send(ri.Session.ID, p.TV.Session, c, blind); err != nil {
+	if err := s.RemoteHub.Send(ri.Session.Key, p.TV.Session, c, blind); err != nil {
 		s.remoteErr(w, r, err)
 		return
 	}
@@ -332,12 +345,15 @@ func (s *Server) remoteTransfer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// The phone may go to sleep half way: the move is finished regardless.
-	if !s.open(context.WithoutCancel(r.Context()), w, r, to.TV.Session, c) {
+	r = r.WithContext(context.WithoutCancel(r.Context()))
+	if !s.open(r.Context(), w, r, to.TV.Session, c) {
 		return
 	}
 	stop := remote.Command{ID: req.ID + ":stop", Type: remote.Stop, PlaybackID: req.PlaybackID,
 		ExpiresAt: time.Now().Add(remote.MaxCommandAge / 2).UnixMilli()}
-	stopped := s.RemoteHub.Send(info(r).Session.ID, from.TV.Session, stop, true) == nil
+	// Starting takes a while, and the first TV may have removed this phone
+	// meanwhile.
+	stopped := s.stillPaired(r, from) && s.RemoteHub.Send(info(r).Session.Key, from.TV.Session, stop, true) == nil
 	writeJSON(w, http.StatusOK, map[string]any{"position_ms": pos, "source_stopped": stopped})
 }
 

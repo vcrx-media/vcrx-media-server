@@ -315,7 +315,7 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 		s.internal(w, r, err)
 		return
 	}
-	s.dropRemote(info(r).Session.ID)
+	s.dropRemote(info(r).Session.Key)
 	s.clearSessionCookie(w, r)
 	w.WriteHeader(http.StatusNoContent)
 }

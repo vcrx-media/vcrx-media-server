@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 
 	"github.com/pete-builds/vcrx-media-server/server/internal/auth"
 	"github.com/pete-builds/vcrx-media-server/server/internal/catalog"
@@ -14,39 +15,93 @@ import (
 
 // Who may control whose TV, and what a controller may be told about it.
 
-// mayDrive decides whether a controller signed in as one user may control a
-// TV signed in as another, however they came to be paired. A kid's profile, or
-// one with a rating cap or an allow list, controls only its own: through an
-// adult's TV it would reach everything the adult may watch. It is asked again
-// on every command, so an account made a kid's loses its TVs at once.
-func (s *Server) mayDrive(ctx context.Context, controller, tv int64) (bool, error) {
-	if controller == tv {
-		return true, nil
+// reach is how much of a TV a controller has.
+type reach int
+
+const (
+	noReach reach = iota
+	// playOnly is transport, volume and titles it may see itself. The TV shows
+	// more than the controller may see, so it cannot look around on it.
+	playOnly
+	fullReach
+)
+
+// reachOf decides what a controller signed in as one user may do with a TV
+// signed in as another, however they came to be paired. A kid's profile, or
+// one with a rating cap or label rules, controls only its own: through an
+// adult's TV it would reach everything the adult may watch. One that merely has
+// fewer libraries, or a lower resolution limit that hides titles, plays and
+// pauses but does not browse. It is asked again on every command, so an
+// account made a kid's loses its TVs at once.
+func (s *Server) reachOf(ctx context.Context, controller int64, tv remote.End) (reach, error) {
+	if controller == tv.UserID {
+		return fullReach, nil
 	}
 	c, err := s.Household.Get(ctx, controller)
 	if errors.Is(err, household.ErrNotFound) || (err == nil && c.Kid) {
-		return false, nil
+		return noReach, nil
 	}
 	if err != nil {
-		return false, err
+		return noReach, err
 	}
 	pol, err := policy.Load(ctx, s.DB, c.ID, c.IsAdmin)
-	return err == nil && unrestricted(pol), err
+	if err != nil || pol.IsAdmin {
+		return fullReach, err
+	}
+	if !unrestricted(pol) || len(pol.DenyLabels) > 0 {
+		return noReach, nil
+	}
+	theirs, err := policy.Load(ctx, s.DB, tv.UserID, tv.IsAdmin)
+	if err != nil {
+		return noReach, err
+	}
+	if theirs.IsAdmin {
+		if theirs.LibraryIDs, err = s.allLibraries(ctx); err != nil {
+			return noReach, err
+		}
+	}
+	for _, id := range theirs.LibraryIDs {
+		if !pol.CanSeeLibrary(id) {
+			return playOnly, nil
+		}
+	}
+	if pol.MaxResolution != "" && (theirs.IsAdmin || theirs.MaxResolution == "" ||
+		policy.ResolutionRank(pol.MaxResolution) < policy.ResolutionRank(theirs.MaxResolution)) {
+		return playOnly, nil
+	}
+	return fullReach, nil
+}
+
+func (s *Server) allLibraries(ctx context.Context) ([]int64, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT id FROM libraries`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
 }
 
 // covers decides whether a pairing survives its TV switching to another
 // profile: when the controller is that person, or could switch to that
 // profile itself with nothing to enter. So a profile with a PIN is covered
 // only for its owner's own phone, and an admin's never for a non-admin's.
-func (s *Server) covers(ctx context.Context, controller, tv int64) (bool, error) {
-	if ok, err := s.mayDrive(ctx, controller, tv); err != nil || !ok || controller == tv {
-		return ok, err
+func (s *Server) covers(ctx context.Context, controller int64, tv auth.User) (bool, error) {
+	if can, err := s.reachOf(ctx, controller, remote.End{UserID: tv.ID, IsAdmin: tv.IsAdmin}); err != nil || can == noReach || controller == tv.ID {
+		return can != noReach, err
 	}
 	c, err := s.Household.Get(ctx, controller)
 	if err != nil {
 		return false, err
 	}
-	t, err := s.Household.Get(ctx, tv)
+	t, err := s.Household.Get(ctx, tv.ID)
 	if err != nil {
 		return false, err
 	}
@@ -55,7 +110,7 @@ func (s *Server) covers(ctx context.Context, controller, tv int64) (bool, error)
 
 // carryRemotes moves the pairings of a TV that switched profile to its new
 // session, those that cover the new profile. The rest go with the old session.
-func (s *Server) carryRemotes(ctx context.Context, old int64, to auth.Session) {
+func (s *Server) carryRemotes(ctx context.Context, old auth.SessionKey, to auth.Session) {
 	if s.Remotes == nil {
 		return
 	}
@@ -65,7 +120,7 @@ func (s *Server) carryRemotes(ctx context.Context, old int64, to auth.Session) {
 		return
 	}
 	for _, p := range ps {
-		ok, err := s.covers(ctx, p.Controller.UserID, to.User.ID)
+		ok, err := s.covers(ctx, p.Controller.UserID, to.User)
 		if err == nil && ok {
 			err = s.Remotes.Move(ctx, p.ID, to.ID)
 		}
@@ -77,7 +132,7 @@ func (s *Server) carryRemotes(ctx context.Context, old int64, to auth.Session) {
 
 // dropRemote ends a session's part in remote control: its streams and its
 // code. Its pairings go with its row.
-func (s *Server) dropRemote(session int64) {
+func (s *Server) dropRemote(session auth.SessionKey) {
 	if s.RemoteHub == nil {
 		return
 	}
@@ -94,21 +149,27 @@ func (s *Server) endPairing(ctx context.Context, p remote.Pairing, why string) e
 	return nil
 }
 
+// remoteTV is a TV a controller may control, and how far.
+type remoteTV struct {
+	remote.Pairing
+	reach reach
+}
+
 // remotesOf lists the TVs a controller may control now, ending any pairing
 // that is no longer allowed.
-func (s *Server) remotesOf(ctx context.Context, session int64) ([]remote.Pairing, error) {
+func (s *Server) remotesOf(ctx context.Context, session auth.SessionKey) ([]remoteTV, error) {
 	ps, err := s.Remotes.ForController(ctx, session)
 	if err != nil {
 		return nil, err
 	}
-	out := ps[:0]
+	out := make([]remoteTV, 0, len(ps))
 	for _, p := range ps {
-		ok, err := s.mayDrive(ctx, p.Controller.UserID, p.TV.UserID)
+		can, err := s.reachOf(ctx, p.Controller.UserID, p.TV)
 		if err != nil {
 			return nil, err
 		}
-		if ok {
-			out = append(out, p)
+		if can != noReach {
+			out = append(out, remoteTV{p, can})
 		} else if err := s.endPairing(ctx, p, "no longer allowed"); err != nil {
 			return nil, err
 		}
@@ -118,11 +179,11 @@ func (s *Server) remotesOf(ctx context.Context, session int64) ([]remote.Pairing
 
 // pairingOf is the caller's own pairing with a TV. Anyone else's answers as if
 // it did not exist.
-func (s *Server) pairingOf(w http.ResponseWriter, r *http.Request, id int64) (remote.Pairing, bool) {
-	ps, err := s.remotesOf(r.Context(), info(r).Session.ID)
+func (s *Server) pairingOf(w http.ResponseWriter, r *http.Request, id int64) (remoteTV, bool) {
+	ps, err := s.remotesOf(r.Context(), info(r).Session.Key)
 	if err != nil {
 		s.internal(w, r, err)
-		return remote.Pairing{}, false
+		return remoteTV{}, false
 	}
 	for _, p := range ps {
 		if p.ID == id {
@@ -130,7 +191,18 @@ func (s *Server) pairingOf(w http.ResponseWriter, r *http.Request, id int64) (re
 		}
 	}
 	writeError(w, http.StatusNotFound, "not_paired", "This device is not paired with that TV.")
-	return remote.Pairing{}, false
+	return remoteTV{}, false
+}
+
+// stillPaired asks again, after a wait, what let a request at a TV in: that
+// its sign-in still counts, and that it may still control that same TV.
+func (s *Server) stillPaired(r *http.Request, p remoteTV) bool {
+	ri, ok := s.refreshStream(r)
+	if !ok {
+		return false
+	}
+	ps, err := s.remotesOf(r.Context(), ri.Session.Key)
+	return err == nil && slices.ContainsFunc(ps, func(x remoteTV) bool { return x.ID == p.ID && x.TV.Session == p.TV.Session })
 }
 
 // visibleItem is an item as the caller may see it, nil when it may not.

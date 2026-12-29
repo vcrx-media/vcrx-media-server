@@ -39,7 +39,7 @@ type Pairing struct {
 
 // End is one side of a pairing.
 type End struct {
-	Session  int64
+	Session  auth.SessionKey
 	UserID   int64
 	IsAdmin  bool
 	UserName string
@@ -60,8 +60,12 @@ func (s *Store) now() int64 {
 }
 
 const pairingCols = `SELECT p.id, p.created_at,
-		ts.id, tu.id, tu.is_admin, COALESCE(NULLIF(tu.display_name, ''), tu.username), COALESCE(ts.device_name, ''), COALESCE(ts.client, ''),
-		cs.id, cu.id, cu.is_admin, COALESCE(NULLIF(cu.display_name, ''), cu.username), COALESCE(cs.device_name, ''), COALESCE(cs.client, '')
+		ts.token_hash, tu.id, tu.is_admin, COALESCE(NULLIF(tu.display_name, ''), tu.username), COALESCE(ts.device_name, ''), COALESCE(ts.client, ''),
+		cs.token_hash, cu.id, cu.is_admin, COALESCE(NULLIF(cu.display_name, ''), cu.username), COALESCE(cs.device_name, ''), COALESCE(cs.client, '')` + livePairings
+
+// livePairings are those whose two sign-ins still count. A row outlives an
+// expired sign-in until the hourly clean-up.
+const livePairings = `
 	FROM remote_pairings p
 	JOIN auth_sessions ts ON ts.id = p.tv_session_id JOIN users tu ON tu.id = ts.user_id
 	JOIN auth_sessions cs ON cs.id = p.controller_session_id JOIN users cu ON cu.id = cs.user_id
@@ -77,11 +81,14 @@ func (s *Store) list(ctx context.Context, where string, args ...any) ([]Pairing,
 	var out []Pairing
 	for rows.Next() {
 		var p Pairing
+		var tv, controller []byte
 		if err := rows.Scan(&p.ID, &p.CreatedAt,
-			&p.TV.Session, &p.TV.UserID, &p.TV.IsAdmin, &p.TV.UserName, &p.TV.Device, &p.TV.Client,
-			&p.Controller.Session, &p.Controller.UserID, &p.Controller.IsAdmin, &p.Controller.UserName, &p.Controller.Device, &p.Controller.Client); err != nil {
+			&tv, &p.TV.UserID, &p.TV.IsAdmin, &p.TV.UserName, &p.TV.Device, &p.TV.Client,
+			&controller, &p.Controller.UserID, &p.Controller.IsAdmin, &p.Controller.UserName, &p.Controller.Device, &p.Controller.Client); err != nil {
 			return nil, err
 		}
+		copy(p.TV.Session[:], tv)
+		copy(p.Controller.Session[:], controller)
 		out = append(out, p)
 	}
 	return out, rows.Err()
@@ -91,13 +98,13 @@ func (s *Store) list(ctx context.Context, where string, args ...any) ([]Pairing,
 func (s *Store) All(ctx context.Context) ([]Pairing, error) { return s.list(ctx, "") }
 
 // ForController lists the TVs a sign-in may control.
-func (s *Store) ForController(ctx context.Context, session int64) ([]Pairing, error) {
-	return s.list(ctx, ` AND p.controller_session_id = ?`, session)
+func (s *Store) ForController(ctx context.Context, session auth.SessionKey) ([]Pairing, error) {
+	return s.list(ctx, ` AND cs.token_hash = ?`, session[:])
 }
 
 // ForTV lists the controllers a TV has let in.
-func (s *Store) ForTV(ctx context.Context, session int64) ([]Pairing, error) {
-	return s.list(ctx, ` AND p.tv_session_id = ?`, session)
+func (s *Store) ForTV(ctx context.Context, session auth.SessionKey) ([]Pairing, error) {
+	return s.list(ctx, ` AND ts.token_hash = ?`, session[:])
 }
 
 // Get finds one pairing.
@@ -121,11 +128,12 @@ func (s *Store) Pair(ctx context.Context, tv TVIdentity, controller auth.Session
 		return Pairing{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	var id int64
+	var id, tvSession int64
 	err = tx.QueryRowContext(ctx, `INSERT INTO remote_pairings (tv_session_id, controller_session_id, created_at)
-		SELECT id, ?, ? FROM auth_sessions WHERE id = ? AND user_id = ? AND expires_at > ?
+		SELECT ts.id, cs.id, ? FROM auth_sessions ts, auth_sessions cs
+		WHERE ts.token_hash = ? AND ts.user_id = ? AND ts.expires_at > ? AND cs.token_hash = ?
 		ON CONFLICT (tv_session_id, controller_session_id) DO UPDATE SET created_at = excluded.created_at
-		RETURNING id`, controller.ID, s.now(), tv.Session, tv.UserID, s.now()).Scan(&id)
+		RETURNING id, tv_session_id`, s.now(), tv.Session[:], tv.UserID, s.now(), controller.Key[:]).Scan(&id, &tvSession)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Pairing{}, ErrNotPaired
 	}
@@ -133,8 +141,8 @@ func (s *Store) Pair(ctx context.Context, tv TVIdentity, controller auth.Session
 		return Pairing{}, err
 	}
 	var phones, tvs int
-	if err := tx.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM remote_pairings WHERE tv_session_id = ?),
-		(SELECT COUNT(*) FROM remote_pairings WHERE controller_session_id = ?)`, tv.Session, controller.ID).Scan(&phones, &tvs); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(SUM(p.tv_session_id = ?), 0), COALESCE(SUM(p.controller_session_id = ?), 0)`+livePairings,
+		tvSession, controller.ID, s.now(), s.now()).Scan(&phones, &tvs); err != nil {
 		return Pairing{}, err
 	}
 	if phones > MaxPairings || tvs > MaxPairings {

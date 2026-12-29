@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/pete-builds/vcrx-media-server/server/internal/auth"
 	"github.com/pete-builds/vcrx-media-server/server/internal/invites"
 )
 
@@ -18,7 +19,8 @@ var ErrBadCode = errors.New("no TV is showing that code")
 
 // TVIdentity is the sign-in a code was made for.
 type TVIdentity struct {
-	Session, UserID int64
+	Session auth.SessionKey
+	UserID  int64
 }
 
 // Codes are the pairing codes TVs are showing: in memory only and only as
@@ -27,7 +29,7 @@ type Codes struct {
 	Now func() time.Time
 
 	mu sync.Mutex
-	m  map[int64]code // by TV sign-in
+	m  map[auth.SessionKey]code // by TV sign-in
 }
 
 type code struct {
@@ -52,7 +54,7 @@ func (c *Codes) New(tv TVIdentity) (string, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.m == nil {
-		c.m = map[int64]code{}
+		c.m = map[auth.SessionKey]code{}
 	}
 	now := c.now()
 	for id, x := range c.m {
@@ -71,21 +73,21 @@ func (c *Codes) Use(typed string) (TVIdentity, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	now := c.now()
-	var found TVIdentity
+	var found *TVIdentity
 	for _, x := range c.m {
 		if subtle.ConstantTimeCompare(h[:], x.hash[:]) == 1 && now.Before(x.expires) {
-			found = x.tv
+			found = &x.tv
 		}
 	}
-	if found.Session == 0 {
+	if found == nil {
 		return TVIdentity{}, ErrBadCode
 	}
 	delete(c.m, found.Session)
-	return found, nil
+	return *found, nil
 }
 
 // Drop forgets the code a TV shows, if any.
-func (c *Codes) Drop(session int64) {
+func (c *Codes) Drop(session auth.SessionKey) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	delete(c.m, session)

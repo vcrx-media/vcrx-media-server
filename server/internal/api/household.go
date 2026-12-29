@@ -295,13 +295,13 @@ func (s *Server) switchProfile(w http.ResponseWriter, r *http.Request) {
 	if ri.Authed {
 		// Phones that may control the new profile too stay paired; the rest
 		// end with the old session.
-		s.carryRemotes(r.Context(), ri.Session.ID, sess)
+		s.carryRemotes(r.Context(), ri.Session.Key, sess)
 		// The device leaves the old profile: its token must not linger and
 		// let anyone back in without that profile's PIN.
 		if err := s.Auth.Logout(r.Context(), ri.Session.ID); err != nil {
 			s.Log.Warn("profile switch: old session not ended", "err", err)
 		}
-		s.dropRemote(ri.Session.ID)
+		s.dropRemote(ri.Session.Key)
 	}
 	if charged != nil && !pinScopeLAN(ri.IP) {
 		// The right PIN from away clears the away bucket's finished failures,

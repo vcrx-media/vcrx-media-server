@@ -42,6 +42,15 @@ var allTypes = append([]string{Open, Key, Text, Volume}, onPlayback...)
 // OnPlayback reports whether a command acts on what is playing.
 func OnPlayback(kind string) bool { return slices.Contains(onPlayback, kind) }
 
+// NoBrowsing is what is left of can for a controller that may not see all the
+// TV can: no moving about its screens and no typing into its search.
+func NoBrowsing(can []string) []string {
+	return keep(can, func(c string) bool { return !Browses(c) })
+}
+
+// Browses reports whether a command moves about the TV's own screens.
+func Browses(kind string) bool { return kind == Key || kind == Text }
+
 // Blind is what is left of can for a controller that may not know the title.
 func Blind(can []string) []string {
 	return keep(can, func(c string) bool { return !OnPlayback(c) || slices.Contains(blind, c) })
@@ -80,6 +89,32 @@ type Command struct {
 	Text       string  `json:"text,omitempty"`
 	Level      *int    `json:"level,omitempty"`
 	Muted      *bool   `json:"muted,omitempty"`
+}
+
+// only is the command with nothing in it but what its type uses, so that what
+// Validate checked is all that is kept and sent.
+func (c Command) only() Command {
+	out := Command{ID: c.ID, Type: c.Type, ExpiresAt: c.ExpiresAt}
+	if OnPlayback(c.Type) {
+		out.PlaybackID = c.PlaybackID
+	}
+	switch c.Type {
+	case Open:
+		out.ItemID, out.PositionMs = c.ItemID, c.PositionMs
+	case Seek:
+		out.PositionMs = c.PositionMs
+	case SeekBy:
+		out.OffsetMs = c.OffsetMs
+	case Audio, Subtitle:
+		out.TrackID = c.TrackID
+	case Key:
+		out.Key = c.Key
+	case Text:
+		out.Text = c.Text
+	case Volume:
+		out.Level, out.Muted = c.Level, c.Muted
+	}
+	return out
 }
 
 // Validate checks a command's shape. Its errors never repeat what was typed.

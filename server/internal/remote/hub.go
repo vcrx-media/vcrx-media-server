@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"sync"
 	"time"
+
+	"github.com/pete-builds/vcrx-media-server/server/internal/auth"
 )
 
 const (
@@ -55,14 +57,14 @@ type Hub struct {
 	mu       sync.Mutex
 	closed   bool
 	next     uint64
-	tvs      map[int64]*TV // by sign-in
+	tvs      map[auth.SessionKey]*TV // by sign-in
 	watchers map[*Watcher]bool
-	seen     map[int64]map[string]int64 // controller sign-in: command id: expiry
-	asked    map[string]question        // by the server's command id
+	seen     map[auth.SessionKey]map[string]int64 // controller sign-in: command id: expiry
+	asked    map[string]question                  // by the server's command id
 }
 
 type question struct {
-	tv     int64
+	tv     auth.SessionKey
 	answer chan Answer
 }
 
@@ -72,10 +74,11 @@ type Answer struct{ OK bool }
 
 // stream is what a TV's and a controller's connection have in common.
 type stream struct {
-	session, user int64
-	order         uint64
-	done          chan struct{}
-	ended         bool
+	session auth.SessionKey
+	user    int64
+	order   uint64
+	done    chan struct{}
+	ended   bool
 }
 
 // Done is closed when the hub ends the stream: replaced, signed out, over the
@@ -112,7 +115,7 @@ func (t *TV) Changed() <-chan struct{} { return t.wake }
 type Watcher struct {
 	stream
 	wake    chan struct{}
-	follows map[int64]bool
+	follows map[auth.SessionKey]bool
 }
 
 func (w *Watcher) Changed() <-chan struct{} { return w.wake }
@@ -162,14 +165,14 @@ func (h *Hub) admit(user int64, same []*stream) error {
 	return nil
 }
 
-func (h *Hub) newStream(session, user int64) stream {
+func (h *Hub) newStream(session auth.SessionKey, user int64) stream {
 	h.next++
 	return stream{session: session, user: user, order: h.next, done: make(chan struct{})}
 }
 
 // ConnectTV registers a TV's stream. A second one for the same sign-in takes
 // over, and commands waiting for the first are dropped, never replayed.
-func (h *Hub) ConnectTV(session, user int64) (*TV, error) {
+func (h *Hub) ConnectTV(session auth.SessionKey, user int64) (*TV, error) {
 	b := make([]byte, 12)
 	if _, err := rand.Read(b); err != nil {
 		return nil, err
@@ -181,7 +184,9 @@ func (h *Hub) ConnectTV(session, user int64) (*TV, error) {
 	}
 	same := make([]*stream, 0, len(h.tvs))
 	for _, t := range h.tvs {
-		same = append(same, &t.stream)
+		if !t.ended { // or the one ended last time would be picked again
+			same = append(same, &t.stream)
+		}
 	}
 	if err := h.admit(user, same); err != nil {
 		return nil, err
@@ -189,7 +194,7 @@ func (h *Hub) ConnectTV(session, user int64) (*TV, error) {
 	t := &TV{stream: h.newStream(session, user), Connection: hex.EncodeToString(b), commands: make(chan Command, queueLen),
 		wake: make(chan struct{}, 1), heard: h.now()}
 	if h.tvs == nil {
-		h.tvs = map[int64]*TV{}
+		h.tvs = map[auth.SessionKey]*TV{}
 	}
 	h.tvs[session] = t
 	return t, nil
@@ -204,7 +209,7 @@ func (h *Hub) removeTV(t *TV) {
 	h.wakeFollowers(t.session)
 }
 
-func (h *Hub) wakeFollowers(tv int64) {
+func (h *Hub) wakeFollowers(tv auth.SessionKey) {
 	for w := range h.watchers {
 		if w.follows[tv] {
 			poke(w.wake)
@@ -229,7 +234,7 @@ func (h *Hub) Fresh(t *TV) bool {
 func (h *Hub) fresh(t *TV) bool { return !t.ended && h.now().Sub(t.heard) < StaleAfter }
 
 // live is the connected TV of a sign-in, nil when it has none or is stale.
-func (h *Hub) live(session int64) *TV {
+func (h *Hub) live(session auth.SessionKey) *TV {
 	if t := h.tvs[session]; t != nil && h.fresh(t) {
 		return t
 	}
@@ -237,7 +242,7 @@ func (h *Hub) live(session int64) *TV {
 }
 
 // Report takes a TV's state. A report overtaken by a newer one is ignored.
-func (h *Hub) Report(session int64, st State, itemID int64) error {
+func (h *Hub) Report(session auth.SessionKey, st State, itemID int64) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	t := h.tvs[session]
@@ -255,7 +260,7 @@ func (h *Hub) Report(session int64, st State, itemID int64) error {
 
 // Last is a TV's last report and whether the TV is online. A TV that has
 // connected but not reported yet is not online: nothing is known about it.
-func (h *Hub) Last(session int64) (Report, bool) {
+func (h *Hub) Last(session auth.SessionKey) (Report, bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	t := h.live(session)
@@ -266,7 +271,7 @@ func (h *Hub) Last(session int64) (Report, bool) {
 }
 
 // Watch registers a controller's stream.
-func (h *Hub) Watch(session, user int64) (*Watcher, error) {
+func (h *Hub) Watch(session auth.SessionKey, user int64) (*Watcher, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	same := make([]*stream, 0, len(h.watchers))
@@ -278,7 +283,7 @@ func (h *Hub) Watch(session, user int64) (*Watcher, error) {
 	if err := h.admit(user, same); err != nil {
 		return nil, err
 	}
-	w := &Watcher{stream: h.newStream(session, user), wake: make(chan struct{}, 1), follows: map[int64]bool{}}
+	w := &Watcher{stream: h.newStream(session, user), wake: make(chan struct{}, 1), follows: map[auth.SessionKey]bool{}}
 	if h.watchers == nil {
 		h.watchers = map[*Watcher]bool{}
 	}
@@ -296,17 +301,17 @@ func (h *Hub) Unwatch(w *Watcher) {
 
 // Follow sets which TVs' changes wake w. Call it before reading their state,
 // so a change in between is not missed.
-func (h *Hub) Follow(w *Watcher, tvs []int64) {
+func (h *Hub) Follow(w *Watcher, tvs []auth.SessionKey) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	w.follows = map[int64]bool{}
+	w.follows = map[auth.SessionKey]bool{}
 	for _, id := range tvs {
 		w.follows[id] = true
 	}
 }
 
 // PairingsChanged wakes the two ends of a pairing that was made or removed.
-func (h *Hub) PairingsChanged(tv, controller int64) {
+func (h *Hub) PairingsChanged(tv, controller auth.SessionKey) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if t := h.tvs[tv]; t != nil {
@@ -319,13 +324,24 @@ func (h *Hub) PairingsChanged(tv, controller int64) {
 	}
 }
 
-// Drop ends every stream of a sign-in that is over.
-func (h *Hub) Drop(session int64) {
+// DropTV ends a sign-in's part as a TV. What it does as a controller goes on.
+func (h *Hub) DropTV(session auth.SessionKey) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	h.dropTV(session)
+}
+
+func (h *Hub) dropTV(session auth.SessionKey) {
 	if t := h.tvs[session]; t != nil {
 		h.removeTV(t)
 	}
+}
+
+// Drop ends every stream of a sign-in that is over.
+func (h *Hub) Drop(session auth.SessionKey) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.dropTV(session)
 	for w := range h.watchers {
 		if w.session == session {
 			w.end()
@@ -350,17 +366,27 @@ func (h *Hub) Close() {
 // Send queues a command for a TV. from is the controller's sign-in, whose
 // command ids are its own. blindly says the controller may not know what is
 // playing, which leaves it plain transport.
-func (h *Hub) Send(from, tv int64, c Command, blindly bool) error {
+func (h *Hub) Send(from, tv auth.SessionKey, c Command, blindly bool) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	_, err := h.send(from, tv, c, blindly)
+	_, err := h.send(from, tv, c, blindly, c.ExpiresAt)
 	return err
 }
 
+// answerTrip is how long before the asker stops waiting a TV must give up, so
+// that its answer can still arrive.
+const answerTrip = time.Second
+
 // Ask sends a command the TV answers, and waits for the answer until ctx ends.
-func (h *Hub) Ask(ctx context.Context, from, tv int64, c Command) (Answer, error) {
+// The TV is told to give up before that, however long the command itself is
+// good for: a title must not start after the controller heard that it did not.
+func (h *Hub) Ask(ctx context.Context, from, tv auth.SessionKey, c Command) (Answer, error) {
+	until := c.ExpiresAt
+	if d, ok := ctx.Deadline(); ok {
+		until = min(until, d.Add(-answerTrip).UnixMilli())
+	}
 	h.mu.Lock()
-	id, err := h.send(from, tv, c, false)
+	id, err := h.send(from, tv, c, false, until)
 	if err != nil {
 		h.mu.Unlock()
 		return Answer{}, err
@@ -388,8 +414,9 @@ func (h *Hub) Ask(ctx context.Context, from, tv int64, c Command) (Answer, error
 }
 
 // send does the work of Send and returns the id the TV sees. The lock is held,
-// so what one controller sends in order is queued in order.
-func (h *Hub) send(from, tv int64, c Command, blindly bool) (string, error) {
+// so what one controller sends in order is queued in order. until is the expiry
+// the TV gets; the id is remembered for the command's own.
+func (h *Hub) send(from, tv auth.SessionKey, c Command, blindly bool, until int64) (string, error) {
 	now := h.now()
 	if now.UnixMilli() >= c.ExpiresAt {
 		return "", ErrExpired
@@ -424,7 +451,9 @@ func (h *Hub) send(from, tv int64, c Command, blindly bool) (string, error) {
 	if !slices.Contains(can, c.Type) {
 		return "", ErrUnsupported
 	}
-	client := c.ID
+	client, expires := c.ID, c.ExpiresAt
+	c = c.only()
+	c.ExpiresAt = until
 	h.next++
 	// Unique for good, a server restart included.
 	c.ID = t.Connection[:12] + "-" + strconv.FormatUint(h.next, 10)
@@ -434,21 +463,43 @@ func (h *Hub) send(from, tv int64, c Command, blindly bool) (string, error) {
 		return "", ErrBusy
 	}
 	if h.seen == nil {
-		h.seen = map[int64]map[string]int64{}
+		h.seen = map[auth.SessionKey]map[string]int64{}
 	}
 	if h.seen[from] == nil {
+		h.forgetExpired(now.UnixMilli())
 		h.seen[from] = map[string]int64{}
 	}
-	h.seen[from][client] = c.ExpiresAt
+	h.seen[from][client] = expires
 	return c.ID, nil
 }
 
-// Expired reports whether a queued command waited too long to be written.
-func (h *Hub) Expired(c Command) bool { return h.now().UnixMilli() >= c.ExpiresAt }
+// forgetExpired drops the ids of controllers that have nothing live left. A
+// sign-in can end without a word to the hub (a changed password, say), and its
+// ids would otherwise stay for good. The lock is held.
+func (h *Hub) forgetExpired(now int64) {
+	for who, ids := range h.seen {
+		live := false
+		for _, exp := range ids {
+			live = live || now < exp
+		}
+		if !live {
+			delete(h.seen, who)
+		}
+	}
+}
+
+// Due reports whether a command taken from t's queue may still be written to
+// it: not when it waited too long, nor once t's connection has ended, since a
+// reader can find both a command and Done waiting.
+func (h *Hub) Due(t *TV, c Command) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return !t.ended && h.now().UnixMilli() < c.ExpiresAt
+}
 
 // Answered is a TV's answer to a command it was asked. One nobody waits for
 // any more, or another TV's, is ignored.
-func (h *Hub) Answered(tv int64, id string, a Answer) {
+func (h *Hub) Answered(tv auth.SessionKey, id string, a Answer) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if q, ok := h.asked[id]; ok && q.tv == tv {

@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"time"
 
+	"github.com/pete-builds/vcrx-media-server/server/internal/auth"
 	"github.com/pete-builds/vcrx-media-server/server/internal/policy"
 	"github.com/pete-builds/vcrx-media-server/server/internal/remote"
 )
@@ -68,7 +70,7 @@ func (s *Server) refreshStream(r *http.Request) (*reqInfo, bool) {
 	old := info(r)
 	tok, _ := sessionToken(r)
 	sess, err := s.Auth.Authenticate(r.Context(), tok, old.IP)
-	if err != nil || sess.ID != old.Session.ID {
+	if err != nil || sess.Key != old.Session.Key {
 		return nil, false
 	}
 	pol, err := policy.Load(r.Context(), s.DB, sess.User.ID, sess.User.IsAdmin)
@@ -87,7 +89,7 @@ func streamRefused(w http.ResponseWriter) {
 // whenever it changes.
 func (s *Server) remoteEvents(w http.ResponseWriter, r *http.Request) {
 	ri := info(r)
-	watch, err := s.RemoteHub.Watch(ri.Session.ID, ri.Session.User.ID)
+	watch, err := s.RemoteHub.Watch(ri.Session.Key, ri.Session.User.ID)
 	if err != nil {
 		streamRefused(w)
 		return
@@ -104,11 +106,11 @@ func (s *Server) remoteEvents(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			return
 		}
-		ps, err := s.remotesOf(r.Context(), ri.Session.ID)
+		ps, err := s.remotesOf(r.Context(), ri.Session.Key)
 		if err != nil {
 			return
 		}
-		tvs := make([]int64, 0, len(ps))
+		tvs := make([]auth.SessionKey, 0, len(ps))
 		for _, p := range ps {
 			tvs = append(tvs, p.TV.Session)
 		}
@@ -146,7 +148,7 @@ func (s *Server) remoteEvents(w http.ResponseWriter, r *http.Request) {
 // controlled.
 func (s *Server) tvEvents(w http.ResponseWriter, r *http.Request) {
 	ri := info(r)
-	tv, err := s.RemoteHub.ConnectTV(ri.Session.ID, ri.Session.User.ID)
+	tv, err := s.RemoteHub.ConnectTV(ri.Session.Key, ri.Session.User.ID)
 	if err != nil {
 		streamRefused(w)
 		return
@@ -162,6 +164,15 @@ func (s *Server) tvEvents(w http.ResponseWriter, r *http.Request) {
 		"report_every_ms": remote.ReportEvery.Milliseconds(), "phones": phones}); err != nil {
 		return
 	}
+	// tellPhones sends the list if it changed. False ends the stream.
+	tellPhones := func() bool {
+		now, err := s.phonesOf(r)
+		if err != nil || slices.Equal(now, phones) {
+			return err == nil
+		}
+		phones = now
+		return e.send("phones", map[string]any{"phones": phones}) == nil
+	}
 	t := s.RemoteHub.Ticker()
 	defer t.Stop()
 	for {
@@ -171,22 +182,23 @@ func (s *Server) tvEvents(w http.ResponseWriter, r *http.Request) {
 		case <-tv.Done():
 			return
 		case c := <-tv.Commands():
-			if s.RemoteHub.Expired(c) {
+			if !s.RemoteHub.Due(tv, c) {
 				continue
 			}
 			if err := e.send("command", c); err != nil {
 				return
 			}
 		case <-tv.Changed():
-			phones, err := s.phonesOf(r)
-			if err != nil {
-				return
-			}
-			if err := e.send("phones", map[string]any{"phones": phones}); err != nil {
+			if !tellPhones() {
 				return
 			}
 		case <-t.C:
 			if _, ok := s.refreshStream(r); !ok || !s.RemoteHub.Fresh(tv) {
+				return
+			}
+			// A phone that signed out, expired or changed profile went
+			// without a word to the hub.
+			if !tellPhones() {
 				return
 			}
 			if err := e.ping(); err != nil {

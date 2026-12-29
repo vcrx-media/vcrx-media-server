@@ -1,12 +1,20 @@
 package remote
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
+	"maps"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/pete-builds/vcrx-media-server/server/internal/auth"
 )
 
 type clock struct {
@@ -26,11 +34,13 @@ func testHub() (*Hub, *clock) {
 	return &Hub{Now: c.now}, c
 }
 
-const phone, tvA, tvB = 1, 2, 3
+func key(n int) auth.SessionKey { return auth.SessionKey{byte(n), byte(n >> 8)} }
 
-func connect(t *testing.T, h *Hub, session int64, playback string) *TV {
+var phone, tvA, tvB = key(1), key(2), key(3)
+
+func connect(t *testing.T, h *Hub, session auth.SessionKey, playback string) *TV {
 	t.Helper()
-	tv, err := h.ConnectTV(session, session)
+	tv, err := h.ConnectTV(session, int64(session[0]))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +76,7 @@ func TestHubRefusesOldDuplicateAndEndedCommands(t *testing.T) {
 	tv := connect(t, h, tvA, "p1")
 	want(t, "control", h.Send(phone, tvA, c.cmd("a", Pause, "p1"), false), nil)
 	want(t, "again", h.Send(phone, tvA, c.cmd("a", Pause, "p1"), false), ErrDuplicate)
-	want(t, "another phone's ids are its own", h.Send(9, tvA, c.cmd("a", Pause, "p1"), false), nil)
+	want(t, "another phone's ids are its own", h.Send(key(9), tvA, c.cmd("a", Pause, "p1"), false), nil)
 	old := c.cmd("b", Pause, "p1")
 	c.add(5 * time.Second)
 	want(t, "expired", h.Send(phone, tvA, old, false), ErrExpired)
@@ -153,11 +163,11 @@ func TestHubNeverWaitsForASlowReader(t *testing.T) {
 	h, c := testHub()
 	connect(t, h, tvA, "p1") // nobody reads its commands
 	tv := connect(t, h, tvB, "p1")
-	slow, err := h.Watch(phone, phone)
+	slow, err := h.Watch(phone, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.Follow(slow, []int64{tvB})
+	h.Follow(slow, []auth.SessionKey{tvB})
 	var last error
 	for i := range queueLen + 1 {
 		last = h.Send(phone, tvA, c.cmd(fmt.Sprint(i), Key, ""), false)
@@ -176,7 +186,7 @@ func TestHubLimitsStreams(t *testing.T) {
 	h, _ := testHub()
 	var first *Watcher
 	for i := range MaxStreamsPerUser + 1 {
-		w, err := h.Watch(int64(i), 1)
+		w, err := h.Watch(key(i), 1)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -191,14 +201,14 @@ func TestHubLimitsStreams(t *testing.T) {
 		t.Error("the user's oldest stream was not ended")
 	}
 	for i := len(h.watchers); i < MaxStreams; i++ {
-		if _, err := h.Watch(int64(i), int64(i)); err != nil {
+		if _, err := h.Watch(key(i), int64(i)); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := h.Watch(999, 999); !errors.Is(err, ErrTooMany) {
+	if _, err := h.Watch(key(999), 999); !errors.Is(err, ErrTooMany) {
 		t.Errorf("over the limit: %v", err)
 	}
-	if _, err := h.ConnectTV(999, 999); !errors.Is(err, ErrTooMany) {
+	if _, err := h.ConnectTV(key(999), 999); !errors.Is(err, ErrTooMany) {
 		t.Errorf("a TV over the limit: %v", err)
 	}
 }
@@ -261,11 +271,11 @@ func TestHubAsk(t *testing.T) {
 func TestHubCloseEndsEveryStream(t *testing.T) {
 	h, _ := testHub()
 	tv := connect(t, h, tvA, "")
-	w, _ := h.Watch(phone, phone)
+	w, _ := h.Watch(phone, 1)
 	h.Close()
 	<-tv.Done()
 	<-w.Done()
-	if _, err := h.ConnectTV(tvA, tvA); !errors.Is(err, ErrClosed) {
+	if _, err := h.ConnectTV(tvA, 2); !errors.Is(err, ErrClosed) {
 		t.Errorf("a TV connected to a stopping server: %v", err)
 	}
 }
@@ -350,5 +360,141 @@ func TestReportPositionAt(t *testing.T) {
 	r.Playback.State = "paused"
 	if p := r.PositionAt(at.Add(2 * time.Second)); p != 5000 {
 		t.Errorf("paused: %d", p)
+	}
+}
+
+// Evicting a TV whose reader has not left yet must not count for the next one.
+func TestHubLimitsTVsWhileEvictedOnesLeave(t *testing.T) {
+	h, _ := testHub()
+	var tvs []*TV
+	for i := range MaxStreamsPerUser + 3 {
+		tv, err := h.ConnectTV(key(10+i), 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tvs = append(tvs, tv)
+	}
+	live := 0
+	for _, tv := range tvs {
+		if !tv.ended {
+			live++
+		}
+	}
+	if live != MaxStreamsPerUser {
+		t.Errorf("%d TVs are live, want %d", live, MaxStreamsPerUser)
+	}
+}
+
+func TestHubCommandsEndWithTheConnection(t *testing.T) {
+	h, c := testHub()
+	tv := connect(t, h, tvA, "")
+	want(t, "send", h.Send(phone, tvA, c.cmd("a", Key, ""), false), nil)
+	want(t, "send", h.Send(phone, tvA, c.cmd("b", Key, ""), false), nil)
+	if !h.Due(tv, <-tv.Commands()) {
+		t.Error("control: a live TV's command is not due")
+	}
+	h.DropTV(tvA)
+	if h.Due(tv, <-tv.Commands()) {
+		t.Error("a command was still due after the connection ended")
+	}
+}
+
+// Turning a sign-in's TV side off leaves what it controls alone.
+func TestHubDropTVKeepsTheControllerSide(t *testing.T) {
+	h, c := testHub()
+	connect(t, h, tvA, "")
+	connect(t, h, tvB, "")
+	w, err := h.Watch(tvA, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want(t, "send", h.Send(tvA, tvB, c.cmd("a", Key, ""), false), nil)
+	h.DropTV(tvA)
+	want(t, "the same press again", h.Send(tvA, tvB, c.cmd("a", Key, ""), false), ErrDuplicate)
+	if w.ended {
+		t.Error("its stream as a controller ended")
+	}
+	if _, online := h.Last(tvA); online {
+		t.Error("control: the TV is still online")
+	}
+}
+
+// The TV gives up before the controller hears that nothing started, and the id
+// is remembered for as long as the command was good for.
+func TestHubAskShortensWhatTheTVGets(t *testing.T) {
+	h := &Hub{}
+	tv := connect(t, h, tvA, "")
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	open := Command{ID: "command-open", Type: Open, ItemID: 1, ExpiresAt: time.Now().Add(25 * time.Second).UnixMilli()}
+	go func() { _, _ = h.Ask(ctx, phone, tvA, open) }()
+	got := <-tv.Commands()
+	if d, _ := ctx.Deadline(); got.ExpiresAt >= d.UnixMilli() {
+		t.Errorf("the TV may start until %d, the server waits until %d", got.ExpiresAt, d.UnixMilli())
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if exp := h.seen[phone][open.ID]; exp != open.ExpiresAt {
+		t.Errorf("the id is remembered until %d, want %d", exp, open.ExpiresAt)
+	}
+}
+
+func TestHubPassesOnOnlyWhatTheTypeUses(t *testing.T) {
+	h, c := testHub()
+	tv := connect(t, h, tvA, "p1")
+	pos, level, muted, track := int64(5), 7, true, "t1"
+	stuffed := func(id, kind string) Command {
+		x := c.cmd(id, kind, "p1")
+		x.ItemID, x.PositionMs, x.OffsetMs, x.TrackID, x.Key, x.Text, x.Level, x.Muted = 3, &pos, 9, &track, "up", strings.Repeat("x", 1<<20), &level, &muted
+		return x
+	}
+	for kind, uses := range map[string]string{
+		Open: "item_id position_ms", Play: "playback_id", Pause: "playback_id", Stop: "playback_id", Next: "playback_id", Skip: "playback_id",
+		Seek: "playback_id position_ms", SeekBy: "offset_ms playback_id", Audio: "playback_id track_id", Subtitle: "playback_id track_id",
+		Key: "key", Text: "text", Volume: "level muted",
+	} {
+		want(t, kind, h.Send(phone, tvA, stuffed(kind, kind), false), nil)
+		b, err := json.Marshal(<-tv.Commands())
+		if err != nil {
+			t.Fatal(err)
+		}
+		var fields map[string]any
+		if err := json.Unmarshal(b, &fields); err != nil {
+			t.Fatal(err)
+		}
+		for _, common := range []string{"id", "type", "expires_at"} {
+			delete(fields, common)
+		}
+		if got := strings.Join(slices.Sorted(maps.Keys(fields)), " "); got != uses {
+			t.Errorf("%s: the TV got %q, want %q", kind, got, uses)
+		}
+	}
+}
+
+// A sign-in that ends without the hub hearing of it leaves nothing behind.
+func TestHubForgetsControllersThatAreGone(t *testing.T) {
+	h, c := testHub()
+	tv := connect(t, h, tvA, "")
+	want(t, "send", h.Send(phone, tvA, c.cmd("a", Key, ""), false), nil)
+	c.add(5 * time.Second)
+	report(t, h, tv, 2, "")
+	want(t, "send", h.Send(key(9), tvA, c.cmd("b", Key, ""), false), nil)
+	if _, kept := h.seen[phone]; kept || len(h.seen) != 1 {
+		t.Errorf("%d controllers remembered, want the live one", len(h.seen))
+	}
+}
+
+func TestSessionKeyNeverShows(t *testing.T) {
+	k := key(77)
+	b, err := json.Marshal(map[string]any{"end": End{Session: k}, "tv": TVIdentity{Session: k}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var logged bytes.Buffer
+	slog.New(slog.NewTextHandler(&logged, nil)).Info("x", "key", k, "end", End{Session: k})
+	for _, out := range []string{string(b), logged.String(), fmt.Sprintf("%v %+v %#v %s", k, End{Session: k}, k, k)} {
+		if strings.Contains(out, "77") || strings.Contains(strings.ToLower(out), "4d") {
+			t.Errorf("the key shows: %s", out)
+		}
 	}
 }

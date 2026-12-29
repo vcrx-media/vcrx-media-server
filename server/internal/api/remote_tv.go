@@ -33,7 +33,7 @@ func (s *Server) tvCode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	attempt.Failed() // every code counts
-	code, err := s.RemoteCodes.New(remote.TVIdentity{Session: ri.Session.ID, UserID: ri.Session.User.ID})
+	code, err := s.RemoteCodes.New(remote.TVIdentity{Session: ri.Session.Key, UserID: ri.Session.User.ID})
 	if err != nil {
 		s.internal(w, r, err)
 		return
@@ -49,14 +49,17 @@ func (s *Server) tvCode(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) tvDropCode(w http.ResponseWriter, r *http.Request) {
-	s.RemoteCodes.Drop(info(r).Session.ID)
+	s.RemoteCodes.Drop(info(r).Session.Key)
 	w.WriteHeader(http.StatusNoContent)
 }
 
 // tvOff is a TV turning remote control off: at once, without waiting for a
-// proxy to notice that its stream closed.
+// proxy to notice that its stream closed. The same sign-in may be controlling
+// another TV, and that goes on.
 func (s *Server) tvOff(w http.ResponseWriter, r *http.Request) {
-	s.dropRemote(info(r).Session.ID)
+	me := info(r).Session.Key
+	s.RemoteCodes.Drop(me)
+	s.RemoteHub.DropTV(me)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -81,7 +84,7 @@ func (s *Server) tvState(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if err := s.RemoteHub.Report(ri.Session.ID, st, item.Int64); err != nil {
+	if err := s.RemoteHub.Report(ri.Session.Key, st, item.Int64); err != nil {
 		writeError(w, http.StatusConflict, "not_connected", "Open the event stream first, and report with the connection it gave.")
 		return
 	}
@@ -96,7 +99,7 @@ func (s *Server) tvResult(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &req) {
 		return
 	}
-	s.RemoteHub.Answered(info(r).Session.ID, req.ID, remote.Answer{OK: req.OK})
+	s.RemoteHub.Answered(info(r).Session.Key, req.ID, remote.Answer{OK: req.OK})
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -108,7 +111,7 @@ type remotePhoneJSON struct {
 }
 
 func (s *Server) phonesOf(r *http.Request) ([]remotePhoneJSON, error) {
-	ps, err := s.Remotes.ForTV(r.Context(), info(r).Session.ID)
+	ps, err := s.Remotes.ForTV(r.Context(), info(r).Session.Key)
 	if err != nil {
 		return nil, err
 	}
@@ -120,6 +123,6 @@ func (s *Server) phonesOf(r *http.Request) ([]remotePhoneJSON, error) {
 }
 
 func (s *Server) tvRemovePhone(w http.ResponseWriter, r *http.Request) {
-	me := info(r).Session.ID
+	me := info(r).Session.Key
 	s.removePairing(w, r, "removed on the TV", func(p remote.Pairing) bool { return p.TV.Session == me })
 }

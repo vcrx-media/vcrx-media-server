@@ -71,7 +71,8 @@ func (w *walkFixture) remoteProbes() []probe {
 			}
 		}
 		for _, s := range []int64{s1, s2} {
-			tv, err := w.srv.RemoteHub.ConnectTV(s, w.friendID)
+			key := w.sessionKey(s)
+			tv, err := w.srv.RemoteHub.ConnectTV(key, w.friendID)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -80,7 +81,7 @@ func (w *walkFixture) remoteProbes() []probe {
 			if s == s1 {
 				st.Playback, item = &remote.Playback{ID: "p1", SessionID: playing, State: "playing"}, w.horrorMovie
 			}
-			if err := w.srv.RemoteHub.Report(s, st, item); err != nil {
+			if err := w.srv.RemoteHub.Report(key, st, item); err != nil {
 				t.Fatal(err)
 			}
 			go func() {
@@ -89,12 +90,12 @@ func (w *walkFixture) remoteProbes() []probe {
 					case <-tv.Done():
 						return
 					case c := <-tv.Commands():
-						w.srv.RemoteHub.Answered(s, c.ID, remote.Answer{OK: true})
+						w.srv.RemoteHub.Answered(key, c.ID, remote.Answer{OK: true})
 					}
 				}
 			}()
 		}
-		return func() { w.srv.RemoteHub.Drop(s1); w.srv.RemoteHub.Drop(s2) }
+		return func() { w.srv.RemoteHub.Drop(w.sessionKey(s1)); w.srv.RemoteHub.Drop(w.sessionKey(s2)) }
 	}
 	var ps []probe
 	for _, item := range []int64{w.vaultMovie, w.horrorMovie, w.ratedMovie, w.horrorEpisode, w.strictEpisode} {

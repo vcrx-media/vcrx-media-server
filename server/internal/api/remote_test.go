@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/pete-builds/vcrx-media-server/server/internal/admin"
+	"github.com/pete-builds/vcrx-media-server/server/internal/auth"
 	"github.com/pete-builds/vcrx-media-server/server/internal/household"
 	"github.com/pete-builds/vcrx-media-server/server/internal/remote"
 )
@@ -62,6 +63,17 @@ func (f *remoteFixture) signIn(user, device string) string {
 		f.t.Fatal(err)
 	}
 	return tok
+}
+
+// sessionKey is what the hub knows a sign-in by.
+func (f *fixture) sessionKey(id int64) (k auth.SessionKey) {
+	f.t.Helper()
+	var hash []byte
+	if err := f.db.QueryRow(`SELECT token_hash FROM auth_sessions WHERE id = ?`, id).Scan(&hash); err != nil {
+		f.t.Fatal(err)
+	}
+	copy(k[:], hash)
+	return k
 }
 
 type event struct {

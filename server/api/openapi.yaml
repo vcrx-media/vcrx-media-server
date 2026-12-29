@@ -3971,7 +3971,7 @@ paths:
       summary: >-
         Pair this sign-in with the TV showing a code, so it can control that TV. A code lasts five minutes, works
         once, and ten wrong ones per address per 15 minutes lock the address out. A kid's profile, or one with a
-        rating cap or a label allow list, pairs only with a TV using the same profile (403 profile_not_allowed).
+        rating cap or label rules, pairs only with a TV using the same profile (403 profile_not_allowed).
       requestBody:
         required: true
         content: { application/json: { schema: { type: object, required: [code], properties: { code: { type: string, example: BCDF-GHJK } } } } }
@@ -4019,7 +4019,8 @@ paths:
         Refused with 409: tv_offline, command_expired, duplicate_command, playback_ended (the TV plays something
         else now) and not_supported (not in the device's can list). open waits up to 20 seconds for the TV to start
         the title: 204 when it plays, 409 tv_failed when it could not, 504 no_answer. Its title must be visible to
-        the caller (else 404) and to the TV's profile (else 403 not_allowed_on_tv).
+        the caller (else 404) and to the TV's profile (else 403 not_allowed_on_tv). key and text get 403 no_browsing
+        from a caller who may see less than the TV's profile. Fields the type does not use are dropped.
       parameters: [{ $ref: "#/components/parameters/PairingID" }]
       requestBody:
         required: true
@@ -4065,7 +4066,7 @@ paths:
                 required: [position_ms, source_stopped]
                 properties:
                   position_ms: { type: integer }
-                  source_stopped: { type: boolean, description: False when the first TV had gone or moved on by itself. }
+                  source_stopped: { type: boolean, description: "False when the first TV had gone or moved on by itself, or no longer lets the caller control it." }
         "400": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
@@ -4244,7 +4245,7 @@ components:
         profile: { type: string, description: Who the TV is signed in as. }
         paired_at: { type: integer }
         online: { type: boolean }
-        can: { type: array, items: { type: string }, description: The command types the TV takes from this controller now. }
+        can: { type: array, items: { type: string }, description: "The command types the TV takes from this controller now. Offer only these." }
         volume: { oneOf: [{ $ref: "#/components/schemas/RemoteVolume" }, { type: "null" }], description: Null when the TV cannot set its volume. }
         playback:
           description: Null when nothing plays.
