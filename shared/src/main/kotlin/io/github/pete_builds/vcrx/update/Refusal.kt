@@ -1,5 +1,7 @@
 package io.github.pete_builds.vcrx.update
 
+import android.content.pm.PackageInstaller
+
 /** Why an update was not handed to Android's installer, in the words the person sees. */
 enum class Refusal(val message: String) {
     CUT_OFF("The download stopped before the end. Check the connection to the server and try again."),
@@ -14,3 +16,19 @@ enum class Refusal(val message: String) {
 }
 
 class UpdateRefused(val why: Refusal, cause: Throwable? = null) : Exception(why.message, cause)
+
+/** What the person is told when Android ended an install with [status]; null when it worked. */
+fun installFailure(status: Int, detail: String?): String? = when (status) {
+    PackageInstaller.STATUS_SUCCESS -> null
+    PackageInstaller.STATUS_FAILURE_ABORTED -> "Nothing was installed. The app you have still works."
+    PackageInstaller.STATUS_FAILURE_STORAGE -> Refusal.NO_SPACE.message
+    PackageInstaller.STATUS_FAILURE_BLOCKED -> "This device blocked the update. The app you have still works."
+    PackageInstaller.STATUS_FAILURE_CONFLICT -> "Android says the update does not match the app you have, so nothing was installed."
+    PackageInstaller.STATUS_FAILURE_INCOMPATIBLE -> "The update does not run on this device, so nothing was installed."
+    else -> "Android could not install the update" + (if (detail.isNullOrBlank()) "" else " ($detail)") + ". The app you have still works."
+}
+
+/** What to do after an install that did not go through. */
+const val RECOVERY = "The last update did not finish. The app you have still works. Try Install again. " +
+    "If it fails again, restart this device and check its free space. " +
+    "Do not uninstall the app first: that signs this device out and deletes what it downloaded."
