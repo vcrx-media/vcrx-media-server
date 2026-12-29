@@ -6,6 +6,8 @@ import (
 	"io"
 	"log/slog"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -86,11 +88,88 @@ func TestLoginTokenLifecycle(t *testing.T) {
 	if _, err := s.Authenticate(ctx, tok+"x", "ip"); !errors.Is(err, ErrInvalidToken) {
 		t.Fatalf("tampered token: %v", err)
 	}
-	if err := s.Logout(ctx, sess.ID); err != nil {
+	if _, err := s.Logout(ctx, sess.Key); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.Authenticate(ctx, tok, "ip"); !errors.Is(err, ErrInvalidToken) {
 		t.Fatalf("token after logout: %v", err)
+	}
+}
+
+// The database gives a deleted sign-in's row id to a later one. When that
+// happens in the middle of a call, the later one is left alone.
+func TestNothingIsWrittenToASignInThatGotTheSameID(t *testing.T) {
+	ctx := context.Background()
+	// The sign-in "Tablet" ends and "Laptop" has its id.
+	const taken = `DELETE FROM auth_sessions WHERE device_name = 'Tablet';
+		UPDATE auth_sessions SET id = 100 WHERE device_name = 'Laptop';`
+	for name, call := range map[string]func(s *Store, guest, token int64) error{
+		"signing out": func(s *Store, _, _ int64) error {
+			_, gone, err := s.SignInAs(ctx, "friend", Device{Name: "Tablet"}, "ip")
+			if err != nil {
+				return err
+			}
+			if _, err := s.DB.Exec(strings.ReplaceAll(taken, "100", strconv.FormatInt(gone.ID, 10))); err != nil {
+				return err
+			}
+			_, err = s.Logout(ctx, gone.Key)
+			return err
+		},
+		"an invited device signing in": func(s *Store, guest, token int64) error {
+			if _, err := s.DB.Exec(`CREATE TRIGGER t AFTER INSERT ON auth_sessions BEGIN ` + strings.ReplaceAll(taken, "100", "NEW.id") + ` END`); err != nil {
+				return err
+			}
+			_, _, err := s.SignInDevice(ctx, guest, token, time.Now().Add(time.Hour).UnixMilli(), Device{Name: "Tablet"}, "ip")
+			return err
+		},
+		"an invited device in use": func(s *Store, guest, token int64) error {
+			tok, _, err := s.SignInDevice(ctx, guest, token, time.Now().Add(time.Hour).UnixMilli(), Device{Name: "Tablet"}, "ip")
+			if err != nil {
+				return err
+			}
+			if _, err := s.DB.Exec(`UPDATE auth_sessions SET id = 100, last_seen_at = 1 WHERE device_name = 'Tablet';
+				CREATE TRIGGER t AFTER UPDATE ON device_tokens BEGIN ` + taken + ` END`); err != nil {
+				return err
+			}
+			_, err = s.Authenticate(ctx, tok, "another ip")
+			return err
+		},
+	} {
+		s := newStore(t)
+		if _, err := s.CreateUser(ctx, "friend", "password1", "", false); err != nil {
+			t.Fatal(err)
+		}
+		guest, err := s.CreateUser(ctx, "guest", "password1", "", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var token int64
+		if _, err := s.DB.Exec(`UPDATE users SET device_token = 1 WHERE id = ?`, guest.ID); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.DB.QueryRow(`INSERT INTO device_tokens (user_id, name, source, expires_at, created_at) VALUES (?, 'Guest', 'invite', ?, 1) RETURNING id`,
+			guest.ID, time.Now().Add(time.Hour).UnixMilli()).Scan(&token); err != nil {
+			t.Fatal(err)
+		}
+		laptop, before, err := s.SignInAs(ctx, "friend", Device{Name: "Laptop"}, "ip")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := call(s, guest.ID, token); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		after, err := s.Authenticate(ctx, laptop, "ip")
+		if err != nil {
+			t.Errorf("%s signed out another device: %v", name, err)
+			continue
+		}
+		if after.ID == before.ID {
+			t.Errorf("%s: the id was not used again, so this proves nothing", name)
+		}
+		var ip string
+		if err := s.DB.QueryRow(`SELECT ip FROM auth_sessions WHERE id = ?`, after.ID).Scan(&ip); err != nil || ip != "ip" || after.ExpiresAt != before.ExpiresAt {
+			t.Errorf("%s changed another device's sign-in: address %q, ends %d, was %d (%v)", name, ip, after.ExpiresAt, before.ExpiresAt, err)
+		}
 	}
 }
 

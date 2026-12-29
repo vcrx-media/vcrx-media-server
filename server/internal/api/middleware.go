@@ -241,7 +241,7 @@ func (s *Server) gate(rt route) http.Handler {
 				if s.loanEnded(w, r, tok) {
 					return
 				}
-				writeError(w, http.StatusUnauthorized, "unauthorized", "Your session has expired. Sign in again.")
+				writeSignInAgain(w)
 				return
 			}
 			s.internal(w, r, err)
@@ -289,6 +289,10 @@ func (s *Server) gate(rt route) http.Handler {
 		}
 		rt.handler(w, r)
 	})
+}
+
+func writeSignInAgain(w http.ResponseWriter) {
+	writeError(w, http.StatusUnauthorized, "unauthorized", "Your session has expired. Sign in again.")
 }
 
 func (s *Server) internal(w http.ResponseWriter, r *http.Request, err error) {

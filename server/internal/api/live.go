@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/pete-builds/vcrx-media-server/server/internal/auth"
 	"github.com/pete-builds/vcrx-media-server/server/internal/live"
 	"github.com/pete-builds/vcrx-media-server/server/internal/policy"
 )
@@ -527,8 +528,9 @@ func (s *Server) liveTarget(w http.ResponseWriter, r *http.Request) (live.WatchT
 }
 
 // viewer is who is watching: one per signed-in device, so the same account on
-// a TV and a phone are two viewers of a pull.
-func viewer(r *http.Request) string { return strconv.FormatInt(info(r).Session.ID, 10) }
+// a TV and a phone are two viewers of a pull. It goes by the sign-in's key, as
+// the row id of one that ended is given to a later one. Never log it.
+func viewer(r *http.Request) string { return string(info(r).Session.Key[:]) }
 
 // liveLeave takes the caller off a channel's pull. The pull stops when its
 // last viewer leaves, so changing channel frees a stream at once instead of
@@ -639,28 +641,28 @@ func (s *Server) liveWatchPlaylist(w http.ResponseWriter, r *http.Request) {
 }
 
 // liveWatchStream is the same pull as one endless fragmented MP4, for
-// browsers that have no HLS (every one but Safari). It asks the grant again
-// every few segments.
+// browsers that have no HLS (every one but Safari). It asks the sign-in and
+// the grant again every few segments.
 func (s *Server) liveWatchStream(w http.ResponseWriter, r *http.Request) {
 	t, ok := s.liveRun(w, r)
 	if !ok {
 		return
 	}
 	run := r.PathValue("run")
-	was, small := info(r).Policy, s.Live.Streams.IsSmall(t.Channel, run)
+	small := s.Live.Streams.IsSmall(t.Channel, run)
 	allowed := func() bool {
 		// Read again: this one request can last for hours.
-		pol, err := policy.Load(r.Context(), s.DB, was.UserID, was.IsAdmin)
-		if err != nil {
+		ri, err := s.refreshStream(r)
+		if err != nil && !errors.Is(err, auth.ErrInvalidToken) {
 			return false
 		}
-		if !small || maySplitScreen(pol) {
-			_, err = s.Live.Store.WatchTarget(r.Context(), t.Channel, pol.CanWatchLive())
+		if err == nil && (!small || maySplitScreen(ri.Policy)) {
+			_, err = s.Live.Store.WatchTarget(r.Context(), t.Channel, ri.Policy.CanWatchLive())
 			if !errors.Is(err, live.ErrNotFound) {
 				return err == nil
 			}
 		}
-		// Refused, not a failed read or a closed connection: off the pull
+		// Signed out or refused, not a failed read or a closed connection: off the pull
 		// now, not after a minute without requests.
 		_ = s.Live.Streams.Leave(t.Channel, run, viewer(r))
 		return false
