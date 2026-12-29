@@ -23,6 +23,7 @@ final class FilmPlayer {
     struct SubtitleChoice: Identifiable { let id: Subtitle; let name: String }
 
     private(set) var state = State.loading
+    /// Where the film is. It changes once a second, so the screen is not drawn again for every tick.
     private(set) var positionMs = 0
     private(set) var durationMs: Int?
     /// How the server serves the film, such as "direct_play" or "remux", and why.
@@ -43,6 +44,9 @@ final class FilmPlayer {
     private var session: PlaybackSession?
     private var reporter = PlaybackReporter { _ in }
     private var cues: [Cue] = []
+    @ObservationIgnored private var placeMs = 0 {
+        didSet { if placeMs / 1000 != positionMs / 1000 { positionMs = placeMs } }
+    }
 
     /// Where the current converted stream starts in the film; 0 for the file itself.
     private var streamStartMs = 0
@@ -95,10 +99,12 @@ final class FilmPlayer {
         guard session != nil else { return }
         let end = durationMs.map { max(0, $0 - 1000) } ?? .max
         let target = min(max(0, ms), end)
-        reporter.sought(from: positionMs, to: target, of: durationMs)
+        reporter.sought(from: placeMs, to: target, of: durationMs)
         forgetTrouble()
         open(at: target)
     }
+
+    func skip(by ms: Int) { seek(to: placeMs + ms) }
 
     func choose(_ choice: Subtitle?) {
         guard let session, choice != subtitle else { return }
@@ -109,7 +115,7 @@ final class FilmPlayer {
         if case .picture(let id) = choice {
             return begin {
                 do {
-                    try await self.newSession(at: self.positionMs, drawing: id)
+                    try await self.newSession(at: self.placeMs, drawing: id)
                 } catch APIError.refused(_, _, let message) where self.session?.sessionId == session.sessionId {
                     // The film plays on without it.
                     (self.subtitle, self.subtitleProblem) = (nil, message)
@@ -117,7 +123,7 @@ final class FilmPlayer {
             }
         }
         if drawn != nil {
-            begin { try await self.newSession(at: self.positionMs) }
+            begin { try await self.newSession(at: self.placeMs) }
         }
         guard case .text(let id) = choice, let source = session.webvttSubtitles?.first(where: { $0.trackId == id }) else { return }
         Task {
@@ -134,8 +140,8 @@ final class FilmPlayer {
     func tryAgain() {
         wantsToPlay = true
         forgetTrouble()
-        let at = decision.isEmpty ? nil : positionMs
-        if session == nil { begin { try await self.newSession(at: at) } } else { open(at: positionMs) }
+        let at = decision.isEmpty ? nil : placeMs
+        if session == nil { begin { try await self.newSession(at: at) } } else { open(at: placeMs) }
     }
 
     func stop() {
@@ -146,7 +152,7 @@ final class FilmPlayer {
         if let ticks { player.removeTimeObserver(ticks) }
         ticks = nil
         player.replaceCurrentItem(with: nil)
-        reporter.stop(at: positionMs, of: durationMs)
+        reporter.stop(at: placeMs, of: durationMs)
     }
 
     private func pause() {
@@ -154,7 +160,7 @@ final class FilmPlayer {
         pausedSince = .now
         player.pause()
         if state == .playing || state == .reconnecting || state == .loading { state = .paused }
-        reporter.pausedByViewer(at: positionMs, of: durationMs)
+        reporter.pausedByViewer(at: placeMs, of: durationMs)
     }
 
     private func play() {
@@ -163,7 +169,7 @@ final class FilmPlayer {
         let away = pausedSince.map { ContinuousClock.now - $0 } ?? .zero
         pausedSince = nil
         if state == .ended { return begin { try await self.newSession(at: 0) } }
-        if isConverted, away > Self.streamKept { return open(at: positionMs) }
+        if isConverted, away > Self.streamKept { return open(at: placeMs) }
         state = .loading
         player.play()
     }
@@ -199,7 +205,7 @@ final class FilmPlayer {
             // Nobody will play it. A stop at the place it started changes nothing.
             return send(PlaybackEvent(type: "stop", positionMs: new.resumePositionMs, durationMs: new.version.durationMs))
         }
-        reporter.stop(at: positionMs, of: durationMs)
+        reporter.stop(at: placeMs, of: durationMs)
         reporter = PlaybackReporter(send: send)
         session = new
         decision = new.decision
@@ -216,7 +222,7 @@ final class FilmPlayer {
     private func openStream(at ms: Int) async throws {
         guard let session else { return }
         let mine = opening
-        positionMs = ms
+        placeMs = ms
         settled = false
         waitingForPicture = true
         drawLine()
@@ -291,7 +297,7 @@ final class FilmPlayer {
             }
         }
         if session?.stream.protocol == "progressive", !capabilities.containers.isEmpty, Self.isAboutTheFile(error) {
-            let at = positionMs
+            let at = placeMs
             return begin { try await self.repackage(at: at) }
         }
         let since = brokenSince ?? .now
@@ -300,7 +306,7 @@ final class FilmPlayer {
             return fail(error?.localizedDescription ?? "The film stopped and could not be started again.")
         }
         if wantsToPlay { state = .reconnecting }
-        let at = positionMs, wait = min(8, 1 << attempts), hadSession = session != nil, isFirst = decision.isEmpty
+        let at = placeMs, wait = min(8, 1 << attempts), hadSession = session != nil, isFirst = decision.isEmpty
         attempts += 1
         begin {
             try await Task.sleep(for: .seconds(wait))
@@ -317,7 +323,7 @@ final class FilmPlayer {
     private func fail(_ message: String) {
         opening += 1
         player.replaceCurrentItem(with: nil)
-        reporter.failed("ios: \(message)", at: positionMs, of: durationMs)
+        reporter.failed("ios: \(message)", at: placeMs, of: durationMs)
         state = .failed(message)
     }
 
@@ -353,7 +359,7 @@ final class FilmPlayer {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(max(5000, self?.session?.heartbeatIntervalMs ?? 10_000)))
                 guard let self, state == .playing else { continue }
-                reporter.heartbeat(at: positionMs, of: durationMs)
+                reporter.heartbeat(at: placeMs, of: durationMs)
             }
         })
     }
@@ -361,9 +367,9 @@ final class FilmPlayer {
     private func tick() {
         guard settled, player.timeControlStatus == .playing, let item = player.currentItem, item.status == .readyToPlay else { return }
         let now = streamStartMs + max(0, Int(player.currentTime().seconds * 1000))
-        guard waitingForPicture ? now >= positionMs - 500 : now > positionMs else { return }
+        guard waitingForPicture ? now >= placeMs - 500 : now > placeMs else { return }
         waitingForPicture = false
-        positionMs = now
+        placeMs = now
         movedAt = .now
         forgetTrouble()
         if state != .playing {
@@ -376,7 +382,7 @@ final class FilmPlayer {
     private func statusChanged() {
         guard wantsToPlay, player.timeControlStatus == .waitingToPlayAtSpecifiedRate, state == .playing else { return }
         state = .loading
-        reporter.stalled(at: positionMs, of: durationMs)
+        reporter.stalled(at: placeMs, of: durationMs)
     }
 
     /// Once a second: a player that has failed, or has stood still too long.
@@ -393,12 +399,12 @@ final class FilmPlayer {
     private func reachedEnd() {
         // The server's converted stream can end a few seconds short. Far from the
         // end, it was cut off.
-        if isConverted, let durationMs, positionMs < durationMs - 15_000 { return broke(nil) }
-        positionMs = durationMs ?? positionMs
+        if isConverted, let durationMs, placeMs < durationMs - 15_000 { return broke(nil) }
+        placeMs = durationMs ?? placeMs
         wantsToPlay = false
         state = .ended
         line = ""
-        reporter.stop(at: positionMs, of: durationMs)
+        reporter.stop(at: placeMs, of: durationMs)
     }
 
     // MARK: Subtitles
@@ -422,7 +428,7 @@ final class FilmPlayer {
     }
 
     private func drawLine() {
-        let now = cues.filter { $0.startMs <= positionMs && positionMs < $0.endMs }.map(\.text).joined(separator: "\n")
+        let now = cues.filter { $0.startMs <= placeMs && placeMs < $0.endMs }.map(\.text).joined(separator: "\n")
         if now != line { line = now }
     }
 

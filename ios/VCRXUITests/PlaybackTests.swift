@@ -15,7 +15,10 @@ final class PlaybackTests: XCTestCase {
     }
 
     override func tearDown() async throws {
-        shot("end of \(name)")
+        if app.state == .runningForeground {
+            say("ends")
+            shot("end of \(name)")
+        }
         app.terminate()
     }
 
@@ -53,9 +56,7 @@ final class PlaybackTests: XCTestCase {
         XCTAssertLessThan(place, after + 5)
         try subtitleMatchesPlace()
 
-        app.buttons["play-pause"].tap()
-        pause(1)
-        let still = place
+        let still = pauseFilm()
         pause(4)
         XCTAssertEqual(place, still, "the film moves while it is paused")
         app.buttons["play-pause"].tap()
@@ -111,7 +112,7 @@ final class PlaybackTests: XCTestCase {
         XCTAssertNotEqual(decision, "direct_play")
         try showsPicture()
         choose(subtitle: "English")
-        pause(1)
+        XCTAssertTrue(app.staticTexts["subtitle"].waitForExistence(timeout: 20), "no subtitle")
         XCTAssertEqual(app.staticTexts["subtitle"].label, "Styled line at the top")
         shot("Blue Cinder, a styled subtitle")
     }
@@ -171,10 +172,9 @@ final class PlaybackTests: XCTestCase {
     func testLongPause() async throws {
         try await open(converted)
         try plays(from: 0)
-        app.buttons["play-pause"].tap()
-        pause(1)
-        let still = place
+        let still = pauseFilm()
         pause(150)
+        XCTAssertEqual(place, still, "the film moves while it is paused")
         app.buttons["play-pause"].tap()
         try plays(from: still, within: 6, wait: 40)
         try reaches(still + 30, wait: 60)
@@ -208,7 +208,16 @@ final class PlaybackTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["position"].waitForExistence(timeout: 10), "the player did not open")
     }
 
+    /// Taps pause and answers where the film stands.
+    private func pauseFilm() -> Int {
+        app.buttons["play-pause"].tap()
+        for _ in 0..<50 where state != "paused" { pause(0.2) }
+        XCTAssertEqual(state, "paused")
+        return place
+    }
+
     private func choose(subtitle: String) {
+        say("subtitle \(subtitle)")
         app.buttons["subtitles"].firstMatch.tap()
         let choice = app.buttons[subtitle].firstMatch
         XCTAssertTrue(choice.waitForExistence(timeout: 5), "no subtitle \(subtitle)")
@@ -232,6 +241,7 @@ final class PlaybackTests: XCTestCase {
             pause(0.2)
         }
         let first = place
+        say("plays, expected from \(start)")
         XCTAssertGreaterThanOrEqual(first, start - 1)
         XCTAssertLessThanOrEqual(first, start + within)
         try reaches(first + 2, wait: 10)
@@ -279,6 +289,9 @@ final class PlaybackTests: XCTestCase {
         context.draw(middle, in: CGRect(x: 0, y: 0, width: side, height: side))
         return grey.map(Int.init)
     }
+
+    /// A line in the test's log: when, and what the screen says.
+    private func say(_ what: String) { print("TRIAL", Date.now.ISO8601Format(), what, "|", decision, state, place) }
 
     private func shot(_ name: String) {
         let shot = XCTAttachment(screenshot: app.screenshot())

@@ -4,7 +4,6 @@ import SwiftUI
 struct PlayerScreen: View {
     let film: Film
     @State private var model: FilmPlayer
-    @State private var dragged: Double?
     @Environment(\.dismiss) private var dismiss
 
     init(film: Film, api: ServerAPI, events: EventSender) {
@@ -16,16 +15,10 @@ struct PlayerScreen: View {
         ZStack {
             Picture(player: model.player).ignoresSafeArea().accessibilityIdentifier("picture")
             VStack(spacing: 12) {
-                top
+                TopBar(film: film, model: model) { dismiss() }
                 Spacer()
-                if !model.line.isEmpty {
-                    Text(model.line)
-                        .font(.title3).multilineTextAlignment(.center)
-                        .padding(.horizontal, 8).padding(.vertical, 2)
-                        .background(.black.opacity(0.7))
-                        .accessibilityIdentifier("subtitle")
-                }
-                controls
+                SubtitleLine(model: model)
+                Controls(model: model)
             }
             .padding()
             middle
@@ -43,9 +36,32 @@ struct PlayerScreen: View {
         }
     }
 
-    private var top: some View {
+    @ViewBuilder private var middle: some View {
+        switch model.state {
+        case .loading: BlinkingCursor()
+        case .reconnecting:
+            VStack { BlinkingCursor(); Text("Reconnecting") }
+        case .failed(let why):
+            VStack(spacing: 12) {
+                Text(why).multilineTextAlignment(.center)
+                Button("Try again") { model.tryAgain() }.buttonStyle(.borderedProminent).foregroundStyle(.black)
+            }
+            .padding()
+        case .playing, .paused, .ended: EmptyView()
+        }
+    }
+}
+
+/// The title and the choices. Apart from `Controls`, which change every second:
+/// a menu must not be drawn again while it is open.
+private struct TopBar: View {
+    let film: Film
+    let model: FilmPlayer
+    let close: () -> Void
+
+    var body: some View {
         HStack {
-            Button("Close", systemImage: "xmark") { dismiss() }.accessibilityIdentifier("close")
+            Button("Close", systemImage: "xmark") { close() }.accessibilityIdentifier("close")
             Text(film.title).lineLimit(1)
             Spacer()
             // How the server sends it, which is what this trial is about.
@@ -61,31 +77,35 @@ struct PlayerScreen: View {
         .labelStyle(.iconOnly)
         .font(.title3)
     }
+}
 
-    @ViewBuilder private var middle: some View {
-        switch model.state {
-        case .loading: BlinkingCursor()
-        case .reconnecting:
-            VStack { BlinkingCursor(); Text("Reconnecting") }
-        case .failed(let why):
-            VStack(spacing: 12) {
-                Text(why).multilineTextAlignment(.center)
-                Button("Try again") { model.tryAgain() }.buttonStyle(.borderedProminent).foregroundStyle(.black)
-            }
-            .padding()
-        case .playing, .paused, .ended: EmptyView()
+private struct SubtitleLine: View {
+    let model: FilmPlayer
+
+    var body: some View {
+        if !model.line.isEmpty {
+            Text(model.line)
+                .font(.title3).multilineTextAlignment(.center)
+                .padding(.horizontal, 8).padding(.vertical, 2)
+                .background(.black.opacity(0.7))
+                .accessibilityIdentifier("subtitle")
         }
+        if !model.subtitleProblem.isEmpty { Text(model.subtitleProblem).font(.caption) }
     }
+}
 
-    private var controls: some View {
+private struct Controls: View {
+    let model: FilmPlayer
+    @State private var dragged: Double?
+
+    var body: some View {
         VStack(spacing: 8) {
-            if !model.subtitleProblem.isEmpty { Text(model.subtitleProblem).font(.caption) }
             HStack(spacing: 28) {
-                Button("Back 10 seconds", systemImage: "gobackward.10") { model.seek(to: model.positionMs - 10_000) }
+                Button("Back 10 seconds", systemImage: "gobackward.10") { model.skip(by: -10_000) }
                     .accessibilityIdentifier("back")
                 Button(isPaused ? "Play" : "Pause", systemImage: isPaused ? "play.fill" : "pause.fill") { model.togglePlay() }
                     .accessibilityIdentifier("play-pause")
-                Button("Forward 30 seconds", systemImage: "goforward.30") { model.seek(to: model.positionMs + 30_000) }
+                Button("Forward 30 seconds", systemImage: "goforward.30") { model.skip(by: 30_000) }
                     .accessibilityIdentifier("forward")
             }
             .labelStyle(.iconOnly)
@@ -120,7 +140,7 @@ struct PlayerScreen: View {
         }
     }
 
-    static func clock(_ ms: Int) -> String {
+    private static func clock(_ ms: Int) -> String {
         let seconds = ms / 1000
         return String(format: "%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60)
     }

@@ -109,11 +109,11 @@ jobs:
         run: xcrun simctl bootstatus "$(cat "$RUNNER_TEMP/simulator")"
 
       - name: Unit tests
-        timeout-minutes: 8
+        timeout-minutes: 10
         run: |
           set -o pipefail
           xcodebuild test-without-building -project ios/VCRX.xcodeproj -scheme VCRX -only-testing:VCRXTests \
-            -destination "id=$(cat "$RUNNER_TEMP/simulator")" -parallel-testing-enabled NO \
+            -destination "id=$(cat "$RUNNER_TEMP/simulator")" -destination-timeout 300 -parallel-testing-enabled NO \
             -test-timeouts-enabled YES -default-test-execution-time-allowance 420 \
             -derivedDataPath "$RUNNER_TEMP/build" -resultBundlePath "$RUNNER_TEMP/unit.xcresult" \
             | tee "$RUNNER_TEMP/unit.log" | xcbeautify --renderer github-actions
@@ -123,7 +123,7 @@ jobs:
         run: |
           set -o pipefail
           xcodebuild test-without-building -project ios/VCRX.xcodeproj -scheme VCRX -only-testing:VCRXUITests \
-            -destination "id=$(cat "$RUNNER_TEMP/simulator")" -parallel-testing-enabled NO \
+            -destination "id=$(cat "$RUNNER_TEMP/simulator")" -destination-timeout 300 -parallel-testing-enabled NO \
             -test-timeouts-enabled YES -default-test-execution-time-allowance 420 \
             -derivedDataPath "$RUNNER_TEMP/build" -resultBundlePath "$RUNNER_TEMP/play.xcresult" \
             | tee "$RUNNER_TEMP/play.log" | xcbeautify --renderer github-actions
@@ -135,7 +135,7 @@ jobs:
           mkdir -p "$out"
           xcrun simctl io "$(cat "$RUNNER_TEMP/simulator")" screenshot "$out/simulator-at-the-end.png" || true
           [ ! -d "$RUNNER_TEMP/play.xcresult" ] ||
-            xcrun xcresulttool export attachments --path "$RUNNER_TEMP/play.xcresult" --output-path "$out/screens"
+            xcrun xcresulttool export attachments --path "$RUNNER_TEMP/play.xcresult" --output-path "$out/screens" || true
           for log in gate.log unit.log play.log trial/server.log; do
             [ ! -f "$RUNNER_TEMP/$log" ] || cp "$RUNNER_TEMP/$log" "$out/"
           done
