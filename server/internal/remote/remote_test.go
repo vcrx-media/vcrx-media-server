@@ -491,7 +491,12 @@ func TestSessionKeyNeverShows(t *testing.T) {
 		t.Fatal(err)
 	}
 	var logged bytes.Buffer
-	slog.New(slog.NewTextHandler(&logged, nil)).Info("x", "key", k, "end", End{Session: k})
+	slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{ReplaceAttr: func(_ []string, a slog.Attr) slog.Attr {
+		if a.Key == slog.TimeKey {
+			return slog.Attr{} // its digits could look like the key
+		}
+		return a
+	}})).Info("x", "key", k, "end", End{Session: k})
 	for _, out := range []string{string(b), logged.String(), fmt.Sprintf("%v %+v %#v %s", k, End{Session: k}, k, k)} {
 		if strings.Contains(out, "77") || strings.Contains(strings.ToLower(out), "4d") {
 			t.Errorf("the key shows: %s", out)

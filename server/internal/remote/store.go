@@ -141,8 +141,8 @@ func (s *Store) Pair(ctx context.Context, tv TVIdentity, controller auth.Session
 		return Pairing{}, err
 	}
 	var phones, tvs int
-	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(SUM(p.tv_session_id = ?), 0), COALESCE(SUM(p.controller_session_id = ?), 0)`+livePairings,
-		tvSession, controller.ID, s.now(), s.now()).Scan(&phones, &tvs); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(SUM(p.tv_session_id = ?), 0), COALESCE(SUM(p.controller_session_id = ?), 0)`+livePairings+` AND (p.tv_session_id = ? OR p.controller_session_id = ?)`,
+		tvSession, controller.ID, s.now(), s.now(), tvSession, controller.ID).Scan(&phones, &tvs); err != nil {
 		return Pairing{}, err
 	}
 	if phones > MaxPairings || tvs > MaxPairings {
