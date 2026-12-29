@@ -79,7 +79,7 @@ A trailer before a film, and the next episode after one, go by the rules of the 
 
 The address of the player carries this (`just=1`), and so does the pick's own page, for the Play buttons on it. For a show that page also carries the episode that was picked (`episode=`), so Play there starts the episode that is open to everyone. The show's usual next episode goes by the rules of the person signed in alone. A title opened in another way, such as from Home, plays as usual.
 
-The TV app keeps to the rule too, for the pick and for its Details page, which opens on the picked episode of a show. After such a pick the TV's player closes and you are back where you started it, with no next episode offered. The phone app plays no trailers, and its player always closes at the end.
+The TV app keeps to the rule too, for the pick and for its Details page, which opens on the picked episode of a show. After such a pick the TV's player closes and you are back where you started it, with no next episode offered. The phone app plays no trailers, and its player always closes at the end. **Play on TV**, from the web or the phone app, takes the rule to the TV ([REMOTE-CONTROL.md](REMOTE-CONTROL.md)).
 
 ## Speed
 

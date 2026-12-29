@@ -406,7 +406,7 @@ private fun MoveButton(tv: RemoteDevice, playback: RemotePlayback, devices: List
         if (to != null) {
             move.toTv(tv, playback.id, to) { onMoved(to.id) }
         } else {
-            move.toPhone(page(), tv, playback.id) { now, at -> now.item?.let { VideoPlayerActivity.playFromTv(context, it, at, tv.id, now.id) } }
+            move.toPhone(page(), tv, playback.id) { now, at -> now.item?.let { VideoPlayerActivity.playFromTv(context, it, at, tv.id, now.id, now.justThis) } }
         }
     }
 }

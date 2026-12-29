@@ -67,11 +67,14 @@ class SendToTv(private val controller: RemoteController, private val scope: Coro
         private set
     private var chosen: suspend (RemoteDevice) -> Unit = {}
 
-    /** [onPlaying] runs once the title plays on the TV: only then may this phone stop. */
-    fun send(itemId: Long, positionMs: () -> Long?, onPlaying: () -> Unit) {
+    /**
+     * [onPlaying] runs once the title plays on the TV: only then may this phone stop.
+     * [alone]: a pick for kids or several people, after which nothing starts by itself.
+     */
+    fun send(itemId: Long, alone: Boolean, positionMs: () -> Long?, onPlaying: () -> Unit) {
         val play: suspend (RemoteDevice) -> Unit = { tv ->
             say("Starting on ${tv.name}")
-            controller.open(tv.id, itemId, positionMs)
+            controller.open(tv.id, itemId, alone, positionMs)
             say("Playing on ${tv.name}")
             onPlaying()
         }
@@ -114,8 +117,8 @@ fun rememberSendToTv(): SendToTv {
  * title.
  */
 @Composable
-fun PlayOnTv(sender: SendToTv, itemId: Long, positionMs: () -> Long? = { null }, onPlaying: () -> Unit = {}, button: @Composable (press: (() -> Unit)?) -> Unit) {
-    button(if (sender.busy) null else ({ sender.send(itemId, positionMs, onPlaying) }))
+fun PlayOnTv(sender: SendToTv, itemId: Long, alone: Boolean, positionMs: () -> Long? = { null }, onPlaying: () -> Unit = {}, button: @Composable (press: (() -> Unit)?) -> Unit) {
+    button(if (sender.busy) null else ({ sender.send(itemId, alone, positionMs, onPlaying) }))
     val choices = sender.choices
     if (choices.isNotEmpty()) {
         ChooseDialog("Play on", choices.map { "${it.name}, ${it.profile}" }, onDismiss = sender::dismiss) { sender.choose(choices[it]) }

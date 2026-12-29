@@ -62,7 +62,7 @@ class PicksViewModel(api: ServerApi) : ViewModel() {
 
 /** "What should we watch?": one tap for a few picks from the library, or choices first. */
 @Composable
-fun PicksScreen(onItem: (Long) -> Unit) {
+fun PicksScreen(onItem: (id: Long, alone: Boolean) -> Unit) {
     val api = LocalContext.current.graph.api
     val model = viewModel { PicksViewModel(api) }.model
     val state by model.state.collectAsStateWithLifecycle()
@@ -163,7 +163,7 @@ private fun Chip(label: String, on: Boolean, onClick: () -> Unit) = FilterChip(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Results(model: PicksModel, state: PicksState, options: PicksOptions, answer: PicksAnswer, onItem: (Long) -> Unit) {
+private fun Results(model: PicksModel, state: PicksState, options: PicksOptions, answer: PicksAnswer, onItem: (id: Long, alone: Boolean) -> Unit) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
         item(key = "head") {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -178,7 +178,7 @@ private fun Results(model: PicksModel, state: PicksState, options: PicksOptions,
                     QuietButton("Undo", onClick = { model.undo(pick.item.id) })
                 }
             } else {
-                PickCard(pick, onItem, onDismiss = { model.dismiss(pick) })
+                PickCard(pick, answer.restricted, onItem, onDismiss = { model.dismiss(pick) })
             }
         }
         item(key = "foot") {
@@ -195,7 +195,7 @@ private fun Results(model: PicksModel, state: PicksState, options: PicksOptions,
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun PickCard(pick: Pick, onItem: (Long) -> Unit, onDismiss: () -> Unit) {
+private fun PickCard(pick: Pick, alone: Boolean, onItem: (id: Long, alone: Boolean) -> Unit, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val api = context.graph.api
     val item = pick.item
@@ -219,10 +219,10 @@ private fun PickCard(pick: Pick, onItem: (Long) -> Unit, onDismiss: () -> Unit) 
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 BrandButton(
                     listOfNotNull(if (pick.resumes) "Resume" else "Play", code).joinToString(" "),
-                    onClick = { VideoPlayerActivity.playItem(context, play.id, null, fromStart = !pick.resumes, title = play.title) },
+                    onClick = { VideoPlayerActivity.playItem(context, play.id, null, fromStart = !pick.resumes, title = play.title, alone = alone) },
                     leading = { Icon(painterResource(R.drawable.ic_play), null, Modifier.size(18.dp).padding(end = 4.dp)) },
                 )
-                QuietButton("Details", onClick = { onItem(item.id) })
+                QuietButton("Details", onClick = { onItem(item.id, alone) })
                 QuietButton("Not this", onClick = onDismiss)
             }
         }

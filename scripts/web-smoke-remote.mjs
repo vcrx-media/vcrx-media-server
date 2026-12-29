@@ -282,6 +282,40 @@ export async function phoneRemote({ s, evaluate, base, movie, fail, exceptions, 
     await den.stop();
     await den.report();
 
+    // A pick for several people plays alone on the TV too, from its page and from
+    // the player, and stays so when it moves, here included.
+    const alone = eps[0].id;
+    const lastOpen = (tv) => tv.got.filter((c) => c.type === "open").pop();
+    await open(`/item/${alone}?just=1`);
+    await tap('.hero button[title="Play on TV"]');
+    await see("two TVs, and no question which", `shown(".chooser .choice")`);
+    await pickPlace("Den TV");
+    await until("the pick did not start on the TV", () => den.playback);
+    if (lastOpen(den).just_this !== true) bad("the TV is not told that a pick plays alone, so the next episode may start");
+    await open("/remote");
+    await pick("Den TV");
+    await moveTo("Attic TV");
+    await until("the pick did not move to the second TV", () => attic.playback && !den.playback);
+    if (lastOpen(attic).just_this !== true) bad("a pick that moved to another TV no longer plays alone");
+    await pick("Attic TV");
+    await moveTo("This device");
+    await see("the pick does not play here", `$(".player video") && $(".player video").currentTime > 0.3`);
+    if (!await page(`/[?&]just=1/.test(location.hash)`)) bad("a pick that moved here no longer plays alone");
+    await until("the TV was not stopped", () => !attic.playback);
+    await send();
+    await until("the pick did not go back to the TV", () => den.playback);
+    if (lastOpen(den).just_this !== true) bad("a pick sent from the player no longer plays alone");
+    await see("the browser did not go back to the pick's page", `location.hash === "#/item/${alone}?just=1"`);
+    // Any other title is sent as before.
+    await open(`/item/${alone}`);
+    await tap('.hero button[title="Play on TV"]');
+    await see("two TVs, and no question which", `shown(".chooser .choice")`);
+    await pickPlace("Attic TV");
+    await until("the episode did not start on the TV", () => attic.playback);
+    if ("just_this" in lastOpen(attic)) bad("an ordinary title is sent as a pick");
+    await den.stop();
+    await den.report();
+
     // Sent before the film has loaded, it goes on from the saved place, not from 0.
     await attic.stop();
     await attic.report();
@@ -355,6 +389,7 @@ export async function phoneRemote({ s, evaluate, base, movie, fail, exceptions, 
     // With two TVs, one that starts to play does not take the remote. The page
     // is loaded afresh, so that no TV was picked before.
     await open("/remote");
+    await see("the remote does not open", `$(".remote")`); // a reload at once can load the page before it
     await s("Page.reload");
     await see("no TV is shown after a reload", `$(".remote-tvs .is-current")`);
     const first = await page(`$(".remote-tvs .is-current").textContent`);

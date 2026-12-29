@@ -45,7 +45,7 @@ class SendToTvTest {
 
     private suspend fun until(test: () -> Boolean) = withTimeout(10_000) { while (!test()) delay(10) }
 
-    private fun press() = sender.send(7, { 61_000 }) { stoppedHere++ }
+    private fun press(alone: Boolean = false) = sender.send(7, alone, { 61_000 }) { stoppedHere++ }
 
     @After
     fun leave() = scope.cancel()
@@ -65,6 +65,18 @@ class SendToTvTest {
         val sent = server.commands().single()
         assertEquals(7L to 61_000L, sent.itemId to sent.positionMs)
         assertEquals("Playing on Den TV", said.last())
+    }
+
+    /** An older server refuses the word, so it is there only when it is true. */
+    @Test
+    fun aPickForSeveralPeoplePlaysAloneOnTheTv() = runBlocking {
+        paired(tv(4, "Den TV"))
+        started.countDown()
+        for (alone in listOf(true, false)) {
+            press(alone)
+            until { !sender.busy }
+        }
+        assertEquals(listOf(true, null), server.commands().map { it.justThis })
     }
 
     @Test
@@ -92,7 +104,7 @@ class SendToTvTest {
         paired(tv(4, "Den TV"), tv(5, "Attic TV"))
         started.countDown()
         var here = 61_000L
-        sender.send(7, { here }) { stoppedHere++ }
+        sender.send(7, false, { here }) { stoppedHere++ }
         until { sender.choices.size == 2 && !sender.busy }
         here = 95_000
         sender.choose(sender.choices[0])

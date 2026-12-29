@@ -33,7 +33,7 @@ interface TvScreen {
     suspend fun titleOf(itemId: Long): String?
 
     /** Opens the player, which asks [TvRemoteTarget.awaits] with [ticket] before it starts. */
-    fun play(itemId: Long, title: String, positionMs: Long?, ticket: Long)
+    fun play(itemId: Long, title: String, positionMs: Long?, ticket: Long, alone: Boolean)
 
     fun key(key: String)
 
@@ -53,6 +53,9 @@ class TvRemoteTarget(private val playing: StateFlow<PlaybackRemote?>, private va
     private var offered: SkipAction? = null
     private var tickets = 0L
     private var awaited: Awaited? = null
+
+    /** The playback that was sent to play alone, to say so while it is on. */
+    private var alone: String? = null
 
     /** A title sent by a phone, until the player opened for it is there. */
     private class Awaited(val ticket: Long) {
@@ -105,6 +108,7 @@ class TvRemoteTarget(private val playing: StateFlow<PlaybackRemote?>, private va
         audio = audio,
         subtitles = subtitles,
         skip = now.skipAction?.takeIf(::skips)?.kind.orEmpty(),
+        justThis = true.takeIf { now.playbackId == alone },
     )
 
     /** Credits that lead straight into the next episode are the phone's Next button, not its Skip. */
@@ -162,7 +166,7 @@ class TvRemoteTarget(private val playing: StateFlow<PlaybackRemote?>, private va
         awaited?.takeIf { it.ticket == ticket }?.player?.complete(player)
     }
 
-    override suspend fun open(itemId: Long, positionMs: Long?): Boolean {
+    override suspend fun open(itemId: Long, positionMs: Long?, justThis: Boolean): Boolean {
         val title = screen.titleOf(itemId)
         if (title == null || !screen.inside) return false
         val wanted = Awaited(++tickets)
@@ -171,8 +175,9 @@ class TvRemoteTarget(private val playing: StateFlow<PlaybackRemote?>, private va
         var plays = false
         try {
             playing.value?.stop()
-            screen.play(itemId, title, positionMs, wanted.ticket)
+            screen.play(itemId, title, positionMs, wanted.ticket, justThis)
             opened = wanted.player.await()
+            alone = opened.playbackId.takeIf { justThis }
             while (true) {
                 // Closed, or something else was started in the room.
                 if (playing.value !== opened) return false

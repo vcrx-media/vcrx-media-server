@@ -692,7 +692,7 @@ class VideoPlayerActivity : ComponentActivity() {
                 }
                 val me by app.me.collectAsState()
                 if (mode == MODE_ITEM && session != null && me?.remote == true) {
-                    PlayOnTv(sendToTv, intent.getLongExtra(EXTRA_ITEM, 0), positionMs = ::pos, onPlaying = ::finish) { press ->
+                    PlayOnTv(sendToTv, intent.getLongExtra(EXTRA_ITEM, 0), intent.getBooleanExtra(EXTRA_ALONE, false), positionMs = ::pos, onPlaying = ::finish) { press ->
                         IconButton(onClick = { press?.invoke() }, enabled = press != null) { Icon(painterResource(R.drawable.ic_tv), "Play on TV", tint = Color.White) }
                     }
                 }
@@ -770,6 +770,7 @@ class VideoPlayerActivity : ComponentActivity() {
         private const val EXTRA_POSITION = "position_ms"
         private const val EXTRA_TV = "tv"
         private const val EXTRA_TV_PLAYBACK = "tv_playback"
+        private const val EXTRA_ALONE = "alone"
         private const val EXTRA_CHANNEL = "channel_id"
         private const val EXTRA_KEY = "download_key"
         private const val EXTRA_URL = "dlna_url"
@@ -781,19 +782,21 @@ class VideoPlayerActivity : ComponentActivity() {
         private const val TICK_MS = 500L
         private const val PICTURE_SUBTITLES_REFUSED = "Those subtitles could not be turned on."
 
-        fun playItem(context: Context, itemId: Long, versionId: Long?, fromStart: Boolean, title: String) {
+        /** Here nothing ever starts by itself after a title. [alone] is for a TV it goes on to: see [SendToTv.send]. */
+        fun playItem(context: Context, itemId: Long, versionId: Long?, fromStart: Boolean, title: String, alone: Boolean) {
             context.startActivity(
                 Intent(context, VideoPlayerActivity::class.java)
                     .putExtra(EXTRA_MODE, MODE_ITEM)
                     .putExtra(EXTRA_ITEM, itemId)
                     .putExtra(EXTRA_VERSION, versionId ?: 0L)
                     .putExtra(EXTRA_FROM_START, fromStart)
+                    .putExtra(EXTRA_ALONE, alone)
                     .putExtra(EXTRA_TITLE, title),
             )
         }
 
         /** Carries on here what a TV plays, from [positionMs]; the TV stops once it plays here. */
-        fun playFromTv(context: Context, item: Item, positionMs: Long, tv: Long, playbackId: String) {
+        fun playFromTv(context: Context, item: Item, positionMs: Long, tv: Long, playbackId: String, alone: Boolean) {
             context.startActivity(
                 Intent(context, VideoPlayerActivity::class.java)
                     .putExtra(EXTRA_MODE, MODE_ITEM)
@@ -801,7 +804,8 @@ class VideoPlayerActivity : ComponentActivity() {
                     .putExtra(EXTRA_TITLE, item.title)
                     .putExtra(EXTRA_POSITION, positionMs)
                     .putExtra(EXTRA_TV, tv)
-                    .putExtra(EXTRA_TV_PLAYBACK, playbackId),
+                    .putExtra(EXTRA_TV_PLAYBACK, playbackId)
+                    .putExtra(EXTRA_ALONE, alone),
             )
         }
 

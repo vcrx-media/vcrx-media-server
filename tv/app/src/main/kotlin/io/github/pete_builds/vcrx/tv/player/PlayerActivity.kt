@@ -106,8 +106,8 @@ class PlayerActivity : ComponentActivity() {
          * Plays a title a phone sent, from [positionMs], or from where this profile left it.
          * It asks nothing first, and does not open once the phone has given up on [ticket].
          */
-        fun sentIntent(context: Context, itemId: Long, title: String, positionMs: Long?, ticket: Long): Intent =
-            intent(context, itemId, null, StartRequest.Resume, title)
+        fun sentIntent(context: Context, itemId: Long, title: String, positionMs: Long?, ticket: Long, alone: Boolean): Intent =
+            intent(context, itemId, null, StartRequest.Resume, title, alone)
                 .putExtra(EXTRA_POSITION, positionMs ?: -1L)
                 .putExtra(EXTRA_TICKET, ticket)
 

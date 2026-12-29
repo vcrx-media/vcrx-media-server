@@ -36,9 +36,9 @@ interface RemoteTarget {
      * Starts a title and returns true once its picture is up, false when it cannot
      * play. It is cancelled when its time is up, another title is sent or the
      * connection is lost, and must then not start: the phone was told that it did
-     * not, and plays on.
+     * not, and plays on. With [justThis] nothing may start by itself before or after it.
      */
-    suspend fun open(itemId: Long, positionMs: Long?): Boolean
+    suspend fun open(itemId: Long, positionMs: Long?, justThis: Boolean): Boolean
 }
 
 /**
@@ -116,7 +116,7 @@ class RemoteReceiver(
      */
     private fun CoroutineScope.open(command: RemoteCommand) = launch(start = CoroutineStart.UNDISPATCHED) {
         val itemId = command.itemId ?: return@launch
-        val ok = withTimeoutOrNull(command.expiresAt - time.now()) { target.open(itemId, command.positionMs) } ?: false
+        val ok = withTimeoutOrNull(command.expiresAt - time.now()) { target.open(itemId, command.positionMs, command.justThis == true) } ?: false
         try {
             api.tvResult(command.id, ok)
         } catch (_: ApiException) {

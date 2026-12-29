@@ -50,21 +50,24 @@ import io.github.pete_builds.vcrx.mobile.offline.DownloadEligibility
 import io.github.pete_builds.vcrx.mobile.offline.DownloadKeys
 import io.github.pete_builds.vcrx.mobile.player.VideoPlayerActivity
 
-/** A movie, show, season or episode: art, facts, Play or Resume, Download, seasons and episodes, cast, file details. */
+/**
+ * A movie, show, season or episode: art, facts, Play or Resume, Download, seasons and episodes, cast, file details.
+ * [alone]: opened from a pick for kids or several people, see [SendToTv.send].
+ */
 @Composable
-fun DetailsScreen(itemId: Long, onItem: (Long) -> Unit) {
+fun DetailsScreen(itemId: Long, alone: Boolean, onItem: (Long) -> Unit) {
     val graph = LocalContext.current.graph
     Loadable(itemId, {
         val item = graph.api.item(itemId)
         item to (if (item.kind == "show" || item.kind == "season") graph.api.children(itemId) else emptyList())
     }) { (item, children) ->
-        Details(item, children, onItem)
+        Details(item, children, alone, onItem)
     }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Details(item: Item, children: List<Item>, onItem: (Long) -> Unit) {
+private fun Details(item: Item, children: List<Item>, alone: Boolean, onItem: (Long) -> Unit) {
     val context = LocalContext.current
     val graph = context.graph
     val api = graph.api
@@ -112,12 +115,12 @@ private fun Details(item: Item, children: List<Item>, onItem: (Long) -> Unit) {
                         }
                         if (online) {
                             BrandButton(if (resume != null) "Resume ${formatTime(resume)}" else "Play", onClick = {
-                                VideoPlayerActivity.playItem(context, item.id, versionId, fromStart = false, title = item.title)
+                                VideoPlayerActivity.playItem(context, item.id, versionId, fromStart = false, title = item.title, alone = alone)
                             }, leading = { Icon(painterResource(R.drawable.ic_play), null, Modifier.size(18.dp).padding(end = 4.dp)) })
-                            if (resume != null) QuietButton("From the start", onClick = { VideoPlayerActivity.playItem(context, item.id, versionId, fromStart = true, title = item.title) })
+                            if (resume != null) QuietButton("From the start", onClick = { VideoPlayerActivity.playItem(context, item.id, versionId, fromStart = true, title = item.title, alone = alone) })
                         }
                         if (online && me?.remote == true) {
-                            PlayOnTv(rememberSendToTv(), item.id) { press -> QuietButton("Play on TV", onClick = { press?.invoke() }, enabled = press != null) }
+                            PlayOnTv(rememberSendToTv(), item.id, alone) { press -> QuietButton("Play on TV", onClick = { press?.invoke() }, enabled = press != null) }
                         }
                         if (online && DownloadEligibility.canDownload(item, me, graph.tokens.isInvitedDevice) && key != null) {
                             when {

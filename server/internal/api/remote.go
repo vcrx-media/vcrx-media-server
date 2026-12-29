@@ -146,6 +146,7 @@ type remotePlaybackJSON struct {
 	Audio      []remote.Track       `json:"audio"`
 	Subtitles  []remote.Track       `json:"subtitles"`
 	Skip       string               `json:"skip"`
+	JustThis   bool                 `json:"just_this"`
 }
 
 func deviceName(e remote.End) string {
@@ -180,7 +181,7 @@ func (s *Server) remoteDevice(ctx context.Context, ri *reqInfo, p remoteTV) (rem
 	}
 	at := rep.At.UnixMilli()
 	d.Playback.Item, d.Playback.PositionMs, d.Playback.PositionAt, d.Playback.DurationMs = item, &pb.PositionMs, &at, &pb.DurationMs
-	d.Playback.Skip = pb.Skip
+	d.Playback.Skip, d.Playback.JustThis = pb.Skip, pb.JustThis
 	d.Playback.Audio = append(d.Playback.Audio, pb.Audio...)
 	d.Playback.Subtitles = append(d.Playback.Subtitles, pb.Subtitles...)
 	return d, nil
@@ -358,7 +359,7 @@ func (s *Server) remoteTransfer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	pos := rep.PositionAt(time.Now())
-	c := remote.Command{ID: req.ID, Type: remote.Open, ExpiresAt: req.ExpiresAt, ItemID: rep.ItemID, PositionMs: &pos, Pairing: to.ID}
+	c := remote.Command{ID: req.ID, Type: remote.Open, ExpiresAt: req.ExpiresAt, ItemID: rep.ItemID, PositionMs: &pos, JustThis: rep.Playback.JustThis, Pairing: to.ID}
 	if err := c.Validate(); err != nil {
 		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
 		return

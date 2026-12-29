@@ -354,7 +354,7 @@ private fun App(openRequest: String?, consumed: () -> Unit) {
                 composable(Routes.PROFILES) { ProfilesScreen(onSignedIn = { nav.reset(Routes.HOME) }, onPassword = { nav.navigate(Routes.LOGIN) }) }
                 composable(Routes.INVITE) { InviteScreen(onSignedIn = { nav.reset(Routes.HOME) }, onBack = { nav.popBackStack() }) }
                 composable(Routes.HOME) { HomeScreen(onItem = { nav.navigate("item/$it") }, onPicks = { nav.navigate(Routes.PICKS) }) }
-                composable(Routes.PICKS) { PicksScreen(onItem = { nav.navigate("item/$it") }) }
+                composable(Routes.PICKS) { PicksScreen(onItem = { id, alone -> nav.navigate("item/$id?alone=$alone") }) }
                 composable(Routes.SEARCH) { SearchScreen(onItem = { nav.navigate("item/$it") }) }
                 composable(Routes.LIBRARIES) {
                     var other by remember { mutableStateOf<String?>(null) }
@@ -450,8 +450,9 @@ private fun App(openRequest: String?, consumed: () -> Unit) {
                 composable("library/{id}", listOf(navArgument("id") { type = NavType.LongType })) {
                     LibraryScreen(it.arguments?.getLong("id") ?: 0, onItem = { id -> nav.navigate("item/$id") })
                 }
-                composable("item/{id}", listOf(navArgument("id") { type = NavType.LongType })) {
-                    DetailsScreen(it.arguments?.getLong("id") ?: 0, onItem = { id -> nav.navigate("item/$id") })
+                composable("item/{id}?alone={alone}", listOf(navArgument("id") { type = NavType.LongType }, navArgument("alone") { type = NavType.BoolType; defaultValue = false })) {
+                    val alone = it.arguments?.getBoolean("alone") == true
+                    DetailsScreen(it.arguments?.getLong("id") ?: 0, alone, onItem = { id -> nav.navigate("item/$id?alone=$alone") })
                 }
                 composable("album/{id}", listOf(navArgument("id") { type = NavType.LongType })) {
                     AlbumScreen(it.arguments?.getLong("id") ?: 0, remote, onArtist = { id -> nav.navigate("artist/$id") })

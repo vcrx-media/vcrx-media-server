@@ -22,6 +22,7 @@ class RemoteReceiverTest {
     private val server = FakeRemoteServer()
     private val obeyed = CopyOnWriteArrayList<RemoteCommand>()
     private val opened = CopyOnWriteArrayList<Pair<Long, Long?>>()
+    private val alone = CopyOnWriteArrayList<Long>()
     private val gaveUp = CopyOnWriteArrayList<Long>()
 
     /** All that happened on the TV, in order. */
@@ -41,8 +42,9 @@ class RemoteReceiverTest {
             obeyed += command
             done += "obeyed ${command.id}"
         }
-        override suspend fun open(itemId: Long, positionMs: Long?): Boolean {
+        override suspend fun open(itemId: Long, positionMs: Long?, justThis: Boolean): Boolean {
             opened += itemId to positionMs
+            if (justThis) alone += itemId
             done += "opening $itemId"
             var ended = false
             try {
@@ -169,6 +171,21 @@ class RemoteReceiverTest {
         until("no answer") { sentTo("/results").isNotEmpty() }
         assertEquals("""{"id":"o1","ok":true}""", sentTo("/results").single())
         assertEquals(7L to 9000L, opened.single())
+    }
+
+    /** A pick for kids or several people. The report says so too, and never says false: an older server refuses the word. */
+    @Test
+    fun aTitleSentToPlayAloneIsOpenedSo() = running {
+        val stream = server.stream()
+        stream.hello("c1")
+        stream.command("o1", """"type":"open","item_id":7""")
+        stream.command("o2", """"type":"open","item_id":8,"just_this":true""")
+        until("not opened") { opened.size == 2 }
+        assertEquals(listOf(8L), alone)
+        assertFalse(sentTo("/state").any { "just_this" in it })
+        status = TvStatus(listOf("open"), playback = TvPlayback("p2", "s2", justThis = true))
+        receiver.changed()
+        until("not reported") { sentTo("/state").last().contains(""""just_this":true""") }
     }
 
     @Test

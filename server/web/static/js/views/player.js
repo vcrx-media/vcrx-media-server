@@ -32,11 +32,11 @@ let handoff = null; // that new session, for the view that plays it
 // marks such a pick (restricted in POST /picks: for kids, a family or several
 // people), and just=1 in the address keeps it so, since trailers and the next
 // episode go by the signed-in person's own rules.
-const justThis = (params) => params.get("just") === "1";
+export const justThis = (params = new URLSearchParams(location.hash.split("?")[1])) => params.get("just") === "1";
 
 // playPath is the player's address for a title. Asked for on a page that was
 // opened from such a pick, it stays with that rule.
-export function playPath(id, query = {}, just = justThis(new URLSearchParams(location.hash.split("?")[1]))) {
+export function playPath(id, query = {}, just = justThis()) {
   const q = new URLSearchParams({ ...query, ...(just ? { just: "1" } : {}) });
   return `/play/${id}` + (String(q) && `?${q}`);
 }
@@ -47,7 +47,8 @@ export async function playerView({ match, params }) {
   const peerId = match[2] ? Number(match[1]) : null;
   const itemId = Number(match[2] || match[1]);
   const base = peerId ? `/peers/${peerId}` : "";
-  const itemHash = peerId ? `#/peer/${peerId}/item/${itemId}` : `#/item/${itemId}`;
+  const just = justThis(params);
+  const itemHash = (peerId ? `#/peer/${peerId}/item/${itemId}` : `#/item/${itemId}`) + (just ? "?just=1" : "");
   const body = { item_id: itemId, capabilities: capabilities() };
   if (params.get("version")) body.version_id = Number(params.get("version"));
   if (params.get("start") !== null) body.start_position_ms = Number(params.get("start")) || 0;
@@ -56,7 +57,6 @@ export async function playerView({ match, params }) {
   // A trailer or other extra of the item (views/extras.js) plays from its start.
   if (params.get("extra")) Object.assign(body, { extra_id: Number(params.get("extra")), start_position_ms: 0 });
 
-  const just = justThis(params);
   const nextHash = (next) => (peerId ? `#/peer/${peerId}` : "#") + playPath(next.id, {}, just);
 
   const back = () => (history.length > 1 ? history.back() : (location.hash = itemHash));
@@ -487,7 +487,7 @@ export async function playerView({ match, params }) {
     sendBtn = h("button", { class: "btn btn-small", type: "button", title: "Play on TV", "aria-label": "Play on TV" }, icon("tv"));
     sendBtn.addEventListener("click", async () => {
       sendBtn.disabled = true;
-      const sent = await playOnTV(item, () => (shell.isConnected ? place() : null));
+      const sent = await playOnTV(item, just, () => (shell.isConnected ? place() : null));
       // Not back: the page before this may be the player of another episode.
       if (sent && shell.isConnected) location.replace(itemHash);
       sendBtn.disabled = false;
