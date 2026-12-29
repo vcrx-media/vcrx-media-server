@@ -664,12 +664,16 @@ func TestOldErrorsAreForgottenOnce(t *testing.T) {
 // download of the films listed.
 type oneFile struct {
 	Provider
-	refused map[int64]bool
+	refused  map[int64]bool
+	searched func(id int64)
 }
 
 func (o *oneFile) Search(_ context.Context, q opensubtitles.Query) ([]opensubtitles.Result, error) {
 	if q.IMDbID == 0 {
 		return nil, nil
+	}
+	if o.searched != nil {
+		o.searched(q.IMDbID)
 	}
 	return []opensubtitles.Result{{FileID: q.IMDbID, FileName: "a.srt", Language: "en", HashMatch: true}}, nil
 }
@@ -710,5 +714,36 @@ func TestOneRefusedFileDoesNotStopTheRest(t *testing.T) {
 				t.Fatalf("%d refused tries counted, want %d", got, c.counted)
 			}
 		})
+	}
+}
+
+// A subtitle someone fetched by hand while the pass ran is found on the server,
+// not downloaded: it does not stand between two refusals.
+func TestAnExistingSubtitleDoesNotForgiveARefusal(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	p := &oneFile{Provider: e.svc.Provider, refused: map[int64]bool{1000001: true, 1000003: true}}
+	e.svc.Provider = p
+	if err := e.svc.InitAuto(ctx); err != nil {
+		t.Fatal(err)
+	}
+	e.movie("Film One", "tt1000001", 200_000)
+	_, two := e.movie("Film Two", "tt1000002", 200_000)
+	e.movie("Film Three", "tt1000003", 200_000)
+	p.searched = func(id int64) {
+		if id != 1000002 {
+			return
+		}
+		lang := "eng"
+		if d, err := e.svc.download(ctx, two, Hit{FileID: id, FileName: "a.srt", Language: &lang}, 0); err != nil || d.Existing {
+			t.Errorf("by hand: %+v, %v", d, err)
+		}
+	}
+	n, err := e.svc.AutoPass(ctx)
+	if n != 0 || !errors.Is(err, opensubtitles.ErrDownloadRefused) {
+		t.Fatalf("pass: %d, %v; want none fetched, and stopped by the second refusal", n, err)
+	}
+	if got := e.count(`SELECT COUNT(*) FROM subtitle_fetch_attempts WHERE version_id = ? AND last_result = 'downloaded' AND done = 1`, two); got != 1 {
+		t.Fatal("the film with a subtitle is not done")
 	}
 }

@@ -194,9 +194,14 @@ func (s *Service) AutoPass(ctx context.Context) (int, error) {
 			s.Log.Warn("automatic subtitle fetch failed", "version", c.version, "language", c.lang, "err", err)
 			result = "error"
 		}
-		if result == "downloaded" {
+		switch result {
+		case "downloaded":
 			fetched++
 			refused = 0
+		case "existing":
+			// Someone fetched it after the list was made: done, but it says
+			// nothing about whether the provider still gives this account files.
+			result = "downloaded"
 		}
 		if err := s.recordAttempt(ctx, c, result); err != nil {
 			return fetched, err
@@ -276,8 +281,12 @@ func (s *Service) autoOne(ctx context.Context, c candidate) (string, error) {
 	if len(hits) == 0 {
 		return "none", nil
 	}
-	if _, err := s.download(ctx, c.version, hits[0], 0); err != nil {
+	d, err := s.download(ctx, c.version, hits[0], 0)
+	if err != nil {
 		return "", err
+	}
+	if d.Existing {
+		return "existing", nil
 	}
 	return "downloaded", nil
 }

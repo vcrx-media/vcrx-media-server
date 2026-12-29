@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -428,6 +429,9 @@ func TestInspectSubtitleLooksAgain(t *testing.T) {
 // nothing about the track, so it is soon asked again. A run that worked and
 // found no size, or ran out of time, is not.
 func TestAFailedLookAtASubtitleIsSoonForgotten(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs /bin/sh")
+	}
 	tool := func(script string) string {
 		t.Helper()
 		path := filepath.Join(t.TempDir(), "tool")
