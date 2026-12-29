@@ -56,6 +56,9 @@ type PicksQuery struct {
 	// Exclude are the titles already shown, for "show me others".
 	Exclude []int64 `json:"exclude"`
 	Limit   int     `json:"limit"`
+	// Only asks again about titles picked before, instead of for new ones: which
+	// of them may still be shown, as they are now.
+	Only []int64 `json:"only"`
 }
 
 // ErrPicksQuery is a request that asks for something picks does not know.
@@ -87,6 +90,8 @@ func (w *PicksQuery) check() error {
 		return fmt.Errorf("%w: decade must be the first year of one, such as 1990", ErrPicksQuery)
 	case len(w.Exclude) > MaxPicksExclude:
 		return fmt.Errorf("%w: exclude holds at most %d titles", ErrPicksQuery, MaxPicksExclude)
+	case len(w.Only) > maxPicks:
+		return fmt.Errorf("%w: only holds at most %d titles", ErrPicksQuery, maxPicks)
 	case w.Limit < 0 || w.Limit > maxPicks:
 		return fmt.Errorf("%w: limit must be 1 to %d", ErrPicksQuery, maxPicks)
 	}
@@ -110,8 +115,14 @@ type Picks struct {
 	Relaxed []RelaxedChoice `json:"relaxed"`
 	// More says that leaving these picks out too would still find others.
 	More bool `json:"more"`
+	// Restricted: picked for kids, for a family or for others too, by rules that
+	// may be stricter than the caller's own. A client starts no trailer before
+	// one of these picks and no episode after it unless somebody asks for it,
+	// since what comes by itself goes by the caller's rules alone.
+	Restricted bool `json:"restricted"`
 	// Empty is why there are no picks: "ran_out" (all have been shown), "time",
-	// "audience", "dismissed", "together" or "nothing". Message says it.
+	// "audience", "dismissed", "together", "nothing", or "gone" (none of Only
+	// may be shown any more). Message says it.
 	Empty   string `json:"empty,omitempty"`
 	Message string `json:"message,omitempty"`
 }
@@ -120,10 +131,13 @@ type Picks struct {
 type Pick struct {
 	Item ItemSummary `json:"item"`
 	// Episode is what to play of a show: the caller's next episode.
-	Episode  *ItemSummary `json:"episode"`
-	Overview string       `json:"overview,omitempty"`
-	Genres   []string     `json:"genres"`
-	Reasons  []PickReason `json:"reasons"`
+	Episode *ItemSummary `json:"episode"`
+	// ContentRating is that of what would play: the episode's own, else its
+	// show's. Nil when neither is known.
+	ContentRating *string      `json:"content_rating"`
+	Overview      string       `json:"overview,omitempty"`
+	Genres        []string     `json:"genres"`
+	Reasons       []PickReason `json:"reasons"`
 	// Confidence is "high", "medium" or "low", by how much of a title's
 	// genres, rating and running time is known.
 	Confidence string `json:"confidence"`
@@ -161,7 +175,19 @@ func (c *Catalog) Picks(ctx context.Context, pol policy.Policy, userID int64, ot
 	if err != nil {
 		return Picks{}, err
 	}
-	out := Picks{Seed: *want.Seed, Picks: []Pick{}, Relaxed: []RelaxedChoice{}}
+	out := Picks{Seed: *want.Seed, Picks: []Pick{}, Relaxed: []RelaxedChoice{},
+		Restricted: want.Audience == "kids" || want.Audience == "family" || len(others) > 0}
+	if len(want.Only) > 0 {
+		chosen, err := p.still(want.Only)
+		if err != nil {
+			return Picks{}, err
+		}
+		if out.Picks, err = p.load(chosen); len(out.Picks) == 0 {
+			out.Empty = "gone"
+			out.Message = emptyText(out.Empty, want)
+		}
+		return out, err
+	}
 	dropped, ok, err := p.relax()
 	if err != nil {
 		return Picks{}, err

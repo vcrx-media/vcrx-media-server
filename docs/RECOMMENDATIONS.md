@@ -4,7 +4,9 @@ Say as much or as little as you like about tonight, and VCRX offers a few titles
 
 The server chooses, so every app gets the same answer. The routes are under `/api/v1/picks` in the [API contract](../server/api/openapi.yaml); the code is `server/internal/catalog/picks*.go`.
 
-On the web, open it from the card on Home. **Find something** answers with whatever is chosen, and nothing needs to be. Each pick has Play, Details and **Not this**, which keeps the title out of your picks until you press Undo or take it back from Dismissed titles. **Show me others** never repeats a title until you start again.
+On the web, open it from the card on Home. **Find something** answers with whatever is chosen, and nothing needs to be. Each pick has Play, Details and **Not this**, which keeps the title out of your picks until you press Undo or take it back from Dismissed titles. **Show me others** never repeats a title until you start again. After a thousand titles it asks you to start again.
+
+Coming back to the page finds the same picks. The server is asked about them first (`only` in `POST /picks`), by the rules as they are now: a title that somebody here may no longer see is gone, and Play goes on from where you stopped. If the server does not answer, no kept pick shows. If someone you included has stopped sharing, you choose again.
 
 ## What you can choose
 
@@ -70,6 +72,12 @@ With others included, every pick is open to every one of them, and so is the epi
 **Resolution.** Everyone included must have a version of the title they may play. The version that plays is chosen for the profile that is signed in.
 
 Invited devices, linked servers and accounts outside the household get picks from what they may see, and nothing about the household: no names, no one to include, no sharing setting.
+
+## What plays around a pick
+
+A trailer before a film, and the next episode after one, go by the rules of the person signed in. A pick for kids, for a family or for several people may have stricter rules than that. So the server marks those answers `restricted`, and then nothing starts by itself: no trailer or pre-roll comes before the pick, and after an episode the player says that the next one waits for you. You can still start it yourself.
+
+The address of the player carries this (`just=1`), and so does the pick's own page, for the Play buttons on it. A title opened in another way, such as from Home, plays as usual.
 
 ## Speed
 

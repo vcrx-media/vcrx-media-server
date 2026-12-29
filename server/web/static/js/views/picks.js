@@ -6,6 +6,7 @@ import { api, artUrl } from "../api.js";
 import { h, icon, toast, errorBox, fadeImg, placeholderArt, runtime, episodeCode, skeleton } from "../dom.js";
 import { go, state } from "../app.js";
 import { avatar } from "./profiles.js";
+import { playPath } from "./player.js";
 
 const MOODS = [["", "Any mood"], ["funny", "Funny"], ["relaxing", "Relaxing"], ["exciting", "Exciting"], ["emotional", "Emotional"],
   ["suspenseful", "Suspenseful"], ["thought_provoking", "Thought-provoking"], ["nostalgic", "Nostalgic"]];
@@ -18,8 +19,10 @@ const RATINGS = [["0", "Any rating"], ["6", "6 or higher"], ["7", "7 or higher"]
 // The server takes at most this many titles to leave out.
 const MAX_EXCLUDE = 1000;
 
+// turn is the question asked last: an answer to an earlier one, or to one asked
+// before the page was left, is dropped.
 const fresh = (user) => ({
-  user, answer: null, shown: [],
+  user, answer: null, shown: [], turn: 0,
   want: { mood: "", audience: "", max_minutes: 0, kind: "", seen: "", genre: "", decade: 0, min_rating: 0, hide_recent: true, unfinished: false, with: [] },
 });
 
@@ -27,16 +30,52 @@ const fresh = (user) => ({
 // same picks. Another profile starts afresh.
 let kept = fresh(0);
 
+// The sharing choice on its way to the server, which the options must not overtake.
+let saving = Promise.resolve();
+
 export async function picksView() {
   if (kept.user !== state.me.id) kept = fresh(state.me.id);
+  kept.turn++;
   const page = h("div", { class: "picks" });
+  await saving;
   // Read again on each visit: someone may have stopped sharing.
   const options = await api("/picks/options");
   const people = new Set(options.people.map((p) => p.id));
-  kept.want.with = kept.want.with.filter((id) => people.has(id));
+  if (kept.want.with.some((id) => !people.has(id))) {
+    kept.want.with = kept.want.with.filter((id) => people.has(id));
+    if (kept.answer) toast("Someone you picked is not sharing picks any more. Choose who is watching again.");
+    kept.answer = null;
+  }
   const redraw = () => (kept.answer ? drawPicks(page, options, redraw) : drawChoices(page, options, redraw));
-  redraw();
+  await showKept(page, redraw);
   return { el: page, title: "What should we watch?" };
+}
+
+// showKept asks the server about the picks kept from before, then shows them:
+// what someone here may see, and how far they have watched, may have changed.
+// Without an answer they stay hidden.
+async function showKept(page, redraw) {
+  const { answer, turn, want } = kept;
+  if (answer && answer.picks.length) {
+    try {
+      const now = await api("/picks", { method: "POST", body: { ...want, seed: answer.seed, only: answer.picks.map((p) => p.item.id) } });
+      if (turn !== kept.turn) return;
+      Object.assign(answer, { picks: now.picks, restricted: now.restricted, message: now.message });
+    } catch (e) {
+      if (turn === kept.turn) trouble(page, "Could not check your picks", e, () => showKept(page, redraw), redraw);
+      return;
+    }
+  }
+  redraw();
+}
+
+// trouble says what went wrong, with a way to try again and one back to the choices.
+function trouble(page, what, e, retry, redraw) {
+  const again = h("div", { class: "actions" },
+    h("button", { class: "btn", type: "button", onclick: retry }, "Try again"),
+    h("button", { class: "btn", type: "button", onclick: () => { kept.answer = null; redraw(); } }, "Change choices"));
+  page.replaceChildren(errorBox(what, e.status ? e.message : "The server did not answer.", again));
+  if (page.isConnected) again.firstChild.focus();
 }
 
 // chips is one question with one answer: radio buttons, so arrow keys move
@@ -113,6 +152,11 @@ function footer(options, redraw) {
   let sharing = null;
   if (options.sharing && options.sharing.can_change) {
     sharing = check("Let others in the household include me", options.sharing.on, async (on, box) => {
+      // One change at a time, so that the last one made is the one that stays.
+      const focused = document.activeElement === box;
+      box.disabled = true;
+      let saved;
+      saving = new Promise((r) => { saved = r; });
       try {
         await api("/me/shared-picks", { method: "PUT", body: { shared: on } });
         options.sharing.on = on;
@@ -121,6 +165,9 @@ function footer(options, redraw) {
         box.checked = !on;
         toast(e.message);
       }
+      saved();
+      box.disabled = false;
+      if (focused) box.focus();
     });
   }
   return h("div", { class: "pick-foot" }, sharing,
@@ -174,22 +221,18 @@ async function find(page, options, redraw, surprise, others = false) {
     w.mood = surprise ? "surprise" : w.mood === "surprise" ? "" : w.mood;
     kept.shown = [];
   }
-  const mine = kept;
+  const mine = kept, turn = ++kept.turn;
   page.replaceChildren(skeleton("/picks"));
   try {
     const answer = await api("/picks", { method: "POST", body: { ...w, exclude: mine.shown, seed: others ? mine.answer.seed : null } });
+    if (mine !== kept || turn !== mine.turn) return;
     mine.answer = answer;
-    mine.shown = [...mine.shown, ...answer.picks.map((p) => p.item.id)].slice(-MAX_EXCLUDE);
+    mine.shown = [...mine.shown, ...answer.picks.map((p) => p.item.id)];
   } catch (e) {
-    if (!page.isConnected) return;
-    const again = h("div", { class: "actions" },
-      h("button", { class: "btn", type: "button", onclick: () => find(page, options, redraw, surprise, others) }, "Try again"),
-      h("button", { class: "btn", type: "button", onclick: () => { mine.answer = null; redraw(); } }, "Change choices"));
-    page.replaceChildren(errorBox("Could not pick anything", e.status ? e.message : "The server did not answer.", again));
-    again.firstChild.focus();
+    if (mine === kept && turn === mine.turn) trouble(page, "Could not pick anything", e, () => find(page, options, redraw, surprise, others), redraw);
     return;
   }
-  if (!page.isConnected || mine !== kept) return;
+  if (!page.isConnected) return;
   redraw();
   window.scrollTo(0, 0);
   page.querySelector("h1").focus({ preventScroll: true });
@@ -216,25 +259,30 @@ function drawPicks(page, options, redraw) {
   });
   const startAgain = h("button", { class: "btn", type: "button", onclick: () => find(page, options, redraw, kept.want.mood === "surprise") }, icon("restart"), "Start again");
   const others = h("button", { class: "btn btn-primary btn-large", type: "button", onclick: () => find(page, options, redraw, false, true) }, "Show me others");
-  const ranOut = a.empty === "ran_out" || (a.picks.length > 0 && !a.more);
+  // Leaving out fewer than were shown would bring the first ones back.
+  const full = a.more && kept.shown.length > MAX_EXCLUDE;
+  const more = a.more && !full;
+  const ranOut = a.empty === "ran_out" || full || (a.picks.length > 0 && !a.more);
   page.replaceChildren(...[
     h("h1", { tabindex: "-1" }, a.picks.length ? "How about these?" : "What should we watch?"),
     h("p", { class: "muted pick-lead" }, summary(options)),
     a.relaxed.length ? h("div", { class: "pick-note", role: "status" }, a.relaxed.map((r) => h("p", {}, r.text))) : null,
     a.message ? h("p", { class: "pick-note", role: "status" }, a.message) : null,
-    h("div", { class: "pick-list" }, a.picks.map(pickCard)),
-    ranOut && a.picks.length ? h("p", { class: "muted" }, "That is everything that fits.") : null,
-    h("div", { class: "actions pick-go" }, a.more ? others : ranOut ? startAgain : null, change),
+    h("div", { class: "pick-list" }, a.picks.map((p) => pickCard(p, a))),
+    ranOut && a.picks.length ? h("p", { class: "muted" }, full ? `You have been shown ${kept.shown.length} titles. Start again to see more.` : "That is everything that fits.") : null,
+    h("div", { class: "actions pick-go" }, more ? others : ranOut ? startAgain : null, change),
   ].filter(Boolean));
 }
 
-function pickCard(pick) {
+function pickCard(pick, answer) {
   const it = pick.item, ep = pick.episode, play = ep || it;
   const w = play.watch || {};
   const resume = w.position_ms > 0 && !w.played;
   const code = ep ? episodeCode(ep) : "";
+  // A restricted pick carries that on to its page and the player: see justThis.
+  const page = `/item/${it.id}${answer.restricted ? "?just=1" : ""}`;
   // Wide art where there is some, else the poster over its own blur.
-  const art = h("a", { class: "pick-art", href: `#/item/${it.id}`, tabindex: "-1", "aria-hidden": "true" });
+  const art = h("a", { class: "pick-art", href: `#${page}`, tabindex: "-1", "aria-hidden": "true" });
   const poster = () => {
     const src = artUrl(it.id, "poster", 480);
     art.append(h("span", { class: "pick-blur from-poster" }, fadeImg(src)), fadeImg(src, { onFail: () => art.replaceChildren(placeholderArt(it.title)) }));
@@ -249,7 +297,7 @@ function pickCard(pick) {
     h("div", { class: "pick-body" },
       h("h2", {}, it.title),
       h("div", { class: "chips" }, it.year ? h("span", {}, String(it.year)) : null,
-        play.content_rating || it.content_rating ? h("span", { class: "chip" }, play.content_rating || it.content_rating) : null,
+        pick.content_rating ? h("span", { class: "chip" }, pick.content_rating) : null,
         play.runtime_ms ? h("span", {}, runtime(play.runtime_ms)) : null,
         pick.genres.length ? h("span", {}, pick.genres.slice(0, 3).join(", ")) : null),
       ep ? h("p", { class: "pick-episode" }, `${code} ${ep.title}`.trim()) : null,
@@ -257,21 +305,21 @@ function pickCard(pick) {
       pick.overview ? h("p", { class: "pick-overview" }, pick.overview) : null,
       h("div", { class: "actions" },
         h("button", { class: "btn btn-primary", type: "button", "aria-label": `${resume ? "Resume" : "Play"} ${it.title} ${code}`.trim(),
-          onclick: () => go(resume ? `/play/${play.id}` : `/play/${play.id}?start=0`) }, icon("play"), `${resume ? "Resume" : "Play"} ${code}`.trim()),
-        h("a", { class: "btn", href: `#/item/${it.id}`, "aria-label": `Details: ${it.title}` }, icon("info"), "Details"), dismiss)));
+          onclick: () => go(playPath(play.id, resume ? {} : { start: "0" }, answer.restricted)) }, icon("play"), `${resume ? "Resume" : "Play"} ${code}`.trim()),
+        h("a", { class: "btn", href: `#${page}`, "aria-label": `Details: ${it.title}` }, icon("info"), "Details"), dismiss)));
   dismiss.addEventListener("click", async () => {
     dismiss.disabled = true;
     const ok = await setDismissed(it.id, true);
     dismiss.disabled = false;
     if (!ok) return;
-    // The answer kept for coming back leaves it out too.
-    const answer = kept.answer, at = answer.picks.indexOf(pick);
-    answer.picks.splice(at, 1);
+    // Its own answer leaves it out too. Another may be on the page by now.
+    const at = answer.picks.indexOf(pick);
+    if (at >= 0) answer.picks.splice(at, 1);
     const undo = h("button", { class: "btn btn-small", type: "button", "aria-label": `Undo dismissing ${it.title}` }, "Undo");
     const gone = h("div", { class: "pick pick-gone", role: "status" }, h("p", {}, `${it.title} will not be picked for you again.`), undo);
     undo.addEventListener("click", async () => {
       if (!(await setDismissed(it.id, false))) return;
-      answer.picks.splice(at, 0, pick);
+      if (at >= 0) answer.picks.splice(at, 0, pick);
       gone.replaceWith(card);
       dismiss.focus();
     });
