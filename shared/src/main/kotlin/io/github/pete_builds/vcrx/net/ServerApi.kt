@@ -369,7 +369,7 @@ class ServerApi(
                 }
             }
         } catch (e: IOException) {
-            throw ApiException.Unreachable(e)
+            throw unreachable(e)
         } finally {
             closer.cancel()
         }
