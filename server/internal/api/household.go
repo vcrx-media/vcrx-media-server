@@ -329,6 +329,7 @@ type adminProfileJSON struct {
 	Managed          bool   `json:"managed"`
 	Disabled         bool   `json:"disabled"`
 	MaxContentRating string `json:"max_content_rating"`
+	SharedPicks      bool   `json:"shared_picks"`
 }
 
 func toAdminProfile(p household.Profile) adminProfileJSON {
@@ -336,6 +337,7 @@ func toAdminProfile(p household.Profile) adminProfileJSON {
 		profileJSON: profileJSON{ID: p.ID, Name: profileName(p), IsAdmin: p.IsAdmin, Kid: p.Kid, HasPIN: p.HasPIN, Color: p.Color,
 			AvatarURL: avatarURL(p), Needs: needs(nil, p)},
 		Username: p.Username, Household: p.Household, Managed: p.Managed, Disabled: p.Disabled, MaxContentRating: p.MaxContentRating,
+		SharedPicks: p.SharedPicks,
 	}
 }
 

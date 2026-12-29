@@ -22,6 +22,7 @@ import (
 	"github.com/pete-builds/vcrx-media-server/server/internal/lma"
 	"github.com/pete-builds/vcrx-media-server/server/internal/markers"
 	"github.com/pete-builds/vcrx-media-server/server/internal/overlay"
+	"github.com/pete-builds/vcrx-media-server/server/internal/updates"
 )
 
 // LibrarySpec is a library declared in vcrx.yaml. Libraries are matched by name and
@@ -116,6 +117,22 @@ type MDNSSpec struct {
 	// Interfaces names the network interfaces it is advertised on, for
 	// example [eth0]. Empty picks the home network the same way DLNA does.
 	Interfaces []string `yaml:"interfaces"`
+}
+
+// UpdatesSpec is the updates section of vcrx.yaml: whether the server looks
+// for new VCRX releases on GitHub. Off by default, since it contacts the
+// internet. An admin's choice in Settings, once made, holds over the first
+// three.
+type UpdatesSpec struct {
+	Enabled bool `yaml:"enabled"`
+	// IntervalHours is how often it looks (24 by default).
+	IntervalHours int `yaml:"interval_hours"`
+	// Prerelease includes test releases.
+	Prerelease bool `yaml:"prerelease"`
+	// BaseURL replaces GitHub. For development and tests only, with
+	// AllowHosts naming its host; leave both empty on a real server.
+	BaseURL    string   `yaml:"base_url"`
+	AllowHosts []string `yaml:"allow_hosts"`
 }
 
 // LiveSourceSpec is one M3U playlist: m3u is an http(s) URL or an absolute
@@ -283,6 +300,10 @@ type Config struct {
 	// MDNS lets the TV and phone apps find the server on the home network.
 	// On unless mdns.enabled is false or an admin turns it off in Settings.
 	MDNS MDNSSpec `yaml:"mdns"`
+
+	// Updates looks for new VCRX releases. Off unless updates.enabled is true
+	// or an admin turns it on in Settings.
+	Updates UpdatesSpec `yaml:"updates"`
 
 	// CollectionsDir holds the smart collection YAML files. Empty means
 	// $VCRX_CONFIG_DIR/collections. VCRX_COLLECTIONS_DIR overrides it.
@@ -465,6 +486,11 @@ func Load() (Config, error) {
 		}
 	}
 	list("VCRX_MDNS_INTERFACES", &c.MDNS.Interfaces)
+	boolean("VCRX_UPDATES", &c.Updates.Enabled)
+	integer("VCRX_UPDATES_INTERVAL_HOURS", &c.Updates.IntervalHours)
+	boolean("VCRX_UPDATES_PRERELEASE", &c.Updates.Prerelease)
+	str("VCRX_UPDATES_URL", &c.Updates.BaseURL)
+	list("VCRX_UPDATES_ALLOW_HOSTS", &c.Updates.AllowHosts)
 
 	for i := range c.LiveTV.Sources {
 		src := &c.LiveTV.Sources[i]
@@ -580,14 +606,25 @@ func (c *Config) validate() error {
 			errs = append(errs, fmt.Errorf("podcasts.allow_hosts %q must be a host or host:port", h))
 		}
 	}
-	if b := c.LiveMusicArchive.BaseURL; b != "" {
-		if u, err := url.Parse(b); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil {
-			errs = append(errs, fmt.Errorf("live_music_archive.base_url %q must be an http or https URL", b))
-		}
+	if h := c.Updates.IntervalHours; h < 0 || h > updates.MaxIntervalHours {
+		errs = append(errs, fmt.Errorf("updates.interval_hours %d must be 1 to %d, or 0 for the default", h, updates.MaxIntervalHours))
 	}
-	for _, h := range c.LiveMusicArchive.AllowHosts {
-		if strings.TrimSpace(h) == "" || strings.ContainsAny(h, "/ ") {
-			errs = append(errs, fmt.Errorf("live_music_archive.allow_hosts %q must be a host or host:port", h))
+	for _, d := range []struct {
+		section, baseURL string
+		allowHosts       []string
+	}{
+		{"live_music_archive", c.LiveMusicArchive.BaseURL, c.LiveMusicArchive.AllowHosts},
+		{"updates", c.Updates.BaseURL, c.Updates.AllowHosts},
+	} {
+		if b := d.baseURL; b != "" {
+			if u, err := url.Parse(b); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil {
+				errs = append(errs, fmt.Errorf("%s.base_url %q must be an http or https URL", d.section, b))
+			}
+		}
+		for _, h := range d.allowHosts {
+			if strings.TrimSpace(h) == "" || strings.ContainsAny(h, "/ ") {
+				errs = append(errs, fmt.Errorf("%s.allow_hosts %q must be a host or host:port", d.section, h))
+			}
 		}
 	}
 	if p := c.DLNA.Port; p != 0 && (p < 1024 || p > 65535 || p == c.Port) {
@@ -712,6 +749,14 @@ func (c Config) SmartCollectionsDir() string {
 }
 
 func (c Config) BackupDir() string { return filepath.Join(c.ConfigDir, "backups") }
+
+// UpdatesDir is where an admin puts app files to offer without the internet.
+func (c Config) UpdatesDir() string { return filepath.Join(c.ConfigDir, "updates") }
+
+// UpdatesCacheDir holds the app files downloaded from a release. Its name is
+// not UpdatesDir's, so the two differ when the config and cache directories
+// are the same.
+func (c Config) UpdatesCacheDir() string { return filepath.Join(c.CacheDir, "app-updates") }
 
 // AvatarDir holds household profile pictures. It is data, not cache: an
 // upload cannot be rebuilt.

@@ -38,10 +38,11 @@ class PlayerActivity : ComponentActivity() {
             friend = intent.getLongExtra(EXTRA_PEER_ID, -1).takeIf { it > 0 }
                 ?.let { Friend(it, intent.getStringExtra(EXTRA_PEER_NAME) ?: "The friend's server") },
         )
-        onBackPressedDispatcher.addCallback(this) { exit() }
+        graph.playback.value = controller
+        onBackPressedDispatcher.addCallback(this) { controller.stop() }
         setContent {
             BrandTheme {
-                PlayerScreen(controller, onExit = ::exit)
+                PlayerScreen(controller, onExit = controller::stop)
             }
         }
         controller.start()
@@ -49,7 +50,7 @@ class PlayerActivity : ComponentActivity() {
         // screen says "Be kind, rewind."
         lifecycleScope.launch {
             graph.rewind.filterNotNull().first()
-            exit()
+            controller.stop()
         }
     }
 
@@ -57,7 +58,7 @@ class PlayerActivity : ComponentActivity() {
     // overrides it with a restricted annotation, which lint reports on any override.
     @SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: KeyEvent): Boolean =
-        controller.handleKey(event, ::exit) || super.dispatchKeyEvent(event)
+        controller.handleKey(event) || super.dispatchKeyEvent(event)
 
     override fun onStop() {
         super.onStop()
@@ -69,11 +70,6 @@ class PlayerActivity : ComponentActivity() {
     override fun onDestroy() {
         controller.finishPlayback()
         super.onDestroy()
-    }
-
-    private fun exit() {
-        controller.finishPlayback()
-        finish()
     }
 
     companion object {
