@@ -47,6 +47,15 @@ class WholeListsTest {
     }
 
     @Test
+    fun everyArtistAndAlbumOfALibrary() {
+        val artists = api(500, { """{"artists":[$it],"total":$TOTAL}""" }) { """{"id":$it,"name":"Band $it"}""" }
+        assertEquals((1L..TOTAL).toList(), runBlocking { artists.allMusicArtists(4) }.map { it.id })
+        val albums = api(500, { """{"albums":[$it],"total":$TOTAL}""" }) { """{"id":$it,"title":"Record $it"}""" }
+        assertEquals((1L..TOTAL).toList(), runBlocking { albums.allMusicAlbums(4) }.map { it.id })
+        assertEquals(List(2) { listOf("0/500", "500/500", "1000/500") }.flatten(), asked)
+    }
+
+    @Test
     fun everyEpisodeOfAShow() {
         val show = """{"id":3,"title":"A Show"}"""
         val api = api(200, { """{"podcast":$show,"episodes":[$it],"total":$TOTAL}""" }) { """{"id":$it,"podcast_id":3,"title":"Episode $it"}""" }

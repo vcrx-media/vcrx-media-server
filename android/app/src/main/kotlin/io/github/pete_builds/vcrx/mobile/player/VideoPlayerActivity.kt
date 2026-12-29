@@ -46,6 +46,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -173,6 +174,8 @@ class VideoPlayerActivity : ComponentActivity() {
         player.addListener(listener)
         title = intent.getStringExtra(EXTRA_TITLE).orEmpty()
         setContent { VcrxTheme { Screen() } }
+        // An error ends the film without a word from the player when its stream never opened.
+        lifecycleScope.launch { snapshotFlow { error }.collect { updatePipParams() } }
         start()
     }
 
@@ -499,7 +502,10 @@ class VideoPlayerActivity : ComponentActivity() {
             playing = isPlaying
             if (isPlaying) reporter?.onPlaying(pos(), dur()) else if (!player.playWhenReady) reporter?.onPaused(pos(), dur())
             if (!isPlaying && mode == MODE_DOWNLOAD) recordOffline(ended = false)
-            updatePipParams()
+        }
+
+        override fun onEvents(player: Player, events: Player.Events) {
+            if (events.containsAny(Player.EVENT_PLAY_WHEN_READY_CHANGED, Player.EVENT_PLAYBACK_STATE_CHANGED)) updatePipParams()
         }
 
         override fun onPlaybackStateChanged(state: Int) {
@@ -543,9 +549,11 @@ class VideoPlayerActivity : ComponentActivity() {
         )
     }
 
+    private fun mayEnterPip(): Boolean = PhonePlaybackPolicy.enterPip(player, failed = error != null)
+
     private fun pipParams(): PictureInPictureParams = PictureInPictureParams.Builder()
         .setAspectRatio(Rational(16, 9))
-        .apply { if (Build.VERSION.SDK_INT >= 31) setAutoEnterEnabled(PhonePlaybackPolicy.enterPip(player.isPlaying, isVideo = true)) }
+        .apply { if (Build.VERSION.SDK_INT >= 31) setAutoEnterEnabled(mayEnterPip()) }
         .build()
 
     private fun updatePipParams() {
@@ -553,7 +561,7 @@ class VideoPlayerActivity : ComponentActivity() {
     }
 
     private fun enterPip() {
-        if (PhonePlaybackPolicy.enterPip(player.isPlaying, isVideo = true)) runCatching { enterPictureInPictureMode(pipParams()) }
+        if (mayEnterPip()) runCatching { enterPictureInPictureMode(pipParams()) }
     }
 
     override fun onUserLeaveHint() {

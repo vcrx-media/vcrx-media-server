@@ -121,7 +121,7 @@ class LiveViewModel(private val graph: AppGraph) : ViewModel() {
     private val writes = FavouriteWrites(
         viewModelScope,
         send = { id, on -> graph.api.setLiveFavourite(id, on) },
-        failed = { id, on -> favourites = if (on) favourites - id else favourites + id },
+        failed = { id, on -> favourites = if (on) favourites + id else favourites - id },
         idle = { if (favouritesDropped) loadFavourites() },
     )
 
