@@ -2,6 +2,9 @@ package io.github.pete_builds.vcrx.tv.player
 
 import io.github.pete_builds.vcrx.net.ApiJson
 import io.github.pete_builds.vcrx.net.Item
+import io.github.pete_builds.vcrx.net.Marker
+import io.github.pete_builds.vcrx.net.PlaybackSettings
+import io.github.pete_builds.vcrx.player.SkipMarkers
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -22,6 +25,17 @@ class RemoteRulesTest {
         assertTrue(RemoteRules.skipButton(Phase.Playing, closed = false, menu = null))
         assertFalse(RemoteRules.skipButton(Phase.Playing, closed = false, menu = TrackKind.Subtitles))
         for (phase in otherScreens + Phase.Starting) assertFalse("$phase", RemoteRules.skipButton(phase, closed = false, menu = null))
+    }
+
+    /** Resumed inside the credits: until the film's length is known they are only skipped, then they lead to the next episode. */
+    @Test
+    fun aPressOnWhatTheButtonNoLongerDoesIsDropped() {
+        val credits = listOf(Marker(kind = SkipMarkers.CREDITS, startMs = 1_000_000, endMs = 1_200_000))
+        fun shown(durationMs: Long) = SkipMarkers.actionAt(credits, 1_050_000, durationMs, hasNext = true, PlaybackSettings.BUTTON)
+        val skipCredits = shown(durationMs = 0)!!
+        assertTrue(RemoteRules.stillOffered(skipCredits, shown(durationMs = 0)))
+        assertFalse(RemoteRules.stillOffered(skipCredits, shown(durationMs = 1_200_000)))
+        assertFalse(RemoteRules.stillOffered(skipCredits, null))
     }
 
     @Test

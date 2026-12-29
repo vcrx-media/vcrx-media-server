@@ -14,10 +14,11 @@ class UpNextCountdownTest {
     private val next = ApiJson.decodeFromString(Item.serializer(), """{"id":8,"kind":"episode","title":"The Bridge"}""")
     private val shown = mutableListOf<Int?>()
     private var plays = 0
+    private var onScreen = true
 
     @Test
     fun countsDownThenPlays() = runTest {
-        UpNextCountdown(this, 3, { shown += it.secondsLeft }, { plays++ }).start(next)
+        UpNextCountdown(this, 3, { shown += it.secondsLeft }, { onScreen }, { plays++ }).start(next)
         advanceTimeBy(2_999)
         runCurrent()
         assertEquals(listOf<Int?>(3, 2, 1) to 0, shown to plays)
@@ -28,18 +29,37 @@ class UpNextCountdownTest {
 
     @Test
     fun waitsForPlayWithAutoPlayOff() = runTest {
-        UpNextCountdown(this, null, { shown += it.secondsLeft }, { plays++ }).start(next)
+        UpNextCountdown(this, null, { shown += it.secondsLeft }, { onScreen }, { plays++ }).start(next)
         advanceTimeBy(60_000)
         assertEquals(listOf<Int?>(null) to 0, shown to plays)
     }
 
     @Test
     fun aCancelledCountdownPlaysNothing() = runTest {
-        val countdown = UpNextCountdown(this, 3, { shown += it.secondsLeft }, { plays++ })
+        val countdown = UpNextCountdown(this, 3, { shown += it.secondsLeft }, { onScreen }, { plays++ })
         countdown.start(next)
         runCurrent()
         countdown.cancel()
         advanceTimeBy(60_000)
         assertEquals(0, plays)
+    }
+
+    /** A seek still on its way can fail behind Up next; the failure stays, and Retry is not cut short. */
+    @Test
+    fun endsWhenAFailureTakesTheScreen() = runTest {
+        UpNextCountdown(this, 3, { shown += it.secondsLeft }, { onScreen }, { plays++ }).start(next)
+        advanceTimeBy(500)
+        onScreen = false
+        advanceTimeBy(60_000)
+        assertEquals(listOf<Int?>(3) to 0, shown to plays)
+    }
+
+    @Test
+    fun aFailureInTheLastSecondStillStopsTheNextEpisode() = runTest {
+        UpNextCountdown(this, 3, { shown += it.secondsLeft }, { onScreen }, { plays++ }).start(next)
+        advanceTimeBy(2_500)
+        onScreen = false
+        advanceTimeBy(60_000)
+        assertEquals(listOf<Int?>(3, 2, 1) to 0, shown to plays)
     }
 }

@@ -83,6 +83,9 @@ object RemoteRules {
     /** The Skip button may show, for the screen and for [PlaybackRemote.skipAction] alike; [menu] is the open track menu. */
     fun skipButton(phase: Phase, closed: Boolean, menu: TrackKind?): Boolean = onScreen(phase, closed) && menu == null
 
+    /** [pressed] is what the button does now ([shown]). Skip Credits can have become Next Episode since the press. */
+    fun stillOffered(pressed: SkipAction, shown: SkipAction?): Boolean = pressed == shown
+
     /** The episode [PlaybackRemote.playNextEpisode] opens: the one Up next shows, else [next]. */
     fun nextToPlay(phase: Phase, closed: Boolean, next: Item?): Item? = if (closed) null else (phase as? Phase.UpNext)?.next ?: next
 }

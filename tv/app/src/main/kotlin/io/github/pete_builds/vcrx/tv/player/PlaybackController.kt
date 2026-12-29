@@ -156,7 +156,13 @@ class PlaybackController(
     override val subtitlesOn: Boolean get() = subtitles.on
 
     private val keys = RemoteKeys(this, controls)
-    private val upNext = UpNextCountdown(scope, PlaybackPolicy.countdownSeconds(prefs.playback), show = { phase = it }, play = ::playNextEpisode)
+    private val upNext = UpNextCountdown(
+        scope,
+        PlaybackPolicy.countdownSeconds(prefs.playback),
+        show = { phase = it },
+        showing = { phase is Phase.UpNext },
+        play = ::playNextEpisode,
+    )
 
     init {
         player.addListener(listener())
@@ -571,7 +577,7 @@ class PlaybackController(
      * starts the Up Next countdown.
      */
     override fun skipMarker(action: SkipAction) {
-        if (skipAction?.kind != action.kind) return
+        if (!RemoteRules.stillOffered(action, skipAction)) return
         val next = nextEpisode
         if (action.playsNext && next != null) {
             player.playWhenReady = false
