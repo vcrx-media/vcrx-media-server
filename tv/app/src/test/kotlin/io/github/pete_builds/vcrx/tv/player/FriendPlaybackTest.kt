@@ -3,6 +3,7 @@ package io.github.pete_builds.vcrx.tv.player
 import io.github.pete_builds.vcrx.net.ApiException
 import io.github.pete_builds.vcrx.net.ApiJson
 import io.github.pete_builds.vcrx.net.Item
+import io.github.pete_builds.vcrx.tv.settings.ResumeMode
 import java.io.IOException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -18,6 +19,17 @@ class FriendPlaybackTest {
         val next = Item(id = 8, kind = "episode", title = "Second Kite", showTitle = "The Hill Club", seasonNumber = 1, episodeNumber = 2)
         assertEquals(NextPlay(8, robin, "The Hill Club  S1E2  Second Kite"), nextPlay(next, robin))
         assertEquals(null, nextPlay(next, null).friend)
+    }
+
+    /** A friend's title page carries this person's own place, kept by this server (openapi.yaml, peerItem). */
+    @Test
+    fun aFriendsTitleFollowsTheResumeSettingAsOwnTitlesDo() {
+        val page = """{"id":7,"kind":"movie","title":"The Paper Kite","genres":[],"versions":[],"next_episode":null,
+          "watch":{"position_ms":240000,"duration_ms":600000,"played":false,"play_count":0,"last_played_at":1},"peer":{"id":3,"name":"Robin's server"}}"""
+        val saved = ApiJson.decodeFromString(Item.serializer(), page).watch?.positionMs
+        assertEquals(240_000L, saved)
+        assertEquals(PlaybackPolicy.Start.Ask, PlaybackPolicy.start(StartRequest.Default, ResumeMode.Ask, saved))
+        assertEquals(PlaybackPolicy.Start.Resume, PlaybackPolicy.start(StartRequest.Default, ResumeMode.Resume, saved))
     }
 
     @Test

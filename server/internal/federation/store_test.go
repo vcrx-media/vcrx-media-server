@@ -220,6 +220,51 @@ func TestSealedTokenIsBoundToItsAddress(t *testing.T) {
 }
 
 // A symlinked key file is refused rather than followed.
+// An answer to a question asked before the link ended can come in after it.
+func TestAnEndedLinkStaysEnded(t *testing.T) {
+	s, _ := newTestStore(t)
+	ctx := t.Context()
+	if _, err := s.DB.Exec(`INSERT INTO users (id, username, password_hash, created_at, updated_at) VALUES (1, 'robin', 'x', 1, 1)`); err != nil {
+		t.Fatal(err)
+	}
+	saves := func(peer int64) (kept bool) {
+		t.Helper()
+		of := PlaceOf{UserID: 1, PeerID: peer, ItemID: 5, TitleHash: "x"}
+		if err := s.SavePlace(ctx, of, 100_000, nil); err != nil {
+			t.Fatal(err)
+		}
+		at, err := s.Place(ctx, of)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return at != 0
+	}
+	p := addTestPeer(t, s)
+	s.SetState(ctx, p.ID, StateOffline, "away")
+	s.SetState(ctx, p.ID, StateOnline, "")
+	if !saves(p.ID) {
+		t.Fatal("control: a friend who was away and is back keeps no place")
+	}
+	s.SetState(ctx, p.ID, StateUnlinked, "ended")
+	for _, late := range []string{StateOnline, StateOffline, StateBadAnswer} {
+		s.SetState(ctx, p.ID, late, "late")
+		got, err := s.Get(ctx, p.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.State != StateUnlinked || got.LastError == nil || *got.LastError != "ended" {
+			t.Errorf("after a late %q the link is %q", late, got.State)
+		}
+		if saves(p.ID) {
+			t.Errorf("after a late %q a place is kept again", late)
+		}
+	}
+	again := addTestPeer(t, s)
+	if again.State != StateOnline || !saves(again.ID) {
+		t.Errorf("linked again: %q, and a place is not kept", again.State)
+	}
+}
+
 func TestSymlinkedKeyFileIsRefused(t *testing.T) {
 	dir := t.TempDir()
 	target := filepath.Join(dir, "elsewhere")
