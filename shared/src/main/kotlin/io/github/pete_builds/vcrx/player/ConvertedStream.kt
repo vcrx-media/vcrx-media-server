@@ -1,4 +1,4 @@
-package io.github.pete_builds.vcrx.mobile.player
+package io.github.pete_builds.vcrx.player
 
 import io.github.pete_builds.vcrx.net.PlaybackSession
 
@@ -34,6 +34,10 @@ object StreamKinds {
             else -> "Repackaged"
         }
     }
+
+    /** A stream URL asking for the audio track at stream [index]; unchanged when null (the server chooses). */
+    fun withAudio(url: String, index: Int?): String =
+        if (index == null) url else url + (if ('?' in url) "&" else "?") + "audio=$index"
 
     /** The seek endpoint: the session's seek_url, or the documented route for servers that omit it. */
     fun seekPath(session: PlaybackSession): String =

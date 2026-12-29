@@ -1,4 +1,4 @@
-package io.github.pete_builds.vcrx.mobile.music
+package io.github.pete_builds.vcrx.music
 
 import io.github.pete_builds.vcrx.net.User
 import kotlinx.coroutines.runBlocking
@@ -56,6 +56,7 @@ class ListenSessionsTest {
     @Test
     fun streamOnlyIsTheInvitedDevice() {
         assertTrue(ListenSessions.streamOnly(User(id = 1, username = "a", kind = "token"), invitedDevice = false))
+        // The server did not answer GET /me: what the token store knows still holds.
         assertTrue(ListenSessions.streamOnly(null, invitedDevice = true))
         assertFalse(ListenSessions.streamOnly(User(id = 1, username = "a", kind = "user"), invitedDevice = false))
         assertFalse(ListenSessions.streamOnly(User(id = 1, username = "a", kind = "profile"), invitedDevice = false))

@@ -1,4 +1,4 @@
-package io.github.pete_builds.vcrx.mobile.music
+package io.github.pete_builds.vcrx.music
 
 import io.github.pete_builds.vcrx.net.PodcastEpisode
 
@@ -22,6 +22,9 @@ object PodcastPlayback {
     /** Any speed within the offered range. */
     fun clampSpeed(speed: Float): Float = if (speed.isNaN()) 1.0f else speed.coerceIn(MIN_SPEED, MAX_SPEED)
 
+    /** The speed after [current] in [SPEEDS], back to the slowest after the fastest. */
+    fun nextSpeed(current: Float): Float = SPEEDS.firstOrNull { it > current + 0.001f } ?: SPEEDS.first()
+
     /** "1.5×", "1×". */
     fun speedLabel(speed: Float): String {
         val s = if (speed % 1f == 0f) speed.toInt().toString() else speed.toString().trimEnd('0')
@@ -43,12 +46,12 @@ object PodcastPlayback {
         if (episode.played || episode.positionSeconds <= 0.0) 0L else (episode.positionSeconds * 1000).toLong()
 
     /**
-     * How far through an episode part way is, 0 to 1, for the bar on its Continue
-     * listening card: nothing when it was played, not started, or its length is unknown.
+     * How far through an episode part way is, 0 to 1, for the bar on its card: null
+     * when it was played, not started, or its length is unknown.
      */
     fun progress(episode: PodcastEpisode): Float? {
-        val total = episode.durationSeconds?.takeIf { it > 0 } ?: return null
-        if (episode.played || episode.positionSeconds <= 0.0) return null
+        val total = episode.durationSeconds ?: 0
+        if (episode.played || episode.positionSeconds <= 0 || total <= 0) return null
         return (episode.positionSeconds / total).toFloat().coerceIn(0f, 1f)
     }
 
