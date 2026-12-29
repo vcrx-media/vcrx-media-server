@@ -133,7 +133,7 @@ class AppGraph(private val context: Context) {
     /** Home network (other DLNA servers) for this session: see [HomeNetworkAccess]. Hidden offline and while unknown. */
     fun homeNetworkAllowed(): Boolean = HomeNetworkAccess.allowed(
         known = online.value && me.value != null,
-        invited = tokens.isInvitedDevice || me.value?.kind == "token",
+        invited = tokens.isInvitedDevice || me.value?.isInvitedDevice == true,
         kid = kidState.value,
         limited = me.value?.contentLimited == true,
     )
@@ -149,7 +149,8 @@ class AppGraph(private val context: Context) {
     val downloads: Downloads by lazy { Downloads(context, this) }
 
     /** What this phone decodes, probed once. The server picks direct play or a converted stream from it. */
-    val capabilities: Capabilities by lazy { CapabilityProbe.probe(context) }
+    // This app carries no FFmpeg decoders: the server converts the audio the phone cannot decode.
+    val capabilities: Capabilities by lazy { CapabilityProbe.probe(context, ffmpegCodecs = emptyList()) }
 
     fun canDownload(): Boolean = DownloadEligibility.allowed(me.value, tokens.isInvitedDevice)
 
