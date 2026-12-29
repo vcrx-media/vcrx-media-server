@@ -2,7 +2,7 @@
 
 A phone, or any browser, controls a VCRX TV, and playback moves between devices. This page is the design, the security rules and the protocol the apps follow. The API is in [openapi.yaml](../server/api/openapi.yaml) under `/api/v1/remote`.
 
-Built so far: the server. The browser remote, the TV app's side and the phone app's remote follow.
+Built so far: the server and the browser remote (`#/remote` in the web app). The TV app's side and the phone app's remote follow. Until then, `node scripts/fake-tv.mjs` is a pretend TV to try it with against `scripts/dev-server.sh`.
 
 ## How it works
 
@@ -160,6 +160,8 @@ Nothing is stored for a TV that is away. A command for it is refused with 409 `t
 - **TV to TV:** `POST /api/v1/remote/devices/{id}/transfer` with `playback_id` and `to`, the other pairing. The server takes the position from the first TV's last report, starts the second, and stops the first only when the second plays. It checks again at that point that this phone may still control the first TV; if not, the first plays on and the answer says `"source_stopped":false`. If the second fails or does not answer, the first plays on.
 - **This device to a TV:** send `open` with your own position. Stop only on 204.
 - **A TV to this device:** start here at the TV's position. When it plays, send `stop` with the TV's `playback_id`.
+
+The web app does all three: **Move to…** on the remote, and **Play on TV** in its player and on a title's page.
 
 One case is left to the viewer: when the second TV's answer is lost on the way, both play. A TV app that follows the rule about expired commands does not start late.
 

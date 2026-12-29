@@ -10,6 +10,7 @@ import { iptvTab } from "./iptv.js";
 import { householdPanel } from "./household.js";
 import { devicesTab } from "./devices.js";
 import { friendsTab } from "./servers.js";
+import { remoteLink } from "./remote.js";
 import { markersTab, skipSetting, beforeMovieSetting } from "./markers.js";
 
 export async function settingsView({ match }) {
@@ -56,6 +57,7 @@ export async function settingsView({ match }) {
           h("dt", {}, "API"), h("dd", {}, h("a", { href: "/api/v1/openapi.yaml" }, "OpenAPI description")))),
       skipSetting(),
       beforeMovieSetting(),
+      remoteLink(),
       h("section", { class: "section" }, out, note ? h("p", { class: "muted" }, note) : null),
       h("section", { class: "section faint" },
         h("p", {}, "VCRX Media Server is free software under the AGPL. Fonts: Inter and Rajdhani, SIL Open Font License 1.1 (",
