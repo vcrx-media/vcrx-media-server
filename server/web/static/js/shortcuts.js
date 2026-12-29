@@ -21,6 +21,7 @@ const GROUPS = [
     [["Shift + ←", "Shift + →"], "A day back or forward"],
     [["Home"], "Back to now"],
     [["Enter"], "Watch what is on now, or show a later programme's details"],
+    [["F"], "Add the channel to Favorites, or take it off"],
     [["Esc"], "Leave the guide"],
   ]],
   ["Music", [
