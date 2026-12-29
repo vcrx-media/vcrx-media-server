@@ -1,0 +1,76 @@
+package io.github.pete_builds.vcrx.remote
+
+import io.github.pete_builds.vcrx.net.ApiException
+import io.github.pete_builds.vcrx.net.ServerEvent
+import kotlin.random.Random
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.SerializationException
+
+/** The server's clock, which expiry times and positions go by, from the time each event carries. */
+internal class ServerClock(private val clock: () -> Long) {
+    @Volatile
+    private var offset = 0L
+
+    fun heard(serverNow: Long) {
+        offset = serverNow - clock()
+    }
+
+    fun now(): Long = clock() + offset
+}
+
+/**
+ * Holds one of the server's event streams open: when it ends or fails it is opened
+ * again after 1 s, then 2, 4 and so on up to 30 s, each with up to half as much
+ * again so a household does not return all at once after a restart. A sign-in that
+ * is over, and a server without the remote, are final.
+ */
+internal class RemoteLink(
+    private val open: () -> Flow<ServerEvent>,
+    private val onLive: (Boolean) -> Unit,
+    private val random: Random = Random.Default,
+) {
+    private val hurry = Channel<Unit>(Channel.CONFLATED)
+
+    /** The network is back or the app is in front: try now rather than at the next turn. */
+    fun retryNow() {
+        hurry.trySend(Unit)
+    }
+
+    /** Returns only when trying again is no use. */
+    suspend fun run(onEvent: suspend (ServerEvent) -> Unit) {
+        var wait = FIRST_WAIT_MS
+        while (true) {
+            var full = false
+            try {
+                open().collect {
+                    wait = FIRST_WAIT_MS
+                    onLive(true)
+                    try {
+                        onEvent(it)
+                    } catch (_: SerializationException) {
+                        // A newer server's event that this app cannot read is left out.
+                    }
+                }
+            } catch (e: ApiException) {
+                if (e is ApiException.Unauthorized || e is ApiException.Http && e.status in FINAL) {
+                    onLive(false)
+                    return
+                }
+                full = e is ApiException.Http && e.status == 503
+            }
+            onLive(false)
+            while (hurry.tryReceive().isSuccess) Unit // asked for while it was still open
+            val pause = if (full) MAX_WAIT_MS else wait
+            withTimeoutOrNull(pause + random.nextLong(pause / 2)) { hurry.receive() }
+            wait = (wait * 2).coerceAtMost(MAX_WAIT_MS)
+        }
+    }
+
+    private companion object {
+        const val FIRST_WAIT_MS = 1_000L
+        const val MAX_WAIT_MS = 30_000L
+        val FINAL = setOf(403, 404)
+    }
+}

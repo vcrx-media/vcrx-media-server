@@ -1,0 +1,155 @@
+package io.github.pete_builds.vcrx.remote
+
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class RemoteReceiverTest {
+    private val server = FakeRemoteServer()
+    private val obeyed = CopyOnWriteArrayList<RemoteCommand>()
+    private val opened = CopyOnWriteArrayList<Pair<Long, Long?>>()
+    private val gaveUp = CopyOnWriteArrayList<Long>()
+
+    @Volatile
+    private var status = TvStatus(listOf("open", "key", "pause"), playback = TvPlayback("p1", "s1", positionMs = 5))
+    private var starts = CompletableDeferred(true)
+
+    private val target = object : RemoteTarget {
+        override fun status() = status
+        override val playbackId get() = status.playback?.id
+        override fun obey(command: RemoteCommand) {
+            obeyed += command
+        }
+        override suspend fun open(itemId: Long, positionMs: Long?): Boolean {
+            opened += itemId to positionMs
+            var ended = false
+            try {
+                return starts.await().also { ended = true }
+            } finally {
+                if (!ended) gaveUp += itemId
+            }
+        }
+    }
+    private val scope = CoroutineScope(Dispatchers.Default)
+    private val receiver = RemoteReceiver(server.api, target) { NOW }
+
+    private fun FakeRemoteServer.Stream.hello(connection: String) = event(
+        "hello",
+        """{"connection":"$connection","now":$NOW,"report_every_ms":15000,"phones":[{"id":3,"name":"Phone","user":"sam","paired_at":1}]}""",
+    )
+
+    private fun FakeRemoteServer.Stream.command(id: String, rest: String, expiresAt: Long = NOW + 5_000) =
+        event("command", """{"id":"$id","expires_at":$expiresAt,$rest}""")
+
+    private suspend fun until(what: String, test: () -> Boolean) = try {
+        withTimeout(10_000) { while (!test()) delay(10) }
+    } catch (_: TimeoutCancellationException) {
+        throw AssertionError("$what; calls: ${server.calls.map { it.path + it.body }}, obeyed: $obeyed")
+    }
+
+    private fun sentTo(route: String) = server.calls.filter { it.path.endsWith(route) }.map { it.body }
+
+    private fun running(block: suspend CoroutineScope.() -> Unit) = runBlocking {
+        val job = scope.launch { receiver.run() }
+        try {
+            block()
+        } finally {
+            job.cancel()
+        }
+    }
+
+    @Test
+    fun itReportsOnHelloOnAChangeAndAfreshOnANewConnection() = running {
+        val first = server.stream()
+        first.hello("c1")
+        until("no report") { sentTo("/state").size == 1 }
+        val report = sentTo("/state").single()
+        assertTrue(report, report.startsWith("""{"connection":"c1","seq":1,"can":["open","key","pause"]"""))
+        assertTrue(report, report.contains(""""id":"p1","session_id":"s1"""") && report.contains(""""position_ms":5"""))
+        assertEquals("Phone", receiver.phones.value.single().name)
+        first.event("phones", """{"phones":[]}""")
+        until("the phone is still listed") { receiver.phones.value.isEmpty() }
+        status = TvStatus(listOf("open"))
+        receiver.changed()
+        until("no report of the change") { sentTo("/state").size == 2 }
+        assertTrue(sentTo("/state").last().startsWith("""{"connection":"c1","seq":2,"can":["open"]"""))
+        first.end()
+        server.stream().hello("c2")
+        until("no report on the new connection") { sentTo("/state").last().startsWith("""{"connection":"c2","seq":1,""") }
+    }
+
+    @Test
+    fun aReportThatDidNotArriveIsSentAgainSoon() = running {
+        server.answer = { if (server.calls.size == 1) null else 204 to "" }
+        server.stream().hello("c1")
+        until("not sent again") { sentTo("/state").size == 2 }
+    }
+
+    @Test
+    fun commandsAreObeyedInOrderAndOldOnesDropped() = running {
+        val stream = server.stream()
+        stream.hello("c1")
+        stream.command("1", """"type":"key","key":"up"""")
+        stream.command("2", """"type":"key","key":"down"""", expiresAt = NOW)
+        stream.command("3", """"type":"pause","playback_id":"p0"""")
+        stream.command("4", """"type":"pause","playback_id":"p1"""")
+        stream.event("something_new", "{}")
+        stream.command("5", """"type":"key","key":"left"""")
+        until("not all obeyed") { obeyed.any { it.id == "5" } }
+        assertEquals(listOf("1", "4", "5"), obeyed.map { it.id })
+    }
+
+    @Test
+    fun aTitleIsAnsweredOnceItPlaysAndOthersDoNotWaitForIt() = running {
+        starts = CompletableDeferred()
+        val stream = server.stream()
+        stream.hello("c1")
+        stream.command("o1", """"type":"open","item_id":7,"position_ms":9000""")
+        until("not opened") { opened.size == 1 }
+        stream.command("k1", """"type":"key","key":"back"""")
+        until("a key waited for the title") { obeyed.size == 1 }
+        assertTrue(sentTo("/results").isEmpty())
+        starts.complete(true)
+        until("no answer") { sentTo("/results").isNotEmpty() }
+        assertEquals("""{"id":"o1","ok":true}""", sentTo("/results").single())
+        assertEquals(7L to 9000L, opened.single())
+    }
+
+    @Test
+    fun aTitleThatDoesNotStartInTimeIsGivenUp() = running {
+        starts = CompletableDeferred()
+        val stream = server.stream()
+        stream.hello("c1")
+        stream.command("o1", """"type":"open","item_id":7""", expiresAt = NOW + 300)
+        until("no answer") { sentTo("/results").isNotEmpty() }
+        assertEquals("""{"id":"o1","ok":false}""", sentTo("/results").single())
+        assertEquals(listOf(7L), gaveUp)
+    }
+
+    @Test
+    fun aSecondTitleReplacesOneStillStarting() = running {
+        starts = CompletableDeferred()
+        val stream = server.stream()
+        stream.hello("c1")
+        stream.command("o1", """"type":"open","item_id":7""")
+        until("not opened") { opened.size == 1 }
+        stream.command("o2", """"type":"open","item_id":8""")
+        until("the first was not given up") { gaveUp.toList() == listOf(7L) && opened.size == 2 }
+        starts.complete(true)
+        until("no answer") { sentTo("/results").isNotEmpty() }
+        assertEquals("""{"id":"o2","ok":true}""", sentTo("/results").single())
+    }
+
+    private companion object {
+        const val NOW = 5_000_000L
+    }
+}

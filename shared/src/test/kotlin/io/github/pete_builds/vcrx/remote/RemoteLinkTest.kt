@@ -1,0 +1,100 @@
+package io.github.pete_builds.vcrx.remote
+
+import io.github.pete_builds.vcrx.net.ApiException
+import io.github.pete_builds.vcrx.net.ServerEvent
+import java.io.IOException
+import kotlin.random.Random
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.currentTime
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.SerializationException
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class RemoteLinkTest {
+    private val opened = mutableListOf<Long>()
+    private val live = mutableListOf<Boolean>()
+
+    /** Adds nothing, so the waits are exact. */
+    private val even = object : Random() {
+        override fun nextBits(bitCount: Int) = 0
+        override fun nextLong(until: Long) = 0L
+    }
+
+    private fun TestScope.link(stream: (attempt: Int) -> Flow<ServerEvent>) =
+        RemoteLink({ opened += currentTime; stream(opened.size) }, { live += it }, even)
+
+    private fun down(): Nothing = throw ApiException.Unreachable(IOException("down"))
+
+    @Test
+    fun itWaitsLongerEachTimeAndStartsOverOnceItWorked() = runTest {
+        val link = link { n -> flow { if (n == 8) emit(ServerEvent("ping", "{}")) else down() } }
+        val job = launch { link.run { } }
+        advanceTimeBy(100_000)
+        // 1, 2, 4, 8, 16, 30, 30 seconds apart; the eighth worked, so 1 again.
+        assertEquals(listOf(0L, 1, 3, 7, 15, 31, 61, 91, 92, 94, 98).map { it * 1000 }, opened)
+        job.cancel()
+    }
+
+    @Test
+    fun aSignInThatIsOverOrAServerWithoutTheRemoteIsFinal() = runTest {
+        for (e in listOf(ApiException.Unauthorized("gone"), ApiException.Http(404, "not_found", ""), ApiException.Http(403, "accounts_only", ""))) {
+            opened.clear()
+            link { flow { throw e } }.run { }
+            assertEquals(1, opened.size)
+        }
+        assertTrue(live.none { it })
+    }
+
+    @Test
+    fun aFullServerIsLeftAloneForLonger() = runTest {
+        val link = link { flow { throw ApiException.Http(503, "too_many_streams", "") } }
+        val job = launch { link.run { } }
+        advanceTimeBy(29_000)
+        assertEquals(1, opened.size)
+        job.cancel()
+    }
+
+    @Test
+    fun theNetworkComingBackCutsTheWaitShort() = runTest {
+        val link = link { n -> flow { if (n > 5) awaitCancellation() else down() } }
+        val job = launch { link.run { } }
+        advanceTimeBy(15_500)
+        assertEquals(5, opened.size)
+        link.retryNow()
+        runCurrent()
+        assertEquals(6, opened.size)
+        job.cancel()
+    }
+
+    @Test
+    fun anEventThisAppCannotReadEndsNothing() = runTest {
+        val seen = mutableListOf<String>()
+        val link = link {
+            flow {
+                emit(ServerEvent("odd", ""))
+                emit(ServerEvent("ping", ""))
+                awaitCancellation()
+            }
+        }
+        val job = launch {
+            link.run {
+                seen += it.name
+                if (it.name == "odd") throw SerializationException("new")
+            }
+        }
+        runCurrent()
+        assertEquals(listOf("odd", "ping"), seen)
+        assertEquals(1, opened.size)
+        job.cancel()
+    }
+}
