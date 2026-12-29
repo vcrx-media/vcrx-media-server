@@ -1,19 +1,29 @@
 package catalog
 
 import (
+	"context"
 	"fmt"
 	"math/rand/v2"
 	"os"
+	"slices"
 	"testing"
 	"time"
+
+	"github.com/pete-builds/vcrx-media-server/server/internal/policy"
 )
 
 func envOn(name string) bool { v := os.Getenv(name); return v != "" && v != "0" }
 
-// seedLarge fills the fixture with 5,000 films, 500 shows of 20 episodes,
-// 20,000 plays over two years (a fifth of them this week), tags, ratings,
-// collections and the friend's watch history. Deterministic.
-func seedLarge(t *testing.T, f *homeFx) {
+// librarySize is how much seedLibrary makes.
+type librarySize struct{ films, shows, plays int }
+
+// largeLibrary is the size measurements are quoted at.
+var largeLibrary = librarySize{films: 5000, shows: 500, plays: 20000}
+
+// seedLibrary fills the fixture with films, shows of 20 episodes, plays over
+// two years (a fifth of them this week), tags, ratings, 100 collections and
+// the friend's watch history. Deterministic.
+func seedLibrary(t testing.TB, f *homeFx, size librarySize) {
 	t.Helper()
 	r := rand.New(rand.NewPCG(1, 2))
 	tx, err := f.db.Begin()
@@ -59,7 +69,7 @@ func seedLarge(t *testing.T, f *homeFx) {
 	}
 	now := f.now
 	var movieIDs, episodeIDs []int64
-	for i := range 5000 {
+	for i := range size.films {
 		at := now.Add(-time.Duration(r.IntN(3*365*24)) * time.Hour).UnixMilli()
 		year := 1950 + r.IntN(76)
 		id := ex(`INSERT INTO items (library_id, kind, group_key, title, sort_title, year, overview, premiere_date, tmdb_id, tmdb_collection_id, added_at, updated_at)
@@ -74,7 +84,7 @@ func seedLarge(t *testing.T, f *homeFx) {
 		tag(id)
 		movieIDs = append(movieIDs, id)
 	}
-	for i := range 500 {
+	for i := range size.shows {
 		at := now.Add(-time.Duration(r.IntN(3*365*24)) * time.Hour).UnixMilli()
 		sh := ex(`INSERT INTO items (library_id, kind, group_key, title, sort_title, year, tmdb_id, added_at, updated_at) VALUES (?, 'show', ?, ?, ?, ?, ?, ?, ?)`,
 			f.tv, fmt.Sprint(i), fmt.Sprintf("Show %d", i), fmt.Sprintf("Show %d", i), 1980+r.IntN(46), 50000+i, at, at)
@@ -95,7 +105,7 @@ func seedLarge(t *testing.T, f *homeFx) {
 		}
 	}
 	users := []int64{f.adminID, f.friendID, f.kidID}
-	for i := range 20000 {
+	for i := range size.plays {
 		ago := time.Duration(r.IntN(2*365*24)) * time.Hour
 		if i%5 == 0 {
 			ago = time.Duration(r.IntN(7*24)) * time.Hour
@@ -108,7 +118,7 @@ func seedLarge(t *testing.T, f *homeFx) {
 		ex(`INSERT INTO playback_sessions (id, user_id, item_id, decision, decision_reason, state, played_ms, started_at, last_event_at, ended_at)
 			VALUES (?, ?, ?, 'direct_play', 'perf', 'stopped', ?, ?, ?, ?)`, fmt.Sprintf("p%d", i), users[r.IntN(len(users))], item, r.IntN(7200000), at, at, at)
 	}
-	for _, id := range pick(r, append(append([]int64{}, movieIDs...), episodeIDs...), 1500) {
+	for _, id := range pick(r, append(append([]int64{}, movieIDs...), episodeIDs...), size.films*3/10) {
 		at := now.Add(-time.Duration(r.IntN(2*365*24)) * time.Hour).UnixMilli()
 		ex(`INSERT INTO watch_state (user_id, item_id, played, play_count, position_ms, last_played_at, updated_at) VALUES (?, ?, ?, 1, ?, ?, ?)`,
 			f.friendID, id, r.IntN(4) > 0, r.IntN(2)*600000, at, at)
@@ -139,4 +149,60 @@ func nullIf(null bool, v int64) any {
 		return nil
 	}
 	return v
+}
+
+// picksPerformance times "What should we watch?" on the large library: the
+// first press, which reads the titles into the cache, and later ones.
+func picksPerformance(t *testing.T, f *homeFx) {
+	t.Helper()
+	ctx := context.Background()
+	plain := f.c.DB
+	defer func() { f.c.DB = plain }()
+	rec := f.record()
+	for _, c := range []struct {
+		name   string
+		pol    policy.Policy
+		others []policy.Policy
+		w      PicksQuery
+	}{
+		{"admin, anything", f.admin, nil, PicksQuery{}},
+		{"friend, one press", f.friend, nil, PicksQuery{Seen: "unwatched", HideRecent: true}},
+		{"friend, funny under 120", f.friend, nil, PicksQuery{Mood: "funny", MaxMinutes: 120, Seen: "unwatched"}},
+		{"friend, all are too long", f.friend, nil, PicksQuery{MaxMinutes: 5}},
+		{"friend, an episode", f.friend, nil, PicksQuery{Kind: "episode"}},
+		{"admin with friend", f.admin, []policy.Policy{f.friend}, PicksQuery{Mood: "exciting"}},
+		{"friend, choices to drop", f.friend, nil, PicksQuery{Mood: "funny", Genre: "Nothing", Decade: 1880, MinRating: 9.9}},
+		{"kid, nothing is rated", f.kid, nil, PicksQuery{}},
+	} {
+		f.c.seasonCache, f.c.alikeCache = seasonCache{}, alikeCache{}
+		var times []time.Duration
+		var first time.Duration
+		var firstQueries, queries int
+		for i := range 7 {
+			var d time.Duration
+			run := rec.During(func() {
+				t0 := time.Now()
+				if _, err := f.c.Picks(ctx, c.pol, c.pol.UserID, c.others, c.w); err != nil {
+					t.Fatal(err)
+				}
+				d = time.Since(t0)
+			})
+			if i == 0 {
+				first, firstQueries = d, len(run)
+			} else {
+				times, queries = append(times, d), max(queries, len(run))
+			}
+		}
+		slices.Sort(times)
+		t.Logf("picks, %-24s first %v (%d queries), then median %v, slowest %v (at most %d queries)", c.name,
+			first.Round(time.Millisecond), firstQueries, times[len(times)/2].Round(100*time.Microsecond), times[len(times)-1].Round(100*time.Microsecond), queries)
+		if times[len(times)/2] > time.Second {
+			t.Errorf("picks for %s took %v", c.name, times[len(times)/2])
+		}
+	}
+	t0 := time.Now()
+	if _, err := f.c.PicksOptions(ctx, f.friend, f.friendID); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("picks options, friend: %v", time.Since(t0).Round(100*time.Microsecond))
 }

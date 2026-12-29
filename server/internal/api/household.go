@@ -293,11 +293,15 @@ func (s *Server) switchProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if ri.Authed {
+		// Phones that may control the new profile too stay paired; the rest
+		// end with the old session.
+		s.carryRemotes(r.Context(), ri.Session.Key, sess)
 		// The device leaves the old profile: its token must not linger and
 		// let anyone back in without that profile's PIN.
 		if err := s.Auth.Logout(r.Context(), ri.Session.ID); err != nil {
 			s.Log.Warn("profile switch: old session not ended", "err", err)
 		}
+		s.dropRemote(ri.Session.Key)
 	}
 	if charged != nil && !pinScopeLAN(ri.IP) {
 		// The right PIN from away clears the away bucket's finished failures,
@@ -329,6 +333,7 @@ type adminProfileJSON struct {
 	Managed          bool   `json:"managed"`
 	Disabled         bool   `json:"disabled"`
 	MaxContentRating string `json:"max_content_rating"`
+	SharedPicks      bool   `json:"shared_picks"`
 }
 
 func toAdminProfile(p household.Profile) adminProfileJSON {
@@ -336,6 +341,7 @@ func toAdminProfile(p household.Profile) adminProfileJSON {
 		profileJSON: profileJSON{ID: p.ID, Name: profileName(p), IsAdmin: p.IsAdmin, Kid: p.Kid, HasPIN: p.HasPIN, Color: p.Color,
 			AvatarURL: avatarURL(p), Needs: needs(nil, p)},
 		Username: p.Username, Household: p.Household, Managed: p.Managed, Disabled: p.Disabled, MaxContentRating: p.MaxContentRating,
+		SharedPicks: p.SharedPicks,
 	}
 }
 

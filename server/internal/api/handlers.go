@@ -101,9 +101,12 @@ func (s *Server) openapi(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(apispec.Spec)
 }
 
+// apiVersion goes up only when an older app can no longer use this server.
+const apiVersion = 1
+
 func (s *Server) serverInfo(w http.ResponseWriter, r *http.Request) {
 	out := map[string]any{
-		"name": s.ServerName, "product": "vcrx-media-server", "version": s.Version, "api_version": 1,
+		"name": s.ServerName, "product": "vcrx-media-server", "version": s.Version, "api_version": apiVersion,
 		"auto_sign_in": s.autoSignIn(info(r).IP), "trailers_youtube": s.TrailersYouTube,
 		// On a trusted network, show "Who's watching?" instead of auto sign-in.
 		"profile_picker": s.pickerOpen(info(r).IP),
@@ -315,6 +318,7 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 		s.internal(w, r, err)
 		return
 	}
+	s.dropRemote(info(r).Session.Key)
 	s.clearSessionCookie(w, r)
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -343,10 +347,13 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 		// hidden from it (#187). Other servers' files on the home network
 		// carry neither, so the apps hide Home network.
 		ContentLimited bool `json:"content_limited"`
+		// Remote: this server has the phone remote and the caller may use it.
+		Remote bool `json:"remote"`
 	}{userJSON: toUserJSON(sess.User), Kind: sess.Kind(), ContentLimited: !unrestricted(info(r).Policy)}
 	if s.podcastsOn() && sess.TokenID == 0 && !sess.Peer {
 		out.Podcasts, out.PodcastSearch = true, s.Podcasts.Service.Search
 	}
+	out.Remote = s.RemoteHub != nil && sess.TokenID == 0 && !sess.Peer
 	out.LiveMusicArchive = s.LMA != nil && sess.TokenID == 0 && !sess.Peer
 	if s.liveOn() && info(r).Policy.CanWatchLive() {
 		has, err := s.Live.Store.HasChannels(r.Context())

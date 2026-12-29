@@ -405,6 +405,10 @@ paths:
                           A content rating cap or a label allow list limits what the caller sees, so a title with no
                           rating or labels is hidden from it. Other servers' files on the home network carry neither:
                           the apps hide Home network.
+                      remote:
+                        type: boolean
+                        description: >-
+                          The caller may use the phone remote (/api/v1/remote). Missing on a server older than it.
         "401":
           description: >-
             Not signed in. A lent tape's device whose loan is over gets error loan_ended, with "Be kind, rewind."
@@ -475,6 +479,81 @@ paths:
       summary: Forget the caller's own layout, so the server default applies again.
       responses:
         "200": { description: The layout now in effect, content: { application/json: { schema: { $ref: "#/components/schemas/HomeLayout" } } } }
+
+  /api/v1/picks/options:
+    get:
+      operationId: getPicksOptions
+      summary: >-
+        What a "What should we watch?" screen offers this caller: the genres and decades of titles they may see, and
+        the household profiles that agreed to be included. people is empty and sharing null outside the household.
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/PicksOptions" } } } }
+  /api/v1/picks:
+    post:
+      operationId: getPicks
+      summary: >-
+        A few titles to watch, chosen on this server from its own data, each with why. Every pick passes the policy of
+        the caller and of everyone in with. Reads the caller's own history only, never another person's. Changes
+        nothing. The same request, seed, library and history give the same answer.
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/PicksRequest" } } }
+      responses:
+        "200": { description: The picks. None is an answer too; see empty., content: { application/json: { schema: { $ref: "#/components/schemas/Picks" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "403":
+          description: "not_household: only a household member may include others. not_sharing: someone in with has not agreed, or is not in the household."
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+  /api/v1/picks/dismissed:
+    get:
+      operationId: listDismissedPicks
+      summary: The titles the caller dismissed from their picks, newest first, at most 200.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/ItemSummary" } }
+  /api/v1/picks/dismissed/{item_id}:
+    put:
+      operationId: dismissPick
+      summary: Keep a movie or show, and its other copies, out of the caller's own picks.
+      parameters: [{ $ref: "#/components/parameters/ItemID" }]
+      responses:
+        "204": { description: Dismissed }
+        "404": { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: undismissPick
+      summary: Let a dismissed title back into the caller's picks.
+      parameters: [{ $ref: "#/components/parameters/ItemID" }]
+      responses:
+        "204": { description: Not dismissed }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/v1/me/shared-picks:
+    put:
+      operationId: setSharedPicks
+      summary: >-
+        Whether other household members may include the caller when they ask what to watch together. Off until set.
+        Household members only.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [shared]
+              properties:
+                shared: { type: boolean }
+      responses:
+        "204": { description: Saved }
+        "400": { $ref: "#/components/responses/Error" }
+        "403":
+          description: "ask_admin: a kid's profile's is set by an admin. not_household or accounts_only: not a household member."
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
 
   /api/v1/libraries:
     get:
@@ -1337,6 +1416,7 @@ paths:
                 household: { type: boolean }
                 kid: { type: boolean, description: Admins cannot be kids. Turning it on with no ceiling set sets PG. }
                 max_content_rating: { type: string, enum: ["", G, PG, PG-13, R, NC-17], description: '"" removes the ceiling.' }
+                shared_picks: { type: boolean, description: "For a kid's profile only: whether others may include it in their picks. Anyone else decides for themselves." }
       responses:
         "204": { description: Saved }
         "400": { $ref: "#/components/responses/Error" }
@@ -2617,6 +2697,97 @@ paths:
         "400": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
+  /api/v1/admin/updates:
+    get:
+      operationId: adminUpdates
+      summary: >-
+        New VCRX releases (docs/APP-UPDATES.md): the settings, what the last check found, the app versions this server
+        offers its phone and TV apps, and the folder an admin may put app files in by hand. Reading this never contacts
+        the internet.
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/UpdatesStatus" } } } }
+        "403": { $ref: "#/components/responses/Error" }
+    put:
+      operationId: adminSetUpdates
+      summary: >-
+        Keep the settings and apply them at once; they hold over the vcrx.yaml defaults. While enabled, the server reads
+        this project's releases on GitHub every interval_hours and downloads the newest apps into its cache. Turning
+        checks on, or changing prerelease, starts a check; turning them off stops one. Every field is required.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [enabled, prerelease, interval_hours]
+              properties:
+                enabled: { type: boolean }
+                prerelease: { type: boolean, description: Include test releases. }
+                interval_hours: { type: integer, minimum: 1, maximum: 720 }
+      responses:
+        "200": { description: The settings and state as they now stand., content: { application/json: { schema: { $ref: "#/components/schemas/UpdatesStatus" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /api/v1/admin/updates/check:
+    post:
+      operationId: adminCheckUpdates
+      summary: >-
+        Check for releases now. Answers at once with checking true; read GET /api/v1/admin/updates until it is false.
+        409 updates_off while checks are off, 429 too_soon within a minute of the last check.
+      responses:
+        "202": { description: The check has started., content: { application/json: { schema: { $ref: "#/components/schemas/UpdatesStatus" } } } }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+  /api/v1/app-update:
+    get:
+      operationId: appUpdate
+      summary: >-
+        The newest phone or TV app this server can offer, for the app to compare with its own version. Only a file whose
+        SHA-256 its release lists is offered. The app must still check the file's signer against its own before it
+        installs it. Refused to linked servers.
+      parameters:
+        - { name: platform, in: query, required: true, schema: { type: string, enum: [tv, phone] } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [server_version, api_version, checks_on, last_checked, app]
+                properties:
+                  server_version: { type: string }
+                  api_version: { type: integer }
+                  checks_on: { type: boolean, description: "Whether this server looks for releases on the internet. App files put in its folder are offered either way." }
+                  last_checked: { type: integer, description: "Milliseconds since 1970; 0 for never." }
+                  app:
+                    description: Null when the server has none to offer. It may be the version the app already is, or an older one.
+                    type: [object, "null"]
+                    required: [version, size, sha256, notes, url]
+                    properties:
+                      version: { type: string, examples: ["0.6.0"] }
+                      size: { type: integer }
+                      sha256: { type: string }
+                      notes: { type: string, description: "The release's notes, plain text to be shown as it is; empty when not known." }
+                      url: { type: string, description: The file's address on this server. }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /api/v1/app-update/file:
+    get:
+      operationId: appUpdateFile
+      summary: >-
+        The offered app file. Supports Range and If-Range. 404 once the server offers another file, so a download never
+        changes file half way. Refused to linked servers.
+      parameters:
+        - { name: platform, in: query, required: true, schema: { type: string, enum: [tv, phone] } }
+        - { name: sha256, in: query, required: true, schema: { type: string } }
+      responses:
+        "200": { description: The app., content: { application/vnd.android.package-archive: {} } }
+        "206": { description: Part of the app., content: { application/vnd.android.package-archive: {} } }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
   # Music libraries (kind music): artists, albums and tracks, live shows
   # included. Every route goes through the caller's library grants, like video;
   # a library that is not granted, or not a music library, answers 404.
@@ -3959,6 +4130,238 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "502": { $ref: "#/components/responses/Error" }
+  # The phone remote (docs/REMOTE-CONTROL.md). Every route is for accounts and household profiles; an invited
+  # device or a linked server gets 403 accounts_only.
+  /api/v1/remote/pair:
+    post:
+      operationId: remotePair
+      summary: >-
+        Pair this sign-in with the TV showing a code, so it can control that TV. A code lasts five minutes, works
+        once, and ten wrong ones per address per 15 minutes lock the address out. A kid's profile, or one with a
+        rating cap or label rules, pairs only with a TV using the same profile (403 profile_not_allowed).
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [code], properties: { code: { type: string, example: BCDF-GHJK } } } } }
+      responses:
+        "201":
+          description: Paired
+          content: { application/json: { schema: { type: object, required: [device], properties: { device: { $ref: "#/components/schemas/RemoteDevice" } } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+  /api/v1/remote/devices:
+    get:
+      operationId: remoteDevices
+      summary: The TVs this sign-in is paired with and what each is doing, as far as the caller may know.
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/RemoteDevices" } } } }
+        "403": { $ref: "#/components/responses/Error" }
+  /api/v1/remote/events:
+    get:
+      operationId: remoteEvents
+      summary: >-
+        The same list as server-sent events, for a controller: a devices event (RemoteDevices) at once and after
+        every change, and a ping event ({now}) about every 10 seconds otherwise. A slow reader gets the latest list,
+        not every one. Ten streams per user; opening another ends the oldest.
+      responses:
+        "200": { description: An event stream that stays open, content: { text/event-stream: { schema: { type: string } } } }
+        "403": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /api/v1/remote/devices/{pairing_id}:
+    delete:
+      operationId: remoteUnpair
+      summary: Stop controlling a TV.
+      parameters: [{ $ref: "#/components/parameters/PairingID" }]
+      responses:
+        "204": { description: Unpaired }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/v1/remote/devices/{pairing_id}/commands:
+    post:
+      operationId: remoteCommand
+      summary: >-
+        Send one command to a paired TV. Send the next after this one is answered, and the TV gets them in order.
+        Refused with 409: tv_offline, command_expired, duplicate_command, playback_ended (the TV plays something
+        else now) and not_supported (not in the device's can list). open waits up to 20 seconds for the TV to start
+        the title: 204 when it plays, 409 tv_failed when it could not, 504 no_answer. Its title must be visible to
+        the caller (else 404) and to the TV's profile (else 403 not_allowed_on_tv). key and text get 403 no_browsing
+        from a caller who may see less than the TV's profile. Fields the type does not use are dropped.
+      parameters: [{ $ref: "#/components/parameters/PairingID" }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/RemoteCommand" } } }
+      responses:
+        "202": { description: On its way to the TV }
+        "204": { description: The TV started the title (open only) }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+        "504": { $ref: "#/components/responses/Error" }
+  /api/v1/remote/devices/{pairing_id}/transfer:
+    post:
+      operationId: remoteTransfer
+      summary: >-
+        Move what this TV plays to another paired TV. The other starts where this one last said it was, and only
+        when it plays does this one stop. When it does not start, this one is left playing and the answer is the
+        same as for a failed open command.
+      parameters: [{ $ref: "#/components/parameters/PairingID" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id, expires_at, playback_id, to]
+              properties:
+                id: { type: string, minLength: 8, maxLength: 59 }
+                expires_at: { type: integer }
+                playback_id: { type: string }
+                to: { type: integer, description: The other TV's pairing id. }
+      responses:
+        "200":
+          description: Moved
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [position_ms, source_stopped]
+                properties:
+                  position_ms: { type: integer }
+                  source_stopped: { type: boolean, description: "False when the first TV had gone or moved on by itself, or no longer lets the caller control it." }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+        "504": { $ref: "#/components/responses/Error" }
+  /api/v1/remote/tv/events:
+    get:
+      operationId: remoteTVEvents
+      summary: >-
+        The TV's side, as server-sent events: hello ({connection, now, report_every_ms, phones}), then command
+        (RemoteCommand with the server's own id), phones ({phones}) when the paired list changes, and ping. The TV
+        can be controlled only while this is open and it reports to PUT /api/v1/remote/tv/state. Opening a second
+        one ends the first. Commands missed while it was closed are never sent.
+      responses:
+        "200": { description: An event stream that stays open, content: { text/event-stream: { schema: { type: string } } } }
+        "403": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /api/v1/remote/tv/state:
+    put:
+      operationId: remoteTVState
+      summary: >-
+        What the TV is doing: sent after hello, on every change, and at least every report_every_ms. Without a report
+        for 40 seconds the TV counts as offline. 409 not_connected when connection is not the open stream's.
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/RemoteTVState" } } }
+      responses:
+        "204": { description: Taken }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /api/v1/remote/tv/results:
+    post:
+      operationId: remoteTVResult
+      summary: The TV answers an open command, once the title plays or cannot be played.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id, ok]
+              properties: { id: { type: string, description: The command's id as the TV got it. }, ok: { type: boolean } }
+      responses:
+        "204": { description: Taken }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /api/v1/remote/tv/code:
+    post:
+      operationId: remoteTVCode
+      summary: >-
+        A code for the TV to show, replacing any it had. It lasts five minutes and pairs one device. Ten codes per
+        address per 15 minutes.
+      responses:
+        "200":
+          description: The code
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, url, qr_png, expires_in]
+                properties:
+                  code: { type: string, example: BCDF-GHJK }
+                  url: { type: string, description: "The web app's pairing page, with the code in the fragment, which browsers never send." }
+                  qr_png: { type: string, format: byte, description: A QR code of url, as base64 PNG. }
+                  expires_in: { type: integer, description: Seconds. }
+        "403": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: remoteTVDropCode
+      summary: The TV stopped showing its code. It no longer works.
+      responses:
+        "204": { description: Gone }
+        "403": { $ref: "#/components/responses/Error" }
+  /api/v1/remote/tv/phones/{pairing_id}:
+    delete:
+      operationId: remoteTVRemovePhone
+      summary: Remove a paired device, from the TV.
+      parameters: [{ $ref: "#/components/parameters/PairingID" }]
+      responses:
+        "204": { description: Removed }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/v1/remote/tv:
+    delete:
+      operationId: remoteTVOff
+      summary: The TV turns remote control off, at once. Its stream and its code end; its pairings stay for when it is on again.
+      responses:
+        "204": { description: Off }
+        "403": { $ref: "#/components/responses/Error" }
+  /api/v1/admin/remotes:
+    get:
+      operationId: adminRemotes
+      summary: Every pairing between a controller and a TV on this server.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [remotes]
+                properties:
+                  remotes:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, paired_at, tv, tv_user, tv_online, controller, controller_user]
+                      properties:
+                        id: { type: integer }
+                        paired_at: { type: integer }
+                        tv: { type: string, description: The TV's device name. }
+                        tv_user: { type: string }
+                        tv_online: { type: boolean }
+                        controller: { type: string, description: The controller's device name. }
+                        controller_user: { type: string }
+        "403": { $ref: "#/components/responses/Error" }
+  /api/v1/admin/remotes/{pairing_id}:
+    delete:
+      operationId: adminRemoveRemote
+      summary: End any pairing.
+      parameters: [{ $ref: "#/components/parameters/PairingID" }]
+      responses:
+        "204": { description: Ended }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
 components:
   securitySchemes:
     bearer:
@@ -3975,11 +4378,100 @@ components:
         X-VCRX-Client, which a cross-site page cannot.
   parameters:
     ItemID: { name: item_id, in: path, required: true, schema: { type: integer } }
+    PairingID: { name: pairing_id, in: path, required: true, schema: { type: integer } }
   responses:
     Error:
       description: Error
       content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
   schemas:
+    RemoteTrack:
+      type: object
+      required: [id, label, selected]
+      properties:
+        id: { type: string, maxLength: 64, description: The TV's own name for the track. }
+        label: { type: string }
+        selected: { type: boolean }
+    RemoteVolume:
+      type: object
+      required: [level, muted]
+      properties:
+        level: { type: integer, minimum: 0, maximum: 100 }
+        muted: { type: boolean }
+    RemoteDevices:
+      type: object
+      required: [now, devices]
+      properties:
+        now: { type: integer, description: "The server's clock, Unix milliseconds. expires_at and position_at go by it." }
+        devices: { type: array, items: { $ref: "#/components/schemas/RemoteDevice" } }
+    RemoteDevice:
+      type: object
+      required: [id, name, profile, paired_at, online, can, volume, playback]
+      properties:
+        id: { type: integer, description: The pairing. }
+        name: { type: string }
+        profile: { type: string, description: Who the TV is signed in as. }
+        paired_at: { type: integer }
+        online: { type: boolean }
+        can: { type: array, items: { type: string }, description: "The command types the TV takes from this controller now. Offer only these." }
+        volume: { oneOf: [{ $ref: "#/components/schemas/RemoteVolume" }, { type: "null" }], description: Null when the TV cannot set its volume. }
+        playback:
+          description: Null when nothing plays.
+          oneOf:
+            - type: "null"
+            - type: object
+              required: [id, state, item, position_ms, position_at, duration_ms, audio, subtitles, skip]
+              properties:
+                id: { type: string, description: Send it back as playback_id. }
+                state: { type: string, enum: [playing, paused, buffering] }
+                item:
+                  description: >-
+                    Null when the caller may not see the title, and when it is not a movie or episode of this server.
+                    Then the position, the tracks and skip are empty too. Say "Something is playing".
+                  oneOf: [{ $ref: "#/components/schemas/ItemSummary" }, { type: "null" }]
+                position_ms: { type: [integer, "null"], description: Where it was at position_at. While playing, add the time since. }
+                position_at: { type: [integer, "null"] }
+                duration_ms: { type: [integer, "null"] }
+                audio: { type: array, items: { $ref: "#/components/schemas/RemoteTrack" } }
+                subtitles: { type: array, items: { $ref: "#/components/schemas/RemoteTrack" } }
+                skip: { type: string, enum: ["", intro, credits], description: What the skip command would skip now. }
+    RemoteCommand:
+      type: object
+      required: [id, type, expires_at]
+      properties:
+        id: { type: string, minLength: 8, maxLength: 64, description: New for every command. A repeat is refused. }
+        type: { type: string, enum: [open, play, pause, stop, seek, seek_by, next, skip, audio, subtitle, key, text, volume] }
+        expires_at: { type: integer, description: "In the server's clock (now), at most 30 seconds ahead." }
+        playback_id: { type: string, description: "Required for play, pause, stop, seek, seek_by, next, skip, audio and subtitle." }
+        item_id: { type: integer, description: open. A movie or an episode. }
+        position_ms: { type: integer, description: "seek, and optionally open. Left out of open, the title resumes where the TV's profile left it." }
+        offset_ms: { type: integer, description: seek_by. Negative goes back. }
+        track_id: { type: string, description: "audio and subtitle. Empty turns subtitles off." }
+        key: { type: string, enum: [up, down, left, right, select, back, home] }
+        text: { type: string, maxLength: 200, description: "For the TV's search." }
+        level: { type: integer, minimum: 0, maximum: 100 }
+        muted: { type: boolean }
+    RemoteTVState:
+      type: object
+      required: [connection, seq, can]
+      properties:
+        connection: { type: string, description: From hello. }
+        seq: { type: integer, description: Rises with every report on a connection. A lower one is ignored. }
+        can: { type: array, items: { type: string }, description: Command types the TV can carry out now. Unknown ones are dropped. }
+        volume: { oneOf: [{ $ref: "#/components/schemas/RemoteVolume" }, { type: "null" }] }
+        playback:
+          oneOf:
+            - type: "null"
+            - type: object
+              required: [id, state]
+              properties:
+                id: { type: string, maxLength: 64, description: New for each playback the TV starts. }
+                session_id: { type: string, description: "The VCRX playback session, from which the server reads the title. Leave it out for anything else." }
+                state: { type: string, enum: [playing, paused, buffering] }
+                position_ms: { type: integer }
+                duration_ms: { type: integer }
+                audio: { type: array, maxItems: 100, items: { $ref: "#/components/schemas/RemoteTrack" } }
+                subtitles: { type: array, maxItems: 100, items: { $ref: "#/components/schemas/RemoteTrack" } }
+                skip: { type: string, enum: ["", intro, credits] }
     LmaArtist:
       type: object
       required: [id, name, shows]
@@ -4271,6 +4763,7 @@ components:
             managed: { type: boolean, description: No password; reached only by switching. }
             disabled: { type: boolean }
             max_content_rating: { type: string, description: '"" for no ceiling.' }
+            shared_picks: { type: boolean, description: Others may include it when they ask what to watch together. }
     ProfileInput:
       type: object
       required: [name]
@@ -4597,6 +5090,84 @@ components:
         library_id: { type: [integer, "null"], description: "Set on a library's Recently Added row." }
         see_all: { type: boolean, description: "Whether GET /api/v1/rows/{row_id} offers more." }
         items: { type: array, items: { $ref: "#/components/schemas/ItemSummary" } }
+    PicksRequest:
+      type: object
+      description: Every field is optional; {} asks for anything.
+      properties:
+        mood: { type: string, enum: ["", funny, relaxing, exciting, emotional, suspenseful, thought_provoking, nostalgic, surprise] }
+        audience: { type: string, enum: ["", solo, two, family, friends, kids], description: "kids offers only titles and episodes rated PG or milder, for every caller. family leaves out anything rated above PG-13." }
+        max_minutes: { type: integer, minimum: 0, maximum: 1440, description: "Every pick, or the episode to play, is shorter than this. 0 for any length. Never dropped." }
+        kind: { type: string, enum: ["", movie, episode] }
+        genre: { type: string, description: One of PicksOptions.genres. }
+        min_rating: { type: number, minimum: 0, maximum: 10 }
+        decade: { type: integer, description: "First year of a decade: 1990 for 1990 to 1999. 0 for any." }
+        seen: { type: string, enum: ["", unwatched, again], description: "By the caller's own history: titles not watched, or ones they finished." }
+        hide_recent: { type: boolean, description: Leave out titles the caller watched in the last 30 days. }
+        unfinished: { type: boolean, description: "Only the next film of a series, or episode of a show, the caller has started." }
+        with: { type: array, maxItems: 10, items: { type: integer }, description: Other profiles watching, from PicksOptions.people. }
+        seed: { type: [integer, "null"], description: Repeats an answer. Leave out for a new shuffle; the answer says which seed it used. }
+        exclude: { type: array, maxItems: 1000, items: { type: integer }, description: "Item ids already shown, for a fresh set. Their other copies are left out too." }
+        limit: { type: integer, minimum: 1, maximum: 12, default: 3 }
+    Picks:
+      type: object
+      required: [seed, picks, relaxed, more]
+      properties:
+        seed: { type: integer }
+        picks: { type: array, items: { $ref: "#/components/schemas/Pick" } }
+        relaxed:
+          type: array
+          description: Choices dropped because nothing fitted them all, with a sentence to show. Access, the audience, the time limit and dismissed titles are never dropped.
+          items:
+            type: object
+            required: [choice, text]
+            properties:
+              choice: { type: string, enum: [decade, min_rating, hide_recent, mood, genre, unfinished, seen, kind] }
+              text: { type: string }
+        more: { type: boolean, description: Another request that excludes these too would find others. }
+        empty: { type: string, enum: [ran_out, time, audience, dismissed, together, nothing], description: "Why there are no picks. ran_out: every title that fits is in exclude, so start again without it." }
+        message: { type: string, description: The same as a sentence to show. }
+    Pick:
+      type: object
+      required: [item, episode, genres, reasons, confidence]
+      properties:
+        item: { $ref: "#/components/schemas/ItemSummary" }
+        episode: { oneOf: [{ $ref: "#/components/schemas/ItemSummary" }, { type: "null" }], description: "For a show, the episode to play: the caller's next one. Null for a movie." }
+        overview: { type: string }
+        genres: { type: array, items: { type: string } }
+        reasons:
+          type: array
+          description: Why it was picked, the strongest first, at most three.
+          items:
+            type: object
+            required: [kind, text]
+            properties:
+              kind: { type: string, enum: [audience, next, again, started, mood, alike, rating, time, unknown, new] }
+              text: { type: string }
+        confidence: { type: string, enum: [high, medium, low], description: "How much is known of its genres, rating and running time: all, all but one, or less." }
+    PicksOptions:
+      type: object
+      required: [genres, decades, people, sharing]
+      properties:
+        genres: { type: array, items: { type: string } }
+        decades: { type: array, items: { type: integer }, description: "First years, newest first." }
+        people:
+          type: array
+          items:
+            type: object
+            required: [id, name, kid, color, avatar_url]
+            properties:
+              id: { type: integer }
+              name: { type: string }
+              kid: { type: boolean }
+              color: { type: string }
+              avatar_url: { type: [string, "null"] }
+        sharing:
+          type: [object, "null"]
+          description: Whether others may include the caller, and whether the caller may change it (an admin does for a kid's profile).
+          required: [on, can_change]
+          properties:
+            on: { type: boolean }
+            can_change: { type: boolean }
     HomeLayoutRow:
       type: object
       required: [key, title, description, enabled]
@@ -5074,6 +5645,45 @@ components:
         interfaces_error: { type: string }
         error: { type: string }
         clash: { type: string, description: "Set when another host on the network advertised this server's own name within the last day: most likely a copy restored from the same backup, which shares the server id." }
+    UpdatesStatus:
+      type: object
+      required: [enabled, prerelease, interval_hours, chosen, checking, last_checked, error, installed, install, server, latest, apps_pending, apps, folder, problems]
+      properties:
+        enabled: { type: boolean }
+        prerelease: { type: boolean }
+        interval_hours: { type: integer }
+        chosen: { type: boolean, description: "True once an admin has chosen here; that holds over vcrx.yaml." }
+        checking: { type: boolean, description: "A check, or a download it started, is running." }
+        last_checked: { type: integer, description: "When GitHub last answered, in milliseconds since 1970; 0 for never." }
+        error: { type: string, description: "Why the last check failed; empty when it did not." }
+        installed: { type: string, description: The running server's version. }
+        install: { type: string, enum: [docker, synology, linux, homebrew, ""], description: "How the packaging says this server was installed; empty when it does not say. Never guessed." }
+        server: { type: string, enum: [current, available, unknown], description: "Whether latest is newer than installed; unknown before a check, or for a build that is not a release's." }
+        latest:
+          description: The newest release, or null.
+          type: [object, "null"]
+          required: [version, prerelease, published_at, url, notes]
+          properties:
+            version: { type: string }
+            prerelease: { type: boolean }
+            published_at: { type: integer }
+            url: { type: string }
+            notes: { type: string, description: "Plain text written on GitHub; never to be read as markup." }
+        apps_pending: { type: boolean, description: The newest release does not have its apps attached yet. }
+        apps:
+          type: array
+          description: The apps offered now.
+          items:
+            type: object
+            required: [platform, version, size, sha256, source]
+            properties:
+              platform: { type: string, enum: [tv, phone] }
+              version: { type: string }
+              size: { type: integer }
+              sha256: { type: string }
+              source: { type: string, enum: [folder, release] }
+        folder: { type: string, description: Where an admin can put app files and SHA256SUMS.txt by hand. }
+        problems: { type: array, items: { type: string }, description: What is wrong with files in the folder. }
     DLNASettings:
       type: object
       required: [enabled, port, library_ids]
