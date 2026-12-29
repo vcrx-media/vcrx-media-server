@@ -40,6 +40,12 @@ class PlaybackReporter(private val emit: (PlaybackEvent) -> Unit) {
         send("pause", positionMs, durationMs)
     }
 
+    /** Says a pause again, so the server does not take a long one for a client that has gone. */
+    fun onStillPaused(positionMs: Long, durationMs: Long?) {
+        if (stopped || !paused) return
+        send("pause", positionMs, durationMs)
+    }
+
     /** Playback stalled waiting for data while it should be playing. */
     fun onBuffering(positionMs: Long, durationMs: Long?) {
         if (stopped || !started || buffering || paused) return

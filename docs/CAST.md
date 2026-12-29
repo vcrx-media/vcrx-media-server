@@ -25,7 +25,7 @@ Pages from other sites may read the ticket addresses (CORS), because the Cast pl
 
 `allowed_hosts` needs no change when the phone gives the device the server's IP address, which always passes. A name must be in the list, and the device must be able to look it up.
 
-While the device reads the stream, the server keeps the session open even if the phone is gone. It does not guess how far the person watched: the place in the film is saved only when the phone reports it. A device that has read the whole file ahead asks for nothing more, so a session can still close after ten minutes without the phone.
+While the device reads the stream, the server keeps the session open even if the phone is gone. It does not guess how far the person watched: the place in the film is saved only when the phone reports it. A device that has read the whole file ahead asks for nothing more, so a session can still close after ten minutes without the phone. While the film is paused, the phone says so again every two minutes, which keeps the session and its ticket open.
 
 ## What Google's pages say
 
