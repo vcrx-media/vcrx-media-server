@@ -30,7 +30,8 @@ class PlaybackTestCase: XCTestCase {
 
     /// The place the server has once it is the one expected, or after 30 seconds:
     /// the app sends it after the film has left the screen.
-    func placeSaved(for title: String, isExpected: (Int) -> Bool) async throws -> Int {
+    // XCTest's classes give every method to Objective-C, which cannot take this closure.
+    @nonobjc func placeSaved(for title: String, isExpected: (Int) -> Bool) async throws -> Int {
         var saved = try await server.savedPlace(of: title)
         for _ in 0..<30 where !isExpected(saved) {
             pause(1)
