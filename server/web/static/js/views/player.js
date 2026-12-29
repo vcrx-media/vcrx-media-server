@@ -4,6 +4,7 @@ import { h, icon, errorBox, episodeCode, clock, toast, loadBar } from "../dom.js
 import { capabilities } from "../caps.js";
 import { skipButtons } from "./skip.js";
 import { subtitleTiming, subtitleSearch } from "./subtitle-tools.js";
+import { playOnTV, startedHere, notStartedHere } from "../remote.js";
 import { state } from "../app.js";
 
 // The player: asks the server for a session with this browser's capabilities,
@@ -453,11 +454,22 @@ export async function playerView({ match, params }) {
     });
   }
 
+  // Play on TV: the TV starts at this position, and only then does this stop.
+  let sendBtn = null;
+  if (state.me && state.me.remote && !peerId && !body.extra_id) {
+    sendBtn = h("button", { class: "btn btn-small", type: "button", title: "Play on TV", "aria-label": "Play on TV" }, icon("tv"));
+    sendBtn.addEventListener("click", async () => {
+      sendBtn.disabled = true;
+      if (await playOnTV(item, pos()) && shell.isConnected) back();
+      sendBtn.disabled = false;
+    });
+  }
+
   // Native append, unlike h(), writes a null child as the text "null", and
   // direct play has no VCRX controls.
   shell.append(...[video, h("div", { class: "top" }, backBtn, h("div", { class: "ptitle" }, title), audioSel,
     converted ? h("span", { class: "pill", title: session.reason }, convertedLabel(session.decision)) : null,
-    ccBtn, subSel, timing && timing.el), controls, status, overlay, finder && finder.el].filter(Boolean));
+    ccBtn, subSel, timing && timing.el, sendBtn), controls, status, overlay, finder && finder.el].filter(Boolean));
   skipButtons({ shell, video, session, pos, seekTo, durationMs: dur, hasNext: !!item.next_episode });
 
   video.addEventListener("loadedmetadata", () => {
@@ -479,7 +491,7 @@ export async function playerView({ match, params }) {
     }
     recoveries = 0;
     showStatus("");
-    if (!started) { started = true; report("start"); }
+    if (!started) { started = true; report("start"); startedHere(itemId); }
     else if (paused) { paused = false; report("resume"); }
   });
   video.addEventListener("waiting", () => showStatus("Loading"));
@@ -699,6 +711,7 @@ export async function playerView({ match, params }) {
     title,
     cleanup() {
       stop();
+      notStartedHere();
       setLoading(false);
       loadSeq++;
       clearInterval(beat);

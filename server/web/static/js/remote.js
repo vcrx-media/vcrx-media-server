@@ -1,0 +1,217 @@
+// The phone remote's connection to the server: the paired TVs, commands to
+// them, and moving playback between a TV and this browser. The page is
+// views/remote.js and the protocol docs/REMOTE-CONTROL.md.
+
+import { api, ApiError } from "./api.js";
+import { h, icon, toast } from "./dom.js";
+import { go } from "./app.js";
+
+const COMMAND_MS = 5000; // a press older than this is dropped, not sent late
+const OPEN_MS = 20000; // how long a TV has to start a title
+const SILENT_MS = 30000; // the server says something every 10 s
+
+// Expiry times and positions go by the server's clock.
+let clockOffset = 0;
+export const serverNow = () => Date.now() + clockOffset;
+const setClock = (now) => { clockOffset = now - Date.now(); };
+
+export async function pairedTVs() {
+  const out = await api("/remote/devices");
+  setClock(out.now);
+  return out.devices;
+}
+
+// watchTVs calls onDevices with the whole list now and after every change, and
+// onLive with whether the connection is up. It returns a function that stops.
+export function watchTVs(onDevices, onLive) {
+  let source = null, timer = 0, silence = 0, wait = 1000, stopped = false;
+  const heard = (e) => {
+    const data = JSON.parse(e.data);
+    setClock(data.now);
+    wait = 1000;
+    onLive(true);
+    clearTimeout(silence);
+    silence = setTimeout(lost, SILENT_MS);
+    return data;
+  };
+  const connect = () => {
+    clearTimeout(timer);
+    clearTimeout(silence);
+    if (source) source.close();
+    source = new EventSource("/api/v1/remote/events");
+    source.addEventListener("devices", (e) => onDevices(heard(e).devices));
+    source.addEventListener("ping", heard);
+    source.onerror = lost;
+    silence = setTimeout(lost, SILENT_MS);
+  };
+  // An event source cannot say why it failed, so an ordinary request goes
+  // first: a sign-in that has ended is dealt with there like on any page.
+  const retry = () => pairedTVs().then(() => { if (!stopped) connect(); }, lost);
+  function lost() {
+    if (stopped) return;
+    source.close();
+    clearTimeout(silence);
+    clearTimeout(timer);
+    onLive(false);
+    timer = setTimeout(retry, wait * (1 + Math.random() / 2));
+    wait = Math.min(wait * 2, 30000);
+  }
+  // A phone cuts connections of a page out of sight: look again at once.
+  const wake = () => {
+    if (document.visibilityState !== "visible") return;
+    wait = 1000;
+    connect();
+  };
+  document.addEventListener("visibilitychange", wake);
+  window.addEventListener("online", wake);
+  connect();
+  return () => {
+    stopped = true;
+    clearTimeout(timer);
+    clearTimeout(silence);
+    source.close();
+    document.removeEventListener("visibilitychange", wake);
+    window.removeEventListener("online", wake);
+  };
+}
+
+// stamp names a command and says when it is too old. crypto.randomUUID is
+// missing on a plain http address, which is how most homes open VCRX.
+const stamp = (ms) => ({ id: [...crypto.getRandomValues(new Uint32Array(4))].map((n) => n.toString(16).padStart(8, "0")).join(""), expires_at: serverNow() + ms });
+
+// post sends a body until the server has answered it or it is too old. The
+// server refuses a second copy, so a copy it already has means it arrived. For
+// a title being opened that is not enough: whether it plays is then unknown,
+// and nothing may stop here on a guess.
+async function post(path, body, signalMs, mustAnswer = false) {
+  for (let again = false; ; again = true) {
+    try {
+      return await api(path, { method: "POST", body, signal: AbortSignal.timeout(signalMs) });
+    } catch (e) {
+      if (again && e.code === "duplicate_command") {
+        if (mustAnswer) throw new ApiError(504, "no_answer", "The connection dropped before the TV answered.");
+        return null;
+      }
+      if (e instanceof ApiError || serverNow() + 500 > body.expires_at) throw e;
+      await new Promise((r) => setTimeout(r, 500));
+    }
+  }
+}
+
+// Presses for one TV go one after another, which is what keeps their order.
+const queues = new Map();
+
+export function command(tv, fields) {
+  const body = { ...stamp(COMMAND_MS), ...fields };
+  const send = () => post(`/remote/devices/${tv}/commands`, body, COMMAND_MS);
+  const sent = (queues.get(tv) || Promise.resolve()).then(send);
+  queues.set(tv, sent.catch(() => {}));
+  return sent;
+}
+
+// openOn starts a title on a TV and resolves once it plays there. Without a
+// position the TV resumes where its own profile left the title.
+export function openOn(tv, itemId, positionMs) {
+  return post(`/remote/devices/${tv}/commands`, { ...stamp(OPEN_MS), type: "open", item_id: itemId, position_ms: positionMs }, OPEN_MS + 5000, true);
+}
+
+// moveTo moves playback from one TV to another. The server stops the first
+// only once the second plays.
+export function moveTo(from, playbackId, to) {
+  return post(`/remote/devices/${from}/transfer`, { ...stamp(OPEN_MS), playback_id: playbackId, to }, OPEN_MS + 5000, true);
+}
+
+// positionOf is where a TV's playback is now, from its last report.
+export function positionOf(playback) {
+  if (!playback || playback.position_ms == null) return null;
+  const ran = playback.state === "playing" ? Math.max(0, serverNow() - playback.position_at) : 0;
+  return Math.min(playback.position_ms + ran, playback.duration_ms || Infinity);
+}
+
+// Moving a TV's playback here: the player opens at the TV's position, and the
+// TV is stopped only when the picture has started here (startedHere, which the
+// player calls). Leaving the player before that leaves the TV playing.
+let taking = null;
+
+export function playHere(tv) {
+  const p = tv.playback;
+  taking = { tv: tv.id, playbackId: p.id, item: p.item.id };
+  go(`/play/${p.item.id}?start=${Math.round(positionOf(p))}&before=done`);
+}
+
+export function startedHere(itemId) {
+  const t = taking;
+  taking = null;
+  if (!t || t.item !== itemId) return;
+  command(t.tv, { type: "stop", playback_id: t.playbackId }).catch((e) => {
+    // It ended there by itself, or the TV has gone: nothing left to stop.
+    if (e.code !== "playback_ended" && e.code !== "tv_offline") toast("The TV could not be stopped. It may still be playing.");
+  });
+}
+
+export function notStartedHere() { taking = null; }
+
+// choose shows a short list to pick from and resolves with the value picked,
+// or null. options are [value, label, note].
+export function choose(title, options) {
+  return new Promise((resolve) => {
+    const before = document.activeElement;
+    const close = (v) => {
+      backdrop.remove();
+      window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("hashchange", dismiss);
+      if (before && before.isConnected) before.focus();
+      resolve(v);
+    };
+    const dismiss = () => close(null);
+    const buttons = options.map(([v, label, note]) => h("button", { class: "choice", type: "button", onclick: () => close(v) },
+      icon("tv"), h("span", {}, label, note ? h("small", { class: "faint" }, note) : null)));
+    const cancel = h("button", { class: "btn btn-small", type: "button", onclick: dismiss }, "Cancel");
+    const backdrop = h("div", { class: "shortcuts-backdrop" },
+      h("div", { class: "shortcuts chooser", role: "dialog", "aria-modal": "true", "aria-label": title },
+        h("h2", {}, title), buttons, h("div", { class: "shortcuts-foot" }, cancel)));
+    backdrop.addEventListener("click", (e) => { if (e.target === backdrop) dismiss(); });
+    // Before the page's own keys, so Escape does not also leave the player.
+    const onKey = (e) => {
+      e.stopPropagation();
+      if (e.key === "Escape") dismiss();
+      if (e.key !== "Tab") return;
+      const all = [...buttons, cancel];
+      const i = all.indexOf(document.activeElement);
+      e.preventDefault();
+      all[(i + (e.shiftKey ? all.length - 1 : 1)) % all.length].focus();
+    };
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("hashchange", dismiss);
+    document.body.append(backdrop);
+    (buttons[0] || cancel).focus();
+  });
+}
+
+// playOnTV sends a title to a TV, asking which when there are several, and
+// resolves true once it plays there.
+export async function playOnTV(item, positionMs) {
+  try {
+    const all = await pairedTVs();
+    if (!all.length) {
+      go("/remote");
+      toast("Pair a TV first");
+      return false;
+    }
+    const ready = all.filter((d) => d.can.includes("open"));
+    if (!ready.length) {
+      toast("No paired TV is on. Open VCRX on the TV.");
+      return false;
+    }
+    const id = ready.length === 1 ? ready[0].id : await choose("Play on", ready.map((d) => [d.id, d.name, d.profile]));
+    if (!id) return false;
+    const name = ready.find((d) => d.id === id).name;
+    toast(`Starting on ${name}`);
+    await openOn(id, item.id, positionMs);
+    toast(`Playing on ${name}`);
+    return true;
+  } catch (e) {
+    toast(e instanceof ApiError ? e.message : "Could not reach the server.");
+    return false;
+  }
+}

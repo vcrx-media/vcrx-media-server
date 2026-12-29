@@ -1,0 +1,67 @@
+/* The phone remote (#/remote), phone width first. */
+.remote { max-width: 560px; margin: 0 auto; color-scheme: dark; }
+.remote-status { margin: 8px 0 0; }
+.remote-tvs { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.remote-tvs .is-current { background: var(--accent-tint); box-shadow: inset 0 0 0 1.5px var(--accent-soft); }
+.remote-panel { display: grid; gap: 18px; margin-top: 16px; }
+.remote-now { display: flex; align-items: center; gap: 16px; min-width: 0; }
+.remote-now > div:last-child { min-width: 0; }
+.remote-now h2 { overflow-wrap: anywhere; }
+.remote-now p { margin: 4px 0 0; overflow-wrap: anywhere; }
+.remote-art { flex: none; width: 84px; aspect-ratio: 2 / 3; border-radius: var(--r-card); overflow: hidden; background: var(--surface-2); }
+.remote-art.wide { width: 132px; aspect-ratio: 16 / 9; }
+.remote-art:empty { display: none; }
+.remote-art img { width: 100%; height: 100%; object-fit: cover; }
+.remote input[type=range] { width: 100%; height: 32px; margin: 0; accent-color: var(--accent); }
+.remote-times { display: flex; justify-content: space-between; color: var(--muted); font-size: var(--fs-meta); font-variant-numeric: tabular-nums; }
+/* Five places, so play and pause stay in the middle with Next missing. */
+.remote-transport { display: grid; grid-template-columns: repeat(2, 1fr) auto repeat(2, 1fr); justify-items: center; align-items: center; }
+.remote-transport > :nth-child(1) { grid-column: 1; }
+.remote-transport > :nth-child(2) { grid-column: 2; }
+.remote-transport > :nth-child(3) { grid-column: 3; }
+.remote-transport > :nth-child(4) { grid-column: 4; }
+.remote-transport > :nth-child(5) { grid-column: 5; }
+.remote-transport .pc-icon { width: 52px; height: 52px; }
+.remote-transport .pc-main { width: 68px; height: 68px; }
+.remote-transport .pc-main svg { width: 36px; height: 36px; }
+.remote-options { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
+.remote-options select { height: var(--control); max-width: 100%; text-overflow: ellipsis; }
+.remote-volume { display: flex; align-items: center; gap: 8px; }
+.remote-pad { display: grid; grid-template-columns: repeat(3, 76px); grid-auto-rows: 64px; gap: 6px; justify-content: center; }
+.remote-pad button {
+  display: grid; place-items: center; border: 0; border-radius: var(--r-panel); background: var(--surface-2); color: var(--text);
+  font-weight: 600; cursor: pointer; touch-action: manipulation; transition: background-color var(--t-fast) var(--ease);
+}
+.remote-pad button:hover { background: var(--surface-3); }
+.remote-pad button:active { background: var(--accent-tint-hi); }
+.remote-pad svg { width: 28px; height: 28px; fill: currentColor; }
+.pad-back { grid-area: 1 / 1; }
+.pad-up { grid-area: 1 / 2; }
+.pad-home { grid-area: 1 / 3; }
+.pad-left { grid-area: 2 / 1; }
+.pad-select { grid-area: 2 / 2; box-shadow: inset 0 0 0 1.5px var(--accent-soft); }
+.pad-right { grid-area: 2 / 3; }
+.pad-down { grid-area: 3 / 2; }
+.remote-pad .pad-back, .remote-pad .pad-home { background: transparent; color: var(--muted); }
+.remote-text { display: flex; gap: 8px; }
+.remote-text input {
+  flex: 1; min-width: 0; height: var(--control); background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--r-control); padding: 0 14px;
+}
+.remote .pair-code-input { height: var(--control); }
+.remote .pair-form .form-error { flex-basis: 100%; margin: 0; }
+.remote .pair-form .form-error:empty { display: none; }
+.remote > h1 + .panel { margin-top: 16px; }
+.remote > .panel p { margin-top: 0; }
+.remote-list { display: grid; gap: 4px; }
+.remote-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.remote-row > div { min-width: 0; overflow-wrap: anywhere; }
+
+/* Which TV: the list playOnTV and Move to show. */
+.chooser { width: min(380px, 100%); }
+.choice {
+  display: flex; align-items: center; gap: 14px; width: 100%; min-height: 52px; margin-top: 8px; padding: 8px 14px; text-align: left;
+  border: 0; border-radius: var(--r-control); background: var(--surface-2); color: var(--text); cursor: pointer;
+}
+.choice:hover { background: var(--surface-3); }
+.choice svg { flex: none; width: 22px; height: 22px; fill: var(--muted); }
+.choice small { display: block; }
