@@ -213,7 +213,7 @@ Found while building or reviewing the items above. None loses data; most need an
 - Phone: a drag on the music slider is not reset when the song changes under it.
 - A drawn-in picture subtitle on a narrow phone video is small; nobody has looked at one.
 - TV: the screen does not go black while a dialog is open, so one left open for hours of music is a still picture.
-- TV: the IPTV guide's cache should drop what was used longest ago.
+- ~~TV: the IPTV guide's cache should drop what was used longest ago.~~ (fixed)
 
 **Lists**
 
