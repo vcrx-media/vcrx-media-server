@@ -621,15 +621,44 @@ func (w *walkFixture) probes(sessions []string, adminSession, listen, bookListen
 	return append(ps, w.videoProbes(sessions, adminSession)...)
 }
 
+// castable opens the same title as session for a client that plays HLS: the
+// walk's own sessions play fragmented MP4, and those get no ticket.
+func (w *walkFixture) castable(session string) string {
+	w.t.Helper()
+	var item, version, extra *int64
+	if err := w.db.QueryRow(`SELECT item_id, version_id, extra_id FROM playback_sessions WHERE id = ?`, session).Scan(&item, &version, &extra); err != nil {
+		w.t.Fatal(err)
+	}
+	body := map[string]any{"item_id": item, "version_id": version, "capabilities": safariCaps()}
+	if extra != nil {
+		body = map[string]any{"extra_id": extra, "capabilities": safariCaps()}
+	}
+	var out hlsSession
+	r := w.do("POST", "/api/v1/playback/sessions", w.friendTok, body)
+	r.json(w.t, &out)
+	if r.code != 201 || out.Stream.Protocol != "hls" {
+		w.t.Fatalf("a session to cast: %d %s", r.code, r.body)
+	}
+	return out.SessionID
+}
+
 // castProbes read the friend's sessions with tickets made while their policy
 // was open: a ticket carries no permission of its own.
-func (w *walkFixture) castProbes(sessions []string) []probe {
+func (w *walkFixture) castProbes(watched []string) []probe {
+	var sessions []string
+	for _, s := range watched {
+		sessions = append(sessions, w.castable(s))
+	}
 	var ps []probe
 	ticket := func(session string) string {
 		var out struct {
 			BaseURL string `json:"base_url"`
 		}
-		w.do("POST", "/api/v1/playback/sessions/"+session+"/cast", w.friendTok, nil).json(w.t, &out)
+		if r := w.do("POST", "/api/v1/playback/sessions/"+session+"/cast", w.friendTok, nil); r.code != 201 {
+			w.t.Fatalf("ticket: %d %s", r.code, r.body)
+		} else {
+			r.json(w.t, &out)
+		}
 		return strings.TrimPrefix(out.BaseURL, castPrefix)
 	}
 	for _, s := range sessions {

@@ -15,7 +15,7 @@ A ticket:
 - opens one playback session: its file or its converted stream, the text subtitles of that file, and that title's pictures. It changes nothing and lists nothing.
 - can be asked for only by the sign-in that started the session, and only by an account or a household profile. Invited devices and linked servers are refused.
 - works only on the home network. Addresses outside it, and Tailscale's, are refused.
-- ends after 12 hours, or when playback stops, an admin stops it, the person signs out, or the account is disabled or may no longer see the title. The server asks again on every request, and every 30 seconds during a long one.
+- ends after 12 hours, or when playback stops, an admin stops it, the person signs out, or the account is disabled or may no longer see the title. The server asks again on every request, and every 30 seconds during a long one. An answer still being sent is cut when the ticket ends, also when the TV has stopped reading. If the server cannot check, twice in a row, it cuts the answer too.
 - is kept in the server's memory as a hash. A restart ends it, and the phone must ask for a new one.
 - is left out of the server's log. A proxy in front of the server keeps a log of its own. The Caddy file that VCRX offers for internet access refuses these addresses, so a Cast device must use the server's home address.
 
@@ -25,7 +25,7 @@ Pages from other sites may read the ticket addresses (CORS), because the Cast pl
 
 `allowed_hosts` needs no change when the phone gives the device the server's IP address, which always passes. A name must be in the list, and the device must be able to look it up.
 
-While the device reads the stream, the server keeps the session open even if the phone is gone. It does not guess how far the person watched: the place in the film is saved only when the phone reports it. A device that has read the whole file ahead asks for nothing more, so a session can still close after ten minutes without the phone. While the film is paused, the phone says so again every two minutes, which keeps the session and its ticket open.
+While the device reads the stream, the server keeps the session open even if the phone is gone. An admin sees it as playing, for up to five minutes after the device last read. It does not guess how far the person watched: the place in the film is saved only when the phone reports it. A device that has read the whole file ahead asks for nothing more, so a session can still close after ten minutes without the phone. While the film is paused, the phone says so again every two minutes, which keeps the session and its ticket open.
 
 ## What Google's pages say
 
