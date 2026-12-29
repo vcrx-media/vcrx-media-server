@@ -62,26 +62,20 @@ jobs:
           xcrun simctl list devices available
           go version
 
-      # The first start takes minutes, so it runs beside the build.
-      - name: Start the simulator
-        run: ios/trial/simulator.sh iOS "$DEVICE" > "$RUNNER_TEMP/simulator"
-
       - name: ffmpeg
         env:
           HOMEBREW_NO_AUTO_UPDATE: "1"
           HOMEBREW_NO_INSTALL_CLEANUP: "1"
         run: brew install --quiet ffmpeg && ffmpeg -version | head -1
 
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: films
+        with:
+          path: ${{ runner.temp }}/trial/dev/media
+          key: ios-films-${{ hashFiles('ios/trial/films.sh', 'scripts/dev-server.sh') }}
+
       - name: Start the server and make the films
         run: nohup python3 ios/trial/gate.py "$RUNNER_TEMP/trial" > "$RUNNER_TEMP/gate.log" 2>&1 &
-
-      - name: Build
-        run: |
-          set -o pipefail
-          xcodebuild build-for-testing -project ios/VCRX.xcodeproj -scheme VCRX \
-            -destination "id=$(cat "$RUNNER_TEMP/simulator")" \
-            -derivedDataPath "$RUNNER_TEMP/build" CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- \
-            | xcbeautify --renderer github-actions
 
       - name: Wait for the server
         run: |
@@ -91,6 +85,24 @@ jobs:
           done
           cat "$RUNNER_TEMP/gate.log" "$RUNNER_TEMP/trial/server.log"
           exit 1
+
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.films.outputs.cache-hit != 'true'
+        with:
+          path: ${{ runner.temp }}/trial/dev/media
+          key: ios-films-${{ hashFiles('ios/trial/films.sh', 'scripts/dev-server.sh') }}
+
+      - name: Build
+        run: |
+          set -o pipefail
+          xcodebuild build-for-testing -project ios/VCRX.xcodeproj -scheme VCRX \
+            -destination "generic/platform=iOS Simulator" ARCHS=arm64 \
+            -derivedDataPath "$RUNNER_TEMP/build" CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- \
+            | xcbeautify --renderer github-actions
+
+      # Last: these machines have 7 GB of memory, and everything crawls beside a simulator.
+      - name: Start the simulator
+        run: ios/trial/simulator.sh iOS "$DEVICE" > "$RUNNER_TEMP/simulator"
 
       - name: Wait for the simulator
         timeout-minutes: 12

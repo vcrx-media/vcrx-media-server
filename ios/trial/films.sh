@@ -25,20 +25,20 @@ numbered() { # out seconds
     BEGIN { for (s = 0; s < end; s += 2) printf "%d\n%s --> %s\nSecond %d\n\n", ++n, t(s), t(s + 2), s }' > "$1"
 }
 
-# Ten minutes at about 6 Mbit/s, so that no player holds the whole film: thirty
+# Five minutes at about 6 Mbit/s, so that no player holds the whole film: thirty
 # seconds of picture, repeated without encoding it again.
 long="$movies/Long Causeway (2004)/Long Causeway (2004)"
 ferry="$movies/Salt Marsh Ferry (2006)/Salt Marsh Ferry (2006)"
 if [ ! -f "$long.mp4" ] || [ ! -f "$ferry.mkv" ]; then
   ff -f lavfi -i "testsrc2=size=1280x720:rate=24:duration=30,noise=alls=12:allf=t" -c:v libx264 -preset veryfast \
     -b:v 6M -maxrate 7M -bufsize 7M -g 48 -sc_threshold 0 -pix_fmt yuv420p "$work/part.mp4"
-  film "Long Causeway (2004)" mp4 -stream_loop 19 -i "$work/part.mp4" -f lavfi -i "sine=frequency=440:duration=600" \
-    -map 0:v -map 1:a -c:v copy -c:a aac -ac 2 -t 600 -movflags +faststart
-  film "Salt Marsh Ferry (2006)" mkv -stream_loop 19 -i "$work/part.mp4" -f lavfi -i "sine=frequency=330:duration=600" \
-    -map 0:v -map 1:a -c:v copy -c:a ac3 -ac 6 -t 600
+  film "Long Causeway (2004)" mp4 -stream_loop 9 -i "$work/part.mp4" -f lavfi -i "sine=frequency=440:duration=300" \
+    -map 0:v -map 1:a -c:v copy -c:a aac -ac 2 -t 300 -movflags +faststart
+  film "Salt Marsh Ferry (2006)" mkv -stream_loop 9 -i "$work/part.mp4" -f lavfi -i "sine=frequency=330:duration=300" \
+    -map 0:v -map 1:a -c:v copy -c:a ac3 -ac 6 -t 300
 fi
-numbered "$long.en.srt" 600
-numbered "$ferry.en.srt" 600
+numbered "$long.en.srt" 300
+numbered "$ferry.en.srt" 300
 
 # HEVC as ffmpeg marks it in MP4 unless told otherwise (hev1, not hvc1).
 hevc=(-f lavfi -i "testsrc2=size=1280x720:rate=24:duration=60" -f lavfi -i "sine=frequency=550:duration=60" -c:a aac -ac 2
