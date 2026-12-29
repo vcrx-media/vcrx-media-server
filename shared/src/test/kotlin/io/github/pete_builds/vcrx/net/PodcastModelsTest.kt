@@ -25,6 +25,8 @@ class PodcastModelsTest {
         assertEquals(2, p.newCount)
         assertEquals(10, p.unplayedCount)
         assertNull(p.lastError)
+        // Search results and Popular shows are matched to it.
+        assertEquals("https://example.com/feed.xml", p.feedUrl)
     }
 
     @Test
@@ -113,6 +115,7 @@ class PodcastModelsTest {
         assertEquals(listOf(1489), c.picked)
         assertTrue(c.chosen)
         assertEquals("Comedy", c.categories.first().name)
+        // A server that answers without chosen has never been asked: the picker opens.
         assertFalse(json.decodeFromString(PodcastCategories.serializer(), """{"categories":[],"picked":[]}""").chosen)
         val chart = json.decodeFromString(
             PodcastChart.serializer(),
@@ -122,7 +125,7 @@ class PodcastModelsTest {
         )
         val (harbor, static) = chart.shows
         assertEquals(7L, harbor.podcastId)
-        assertTrue(harbor.subscribed)
+        assertEquals(true, harbor.subscribed)
         assertNull(static.podcastId)
         assertTrue(static.explicit)
         assertEquals("", static.author)

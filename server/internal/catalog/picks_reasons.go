@@ -6,7 +6,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 )
 
 // maxReasons is how many reasons a pick shows: the ones that counted most.
@@ -29,7 +28,7 @@ func (p *picker) reasons(t *pickTitle, who person) []PickReason {
 	touched := p.past.touched.has(t.film)
 
 	if w.Audience == "kids" {
-		add(100, "audience", "Rated "+t.contentRating)
+		add(100, "audience", "Rated "+p.opened[t.id].rating)
 	}
 	switch {
 	case ep != nil && ep.played:
@@ -39,11 +38,9 @@ func (p *picker) reasons(t *pickTitle, who person) []PickReason {
 	case ep == nil && p.isNextFilm(t):
 		add(90, "next", "The next film in a series you started")
 	case ep == nil && p.past.finished.has(t.film):
-		text := "You have finished it before"
-		if at := p.past.last[t.id]; at > 0 {
-			text = "You finished it in " + time.UnixMilli(at).In(p.q.today.Location()).Format("January 2006")
-		}
-		add(90, "again", text)
+		add(90, "again", "You have finished it before")
+	case ep == nil && touched:
+		add(30, "started", "You have started it before")
 	}
 	rule := moods[w.Mood]
 	if fits := shared(t.genres, rule.fits); len(fits) > 0 {
@@ -67,7 +64,7 @@ func (p *picker) reasons(t *pickTitle, who person) []PickReason {
 		add(15+int((t.score-5)*ptsRating), "rating", fmt.Sprintf("Rated %.1f on %s", t.score, t.scoreFrom))
 	}
 	if w.MaxMinutes > 0 {
-		ms := t.runtimeMs
+		ms := p.opened[t.id].runtimeMs
 		if ep != nil {
 			ms = ep.runtimeMs
 		}
@@ -108,7 +105,7 @@ func relaxedText(choice string, w PicksQuery) string {
 	case "hide_recent":
 		return "Only titles you watched lately fit, so these include them."
 	case "mood":
-		return "Nothing fits " + moods[w.Mood].phrase + ", so these are for any mood."
+		return "Nothing " + strings.TrimPrefix(moods[w.Mood].phrase, "something ") + " fits, so these are for any mood."
 	case "genre":
 		return "Nothing in " + w.Genre + " fits, so these are from any genre."
 	case "unfinished":

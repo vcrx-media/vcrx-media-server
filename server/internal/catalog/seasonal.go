@@ -40,7 +40,7 @@ type corpusItem struct {
 	scoreFrom     string // whose rating score is: "IMDb" or "TMDb"
 	contentRating string
 	// runtimeMs is a movie's longest file (or its listed runtime, if longer),
-	// and a show's shortest episode; 0 when unknown.
+	// and a show's shortest episode by the same measure; 0 when unknown.
 	runtimeMs int64
 }
 
@@ -117,8 +117,9 @@ func (c *Catalog) loadCorpus(q *homeQuery) ([]corpusItem, error) {
 			IFNULL(rated.source, ''), IFNULL(i.content_rating, ''),
 			CASE i.kind WHEN 'movie' THEN MAX(IFNULL(i.runtime_ms, 0), IFNULL((SELECT MAX(v.duration_ms) FROM media_versions v
 					WHERE v.item_id = i.id AND v.missing_since IS NULL), 0))
-				ELSE IFNULL((SELECT MIN(v.duration_ms) FROM items se JOIN items e ON e.parent_id = se.id JOIN media_versions v ON v.item_id = e.id
-					WHERE se.parent_id = i.id AND e.missing_since IS NULL AND v.missing_since IS NULL AND v.duration_ms > 0), 0) END
+				ELSE IFNULL((SELECT MIN(NULLIF(MAX(IFNULL(e.runtime_ms, 0), IFNULL((SELECT MAX(v.duration_ms) FROM media_versions v
+						WHERE v.item_id = e.id AND v.missing_since IS NULL), 0)), 0))
+					FROM items se JOIN items e ON e.parent_id = se.id WHERE se.parent_id = i.id AND e.missing_since IS NULL), 0) END
 		FROM items i LEFT JOIN rated ON rated.id = i.id
 		WHERE i.parent_id IS NULL AND i.kind IN ('movie', 'show') AND i.missing_since IS NULL`)
 	if err != nil {

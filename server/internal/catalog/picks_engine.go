@@ -57,13 +57,16 @@ type pickTitle struct {
 // opening is what checking one title against the database found.
 type opening struct {
 	ok bool
-	ep *nextEpisode // a show's
+	// The title's rating and running time now: the cache may be older.
+	rating    string
+	runtimeMs int64
+	ep        *nextEpisode // a show's
 }
 
 type nextEpisode struct {
 	id        int64
 	played    bool
-	first     bool // the first episode of the show
+	first     bool // numbered S01E01
 	rating    string
 	runtimeMs int64
 }
@@ -82,7 +85,8 @@ func (p *picker) underLimit(ms int64) bool {
 }
 
 // allowed are the limits that are never dropped, as far as the cached facts
-// can tell. fits checks the rest once a title is opened.
+// can tell: it saves opening titles that cannot be picked. fits holds them
+// again to what the database says now.
 func (p *picker) allowed(t *pickTitle) bool {
 	rank := policy.ContentRatingRank(t.contentRating)
 	switch p.want.Audience {
@@ -148,9 +152,12 @@ func (p *picker) fits(t *pickTitle, dropped map[string]bool) bool {
 		return false
 	}
 	w := &p.want
+	if w.Audience == "family" && policy.ContentRatingRank(o.rating) > familyTier {
+		return false
+	}
 	unfinished := w.Unfinished && !dropped["unfinished"]
 	if t.kind == "movie" {
-		return !unfinished || p.isNextFilm(t)
+		return p.underLimit(o.runtimeMs) && (!unfinished || p.isNextFilm(t))
 	}
 	if o.ep == nil || !p.underLimit(o.ep.runtimeMs) {
 		return false

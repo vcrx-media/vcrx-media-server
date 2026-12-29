@@ -186,8 +186,13 @@ func (s *Server) setSharedPicks(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "ask_admin", "An admin decides this for a kid's profile.")
 		return
 	}
-	if err := s.Household.SetSharedPicks(r.Context(), c.ID, *req.Shared); err != nil {
-		s.profileErr(w, err)
+	err := s.Household.SetSharedPicks(r.Context(), c.ID, *req.Shared)
+	if errors.Is(err, household.ErrNotYours) {
+		writeError(w, http.StatusForbidden, "ask_admin", "An admin has just changed this profile. Ask them.")
+		return
+	}
+	if err != nil {
+		s.internal(w, r, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)

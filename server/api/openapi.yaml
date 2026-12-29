@@ -4725,7 +4725,7 @@ components:
             type: object
             required: [kind, text]
             properties:
-              kind: { type: string, enum: [audience, next, again, mood, alike, rating, time, unknown, new] }
+              kind: { type: string, enum: [audience, next, again, started, mood, alike, rating, time, unknown, new] }
               text: { type: string }
         confidence: { type: string, enum: [high, medium, low], description: "How much is known of its genres, rating and running time: all, all but one, or less." }
     PicksOptions:
