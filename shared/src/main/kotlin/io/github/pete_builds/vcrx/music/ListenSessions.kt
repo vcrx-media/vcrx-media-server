@@ -2,6 +2,7 @@ package io.github.pete_builds.vcrx.music
 
 import android.net.Uri
 import androidx.annotation.OptIn
+import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.ResolvingDataSource
@@ -86,6 +87,15 @@ class ListenSessions(private val pattern: Regex, private val openListen: suspend
          * as for music (server/internal/api/invites.go, streamOnly).
          */
         val BOOK_FILES = Regex("/api/v1/audiobooks/files/(\\d+)/(?:file|stream)")
+
+        /**
+         * Whether a jump in the player's place ends the listen: it left the track, or went round to its
+         * start on repeat. A seek inside the track does not. Media3 reports the jump, with the place in the
+         * old track, before it names the next one; after that the player's own position is the new track's.
+         */
+        @OptIn(UnstableApi::class)
+        fun ends(from: Player.PositionInfo, to: Player.PositionInfo, reason: Int): Boolean =
+            from.windowUid != to.windowUid || reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION
 
         private val SESSION = Regex("[?&]session=")
 

@@ -1,5 +1,6 @@
 package io.github.pete_builds.vcrx.music
 
+import androidx.media3.common.Player
 import io.github.pete_builds.vcrx.net.User
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -115,5 +116,16 @@ class ListenSessionsTest {
         assertNull(s.fileId("$base/api/v1/audiobooks/files/5/sessions"))
         assertEquals(queue[0], s.resolve(queue[0]))
         assertEquals(listOf(5L, 6L), opened)
+    }
+
+    private fun at(item: String, positionMs: Long) = Player.PositionInfo(item, 0, null, null, 0, positionMs, positionMs, -1, -1)
+
+    @Test
+    fun aListenEndsWhenThePlayerLeavesTheTrackOrRepeatsIt() {
+        assertTrue(ListenSessions.ends(at("a", 180_000), at("b", 0), Player.DISCONTINUITY_REASON_AUTO_TRANSITION))
+        assertTrue(ListenSessions.ends(at("a", 20_000), at("b", 0), Player.DISCONTINUITY_REASON_SEEK))
+        assertTrue(ListenSessions.ends(at("a", 20_000), at("b", 0), Player.DISCONTINUITY_REASON_REMOVE))
+        assertTrue(ListenSessions.ends(at("a", 180_000), at("a", 0), Player.DISCONTINUITY_REASON_AUTO_TRANSITION))
+        assertFalse(ListenSessions.ends(at("a", 90_000), at("a", 0), Player.DISCONTINUITY_REASON_SEEK))
     }
 }

@@ -109,8 +109,7 @@ class MusicPlayer private constructor(private val context: Context, private val 
     private var queue: MusicQueue<MusicTrack>? = null
     private var player: ExoPlayer? = null
     private var caps: Capabilities? = null
-    private var listenSession: String? = null
-    private var listenTrack: Long? = null
+    private var listen: TvListen? = null
     private var listenJob: Job? = null
     private val listens = ListenSessions(ListenSessions.TRACKS) { id ->
         graph.api.musicListen(id, capabilities()).let { OpenListen(it.sessionId, it.heartbeatIntervalMs) }
@@ -403,6 +402,11 @@ class MusicPlayer private constructor(private val context: Context, private val 
     }
 
     private val listener = object : Player.Listener {
+        /** Comes before [onMediaItemTransition], which opens the next listen. */
+        override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
+            if (ListenSessions.ends(oldPosition, newPosition, reason)) endListen(oldPosition.positionMs, measuredMs = null)
+        }
+
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             val q = queue ?: return
             val p = player ?: return
@@ -452,8 +456,7 @@ class MusicPlayer private constructor(private val context: Context, private val 
                 publish(message = e.message)
                 return@launch
             }
-            listenSession = session.sessionId
-            listenTrack = track.id
+            listen = TvListen(session.sessionId, track.id, track.durationMs)
             report("start")
             val beat = session.heartbeatMs.coerceAtLeast(5_000)
             while (isActive) {
@@ -463,26 +466,27 @@ class MusicPlayer private constructor(private val context: Context, private val 
         }
     }
 
-    private fun endListen() {
+    /** Closes the listen at [positionMs]: where the player is now, unless it has already moved on. */
+    private fun endListen(positionMs: Long = player?.currentPosition ?: 0, measuredMs: Long? = player?.duration?.takeIf { it > 0 }) {
         listenJob?.cancel()
         listenJob = null
-        listenTrack?.let { listens.forget(it) }
-        listenTrack = null
-        val id = listenSession ?: return
-        listenSession = null
-        graph.playbackEvents.send(id, PlaybackEvent(type = "stop", positionMs = player?.currentPosition ?: 0, durationMs = duration()))
+        val l = listen ?: return
+        listen = null
+        listens.forget(l.id)
+        graph.playbackEvents.send(l.sessionId, l.stop(positionMs, measuredMs))
     }
 
     /** Reports an event; a 410 means an admin stopped this listen from Activity. */
     private fun report(type: String) {
-        val id = listenSession ?: return
+        val id = listen?.sessionId ?: return
         val event = PlaybackEvent(type = type, positionMs = player?.currentPosition ?: 0, durationMs = duration())
         scope.launch {
             try {
                 graph.api.postEvent(id, event)
             } catch (e: ApiException) {
-                if (e is ApiException.Http && e.code == "session_terminated" && listenSession == id) {
-                    listenSession = null
+                if (e is ApiException.Http && e.code == "session_terminated" && listen?.sessionId == id) {
+                    listen?.let { listens.forget(it.id) }
+                    listen = null
                     stop()
                     publish(message = "The music was stopped on the server: ${e.message}")
                 }
