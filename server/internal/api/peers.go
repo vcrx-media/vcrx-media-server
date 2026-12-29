@@ -17,6 +17,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/pete-builds/vcrx-media-server/server/internal/catalog"
 	"github.com/pete-builds/vcrx-media-server/server/internal/federation"
 	"github.com/pete-builds/vcrx-media-server/server/internal/playback"
 	"github.com/pete-builds/vcrx-media-server/server/internal/policy"
@@ -58,6 +59,7 @@ type peerSession struct {
 	Protocol       string
 	Subtitles      map[int64]bool
 	touched        time.Time
+	place          placeWatch
 }
 
 type peerSessionTable struct {
@@ -444,11 +446,23 @@ func (s *Server) peerItem(w http.ResponseWriter, r *http.Request) {
 		// An episode stricter than its show is hidden on its own rating.
 		d.NextEpisode = nil
 	}
+	var watch *catalog.WatchState
+	if d.Kind == "movie" || d.Kind == "episode" {
+		at, length, err := s.peerPlace(r.Context(), info(r).Session.User.ID, p.ID, d)
+		if err != nil {
+			s.internal(w, r, err)
+			return
+		}
+		if at > 0 {
+			watch = &catalog.WatchState{PositionMs: at, DurationMs: length}
+		}
+	}
 	// The page's own shape, as a local title's, plus where it lives.
 	peerWrite(w, http.StatusOK, struct {
 		federation.Detail
-		Peer peerRef `json:"peer"`
-	}{d, peerRef{p.ID, p.Name}})
+		Watch *catalog.WatchState `json:"watch,omitempty"`
+		Peer  peerRef             `json:"peer"`
+	}{d, watch, peerRef{p.ID, p.Name}})
 }
 
 func (s *Server) peerChildren(w http.ResponseWriter, r *http.Request) {
@@ -595,8 +609,9 @@ func (s *Server) peerStartPlayback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	pol := info(r).Policy
+	d, err := s.peerDetail(r.Context(), p, req.ItemID)
+	known := err == nil
 	if !unrestricted(pol) || (!pol.IsAdmin && pol.MaxResolution != "") {
-		d, err := s.peerDetail(r.Context(), p, req.ItemID)
 		if err == nil {
 			err = s.peerAllowed(r.Context(), p, pol, d)
 		}
@@ -630,10 +645,21 @@ func (s *Server) peerStartPlayback(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	if !known && peerState(err) != federation.StateBadAnswer {
+		// It will not answer the next question either.
+		s.peerError(w, r, p, err)
+		return
+	}
+	var place int64
 	if req.StartPositionMs == nil {
-		// The peer's resume point is the whole server's, not this person's.
-		zero := int64(0)
-		req.StartPositionMs = &zero
+		// The peer's resume point is the whole server's: this person's is kept here.
+		if known {
+			if place, _, err = s.peerPlace(r.Context(), info(r).Session.User.ID, p.ID, d); err != nil {
+				s.internal(w, r, err)
+				return
+			}
+		}
+		req.StartPositionMs = &place
 	}
 	var out playback.Session
 	if err := s.PeerClient.GetJSON(r.Context(), s.peerRequest(p, http.MethodPost, "/api/v1/playback/sessions", nil, req), 256<<10, &out); err != nil {
@@ -689,11 +715,20 @@ func (s *Server) peerStartPlayback(w http.ResponseWriter, r *http.Request) {
 			Title: t.Title, Channels: t.Channels, IsDefault: t.IsDefault, IsForced: t.IsForced})
 	}
 	version.Valid()
+	at := withinFilm(out.ResumePositionMs, version.DurationMs)
+	if place > 0 && federation.Over(at, version.DurationMs) {
+		// The copy the peer chose is shorter than the one watched before.
+		at = 0
+	}
+	ps.place = placeWatch{durationMs: version.DurationMs, at: at}
+	if known {
+		ps.place.titleHash = d.Hash()
+	}
 	reason, _ := federation.Clean(out.Reason, 300)
 	body := map[string]any{
 		"session_id": out.SessionID, "decision": out.Decision, "reason": reason, "item_id": req.ItemID, "version": version,
 		"stream": stream, "subtitles": subs(out.Subtitles, false), "webvtt_subtitles": subs(out.WebVTTSubtitles, true),
-		"resume_position_ms": withinFilm(out.ResumePositionMs, version.DurationMs), "heartbeat_interval_ms": min(max(out.HeartbeatIntervalMs, 5000), 120000),
+		"resume_position_ms": at, "heartbeat_interval_ms": min(max(out.HeartbeatIntervalMs, 5000), 120000),
 		"peer": peerRef{p.ID, p.Name},
 	}
 	s.peerSessions.put(ps)
@@ -764,6 +799,7 @@ func (s *Server) peerPlaybackEvent(w http.ResponseWriter, r *http.Request) {
 	if ev.Message != nil {
 		ev.Message = cleanStr(ev.Message, 300)
 	}
+	s.keepPeerPlace(r, ps, ev)
 	err := s.PeerClient.GetJSON(r.Context(), s.peerRequest(p, http.MethodPost, "/api/v1/playback/sessions/"+ps.ID+"/events", nil, ev), 16<<10, nil)
 	if ev.Type == "stop" || ev.Type == "error" {
 		s.streams.cancel(peerKey(p.ID) + ":" + ps.ID)

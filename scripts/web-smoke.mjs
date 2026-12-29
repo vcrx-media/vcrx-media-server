@@ -3343,6 +3343,37 @@ async function friendsLoop(s, evaluate, getExceptions, setExceptions) {
       if (!(page.t > 1.5)) fail("friends", `the friend's title did not play (t=${page.t}, media error ${page.err}) ${page.overlay}`);
       if (!new RegExp(`/api/v1/peers/${linked.id}/playback/sessions/[0-9a-f]{32}/`).test(page.src)) fail("friends", `the video did not stream through this server: ${page.src}`);
       else console.log(`  played ${page.hash} through ${new URL(page.src).pathname.replace(/[0-9a-f]{32}/, "<session>")}`);
+
+      // Left halfway, it goes on from there, and can start over.
+      const half = await evaluate(`${helpers}
+        const v = document.querySelector("video:not([data-stale])");
+        const at = v.duration / 2;
+        v.currentTime = at;
+        for (let i = 0; i < 60 && (v.seeking || v.currentTime < at); i++) await sleep(150);
+        location.hash = ${JSON.stringify(home.href)};
+        const resume = await wait(".hero .actions .btn-primary", 60);
+        if (!resume) return { why: "no way to play it again" };
+        const label = resume.textContent.trim();
+        const over = [...document.querySelectorAll(".hero .actions .btn")].find((b) => /from the start/.test(b.textContent));
+        const opened = async (btn) => {
+          document.querySelectorAll("video").forEach((x) => { x.dataset.stale = "1"; });
+          btn.click();
+          const fresh = () => document.querySelector("video:not([data-stale])");
+          for (let i = 0; i < 80 && !(fresh() && fresh().readyState > 1 && !fresh().seeking); i++) await sleep(150);
+          await sleep(300);
+          return fresh() ? fresh().currentTime : -1;
+        };
+        const on = await opened(resume);
+        location.hash = ${JSON.stringify(home.href)};
+        await wait(".hero .actions .btn-glass", 60);
+        const again = [...document.querySelectorAll(".hero .actions .btn")].find((b) => /from the start/.test(b.textContent));
+        return { at, label, over: !!over, on, start: again ? await opened(again) : -1 };`);
+      if (half.why) fail("friends", half.why);
+      else {
+        if (!/^Resume from /.test(half.label) || !half.over) fail("friends", `left at ${half.at} s, the page offers "${half.label}"`);
+        if (Math.abs(half.on - half.at) > 4) fail("friends", `left at ${half.at} s, it goes on at ${half.on} s`);
+        if (!(half.start >= 0 && half.start < 4)) fail("friends", `Play from the start began at ${half.start} s`);
+      }
     }
     await s("Page.navigate", { url: `${base}/#/settings/friends?after=play` });
     await sleep(300);

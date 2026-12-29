@@ -1195,6 +1195,7 @@ paths:
                       genres: { type: array, items: { type: string } }
                       versions: { type: array, items: { type: object } }
                       next_episode: { oneOf: [{ $ref: "#/components/schemas/PeerItem" }, { type: "null" }] }
+                      watch: { $ref: "#/components/schemas/WatchState", description: "The caller's own place, kept on this server. Missing when there is none, also after the title was watched to its end." }
                       peer: { type: object, properties: { id: { type: integer }, name: { type: string } } }
         "404": { $ref: "#/components/responses/Error" }
         "502": { $ref: "#/components/responses/Error" }
@@ -1233,7 +1234,8 @@ paths:
         friend's server decides under its own policy for this server (resolution, converting, bandwidth cap).
         The answer has the shape of a local session's, with every URL this server's own: the stream is relayed
         through here, in memory, never stored. The caller's own resolution ceiling picks the version.
-        start_position_ms defaults to 0, since the friend's resume point is this whole server's.
+        Without start_position_ms it goes on from the caller's own place, which this server keeps: the friend's
+        resume point is this whole server's.
       parameters:
         - { name: peer_id, in: path, required: true, schema: { type: integer } }
       requestBody:

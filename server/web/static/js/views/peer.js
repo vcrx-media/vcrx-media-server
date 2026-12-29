@@ -1,5 +1,5 @@
 import { api, artUrl } from "../api.js";
-import { h, icon, runtime, episodeCode, fadeImg, placeholderArt, card } from "../dom.js";
+import { h, icon, runtime, clock, episodeCode, fadeImg, placeholderArt, card } from "../dom.js";
 import { go } from "../app.js";
 
 // A friend's title (milestone 9, item 3): #/peer/<peer>/item/<id>. The page
@@ -47,8 +47,22 @@ export async function peerItemView({ match }) {
       versionSel = h("select", { "aria-label": "Version" }, versions.map((v, i) =>
         h("option", { value: String(v.id), selected: v === best }, [v.resolution, v.video_codec, v.label ? `(${v.label})` : ""].filter(Boolean).join(" ") || `Version ${i + 1}`)));
     }
-    const play = () => go(`/peer/${peerId}/play/${item.id}?start=0${versionSel ? "&version=" + versionSel.value : ""}`);
-    actions.append(h("button", { class: "btn btn-primary btn-large", type: "button", onclick: play }, icon("play"), "Play"));
+    // With no start named, this server goes on from the person's own place.
+    const play = (start) => () => {
+      const q = new URLSearchParams();
+      if (start !== undefined) q.set("start", String(start));
+      if (versionSel) q.set("version", versionSel.value);
+      const qs = q.toString();
+      go(`/peer/${peerId}/play/${item.id}${qs ? "?" + qs : ""}`);
+    };
+    const w = item.watch || {};
+    if (w.position_ms > 0) {
+      actions.append(
+        h("button", { class: "btn btn-primary btn-large", type: "button", onclick: play() }, icon("play"), `Resume from ${clock(w.position_ms)}`),
+        h("button", { class: "btn btn-glass", type: "button", onclick: play(0) }, icon("restart"), "Play from the start"));
+    } else {
+      actions.append(h("button", { class: "btn btn-primary btn-large", type: "button", onclick: play(0) }, icon("play"), "Play"));
+    }
     if (versionSel) actions.append(versionSel);
   }
 
@@ -75,7 +89,7 @@ export async function peerItemView({ match }) {
     const landscape = item.kind === "season";
     list = h("section", { class: "section" }, h("h2", {}, item.kind === "show" ? "Seasons" : "Episodes"),
       items.length ? h("div", { class: "grid" + (landscape ? " wide" : "") }, items.map((c) =>
-        card(c, { landscape, base, href: c.kind === "episode" ? `#/peer/${peerId}/play/${c.id}?start=0` : `#/peer/${peerId}/item/${c.id}` })))
+        card(c, { landscape, base, href: c.kind === "episode" ? `#/peer/${peerId}/play/${c.id}` : `#/peer/${peerId}/item/${c.id}` })))
         : h("p", { class: "muted" }, "Nothing here that you can see."));
   }
   return { el: h("div", {}, heroEl, list), title: item.title, hero: true };

@@ -143,7 +143,7 @@ type Event struct {
 // Thresholds for watch state.
 const (
 	PlayedFraction  = 0.90
-	samePositionMs  = 1000 // a position that moved less than this was not played
+	SamePositionMs  = 1000 // a position that moved less than this was not played
 	MinResumeMs     = 10_000
 	StaleAfter      = 10 * time.Minute
 	DefaultInterval = 10 * time.Second
@@ -653,7 +653,7 @@ func (s *Service) RecordEvent(ctx context.Context, userID int64, sessionID strin
 		// nothing new, so it may not reopen a title finished while it was open
 		// (on another device, or marked by hand).
 		keepFinishedSince := int64(math.MaxInt64)
-		if max(ev.PositionMs-lastPos, lastPos-ev.PositionMs) < samePositionMs {
+		if max(ev.PositionMs-lastPos, lastPos-ev.PositionMs) < SamePositionMs {
 			keepFinishedSince = startedAt
 		}
 		if err := updateWatch(ctx, tx, userID, itemID.Int64, versionID, ev.PositionMs, duration, now, keepFinishedSince); err != nil {
