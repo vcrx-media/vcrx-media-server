@@ -15,6 +15,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -50,7 +51,18 @@ class PhoneRemoteViewModel(private val graph: AppGraph) : ViewModel() {
     var said by mutableStateOf<String?>(null)
         private set
 
+    /** The phone that [said] names as paired. */
+    private var newest: Long? = null
+
     init {
+        viewModelScope.launch {
+            remote.phones.collect { list ->
+                if (newest != null && list.none { it.id == newest }) {
+                    newest = null
+                    said = null
+                }
+            }
+        }
         // A restarted server has forgotten the code, so a connection made again asks for a new one.
         viewModelScope.launch {
             remote.live.collectLatest { up ->
@@ -69,7 +81,10 @@ class PhoneRemoteViewModel(private val graph: AppGraph) : ViewModel() {
                 val paired = withTimeoutOrNull((fresh.expiresIn - RENEW_S).coerceAtLeast(RENEW_S) * 1_000L) {
                     remote.phones.first { list -> list.any { it.id !in known } }.first { it.id !in known }
                 }
-                if (paired != null) said = "${paired.name} can now control this TV."
+                if (paired != null) {
+                    newest = paired.id
+                    said = "${paired.name} can now control this TV."
+                }
             } catch (e: ApiException) {
                 code = null
                 said = e.message
@@ -79,6 +94,7 @@ class PhoneRemoteViewModel(private val graph: AppGraph) : ViewModel() {
     }
 
     fun remove(phone: RemotePhone) {
+        newest = null
         viewModelScope.launch {
             said = try {
                 graph.api.tvRemovePhone(phone.id)
@@ -137,6 +153,7 @@ private fun Code(code: TvCode?) {
     Column(Modifier.padding(top = 40.dp).width(340.dp), verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         if (code == null) {
             LoadingCursor(Modifier.padding(top = 120.dp), "Waiting for the server")
+            Text("Waiting for the server", style = MaterialTheme.typography.bodySmall, color = Gray)
             return@Column
         }
         QrCode(code.qrPng, "QR code to pair a phone")
@@ -145,6 +162,7 @@ private fun Code(code: TvCode?) {
             "Scan this with a phone's camera, or open Phone remote in VCRX on the phone and type the code. Whoever does can then control this TV.",
             style = MaterialTheme.typography.bodySmall,
             color = Gray,
+            textAlign = TextAlign.Center,
         )
     }
 }

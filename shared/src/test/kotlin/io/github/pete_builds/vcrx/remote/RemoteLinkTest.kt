@@ -46,6 +46,22 @@ class RemoteLinkTest {
     }
 
     @Test
+    fun theServersClockOnlyMovesForwardUntilTheConnectionIsLost() {
+        var here = 100L
+        val clock = ServerClock { here }
+        clock.heard(5_000)
+        assertEquals(5_000, clock.now())
+        here += 8_000
+        clock.heard(5_100) // held up on its way
+        assertEquals(13_000, clock.now())
+        clock.heard(13_050) // the first one was slow itself
+        assertEquals(13_050, clock.now())
+        clock.lost()
+        clock.heard(2_000) // a server whose clock was set back
+        assertEquals(2_000, clock.now())
+    }
+
+    @Test
     fun aSignInThatIsOverOrAServerWithoutTheRemoteIsFinal() = runTest {
         for (e in listOf(ApiException.Unauthorized("gone"), ApiException.Http(404, "not_found", ""), ApiException.Http(403, "accounts_only", ""))) {
             opened.clear()
