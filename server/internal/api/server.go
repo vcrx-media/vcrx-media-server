@@ -35,6 +35,7 @@ import (
 	"github.com/pete-builds/vcrx-media-server/server/internal/remux"
 	"github.com/pete-builds/vcrx-media-server/server/internal/subsearch"
 	"github.com/pete-builds/vcrx-media-server/server/internal/subtitles"
+	"github.com/pete-builds/vcrx-media-server/server/internal/updates"
 )
 
 // ScanStarter starts a scan in the background and returns its scan_runs id. It
@@ -110,6 +111,9 @@ type Server struct {
 	// MDNS advertises the server to the apps on the home network, switched
 	// in Settings (mdns.go).
 	MDNS *mdns.Service
+
+	// Updates looks for new releases and offers the apps theirs (updates.go).
+	Updates *updates.Service
 
 	// ServerID is the server's stable identity (db.ServerID), in GET
 	// /api/v1/server; empty leaves it out.
@@ -373,6 +377,12 @@ func (s *Server) Routes() []route {
 		// Finding the server on the home network (internal/mdns).
 		{"GET", "/api/v1/admin/mdns", adminOnly, s.adminMDNS},
 		{"PUT", "/api/v1/admin/mdns", adminOnly, s.adminSetMDNS},
+		// New releases, and the apps' updates (internal/updates).
+		{"GET", "/api/v1/admin/updates", adminOnly, s.adminUpdates},
+		{"PUT", "/api/v1/admin/updates", adminOnly, s.adminSetUpdates},
+		{"POST", "/api/v1/admin/updates/check", adminOnly, s.adminCheckUpdates},
+		{"GET", "/api/v1/app-update", signedIn, s.appUpdate},
+		{"GET", "/api/v1/app-update/file", signedIn, s.appUpdateFile},
 		{"GET", "/api/v1/admin/items/{item_id}/subtitles", adminOnly, s.adminItemSubtitles},
 		{"DELETE", "/api/v1/admin/subtitles/{stream_id}", adminOnly, s.adminDeleteSubtitle},
 	}, append(append(append(s.musicRoutes(), s.audiobookRoutes()...), s.liveRoutes()...), append(s.podcastRoutes(), s.lmaRoutes()...)...)...)

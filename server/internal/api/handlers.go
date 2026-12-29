@@ -101,9 +101,12 @@ func (s *Server) openapi(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(apispec.Spec)
 }
 
+// apiVersion goes up only when an older app can no longer use this server.
+const apiVersion = 1
+
 func (s *Server) serverInfo(w http.ResponseWriter, r *http.Request) {
 	out := map[string]any{
-		"name": s.ServerName, "product": "vcrx-media-server", "version": s.Version, "api_version": 1,
+		"name": s.ServerName, "product": "vcrx-media-server", "version": s.Version, "api_version": apiVersion,
 		"auto_sign_in": s.autoSignIn(info(r).IP), "trailers_youtube": s.TrailersYouTube,
 		// On a trusted network, show "Who's watching?" instead of auto sign-in.
 		"profile_picker": s.pickerOpen(info(r).IP),

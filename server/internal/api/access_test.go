@@ -108,6 +108,9 @@ var noItemRoutes = map[string]string{
 	"PUT /api/v1/me/playback-settings": "the caller's own playback settings",
 	"PUT /api/v1/me/shared-picks":      "the caller's own choice to be included in the household's picks; TestSharedPicks* cover who may",
 	"GET /api/v1/speedtest":            "random filler bytes for timing the connection; reads nothing from the library",
+	// App updates: VCRX's own app files. Linked servers are refused; TestAppUpdate covers both.
+	"GET /api/v1/app-update":      "the newest VCRX app the server can offer",
+	"GET /api/v1/app-update/file": "VCRX's own app file, named by its SHA-256",
 	// Before a movie: the admin's own bumper clips, by a name from preroll_dir.
 	"GET /api/v1/preroll":  "a clip from the admin's preroll_dir, not a library title; invited devices are refused",
 	"HEAD /api/v1/preroll": "a clip from the admin's preroll_dir, not a library title; invited devices are refused",
