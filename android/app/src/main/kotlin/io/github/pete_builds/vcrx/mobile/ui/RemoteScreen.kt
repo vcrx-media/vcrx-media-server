@@ -63,6 +63,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import io.github.pete_builds.vcrx.mobile.R
@@ -80,6 +81,10 @@ import io.github.pete_builds.vcrx.remote.RemotePress
 import io.github.pete_builds.vcrx.remote.RemoteTrack
 import io.github.pete_builds.vcrx.remote.RemoteType
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -157,6 +162,17 @@ internal fun tvToControl(devices: List<RemoteDevice>, picked: Long): RemoteDevic
     return tv
 }
 
+/** A scope that ends when the viewer leaves the page, by Home too. A composition's own scope lives on then. */
+@Composable
+internal fun whileInFront(): () -> CoroutineScope {
+    val scope = remember { arrayOf(CoroutineScope(Job().apply { cancel() })) }
+    LifecycleResumeEffect(Unit) {
+        scope[0] = CoroutineScope(Dispatchers.Main + SupervisorJob())
+        onPauseOrDispose { scope[0].cancel() }
+    }
+    return { scope[0] }
+}
+
 private suspend fun orSay(context: android.content.Context, run: suspend () -> Unit) {
     try {
         run()
@@ -226,6 +242,7 @@ private fun PairForm(onPaired: (Long) -> Unit) {
 private fun Controls(controller: RemoteController, tv: RemoteDevice, devices: List<RemoteDevice>, onMoved: (Long) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val page = whileInFront()
     val send = { command: RemoteCommand ->
         scope.launch { orSay(context) { controller.send(tv.id, command) } }
         Unit
@@ -248,7 +265,7 @@ private fun Controls(controller: RemoteController, tv: RemoteDevice, devices: Li
                 if (playback.subtitles.isNotEmpty() && RemoteType.SUBTITLE in tv.can) {
                     TrackButton("Subtitles", playback.subtitles, "Off") { act(RemoteCommand(RemoteType.SUBTITLE, trackId = it)) }
                 }
-                if (tv.movable) MoveButton(tv, playback, devices, scope, onMoved)
+                if (tv.movable) MoveButton(tv, playback, devices, page, onMoved)
             }
         }
     }
@@ -376,7 +393,7 @@ private fun TrackButton(label: String, tracks: List<RemoteTrack>, off: String?, 
 }
 
 @Composable
-private fun MoveButton(tv: RemoteDevice, playback: RemotePlayback, devices: List<RemoteDevice>, screen: CoroutineScope, onMoved: (Long) -> Unit) {
+private fun MoveButton(tv: RemoteDevice, playback: RemotePlayback, devices: List<RemoteDevice>, page: () -> CoroutineScope, onMoved: (Long) -> Unit) {
     val context = LocalContext.current
     val move = context.graph.moveFromTv
     var open by remember { mutableStateOf(false) }
@@ -389,7 +406,7 @@ private fun MoveButton(tv: RemoteDevice, playback: RemotePlayback, devices: List
         if (to != null) {
             move.toTv(tv, playback.id, to) { onMoved(to.id) }
         } else {
-            move.toPhone(screen, tv, playback.id) { now, at -> now.item?.let { VideoPlayerActivity.playFromTv(context, it, at, tv.id, now.id) } }
+            move.toPhone(page(), tv, playback.id) { now, at -> now.item?.let { VideoPlayerActivity.playFromTv(context, it, at, tv.id, now.id) } }
         }
     }
 }

@@ -184,13 +184,16 @@ class VideoPlayerActivity : ComponentActivity() {
         mode = intent.getStringExtra(EXTRA_MODE) ?: MODE_ITEM
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, mode != MODE_DLNA).build()
         player.addListener(listener)
-        handOver = intent.getStringExtra(EXTRA_TV_PLAYBACK)?.let { playbackId ->
-            HandOver(RemoteController(app.api), app.appScope, intent.getLongExtra(EXTRA_TV, 0), playbackId) { say(applicationContext, it) }
-        }
+        handOver = intent.getStringExtra(EXTRA_TV_PLAYBACK)?.let { app.moveFromTv.phoneOpens(intent.getLongExtra(EXTRA_TV, 0), it) }
         title = intent.getStringExtra(EXTRA_TITLE).orEmpty()
         setContent { VcrxTheme { Screen() } }
         // An error ends the film without a word from the player when its stream never opened.
-        lifecycleScope.launch { snapshotFlow { error }.collect { updatePipParams() } }
+        lifecycleScope.launch {
+            snapshotFlow { error }.collect {
+                updatePipParams()
+                if (it != null) handOver?.left()
+            }
+        }
         start()
     }
 
@@ -553,7 +556,6 @@ class VideoPlayerActivity : ComponentActivity() {
         }
     }
 
-    /** Every way out of the player but a kill by Android comes through here. */
     override fun finish() {
         handOver?.left()
         super.finish()
@@ -608,6 +610,7 @@ class VideoPlayerActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        handOver?.left() // Android closed it
         ticker?.cancel()
         if (mode == MODE_DOWNLOAD) {
             recordOffline(ended = false)

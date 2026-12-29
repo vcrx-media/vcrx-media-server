@@ -10,20 +10,23 @@ import kotlinx.coroutines.launch
 /**
  * A title that moves here from the TV [tv]. The TV stops once the title plays
  * here. Leaving before that leaves the TV playing. The stop is sent in [scope],
- * which outlives the player.
+ * which outlives the player. [ended] runs once: the TV was told, or is left alone.
  */
 class HandOver(
     private val controller: RemoteController,
     private val scope: CoroutineScope,
     private val tv: Long,
     private val playbackId: String,
-    private val say: (String) -> Unit,
+    private val say: (String?) -> Unit,
+    private val ended: (HandOver) -> Unit = {},
 ) {
     private var over = false
 
     /** The player is closing. It can still start to play until it is gone. */
     fun left() {
+        if (over) return
         over = true
+        ended(this)
     }
 
     fun plays() {
@@ -39,6 +42,6 @@ class HandOver(
                 if (e is ApiException.Http && e.code == "playback_ended") return@launch
                 say("The TV could not be stopped. It may still be playing.")
             }
-        }
+        }.invokeOnCompletion { ended(this) }
     }
 }
