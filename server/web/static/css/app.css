@@ -865,6 +865,75 @@ kbd {
   .live-now, .live-next { display: none; }
 }
 
+/* The guide: one box scrolls both ways; the channels stick to its left edge and the times to its top. */
+.guide-page { display: flex; flex-direction: column; height: calc(100dvh - var(--topbar-h) - var(--safe-top) - 24px - var(--tabbar-h) - var(--tabbar-safe, 0px) - var(--guide-under, 24px)); min-height: 420px; }
+.guide-page .toolbar { margin-bottom: 12px; gap: 8px; }
+.guide-groups { display: flex; flex: none; gap: 8px; overflow-x: auto; scrollbar-width: none; padding: 3px; margin: 0 -3px 12px; }
+.guide-group { flex: none; height: var(--control-sm); padding: 0 14px; border: 0; border-radius: var(--r-pill); background: var(--surface-2); color: inherit; font-size: 14px; cursor: pointer; }
+.guide-group:hover { background: var(--surface-3); }
+.guide-group[aria-checked=true] { background: var(--text); color: #000; }
+.guide-group:focus-visible { outline: 0; box-shadow: var(--ring-focus); }
+.guide-info { flex: none; height: 124px; overflow: hidden; }
+.guide-info h2, .guide-details h2 { font-size: var(--fs-h2); margin: 2px 0 4px; }
+.guide-info h2, .guide-info .muted { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.guide-info p, .guide-details p { margin: 0 0 6px; font-size: 14px; }
+.guide-info .guide-about { max-width: 90ch; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.guide-on { color: var(--accent-soft); font-size: var(--fs-meta); font-weight: 600; }
+.guide-failed { flex: none; margin: 0 0 8px; font-size: var(--fs-meta); }
+.guide-failed:empty { display: none; }
+.guide-grid {
+  --guide-slot: 210px; --guide-row: 52px; --guide-col: 208px; --guide-head: 32px;
+  position: relative; flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; outline: 0; border-top: 1px solid var(--line);
+}
+.guide-head { position: sticky; top: 0; z-index: 5; height: var(--guide-head); background: var(--bg); font-size: var(--fs-meta); color: var(--muted); line-height: var(--guide-head); }
+.guide-corner { position: sticky; left: 0; z-index: 1; width: var(--guide-col); height: 100%; padding-left: 8px; background: var(--bg); color: var(--text); font-weight: 600; }
+.guide-ticks span { position: absolute; top: 0; padding-left: 8px; border-left: 1px solid var(--line); white-space: nowrap; }
+.guide-ticks b { color: var(--text); font-weight: 600; }
+.guide-body { position: relative; }
+.guide-row { position: absolute; left: 0; width: 100%; height: var(--guide-row); }
+.guide-channel {
+  position: sticky; left: 0; z-index: 4; display: flex; align-items: center; gap: 10px; width: var(--guide-col); height: 100%; padding: 0 10px 0 8px;
+  background: var(--bg); color: inherit; font-size: 14px; text-decoration: none;
+}
+.guide-channel:hover { background: var(--surface); }
+.guide-channel img { flex: none; width: 48px; height: 27px; object-fit: contain; }
+.guide-num { flex: none; color: var(--accent-soft); font-family: Rajdhani, sans-serif; font-weight: 700; font-size: 16px; }
+.guide-num:empty { display: none; }
+.guide-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* overflow: clip, not hidden, so the title inside can stick to the screen's edge. */
+.guide-cell {
+  position: absolute; top: 0; height: 100%; overflow: clip; border: 1px solid var(--bg); border-radius: var(--r-chip); background-clip: padding-box;
+  font-size: 14px; line-height: calc(var(--guide-row) - 2px); cursor: default;
+}
+/* Over the now line and the marker, so neither crosses the words. */
+.guide-cell span { position: sticky; z-index: 3; left: var(--guide-col); display: inline-block; max-width: 100%; padding: 0 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: top; }
+.guide-cell.programme { background-color: var(--surface-2); cursor: pointer; }
+.guide-cell.programme:hover { background-color: var(--surface-3); }
+.guide-cell.gap, .guide-cell.failed { background-color: var(--surface); color: var(--faint); }
+.guide-cell.failed { cursor: pointer; }
+.guide-cell.early span::before { content: "‹ "; }
+.guide-now { position: absolute; z-index: 2; top: 0; bottom: 0; width: 2px; background: rgba(255,255,255,.7); pointer-events: none; }
+.guide-marker { position: absolute; z-index: 1; height: var(--guide-row); border-radius: var(--r-chip); pointer-events: none; visibility: hidden; }
+.guide-marker[hidden] { display: none; }
+.guide-grid:focus .guide-marker { visibility: visible; background: rgba(0,143,17,.22); box-shadow: inset 0 0 0 2px var(--accent); }
+.guide-details { width: min(520px, calc(100vw - 32px)); padding: 24px; border: 0; border-radius: var(--r-panel); background: var(--surface); color: inherit; }
+.guide-details::backdrop { background: rgba(0,0,0,.7); }
+.guide-details .actions { margin-top: 18px; }
+@media (max-width: 720px) {
+  .guide-page { --guide-under: 12px; min-height: 300px; }
+  /* Choosing a programme shows its details; the room goes to the grid. */
+  .guide-info { display: none; }
+  /* Back, in the top bar, leads to the channels. */
+  .guide-page .toolbar a { display: none; }
+  .guide-grid { --guide-slot: 132px; --guide-row: 56px; --guide-col: 92px; margin: 0 calc(-1 * var(--pad)); }
+  .guide-channel { flex-direction: column; align-items: flex-start; justify-content: center; gap: 1px; padding: 0 6px 0 var(--pad); font-size: 12px; }
+  .guide-channel img { width: 40px; height: 22px; }
+  .guide-channel img + .guide-num { display: none; }
+  .guide-num { font-size: 14px; }
+  .guide-name { max-width: 100%; }
+  .guide-corner { padding-left: var(--pad); }
+}
+
 /* ---- Phones and the installed app (docs/plans/2026-11-01-web-mobile-pwa.md) ---- */
 
 /* Back, in the top bar: shown on a phone and in the installed app, which has

@@ -47,6 +47,7 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { guideChecks } from "./smoke-guide.mjs";
 
 const base = (process.argv[2] || "http://127.0.0.1:3751").replace(/\/$/, "");
 const peer = (process.env.VCRX_SMOKE_PEER || "").replace(/\/$/, "");
@@ -1390,6 +1391,9 @@ async function main() {
     if (!del.ok) fail("subtitles delete", del.why);
   }
   await dlnaSettings(s, evaluate);
+  exceptions = [];
+  await guideChecks({ s, base, evaluate, press, fail, net, exceptions: () => exceptions,
+    onEvent: (fn) => listeners.push((m) => { if (m.sessionId === sessionId) fn(m); }) });
   await profilePicker(s, evaluate, () => exceptions, (v) => { exceptions = v; });
   await inviteLoop(s, evaluate, () => exceptions, (v) => { exceptions = v; });
   await invitedListening(s, evaluate, ids);
