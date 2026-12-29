@@ -78,11 +78,14 @@ private struct TopBar: View {
             .accessibilityLabel("Subtitles")
             .accessibilityIdentifier("subtitles")
             if model.audios.count > 1 {
-                Menu("Audio", systemImage: "waveform") {
+                Menu {
                     ForEach(model.audios) { choice in
                         Button(choice.name, systemImage: choice.id == model.audio ? "checkmark" : "") { model.chooseAudio(choice.id) }
                     }
+                } label: {
+                    Sign("waveform")
                 }
+                .accessibilityLabel("Audio")
                 .accessibilityIdentifier("audio")
             }
         }
@@ -90,8 +93,6 @@ private struct TopBar: View {
     }
 }
 
-<<<<<<< HEAD
-=======
 /// A sign to tap. Its whole square takes the touch. Without that only the drawn
 /// lines do: a tap between the two bars of the pause sign did nothing, and on an
 /// iPad neither did a tap on the thin X that closes the player.
@@ -110,22 +111,6 @@ private struct Sign: View {
     }
 }
 
-private struct SubtitleLine: View {
-    let model: FilmPlayer
-
-    var body: some View {
-        if !model.line.isEmpty {
-            Text(model.line)
-                .font(.title3).multilineTextAlignment(.center)
-                .padding(.horizontal, 8).padding(.vertical, 2)
-                .background(.black.opacity(0.7))
-                .accessibilityIdentifier("subtitle")
-        }
-        if !model.subtitleProblem.isEmpty { Text(model.subtitleProblem).font(.caption) }
-    }
-}
-
->>>>>>> 222b8a6b294a39de88b4a0e03b098b706d9a3eaa
 private struct Controls: View {
     let model: FilmPlayer
     @State private var dragged: Double?
