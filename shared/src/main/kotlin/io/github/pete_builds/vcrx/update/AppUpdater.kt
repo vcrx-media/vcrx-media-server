@@ -55,6 +55,9 @@ sealed interface InstallStep {
 
     /** An install is under way, so nothing else may start. */
     val busy: Boolean get() = this is Downloading || this == Preparing || this == Handed
+
+    /** The screens offer Cancel: Android may never answer, neither before its question nor after it. */
+    val canCancel: Boolean get() = this == Preparing || this == Handed
 }
 
 /** What the server said, for the update screen. */
@@ -180,7 +183,7 @@ class AppUpdater(
         if (gone || (steps.value.busy && steps.value != InstallStep.Handed)) cancel()
     }
 
-    /** Ends an install, for a question that Android did not show or that was lost. */
+    /** Ends an install, for an Android that does not answer, or a question that was lost. */
     fun cancel() {
         installing?.cancel()
         steps.value = InstallStep.Idle

@@ -59,7 +59,7 @@ fun UpdateSection() {
             QuietButton("Install ${offer.file.version}", onClick = { updater.install(offer.file) }, enabled = !step.busy)
         }
         stepText(step, byHand)?.let { Text(it) }
-        if (step == InstallStep.Handed) QuietButton("Cancel", onClick = updater::cancel)
+        if (step.canCancel) QuietButton("Cancel", onClick = updater::cancel)
         if (step == InstallStep.NeedsPermission && !byHand) {
             QuietButton("Open Android's page", onClick = { byHand = !AndroidInstaller.openPermission(context) })
         }

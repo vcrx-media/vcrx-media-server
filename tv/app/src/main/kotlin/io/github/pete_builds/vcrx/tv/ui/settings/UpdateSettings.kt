@@ -43,7 +43,7 @@ internal fun UpdateSettings() {
                 SettingRow("Install ${file.version}", null, "Downloads it from your server. Android asks before it installs.", onClick = { updater.install(file) }, enabled = !step.busy)
             }
             stepText(step, byHand)?.let { text -> item(key = "step") { FactRow("Update", text) } }
-            if (step == InstallStep.Handed) item(key = "cancel") { SettingRow("Cancel", null, "Ends this update. Nothing is installed.", onClick = updater::cancel) }
+            if (step.canCancel) item(key = "cancel") { SettingRow("Cancel", null, "Ends this update. Nothing is installed.", onClick = updater::cancel) }
             if (step == InstallStep.NeedsPermission && !byHand) {
                 item(key = "permission") {
                     SettingRow("Open Android's page", null, "Allow VCRX to install apps.", onClick = { byHand = !AndroidInstaller.openPermission(context) })

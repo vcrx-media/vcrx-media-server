@@ -307,6 +307,26 @@ class AppUpdaterTest {
     }
 
     @Test
+    fun anAndroidThatNeverAnswersCanBeCancelledAndInstallWorksAgain() = runBlocking {
+        val committed = CompletableDeferred<(InstallReply) -> Unit>()
+        installer.android = { committed.complete(it) }
+        val updater = offering(this)
+        updater.install(file)
+        val late = committed.await()
+        assertTrue("no way out of ${updater.step.value}", updater.step.value.canCancel)
+        updater.cancel()
+        settled(this)
+        assertEquals(1, installer.closed)
+        assertEquals(InstallStep.Idle, updater.step.value)
+        // The answer comes after all, too late to open anything.
+        late(InstallReply.Question { error("a question opened after Cancel") })
+        installer.android = { it(InstallReply.Question {}) }
+        updater.install(file)
+        withTimeout(20_000) { updater.step.first { it == InstallStep.Handed } }
+        updater.cancel()
+    }
+
+    @Test
     fun aSessionAndroidRefusesIsSaid() {
         installer.refuses = SecurityException("a rule on this device")
         assertEquals(InstallStep.Stopped(installFailure(PackageInstaller.STATUS_FAILURE_BLOCKED, null)!!), pressed())
