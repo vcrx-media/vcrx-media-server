@@ -64,8 +64,8 @@ import kotlinx.coroutines.launch
 private const val FRIENDS_AGAIN_MS = 5_000L
 
 class HomeViewModel(private val graph: AppGraph) : ViewModel() {
-    var state by mutableStateOf<LoadState<List<HomeRow>>>(LoadState.Loading)
-        private set
+    private val shown = ShownRows()
+    val state: LoadState<List<HomeRow>> get() = shown.state
     private var loadedAt = 0L
 
     /** The hero's title: the day's featured one, then whichever card has focus. */
@@ -155,18 +155,18 @@ class HomeViewModel(private val graph: AppGraph) : ViewModel() {
 
     /** [quiet] keeps the current rows on screen and on failure, for refreshes after playback. */
     fun load(quiet: Boolean = false) {
-        if (!quiet) state = LoadState.Loading
+        if (!quiet) shown.loading()
         loadFriends()
         viewModelScope.launch {
-            state = try {
-                LoadState.Ready(HomeRows.toShow(graph.api.home(), (state as? LoadState.Ready)?.value.orEmpty())).also {
-                    loadedAt = SystemClock.elapsedRealtime()
-                    // Played since? Details come again, for resume points.
-                    details.clear()
-                    feature(it.value)
-                }
+            try {
+                val rows = HomeRows.toShow(graph.api.home())
+                loadedAt = SystemClock.elapsedRealtime()
+                // Played since? Details come again, for resume points.
+                details.clear()
+                feature(rows)
+                shown.show(rows)
             } catch (e: ApiException) {
-                if (quiet && state is LoadState.Ready) state else LoadState.Failed(e)
+                shown.failed(e, quiet)
             }
         }
     }

@@ -47,7 +47,7 @@ Compose draws a screen again by running the functions whose data changed. When a
 
 These were wrong until 2026-12-29 and are fixed. Every answer from the server is decoded into new objects, and Compose compares a title by its object, so each answer redrew every card: now `keeping` puts back the objects of the titles that did not change. It is used for Home and a library's rows on the TV, and for search on the phone. On the TV, a Home card also held its whole row, Home's list of rows was built again on each press, and one new favorite redrew the whole IPTV lineup.
 
-Elsewhere a list starts from nothing when it loads again, so all its cards are new: Home and a library on the phone, and a poster grid in a new order or a search on the TV.
+Elsewhere a list starts from nothing when it loads again, so all its cards are new: Home and a library on the phone, and a poster grid in a new order or a search on the TV. A season page on the TV does redraw every episode after playback (read in the code, not measured).
 
 A lazy row makes its cards while the screen is measured, which does not happen in these tests: they call the cards one by one, as the row does.
 
@@ -143,6 +143,7 @@ A Macrobenchmark module was considered and left out. It needs a second app to in
 
 ## Not measured
 
+- `scripts/app-perf.sh` has not run on a device yet. How it knows that Home shows was written from the app's code.
 - Any real Google TV or phone: no start time, frame time, D-pad response or memory figure exists yet.
 - How long playback takes to start.
 - Opening the subtitle picker. Its list is made once, when it opens.

@@ -18,6 +18,7 @@ import io.github.pete_builds.vcrx.tv.settings.HomeLayout
 import io.github.pete_builds.vcrx.tv.settings.HomePrefs
 import io.github.pete_builds.vcrx.tv.ui.components.CardShape
 import io.github.pete_builds.vcrx.tv.ui.components.ItemCard
+import io.github.pete_builds.vcrx.tv.ui.components.LoadState
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -29,7 +30,8 @@ import org.junit.Test
 @OptIn(ExperimentalFoundationApi::class)
 class HomeRecompositionTest {
     private val tapes = List(12) { Item(id = it + 1L, kind = "movie", title = "Tape ${it + 1}", genres = listOf("Drama"), runtimeMs = 6_000_000) }
-    private var shown by mutableStateOf(answer(tapes))
+    private val shown = ShownRows().apply { show(answer(tapes)) }
+    private val row get() = (shown.state as LoadState.Ready).value.single()
     private var hero by mutableStateOf<Item?>(tapes[0])
     private val focus = BrowseFocus().apply { toContent = false }
 
@@ -39,9 +41,9 @@ class HomeRecompositionTest {
         return ApiJson.decodeFromString<HomeResponse>(sent).rows
     }
 
-    /** As the view model does after playback. */
+    /** As the view models of Home and of a library do after playback. */
     private fun refresh(change: (Item) -> Item = { it }) {
-        shown = HomeRows.toShow(answer(shown.single().items.map(change)), shown)
+        shown.show(HomeRows.toShow(answer(row.items.map(change))))
     }
 
     private fun watch(id: Long, watch: WatchState) = refresh { if (it.id == id) it.copy(watch = watch) else it }
@@ -55,7 +57,7 @@ class HomeRecompositionTest {
 
     @Test
     fun aHomeRowRedrawsOnlyTheCardThatChanged() = countInBrowse({
-        val row = shown.single()
+        val row = row
         row.items.forEachIndexed { i, item -> key(item.id) { HomeCard(row.id, item, CardShape.Poster, focus, i == 0, {}, testActions) } }
     }) {
         assertEquals(listOf(1, 1, 0), cardsDrawn())
@@ -63,7 +65,7 @@ class HomeRecompositionTest {
 
     @Test
     fun controlACardThatHoldsItsRowIsRedrawnWithEveryOther() = countInBrowse({
-        val row = shown.single()
+        val row = row
         row.items.forEach { item -> key(item.id) { ItemCard(item, onClick = { focus.restoreRowId = row.id }) } }
     }) {
         assertEquals(listOf(12, 12, 0), cardsDrawn())
@@ -71,12 +73,14 @@ class HomeRecompositionTest {
 
     /** The control: the answer as it is decoded, with none of the objects on screen kept. */
     @Test
-    fun controlNewObjectsForTheSameTitlesRedrawEveryCard() = countInBrowse({
-        val row = shown.single()
-        row.items.forEachIndexed { i, item -> key(item.id) { HomeCard(row.id, item, CardShape.Poster, focus, i == 0, {}, testActions) } }
-    }) {
-        val watched = tapes.map { if (it.id == 5L) it.copy(watch = WatchState(played = true)) else it }
-        assertEquals(12, during { shown = answer(watched) }["ItemCard"])
+    fun controlNewObjectsForTheSameTitlesRedrawEveryCard() {
+        var rows by mutableStateOf(answer(tapes))
+        countInBrowse({
+            val row = rows.single()
+            row.items.forEachIndexed { i, item -> key(item.id) { HomeCard(row.id, item, CardShape.Poster, focus, i == 0, {}, testActions) } }
+        }) {
+            assertEquals(12, during { rows = answer(tapes.map { if (it.id == 5L) it.copy(watch = WatchState(played = true)) else it }) }["ItemCard"])
+        }
     }
 
     @Test

@@ -31,7 +31,7 @@ class HomeRowsTest {
 
     @Test
     fun drawsEveryRowInTheServersOrder() {
-        val rows = HomeRows.toShow(ApiJson.decodeFromString(HomeResponse.serializer(), body).rows, emptyList())
+        val rows = HomeRows.toShow(ApiJson.decodeFromString(HomeResponse.serializer(), body).rows)
         assertEquals(
             listOf("continue_watching", "seasonal:halloween", "row_from_the_future", "recently_added_tv:2", "episodes"),
             rows.map { it.id },
@@ -45,7 +45,7 @@ class HomeRowsTest {
 
     @Test
     fun cardShapeFollowsTheItems() {
-        val rows = HomeRows.toShow(ApiJson.decodeFromString(HomeResponse.serializer(), body).rows, emptyList()).associateBy { it.id }
+        val rows = HomeRows.toShow(ApiJson.decodeFromString(HomeResponse.serializer(), body).rows).associateBy { it.id }
         assertTrue(HomeRows.wide(rows.getValue("continue_watching")))
         assertTrue(HomeRows.wide(rows.getValue("episodes")))
         assertFalse(HomeRows.wide(rows.getValue("seasonal:halloween")))
