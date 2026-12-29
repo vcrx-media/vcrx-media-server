@@ -560,6 +560,9 @@ func serve() error {
 	}
 	// On the way out, the apps' caches are told the server has gone.
 	defer srv.MDNS.Stop()
+	if srv.Updates, err = startUpdates(ctx, a, version); err != nil {
+		return err
+	}
 	// A finished scan may have changed what DLNA lists; clients are told
 	// through SystemUpdateID on their next Browse.
 	finished := scanner.OnFinished
