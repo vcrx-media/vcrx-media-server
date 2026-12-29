@@ -545,16 +545,16 @@ func TestPicksQueryCount(t *testing.T) {
 	}
 	f.watched(f.friendID, f.ids["Film 7"], 60*day)
 	ctx := context.Background()
-	counted := f.countRankings()
+	rec := f.record()
 	if _, err := f.c.Picks(ctx, f.friend, f.friendID, nil, PicksQuery{}); err != nil {
 		t.Fatal(err)
 	}
-	counted.queries.Store(0)
-	counted.rankings.Store(0)
-	if _, err := f.c.Picks(ctx, f.friend, f.friendID, nil, PicksQuery{Mood: "funny", Seen: "unwatched"}); err != nil {
-		t.Fatal(err)
-	}
-	if n, r := counted.queries.Load(), counted.rankings.Load(); n > 12 || r > 0 {
+	run := rec.During(func() {
+		if _, err := f.c.Picks(ctx, f.friend, f.friendID, nil, PicksQuery{Mood: "funny", Seen: "unwatched"}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if n, r := len(run), rankings(run); n == 0 || n > 12 || r > 0 {
 		t.Errorf("a second press took %d queries and ranked %d times, want at most 12 and none", n, r)
 	}
 }

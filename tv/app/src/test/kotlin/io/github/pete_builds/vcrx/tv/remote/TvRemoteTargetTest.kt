@@ -1,0 +1,243 @@
+package io.github.pete_builds.vcrx.tv.remote
+
+import io.github.pete_builds.vcrx.net.Item
+import io.github.pete_builds.vcrx.player.SkipAction
+import io.github.pete_builds.vcrx.remote.RemoteCommand
+import io.github.pete_builds.vcrx.remote.RemoteType
+import io.github.pete_builds.vcrx.remote.RemoteVolume
+import io.github.pete_builds.vcrx.tv.player.FakeRemote
+import io.github.pete_builds.vcrx.tv.player.Phase
+import io.github.pete_builds.vcrx.tv.player.PlaybackRemote
+import io.github.pete_builds.vcrx.tv.player.TrackKind
+import io.github.pete_builds.vcrx.tv.player.TrackOption
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class TvRemoteTargetTest {
+    private val playing = MutableStateFlow<PlaybackRemote?>(null)
+    private val done = mutableListOf<String>()
+
+    private val screen = object : TvScreen {
+        override var inside = true
+        override var volume: RemoteVolume? = null
+        var ticket = 0L
+        override suspend fun titleOf(itemId: Long) = if (itemId == HIDDEN) null else "Title $itemId"
+        override fun play(itemId: Long, title: String, positionMs: Long?, ticket: Long) {
+            this.ticket = ticket
+            done += "play $title at $positionMs"
+        }
+        override fun key(key: String) { done += "key $key" }
+        override fun home() { done += "home" }
+        override fun search(text: String) { done += "search $text" }
+        override fun setVolume(level: Int?, muted: Boolean?) { done += "volume $level $muted" }
+    }
+    private val target = TvRemoteTarget(playing, screen)
+
+    private fun send(type: String, change: RemoteCommand.() -> RemoteCommand = { this }) = target.obey(RemoteCommand(type).change())
+
+    private val intro = SkipAction("intro", "Skip Intro", 90_000, playsNext = false, auto = false)
+
+    @Test
+    fun withNothingPlayingItOffersTitlesSearchAndKeys() {
+        assertEquals(listOf("key", "open", "text"), target.status().can)
+        assertNull(target.status().playback)
+        screen.volume = RemoteVolume(40)
+        assertTrue("volume" in target.status().can)
+    }
+
+    /** "Who's watching?" and sign-in: a phone may press keys there, and never go past them. */
+    @Test
+    fun outsideBrowseOnlyKeysWork() = runTest {
+        screen.inside = false
+        assertEquals(listOf("key"), target.status().can)
+        send(RemoteType.TEXT) { copy(text = "harbor") }
+        send(RemoteType.KEY) { copy(key = "home") }
+        assertFalse(target.open(7, null))
+        assertEquals(emptyList<String>(), done)
+        send(RemoteType.KEY) { copy(key = "down") }
+        assertEquals(listOf("key down"), done)
+    }
+
+    @Test
+    fun aFilmIsReportedWithWhatItTakesNow() {
+        val film = FakeRemote().apply { positionMs = 5_000 }
+        playing.value = film
+        val status = target.status()
+        assertEquals(listOf("key", "open", "stop", "play", "pause", "seek", "seek_by"), status.can)
+        assertEquals("s1", status.playback?.sessionId)
+        assertEquals("playing", status.playback?.state)
+        assertEquals(5_000L, status.playback?.positionMs)
+        film.isPlaying = false
+        assertEquals("paused", target.status().playback?.state)
+        film.buffering = true
+        assertEquals("buffering", target.status().playback?.state)
+        film.nextEpisode = Item(id = 8, kind = "episode", title = "Two")
+        film.skipAction = intro
+        assertTrue(target.status().can.containsAll(listOf("next", "skip")))
+        assertEquals("intro", target.status().playback?.skip)
+        film.phase = Phase.Failed("No", unreachable = false)
+        assertFalse(target.status().can.any { it in listOf("play", "pause", "seek", "seek_by") })
+    }
+
+    @Test
+    fun eachPlaybackHasAnIdOfItsOwn() {
+        playing.value = FakeRemote()
+        val first = target.playbackId
+        assertEquals(first, target.status().playback?.id)
+        playing.value = FakeRemote()
+        assertNotEquals(first, target.playbackId)
+        playing.value = null
+        assertNull(target.playbackId)
+    }
+
+    @Test
+    fun commandsReachTheFilm() {
+        val film = FakeRemote()
+        playing.value = film
+        send(RemoteType.PAUSE)
+        send(RemoteType.PLAY)
+        send(RemoteType.SEEK) { copy(positionMs = 9_000) }
+        send(RemoteType.SEEK_BY) { copy(offsetMs = -10_000) }
+        send(RemoteType.NEXT)
+        send(RemoteType.STOP)
+        assertEquals(listOf("pause", "play", "seek 9000", "skip -10000", "next", "stop"), film.calls)
+    }
+
+    @Test
+    fun aFilmIsNotLeftForASearchButIsForHome() {
+        val film = FakeRemote()
+        playing.value = film
+        send(RemoteType.TEXT) { copy(text = "harbor") }
+        assertEquals(emptyList<String>(), done + film.calls)
+        send(RemoteType.KEY) { copy(key = "home") }
+        assertEquals(listOf("home", "stop"), done + film.calls)
+    }
+
+    /** The phone pressed what it was last shown, so that is what the player is asked for; it compares the rest. */
+    @Test
+    fun skipSendsTheButtonThePhoneSaw() {
+        val film = FakeRemote().apply { skipAction = intro }
+        playing.value = film
+        target.status()
+        film.skipAction = SkipAction("credits", "Skip Credits", 500_000, playsNext = false, auto = false)
+        target.read()
+        send(RemoteType.SKIP)
+        assertEquals(listOf("marker Skip Intro"), film.calls)
+    }
+
+    @Test
+    fun creditsThatLeadToTheNextEpisodeAreNotASkip() {
+        playing.value = FakeRemote().apply { skipAction = SkipAction("credits", "Next Episode", 600_000, playsNext = true, auto = false) }
+        assertEquals("", target.status().playback?.skip)
+        assertFalse("skip" in target.status().can)
+    }
+
+    @Test
+    fun tracksAreChosenByWhatThePhoneWasShown() {
+        val chosen = mutableListOf<String>()
+        fun option(label: String, supported: Boolean = true) = TrackOption(label, selected = false, supported) { chosen += label }
+        val film = FakeRemote()
+        film.options[TrackKind.Audio] = listOf(option("English"), option("Commentary"), option("Odd", supported = false))
+        film.options[TrackKind.Subtitles] = listOf(option("Off"), option("English subtitles"))
+        playing.value = film
+        val shown = target.status().playback!!
+        assertEquals(listOf("English", "Commentary"), shown.audio.map { it.label })
+        assertEquals(listOf("English subtitles"), shown.subtitles.map { it.label })
+        send(RemoteType.AUDIO) { copy(trackId = shown.audio[1].id) }
+        send(RemoteType.SUBTITLE) { copy(trackId = shown.subtitles[0].id) }
+        send(RemoteType.SUBTITLE) { copy(trackId = "") }
+        assertEquals(listOf("Commentary", "English subtitles", "Off"), chosen)
+        // Another list by the time the press arrives: nothing, rather than another track.
+        film.options[TrackKind.Audio] = listOf(option("English"), option("French"))
+        send(RemoteType.AUDIO) { copy(trackId = shown.audio[1].id) }
+        assertEquals(3, chosen.size)
+    }
+
+    private fun TestScope.opening(itemId: Long = 7, positionMs: Long? = 60_000) = async { target.open(itemId, positionMs) }.also { runCurrent() }
+
+    @Test
+    fun aSentTitleCountsOnceItsPictureMoves() = runTest {
+        val before = FakeRemote()
+        playing.value = before
+        val opening = opening()
+        assertEquals(listOf("stop"), before.calls)
+        assertEquals(listOf("play Title 7 at 60000"), done)
+        assertTrue(target.awaits(screen.ticket))
+        val film = FakeRemote(Phase.Starting).apply { isPlaying = false }
+        playing.value = film
+        advanceTimeBy(500)
+        film.phase = Phase.Playing
+        advanceTimeBy(500)
+        assertFalse(opening.isCompleted)
+        film.isPlaying = true
+        advanceTimeBy(500)
+        assertTrue(opening.await())
+        assertEquals(emptyList<String>(), film.calls)
+    }
+
+    @Test
+    fun aTitleThatCannotPlayAnswersNo() = runTest {
+        assertFalse(target.open(HIDDEN, null))
+        assertEquals(emptyList<String>(), done)
+        val refused = opening()
+        val film = FakeRemote(Phase.Refused("Not on this TV"))
+        playing.value = film
+        advanceTimeBy(500)
+        assertFalse(refused.await())
+        assertEquals("the reason stays on the TV", emptyList<String>(), film.calls)
+        val closed = opening()
+        playing.value = FakeRemote(Phase.Starting)
+        advanceTimeBy(500)
+        playing.value = null
+        advanceTimeBy(500)
+        assertFalse(closed.await())
+    }
+
+    @Test
+    fun aTitleWhoseTimeIsUpDoesNotStart() = runTest {
+        val slow = opening()
+        slow.cancel()
+        runCurrent()
+        assertFalse("a player still on its way must not open", target.awaits(screen.ticket))
+        val opening = opening()
+        val film = FakeRemote(Phase.Starting)
+        playing.value = film
+        advanceTimeBy(500)
+        opening.cancel()
+        runCurrent()
+        assertEquals(listOf("stop"), film.calls)
+        assertFalse(target.awaits(0))
+    }
+
+    @Test
+    fun onlyAChangeIsWorthTelling() {
+        val film = FakeRemote().apply { positionMs = 10_000 }
+        playing.value = film
+        val last = target.read()
+        film.positionMs = 10_500
+        assertFalse("playing on", TvRemoteTarget.changed(last, target.read(), 500))
+        film.positionMs = 90_000
+        assertTrue("moved", TvRemoteTarget.changed(last, target.read(), 500))
+        film.positionMs = 10_500
+        film.isPlaying = false
+        assertTrue("paused", TvRemoteTarget.changed(last, target.read(), 500))
+        playing.value = null
+        assertTrue("closed", TvRemoteTarget.changed(last, target.read(), 500))
+    }
+
+    private companion object {
+        const val HIDDEN = 99L
+    }
+}

@@ -26,6 +26,11 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val ticket = intent.getLongExtra(EXTRA_TICKET, 0)
+        if (ticket != 0L && !graph.phoneRemote.awaits(ticket)) {
+            finish()
+            return
+        }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         controller = PlaybackController(
             activity = this,
@@ -45,7 +50,7 @@ class PlayerActivity : ComponentActivity() {
                 PlayerScreen(controller, onExit = controller::stop)
             }
         }
-        controller.start()
+        controller.start(intent.getLongExtra(EXTRA_POSITION, -1).takeIf { it >= 0 })
         // A lent tape that came back mid-film: close the player, and the main
         // screen says "Be kind, rewind."
         lifecycleScope.launch {
@@ -58,17 +63,17 @@ class PlayerActivity : ComponentActivity() {
     // overrides it with a restricted annotation, which lint reports on any override.
     @SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: KeyEvent): Boolean =
-        controller.handleKey(event) || super.dispatchKeyEvent(event)
+        (::controller.isInitialized && controller.handleKey(event)) || super.dispatchKeyEvent(event)
 
     override fun onStop() {
         super.onStop()
         // Home, the input button or the TV sleeping: report the position and end the session.
-        controller.finishPlayback()
+        if (::controller.isInitialized) controller.finishPlayback()
         if (!isFinishing) finish()
     }
 
     override fun onDestroy() {
-        controller.finishPlayback()
+        if (::controller.isInitialized) controller.finishPlayback()
         super.onDestroy()
     }
 
@@ -82,6 +87,8 @@ class PlayerActivity : ComponentActivity() {
         private const val EXTRA_DLNA_MIME = "dlna_mime"
         private const val EXTRA_PEER_ID = "peer_id"
         private const val EXTRA_PEER_NAME = "peer_name"
+        private const val EXTRA_POSITION = "position_ms"
+        private const val EXTRA_TICKET = "ticket"
 
         fun intent(context: Context, itemId: Long, versionId: Long?, start: StartRequest, title: String): Intent =
             Intent(context, PlayerActivity::class.java)
@@ -89,6 +96,15 @@ class PlayerActivity : ComponentActivity() {
                 .putExtra(EXTRA_VERSION_ID, versionId ?: -1L)
                 .putExtra(EXTRA_START, start.name)
                 .putExtra(EXTRA_TITLE, title)
+
+        /**
+         * Plays a title a phone sent, from [positionMs], or from where this profile left it.
+         * It asks nothing first, and does not open once the phone has given up on [ticket].
+         */
+        fun sentIntent(context: Context, itemId: Long, title: String, positionMs: Long?, ticket: Long): Intent =
+            intent(context, itemId, null, StartRequest.Resume, title)
+                .putExtra(EXTRA_POSITION, positionMs ?: -1L)
+                .putExtra(EXTRA_TICKET, ticket)
 
         /** Plays a friend's title, streamed from their server through this one. */
         fun friendIntent(context: Context, friend: Friend, itemId: Long, versionId: Long?, title: String): Intent =

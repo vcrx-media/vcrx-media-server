@@ -22,6 +22,9 @@ interface PlaybackRemote {
     val friend: Friend?
     val title: String
 
+    /** The playback session on this server; null for an extra, a friend's title, a file from the home network, and before it opens. */
+    val sessionId: String?
+
     val phase: Phase
 
     /** The picture is moving: false while paused and while waiting for data. */

@@ -11,6 +11,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -18,6 +19,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
@@ -26,6 +28,8 @@ import androidx.tv.material3.MaterialTheme
 import io.github.pete_builds.vcrx.tv.AppGraph
 import io.github.pete_builds.vcrx.net.ApiException
 import io.github.pete_builds.vcrx.net.Item
+import io.github.pete_builds.vcrx.tv.graph
+import io.github.pete_builds.vcrx.tv.remote.RemoteWant
 import io.github.pete_builds.vcrx.tv.ui.components.EmptyView
 import io.github.pete_builds.vcrx.tv.ui.components.Label
 import io.github.pete_builds.vcrx.tv.ui.components.LoadState
@@ -68,6 +72,14 @@ class SearchViewModel(private val graph: AppGraph) : ViewModel() {
 fun SearchSection(focus: BrowseFocus) {
     val vm = graphViewModel(key = SEARCH) { SearchViewModel(it) }
     val fieldFocus = remember { FocusRequester() }
+    val remote = LocalContext.current.graph.phoneRemote
+    val want by remote.want.collectAsState()
+    LaunchedEffect(want) {
+        (want as? RemoteWant.Search)?.let {
+            vm.onQuery(it.text, immediate = true)
+            remote.want.value = null
+        }
+    }
 
     Column(Modifier.padding(top = 24.dp)) {
         TvTextField(

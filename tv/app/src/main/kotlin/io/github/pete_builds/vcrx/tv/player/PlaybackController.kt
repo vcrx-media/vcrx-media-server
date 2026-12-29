@@ -111,6 +111,7 @@ class PlaybackController(
     val player: ExoPlayer = films.player
 
     private var session: PlaybackSession? = null
+    override val sessionId: String? get() = session?.sessionId?.takeIf { extraId == null && friend == null }
     private var reporter: PlaybackReporter? = null
 
     /** Changes of the picture subtitle drawn in by the server, for the playback on screen. */
