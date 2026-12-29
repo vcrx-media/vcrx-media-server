@@ -236,6 +236,22 @@ func TestRemoteTransferOutlivesThePhone(t *testing.T) {
 	}
 }
 
+// Pairing again spends the TV's code, so the TV must hear of it to show a new one.
+func TestRemoteTVHearsOfAPhoneThatPairsAgain(t *testing.T) {
+	t.Parallel()
+	f := newRemoteFixture(t)
+	tv := f.tv("pete", "Den TV")
+	phone := f.signIn("pete", "Phone")
+	var first, again struct{ Phones []remotePhoneJSON }
+	tv.pair(phone)
+	tv.ev.next("phones", &first)
+	tv.pair(phone)
+	tv.ev.next("phones", &again)
+	if len(again.Phones) != 1 || again.Phones[0].ID != first.Phones[0].ID || again.Phones[0].PairedAt <= first.Phones[0].PairedAt {
+		t.Errorf("the TV was told %+v, then %+v", first, again)
+	}
+}
+
 // A phone that goes without unpairing leaves the TV's list all the same.
 func TestRemoteTVHearsOfPhonesThatAreGone(t *testing.T) {
 	t.Parallel()
