@@ -41,3 +41,12 @@ func TestUpdatesConfig(t *testing.T) {
 		}
 	}
 }
+
+// The server deletes old downloads, so they must never sit in the admin's
+// folder, also when one directory is both config and cache.
+func TestUpdatesFoldersDiffer(t *testing.T) {
+	c := Config{ConfigDir: "/data", CacheDir: "/data"}
+	if c.UpdatesDir() == c.UpdatesCacheDir() {
+		t.Fatalf("both are %s", c.UpdatesDir())
+	}
+}

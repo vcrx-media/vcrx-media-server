@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -139,6 +140,19 @@ func (f *fixture) check() {
 	f.checkIfDue(context.Background())
 }
 
+func (f *fixture) cacheFiles() []string {
+	f.t.Helper()
+	entries, err := os.ReadDir(f.opt.CacheDir)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	return names
+}
+
 var on = Settings{Enabled: true, IntervalHours: 24}
 
 func TestOffContactsNothing(t *testing.T) {
@@ -236,8 +250,8 @@ func TestCheckFindsAndDownloads(t *testing.T) {
 	if f.offered("tv") != "0.7.0-rc.1" || f.Status().Latest.Version != "0.7.0-rc.1" {
 		t.Fatalf("prerelease on: %q", f.offered("tv"))
 	}
-	if _, err := os.Stat(filepath.Join(f.opt.CacheDir, "v0.6.0")); !os.IsNotExist(err) {
-		t.Fatalf("the older download is still there: %v", err)
+	if got := f.cacheFiles(); len(got) != 2 || !strings.Contains(strings.Join(got, " "), "vcrx-tv-v0.7.0-rc.1-") {
+		t.Fatalf("the older downloads are still there: %v", got)
 	}
 	if err := f.Save(context.Background(), on); err != nil {
 		t.Fatal(err)
@@ -342,7 +356,7 @@ func TestFailuresKeepTheLastGoodOffer(t *testing.T) {
 			if !strings.Contains(st.Error, c.want) || f.offered("tv") != "0.6.0" || f.offered("phone") != "0.6.0" || (st.LastChecked != good) != c.answered {
 				t.Fatalf("offered %q, %+v", f.offered("tv"), st)
 			}
-			if parts, _ := filepath.Glob(filepath.Join(f.opt.CacheDir, "*", "*.part")); len(parts) != 0 {
+			if parts, _ := filepath.Glob(filepath.Join(f.opt.CacheDir, "*.part")); len(parts) != 0 {
 				t.Fatalf("left behind: %v", parts)
 			}
 			// It tries again within the hour, not a day later.
@@ -353,6 +367,184 @@ func TestFailuresKeepTheLastGoodOffer(t *testing.T) {
 				t.Fatalf("once GitHub is back: offered %q, %+v", f.offered("tv"), st)
 			}
 		})
+	}
+}
+
+// attach changes what a published release holds: its assets, and the files
+// behind them (nil for one that is gone).
+func (h *host) attach(tag string, assets []string, files map[string][]byte) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, r := range h.releases {
+		if r["tag_name"] == tag {
+			list := []map[string]any{}
+			for _, a := range assets {
+				list = append(list, map[string]any{"name": a, "state": "uploaded"})
+			}
+			r["assets"] = list
+		}
+	}
+	for name, b := range files {
+		if b == nil {
+			delete(h.files, tag+"/"+name)
+			continue
+		}
+		h.files[tag+"/"+name] = b
+	}
+}
+
+// A release job that runs again takes the checksums, or the apps, away for a
+// while. What is offered stays, and never goes back to an older version.
+func TestFilesMissingForAWhile(t *testing.T) {
+	t.Parallel()
+	const tag = "v0.6.0"
+	tv, phone := apkName("tv", tag), apkName("phone", tag)
+	for name, change := range map[string]func(h *host){
+		"no checksum file": func(h *host) { h.attach(tag, []string{tv, phone}, nil) },
+		"no lines for the apps": func(h *host) {
+			h.attach(tag, []string{tv, phone, sumsName}, map[string][]byte{sumsName: []byte(sumLine("other", nil))})
+		},
+		"no apps": func(h *host) { h.attach(tag, []string{sumsName}, nil) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newHost(t)
+			h.publish("v0.5.2", nil, "tv", "phone")
+			h.publish(tag, nil, "tv", "phone")
+			f := newFixture(t, h, on)
+			f.check()
+			change(h)
+			f.check()
+			if st := f.Status(); st.Error != "" || st.AppsPending || f.offered("tv") != "0.6.0" || f.offered("phone") != "0.6.0" {
+				t.Fatalf("offered %q and %q, %+v", f.offered("tv"), f.offered("phone"), st)
+			}
+			// It holds for as long as it takes, a restart included.
+			f.restart()
+			f.check()
+			if a := f.Offer("tv").App; a == nil || a.Version != "0.6.0" {
+				t.Fatalf("a check later: %+v", a)
+			}
+		})
+	}
+}
+
+// An app goes when its release does, and only then.
+func TestOfferEndsWithItsRelease(t *testing.T) {
+	t.Parallel()
+	h := newHost(t)
+	h.publish("v0.5.2", nil, "tv")
+	h.publish("v0.6.0", nil, "tv", "phone")
+	f := newFixture(t, h, on)
+	f.check()
+	// Later releases without apps, more of them than a first search looks
+	// through: the app is still the newest there is.
+	for _, tag := range []string{"v0.6.1", "v0.6.2", "v0.6.3", "v0.6.4"} {
+		h.publish(tag, nil)
+	}
+	f.check()
+	if st := f.Status(); f.offered("tv") != "0.6.0" || f.offered("phone") != "0.6.0" || !st.AppsPending {
+		t.Fatalf("published still: %q and %q", f.offered("tv"), f.offered("phone"))
+	}
+	// A check that fails takes nothing away.
+	h.releases = h.releases[:1]
+	h.override = func(w http.ResponseWriter, _ *http.Request) bool { w.WriteHeader(500); return true }
+	f.check()
+	if f.offered("tv") != "0.6.0" {
+		t.Fatalf("after a failed check: %q", f.offered("tv"))
+	}
+	// Withdrawn: the TV goes back to the release before, the phone has none.
+	h.override = nil
+	f.check()
+	if f.offered("tv") != "0.5.2" || f.offered("phone") != "" {
+		t.Fatalf("withdrawn: %q and %q", f.offered("tv"), f.offered("phone"))
+	}
+	h.releases = nil
+	f.check()
+	if f.offered("tv") != "" || len(f.cacheFiles()) != 0 {
+		t.Fatalf("all withdrawn: %q, %v", f.offered("tv"), f.cacheFiles())
+	}
+}
+
+// The files of a release are replaced and only one new download works: the
+// other platform keeps its good app, and the one that worked changes.
+func TestOnePlatformsFailureLeavesTheOther(t *testing.T) {
+	t.Parallel()
+	const tag = "v0.6.0"
+	tv, phone := apkName("tv", tag), apkName("phone", tag)
+	h := newHost(t)
+	h.publish(tag, nil, "tv", "phone")
+	f := newFixture(t, h, on)
+	f.check()
+	old := f.Offer("tv").App.SHA256
+	sums := sumLine(tv, []byte("a new tv app")) + sumLine(phone, []byte("a new phone app"))
+	files := map[string][]byte{sumsName: []byte(sums), tv: []byte("half"), phone: []byte("a new phone app")}
+	h.attach(tag, []string{tv, phone, sumsName}, files)
+	f.check()
+	if a := f.Offer("tv").App; f.Status().Error == "" || a == nil || a.SHA256 != old {
+		t.Fatalf("the TV app: %+v, %q", a, f.Status().Error)
+	}
+	if a := f.Offer("phone").App; a == nil || sumLine(phone, []byte("a new phone app")) != a.SHA256+"  "+phone+"\n" {
+		t.Fatalf("the phone app: %+v", a)
+	}
+	if got := f.cacheFiles(); len(got) != 2 {
+		t.Fatalf("in the cache: %v", got)
+	}
+	// The TV app works the next time. Until that check ends, the app that was
+	// offered still is, although the new one is here already.
+	var during *App
+	files[tv], files[phone] = []byte("a new tv app"), []byte("a newer phone app")
+	files[sumsName] = []byte(sumLine(tv, files[tv]) + sumLine(phone, files[phone]))
+	h.attach(tag, []string{tv, phone, sumsName}, files)
+	h.override = func(_ http.ResponseWriter, r *http.Request) bool {
+		if strings.HasSuffix(r.URL.Path, phone) {
+			during = f.Offer("tv").App
+		}
+		return false
+	}
+	f.check()
+	if during == nil || during.SHA256 != old {
+		t.Fatalf("during the check: %+v", during)
+	}
+	if a := f.Offer("tv").App; a == nil || a.SHA256 == old || f.Status().Error != "" {
+		t.Fatalf("after it: %+v, %q", a, f.Status().Error)
+	}
+}
+
+// Even with one directory for both, only the service's own files are deleted.
+func TestPruneDeletesOnlyItsOwn(t *testing.T) {
+	t.Parallel()
+	h := newHost(t)
+	h.publish("v0.6.0", nil, "tv")
+	f := newFixture(t, h, on)
+	f.opt.Folder = f.opt.CacheDir
+	f.restart()
+	mine := []string{apkName("tv", "v0.5.9"), sumsName, "holiday.jpg", "v0.5.9", "vcrx-tv-v0.5.9-abc.apk", "notes.part"}
+	if err := os.MkdirAll(filepath.Join(f.opt.CacheDir, "v0.5.9"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	left := []string{"vcrx-download-123.part", "vcrx-tv-v0.5.8-" + strings.Repeat("a", 64) + ".apk"}
+	for _, n := range append(left, mine...) {
+		if n == "v0.5.9" {
+			n = filepath.Join(n, "keep")
+		}
+		if err := os.WriteFile(filepath.Join(f.opt.CacheDir, n), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.check()
+	got := strings.Join(f.cacheFiles(), " ")
+	for _, n := range mine {
+		if !strings.Contains(got, n) {
+			t.Errorf("%s was deleted", n)
+		}
+	}
+	for _, n := range left {
+		if strings.Contains(got, n) {
+			t.Errorf("%s is still there", n)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(f.opt.CacheDir, "v0.5.9", "keep")); err != nil || f.offered("tv") != "0.6.0" {
+		t.Errorf("%v, offered %q", err, f.offered("tv"))
 	}
 }
 
@@ -528,6 +720,80 @@ func TestFolder(t *testing.T) {
 	}
 	if _, _, err := f.Open("tv", a.SHA256); !errors.Is(err, ErrNotOffered) || f.offered("tv") != "0.5.9" {
 		t.Fatalf("swapped: %v, offered %q", err, f.offered("tv"))
+	}
+}
+
+// Another file with the same name, size and time is another file.
+func TestSwappedFileOfTheSameSizeAndTime(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, nil, Settings{})
+	if err := os.Mkdir(f.opt.Folder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	name, at := apkName("tv", "v0.6.0"), time.UnixMilli(1_700_000_000_000)
+	path := filepath.Join(f.opt.Folder, name)
+	put := func(p, body string) {
+		t.Helper()
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(p, at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put(filepath.Join(f.opt.Folder, sumsName), sumLine(name, []byte("the tv app")))
+	put(path, "the tv app")
+	a := f.Offer("tv").App
+	if a == nil {
+		t.Fatal("not offered")
+	}
+	put(path+".new", "THE TV APP")
+	if err := os.Rename(path+".new", path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.open(); !os.IsNotExist(err) {
+		t.Errorf("the other file opened as the one that was hashed: %v", err)
+	}
+	if got := f.offered("tv"); got != "" {
+		t.Errorf("offered %q under the old checksum", got)
+	}
+}
+
+// A checksum file that is a link is not followed, and a pipe does not hang
+// the server.
+func TestChecksumFileMustBePlain(t *testing.T) {
+	t.Parallel()
+	name := apkName("tv", "v0.6.0")
+	for kind, put := range map[string]func(sums, path string) error{
+		"link": os.Symlink,
+		"pipe": func(_, path string) error { return syscall.Mkfifo(path, 0o600) },
+	} {
+		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t, nil, Settings{})
+			outside := filepath.Join(t.TempDir(), "sums")
+			for p, b := range map[string]string{outside: sumLine(name, []byte("app")), filepath.Join(f.opt.Folder, name): "app"} {
+				if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(p, []byte(b), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := put(outside, filepath.Join(f.opt.Folder, sumsName)); err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan Status, 1)
+			go func() { done <- f.Status() }()
+			select {
+			case st := <-done:
+				if len(st.Apps) != 0 || !strings.Contains(strings.Join(st.Problems, " "), sumsName+" is not a plain file") {
+					t.Fatalf("%+v", st)
+				}
+			case <-time.After(20 * time.Second):
+				t.Fatal("still waiting for the checksum file")
+			}
+		})
 	}
 }
 

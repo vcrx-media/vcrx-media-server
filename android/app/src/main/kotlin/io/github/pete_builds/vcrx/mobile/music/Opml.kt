@@ -1,6 +1,7 @@
 package io.github.pete_builds.vcrx.mobile.music
 
 import io.github.pete_builds.vcrx.mobile.auto.Features
+import io.github.pete_builds.vcrx.net.OPML_MEDIA_TYPE
 import io.github.pete_builds.vcrx.net.OpmlImportResult
 import io.github.pete_builds.vcrx.net.User
 import java.io.InputStream
@@ -14,8 +15,8 @@ import java.io.InputStream
  * tested.
  */
 object Opml {
-    /** What the import is sent as; the server also takes application/xml and text/xml. */
-    const val MEDIA_TYPE = "text/x-opml"
+    /** What the import is sent as, and what the export is saved as. */
+    const val MEDIA_TYPE = OPML_MEDIA_TYPE
 
     /** The server reads at most 1 MB (and 100 feeds) from one file. */
     const val MAX_BYTES = 1024 * 1024

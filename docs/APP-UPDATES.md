@@ -24,12 +24,16 @@ updates:
 While checks are on, the server:
 
 - reads the list of releases of `vcrx-media/vcrx-media-server` on GitHub every `interval_hours`. After a failure it tries again within the hour. A restart does not cause a check that is not due.
-- downloads the newest `vcrx-tv-vX.Y.Z.apk` and `vcrx-phone-vX.Y.Z.apk`, about 13 MB in all today, into `updates` in its cache folder, and deletes the older ones.
+- downloads the newest `vcrx-tv-vX.Y.Z.apk` and `vcrx-phone-vX.Y.Z.apk`, about 13 MB in all today, into `app-updates` in its cache folder, and deletes its own older downloads there and nothing else.
 - offers a file only when its SHA-256 is the one in the release's `SHA256SUMS.txt`.
 
-The apps are attached to a release some time after it appears. Until the files and their checksums are both there, the server goes on offering the apps of the release before, up to two releases back.
+Which app is offered, decided for the TV and the phone app apart:
 
-A failed check changes nothing that was offered before. `GET /api/v1/admin/updates` says why it failed and when a check last worked.
+- **The newest that is ready.** The apps are attached to a release some time after it appears, so the server looks through the three newest releases for one that has the app and its checksum.
+- **It stays until a newer one is ready.** An offered app is never replaced by an older one while its release is published, even if the release's files or checksums go missing for a while, a new download fails, or later releases have no app.
+- **It goes when its release does.** When a check works and the release is no longer among the 20 that GitHub lists first (it was withdrawn, made a draft, or is very old), the app is no longer offered, and the search starts again.
+
+When GitHub cannot be reached or its list cannot be read, nothing changes. `GET /api/v1/admin/updates` says why a check failed and when one last worked.
 
 What GitHub sees: the server's internet address and the word `VCRX`. No version, no server id, no counts. The apps never contact GitHub.
 
