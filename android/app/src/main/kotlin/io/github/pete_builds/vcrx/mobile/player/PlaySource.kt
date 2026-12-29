@@ -1,5 +1,7 @@
 package io.github.pete_builds.vcrx.mobile.player
 
+import androidx.media3.common.Player
+
 /** Where a video plays from. */
 enum class PlaySource {
     /** The downloaded copy, from the app's own storage. */
@@ -36,8 +38,12 @@ object PhonePlaybackPolicy {
         return if (saved >= d - END_MS) 0 else saved
     }
 
-    /** Picture in picture only for video that is playing; never for music or a paused screen. */
-    fun enterPip(isPlaying: Boolean, isVideo: Boolean): Boolean = isPlaying && isVideo
+    /**
+     * Picture in picture for a film that is set to play, so while its stream still
+     * loads too; never for a paused one, nor when it is over or has [failed].
+     */
+    fun enterPip(player: Player, failed: Boolean): Boolean =
+        player.playWhenReady && player.playbackState != Player.STATE_ENDED && !failed
 
     private const val END_MS = 30_000L
 }
