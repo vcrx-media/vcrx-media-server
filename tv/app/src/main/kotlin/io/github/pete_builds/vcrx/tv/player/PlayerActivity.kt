@@ -37,6 +37,7 @@ class PlayerActivity : ComponentActivity() {
             dlna = intent.getStringExtra(EXTRA_DLNA_URL)?.let { DlnaVideo(it, intent.getStringExtra(EXTRA_DLNA_MIME)) },
             friend = intent.getLongExtra(EXTRA_PEER_ID, -1).takeIf { it > 0 }
                 ?.let { Friend(it, intent.getStringExtra(EXTRA_PEER_NAME) ?: "The friend's server") },
+            alone = intent.getBooleanExtra(EXTRA_ALONE, false),
         )
         graph.playback.value = controller
         onBackPressedDispatcher.addCallback(this) { controller.stop() }
@@ -82,13 +83,16 @@ class PlayerActivity : ComponentActivity() {
         private const val EXTRA_DLNA_MIME = "dlna_mime"
         private const val EXTRA_PEER_ID = "peer_id"
         private const val EXTRA_PEER_NAME = "peer_name"
+        private const val EXTRA_ALONE = "alone"
 
-        fun intent(context: Context, itemId: Long, versionId: Long?, start: StartRequest, title: String): Intent =
+        /** [alone]: see [io.github.pete_builds.vcrx.tv.ui.AppActions.alone]. */
+        fun intent(context: Context, itemId: Long, versionId: Long?, start: StartRequest, title: String, alone: Boolean = false): Intent =
             Intent(context, PlayerActivity::class.java)
                 .putExtra(EXTRA_ITEM_ID, itemId)
                 .putExtra(EXTRA_VERSION_ID, versionId ?: -1L)
                 .putExtra(EXTRA_START, start.name)
                 .putExtra(EXTRA_TITLE, title)
+                .putExtra(EXTRA_ALONE, alone)
 
         /** Plays a friend's title, streamed from their server through this one. */
         fun friendIntent(context: Context, friend: Friend, itemId: Long, versionId: Long?, title: String): Intent =

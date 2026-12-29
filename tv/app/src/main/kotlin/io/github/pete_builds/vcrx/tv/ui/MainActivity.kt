@@ -54,6 +54,7 @@ import io.github.pete_builds.vcrx.tv.ui.music.LocalMusicNav
 import io.github.pete_builds.vcrx.tv.ui.music.MusicNav
 import io.github.pete_builds.vcrx.tv.ui.music.musicScreens
 import io.github.pete_builds.vcrx.tv.ui.pair.PairScreen
+import io.github.pete_builds.vcrx.tv.ui.picks.PicksScreen
 import io.github.pete_builds.vcrx.tv.ui.profiles.ProfilePickerScreen
 import io.github.pete_builds.vcrx.tv.ui.rewind.RewindScreen
 import kotlinx.coroutines.flow.collectLatest
@@ -183,7 +184,9 @@ class MainActivity : ComponentActivity() {
                 composable<BrowseRoute> { BrowseScreen() }
                 composable<DetailsRoute> { entry ->
                     val route = entry.toRoute<DetailsRoute>()
-                    DetailsScreen(route.itemId, route.fromContinue)
+                    CompositionLocalProvider(LocalAppActions provides if (route.alone) actions.alone() else actions) {
+                        DetailsScreen(route.itemId, route.fromContinue, route.episodeId.takeIf { it >= 0 })
+                    }
                 }
                 composable<CollectionRoute> { entry ->
                     val route = entry.toRoute<CollectionRoute>()
@@ -194,6 +197,7 @@ class MainActivity : ComponentActivity() {
                     FriendScreen(route.peerId, route.itemId, route.peerName)
                 }
                 composable<GuideRoute> { entry -> GuideScreen(entry.toRoute<GuideRoute>().channelId) }
+                composable<PicksRoute> { PicksScreen() }
                 composable<ProfilesRoute> { ProfilePickerScreen() }
                 composable<PairRoute> { PairScreen() }
                 composable<SettingsRoute> { entry -> SettingsScreen(entry.toRoute<SettingsRoute>().page) }
