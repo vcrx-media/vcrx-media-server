@@ -10,6 +10,10 @@ network and a restarted server all work, and the server needed no change. The co
 2. **The server puts subtitles into its HLS** before picture in picture or AirPlay is built. Without that, they show
    a film without its subtitles.
 
+**On hold since 2026-12-29.** The owner has not decided on Apple yet, and there is no paid membership. Nothing more is
+built until then. "[What a free Apple account allows](#what-a-free-apple-account-allows)" and "[Not
+measured](#not-measured)" are the two parts to decide by.
+
 The app in `ios/` exists to answer that. It signs in by address, lists films and plays one. It is not the start of
 the real app: its Swift client is to give way to the shared Kotlin module (PR #322).
 
@@ -104,7 +108,7 @@ a public repository nothing.
   no film was seen to play there. Move one device to those machines when the fault is closed.
 - It runs when `ios/`, the dev server script or the API description changes. It does not run for a change to the
   server's playback code: that is about 40 minutes of a Mac each time. Add it when an app is in people's hands.
-- GitHub had few such Macs on 2026-12-29. Jobs waited 8 to 30 minutes, and three were never started. `ci-gate` waits
+- GitHub had few such Macs on 2026-12-29. Jobs waited 8 to 30 minutes, and many got none and had to be asked for again. `ci-gate` waits
   about an hour in all, so it can give up on a run that would have passed. Run it again then.
 
 ## Putting it on your own iPhone or iPad
@@ -119,8 +123,28 @@ CI job with signing keys. The trial has neither: it is built for the simulator o
 | The same membership, TestFlight | the same 99 USD | Up to 100 testers of your own team and 10,000 others, by a link | A build works for 90 days; the first build for outside testers goes through Apple's review ([Apple](https://developer.apple.com/help/app-store-connect/test-a-beta-version/testflight-overview)) |
 | The same membership, App Store | the same 99 USD | Anybody | Full review, and the licence question below |
 
-**Recommendation:** the membership with TestFlight. It is the simplest way for a family member's iPhone to get
-updates without a cable or a list of devices.
+### What a free Apple account allows
+
+It is enough to answer the open questions on your own iPhone, iPad or Apple TV. It is not enough to give the app to
+anybody.
+
+- **Allowed:** build the app in Xcode and install it on your own devices. Apple's limits are 3 devices, 3 apps on each
+  and 10 app ids. All of them end after 7 days, and then the app has to be built and installed again
+  ([Apple](https://developer.apple.com/support/compare-memberships/)).
+- **Allowed:** "Background modes" and "Keychain sharing", by Apple's tables for
+  [iPhone and iPad](https://developer.apple.com/help/account/reference/supported-capabilities-ios/) and for
+  [Apple TV](https://developer.apple.com/help/account/reference/supported-capabilities-tvos/). Sound with the app in the
+  background needs the first.
+- **Not allowed:** giving the app to others. Apple says of the free account that "developers can't distribute apps"
+  (the iPhone table's page). So no TestFlight and no App Store.
+- **Not allowed,** by the same tables: push notifications, associated domains (a web link that opens the app), Siri,
+  iCloud, and Sign in with Apple. The trial uses none of them.
+
+**What it takes:** a Mac with Xcode, a free account, and somebody at the device. Nobody has done this with VCRX yet.
+
+**If the owner decides to go on:** use the free account first, and go through the list under "Not measured" once.
+That costs nothing and settles the verdict's first condition. Pay for the membership only if the films play well there
+and somebody else is to have the app. TestFlight is then the simplest way: a family member gets updates without a cable.
 
 **Review.** Apple wants a working account and server to test with
 ([guideline 2.1](https://developer.apple.com/app-store/review/guidelines/)), so a review needs a demo server with
@@ -138,10 +162,9 @@ question is easy while one person owns all the code, and hard once it holds a co
 someone who agreed to AGPL or GPL only. On 2026-12-29 every commit on `main` is by the owner. Before outside code
 is accepted into the apps, decide on an App Store exception in the licence.
 
-## The next three slices
+## The next three slices, if the owner decides to go on
 
-1. **The app on a real iPhone.** The owner chooses the way to install, CI signs the app, and someone goes through the
-   list for a real device above.
+1. **The app on a real iPhone,** with the free account, and the list for a real device above.
 2. **A complete player.** The server's master playlist with subtitle tracks; choice of audio; the lock screen,
    sound in the background, picture in picture and AirPlay.
 3. **The shared module in place of the Swift client** (PR #322), then the real screens: home, libraries, search.
