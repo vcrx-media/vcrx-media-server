@@ -19,6 +19,7 @@ import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okio.Buffer
+import okio.BufferedSource
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -33,6 +34,14 @@ class ServerApi(
     private val clientName: String = "app",
     private val onUnauthorized: (ApiException.Unauthorized) -> Unit,
 ) {
+    /** The server's address now, null before there is one. */
+    val server: String? get() = baseUrl()
+
+    /** This same API that follows no redirect, for what may come from this server and nowhere else. */
+    internal val staying: ServerApi by lazy {
+        ServerApi(client.newBuilder().followRedirects(false).followSslRedirects(false).build(), baseUrl, json, currentToken, clientName, onUnauthorized)
+    }
+
     /** Checks that [baseUrl] is a VCRX server, before it is saved. Sends no token. */
     suspend fun serverInfo(baseUrl: String): ServerInfo {
         val url = ServerAddress.resolve(baseUrl, "/api/v1/server")
@@ -271,30 +280,34 @@ class ServerApi(
      */
     suspend fun speedTest(bytes: Long): Pair<Long, Long> {
         val request = Request.Builder().url(url("/api/v1/speedtest").newBuilder().setQueryParameter("bytes", bytes.toString()).build()).build()
-        return try {
-            withContext(Dispatchers.IO) {
-                val started = System.nanoTime()
-                client.newCall(request).await().use { response ->
-                    if (!response.isSuccessful) {
-                        val error = httpError(response.code, response.body.string(), json)
-                        if (error is ApiException.Unauthorized) unauthorized(error, response.request.header("Authorization"))
-                        throw error
-                    }
-                    val source = response.body.source()
-                    val buffer = Buffer()
-                    var total = 0L
-                    while (true) {
-                        val read = source.read(buffer, 64 * 1024)
-                        if (read < 0) break
-                        total += read
-                        buffer.clear()
-                    }
-                    total to (System.nanoTime() - started) / 1_000_000
-                }
+        val started = System.nanoTime()
+        return stream(request) { source ->
+            val buffer = Buffer()
+            var total = 0L
+            while (true) {
+                val read = source.read(buffer, 64 * 1024)
+                if (read < 0) break
+                total += read
+                buffer.clear()
             }
-        } catch (e: IOException) {
-            throw unreachable(e)
+            total to (System.nanoTime() - started) / 1_000_000
         }
+    }
+
+    /** Runs [request] and hands the body to [read] on the IO dispatcher as it arrives, for answers too large to hold. */
+    internal suspend fun <T> stream(request: Request, read: suspend (BufferedSource) -> T): T = try {
+        withContext(Dispatchers.IO) {
+            client.newCall(request).await().use { response ->
+                if (!response.isSuccessful) {
+                    val error = httpError(response.code, response.body.string(), json)
+                    if (error is ApiException.Unauthorized) unauthorized(error, response.request.header("Authorization"))
+                    throw error
+                }
+                read(response.body.source())
+            }
+        }
+    } catch (e: IOException) {
+        throw unreachable(e)
     }
 
     /**

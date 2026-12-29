@@ -256,7 +256,7 @@ func TestCheckFindsAndDownloads(t *testing.T) {
 	if err := f.Save(context.Background(), on); err != nil {
 		t.Fatal(err)
 	}
-	if f.offered("tv") != "" || f.Status().Latest != nil {
+	if st := f.Status(); f.offered("tv") != "" || st.Latest == nil || st.Latest.Version != "0.6.0" {
 		t.Fatalf("a test release is offered on the stable channel: %q", f.offered("tv"))
 	}
 	f.checkIfDue(context.Background())
@@ -299,6 +299,33 @@ func TestATestReleaseHidesNothingFinished(t *testing.T) {
 	f.restart()
 	if st := f.Status(); st.Update != nil {
 		t.Errorf("checks are off, yet it says %+v", st.Update)
+	}
+}
+
+// With test releases turned off after a check, the finished release that the
+// check found is the latest one, also while GitHub cannot be asked again.
+func TestWithoutTestReleasesTheFinishedOneIsTheLatest(t *testing.T) {
+	h := newHost(t)
+	h.publish("v0.6.0", nil, "tv")
+	h.publish("v0.7.0-rc.1", map[string]any{"prerelease": true})
+	f := newFixture(t, h, Settings{Enabled: true, Prerelease: true, IntervalHours: 24})
+	f.check()
+	if st := f.Status(); st.Latest == nil || st.Latest.Version != "0.7.0-rc.1" || !st.AppsPending {
+		t.Fatalf("control: the latest is %+v, its apps pending %v", st.Latest, st.AppsPending)
+	}
+	if err := f.Save(context.Background(), Settings{Enabled: true, IntervalHours: 24}); err != nil {
+		t.Fatal(err)
+	}
+	for installed, want := range map[string]string{"v0.5.1": "available", "v0.6.0": "current", "dev": "unknown"} {
+		f.opt.Version = installed
+		f.restart()
+		st := f.Status()
+		if st.Latest == nil || st.Latest.Version != "0.6.0" || st.Server != want || st.AppsPending {
+			t.Errorf("on %s: latest %+v, %s, apps pending %v, want 0.6.0 and %s", installed, st.Latest, st.Server, st.AppsPending, want)
+		}
+		if (st.Update != nil) != (want == "available") {
+			t.Errorf("on %s: the version to update to is %+v", installed, st.Update)
+		}
 	}
 }
 

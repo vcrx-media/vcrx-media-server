@@ -214,7 +214,7 @@ A new TV or phone finds the server by itself. The Google TV app's first screen a
 
 ## Updates (optional)
 
-Off by default. With update checks on, the server looks at this project's GitHub releases once a day, tells the admin about a new server version, and keeps the newest TV and phone apps ready for the apps to ask for. An admin can also put the app files in a folder, for a server with no internet. How it works and what it sends: [APP-UPDATES.md](APP-UPDATES.md).
+Off by default. With update checks on, the server looks at this project's GitHub releases once a day, tells the admin about a new server version, and keeps the newest TV and phone apps ready. Each app shows its new version in its Settings and installs it after you press Install and Android asks you to confirm. An admin can also put the app files in a folder, for a server with no internet. How it works and what it sends: [APP-UPDATES.md](APP-UPDATES.md).
 
 ## IPTV (in progress, optional)
 

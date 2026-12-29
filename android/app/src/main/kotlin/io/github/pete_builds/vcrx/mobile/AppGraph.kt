@@ -32,6 +32,8 @@ import io.github.pete_builds.vcrx.mobile.offline.Downloads
 import io.github.pete_builds.vcrx.mobile.offline.OfflineAudioStore
 import io.github.pete_builds.vcrx.mobile.offline.OfflineStore
 import java.util.concurrent.TimeUnit
+import io.github.pete_builds.vcrx.update.AppUpdater
+import io.github.pete_builds.vcrx.update.appUpdater
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -112,6 +114,9 @@ class AppGraph(private val context: Context) {
         askSubscribe = { feedUrl -> api.podcastSubscribe(feedUrl).id },
         askUnsubscribe = { podcastId -> api.podcastUnsubscribe(podcastId) },
     )
+
+    /** Updates of this app, from this server only. */
+    val updater: AppUpdater = appUpdater(context, api, "phone", BuildConfig.VERSION_NAME, appScope)
 
     val events = PlaybackEventSender(context, api, ApiJson, appScope)
 

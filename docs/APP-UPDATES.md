@@ -2,7 +2,7 @@
 
 How a VCRX server learns about new releases and offers the TV and phone apps their new versions. All of it is optional and off by default.
 
-**What works today:** the server side and its page, **Settings > Updates** in the web app. The update screens in the apps come next. Until then, install a new app as before: [tv/README.md](../tv/README.md) and [android/README.md](../android/README.md).
+**The first time is by hand.** Versions of the apps before this feature cannot update themselves. Install the first one that can as before: [tv/README.md](../tv/README.md) and [android/README.md](../android/README.md).
 
 ## Turn on update checks
 
@@ -62,16 +62,42 @@ For a clone, the page shows two commands, because the server cannot tell a relea
 
 The server reports how it was installed only when its packaging says so, through `VCRX_INSTALL` (set in the image, the clone's compose file, the Linux service, the Homebrew formula and the Synology project). It never guesses. The image says `docker` on a Synology too, unless the project file has the `VCRX_INSTALL: synology` line.
 
-## What the apps must check
+## Update an app
 
-The server is not what an app trusts. A checksum proves only that a file arrived whole: whoever could change the file on the server could change its checksum too. Before Android's installer opens, an app must check that the file:
+On the TV: **Settings > App updates**. On the phone: the gear at the top, under **App updates**. The app asks your server, and only your server, each time you open its Settings.
 
-- has the SHA-256 the server named
+1. Press **Install**. The first time, Android wants you to allow VCRX to install apps. The app takes you to that page and never asks for it before you press Install.
+2. The app downloads the file from your server and checks it.
+3. Android asks you to confirm. The app closes when the update is in: open it again. You stay signed in and keep your downloads.
+
+**Remind me later** says nothing for a week. **Skip this version** says nothing until there is a newer one. Install stays on the page either way. On the phone, nothing else about that version is shown until then.
+
+Nothing is ever installed without your press and Android's own question. There is no pop-up: a version that is ready is one line in Settings. The app does not install while Android says that sound or video is playing on the device, and leaving the page ends a download. Leaving while the app passes the file to Android ends it too, so Android's question never opens over something else. If Android's question does not appear, **Cancel** on the page ends the update and you can try again.
+
+**If an update fails**, the app you have still works, and the page says why. Try Install again. If it fails again, restart the device and check its free space. Do not uninstall first: that signs the device out and deletes its downloads. The last resort is the way you installed the app the first time.
+
+## What the apps check
+
+The app downloads only from the server it is set to: it builds the address itself, whatever the server's answer names, and follows no redirect. After you change servers it forgets what the old one offered.
+
+The server is not what an app trusts. A checksum proves only that a file arrived whole: whoever could change the file on the server could change its checksum too. Before Android's installer opens, the app checks that the file:
+
+- has the SHA-256 and the size the server named
 - is the same app (package name)
-- is signed with the same certificate as the app that is running
+- is signed with the same certificates as the app that is running
 - has a higher version code
+- works with this server (below)
 
-Anything else is refused and deleted. Android itself also refuses an update signed by someone else, or an older one.
+Anything else is refused with a plain message and deleted. Android itself also refuses an update signed by someone else, or an older one.
+
+The file goes to Android through a `PackageInstaller` session, on phones and Google TV alike. Opening the file with an intent would need a provider that shares files, lets another app answer in the installer's place, and does not say how the install ended.
+
+## When the app and the server do not match
+
+The API has a version, `api_version`, which changes only when old apps could no longer work with the server.
+
+- **The server is newer than the app supports:** the app says so in Settings. The TV app does not connect to such a server and says that the app needs an update.
+- **The new app needs a newer server:** each app file names the oldest API version it works with, in its manifest. The app reads it from the downloaded file and refuses the update, with a message to update the server first.
 
 ## Google's developer verification
 
