@@ -77,7 +77,6 @@ import io.github.pete_builds.vcrx.net.ApiException
 import io.github.pete_builds.vcrx.net.PlaybackEvent
 import io.github.pete_builds.vcrx.net.PlaybackRequest
 import io.github.pete_builds.vcrx.net.PlaybackSession
-import io.github.pete_builds.vcrx.net.SubtitleAnswer
 import io.github.pete_builds.vcrx.net.SubtitleSource
 import io.github.pete_builds.vcrx.net.Track
 import io.github.pete_builds.vcrx.player.BurnSwitch
@@ -93,7 +92,6 @@ import io.github.pete_builds.vcrx.mobile.ui.formatTime
 import io.github.pete_builds.vcrx.player.PlaybackReporter
 import io.github.pete_builds.vcrx.player.SeekSteps
 import io.github.pete_builds.vcrx.player.SkipAction
-import io.github.pete_builds.vcrx.player.SkipMarkers
 import io.github.pete_builds.vcrx.player.StreamKinds
 import io.github.pete_builds.vcrx.player.StreamTimeline
 import kotlinx.coroutines.Job
@@ -145,8 +143,9 @@ class VideoPlayerActivity : ComponentActivity() {
     private var skip by mutableStateOf<SkipAction?>(null)
     private var label by mutableStateOf<String?>(null)
     private var cue by mutableStateOf<String?>(null)
-    private var cues: List<Cue> = emptyList()
-    private var subtitleChoice by mutableStateOf<SubtitleSource?>(null)
+    private val subtitles by lazy {
+        TextSubtitles(lifecycleScope, ask = { app.api.subtitle(it) }) { toast("Those subtitles could not be loaded.") }
+    }
     private var pickingSubtitles by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -233,18 +232,17 @@ class VideoPlayerActivity : ComponentActivity() {
         burn = burnSwitch(itemId)
         // Set before anything is asked: the title starts playing, and a pick made meanwhile reads this.
         player.playWhenReady = true
-        val kept = present(s, PhonePlaybackPolicy.startMs(fromStart, s.resumePositionMs, s.version.durationMs))
-        // A default or forced subtitle in the viewer's language starts on, as on the TV,
-        // unless another session took this one's place.
-        if (kept) s.webVttSubtitles.firstOrNull { it.isForced }?.let { chooseSubtitle(it) }
+        PhonePlaybackPolicy.openWithSubtitle(s.webVttSubtitles, choose = subtitles::choose) {
+            present(s, PhonePlaybackPolicy.startMs(fromStart, s.resumePositionMs, s.version.durationMs))
+        }
     }
 
     /**
      * Puts [s] on screen at [startAt]. Whether it plays is the player's own value
-     * when the stream is set, so Play or Pause tapped meanwhile counts. False when
-     * another session replaced it while its stream was asked for.
+     * when the stream is set, so Play or Pause tapped meanwhile counts. Nothing
+     * happens when another session replaced it while its stream was asked for.
      */
-    private suspend fun present(s: PlaybackSession, startAt: Long): Boolean {
+    private suspend fun present(s: PlaybackSession, startAt: Long) {
         session = s
         label = StreamKinds.label(s)
         val converted = StreamKinds.isConverted(s)
@@ -259,17 +257,16 @@ class VideoPlayerActivity : ComponentActivity() {
             } catch (e: ApiException) {
                 // The failure of a load that was replaced says nothing about what took over.
                 if (timeline === t && t.isCurrent(seek)) throw e
-                return timeline === t
+                return
             }
             // A seek or another session made while this was asked for has taken over.
-            if (timeline !== t || !t.land(seek, answer.startMs)) return timeline === t
+            if (timeline !== t || !t.land(seek, answer.startMs)) return
             pendingMs = null
-            setStream(answer.url, 0, player.playWhenReady)
+            setStream(answer.url, 0)
         } else {
             pendingMs = null
-            setStream(s.stream.url, startAt, player.playWhenReady)
+            setStream(s.stream.url, startAt)
         }
-        return true
     }
 
     private fun burnSwitch(itemId: Long) = BurnSwitch<PlaybackSession>(
@@ -327,7 +324,7 @@ class VideoPlayerActivity : ComponentActivity() {
         player.stop()
         player.clearMediaItems()
         val text = textAfterSwitch?.let { picked -> next.webVttSubtitles.firstOrNull { it.trackId == picked.trackId } }
-        chooseSubtitle(if (next.burnedSubtitleId == null) text else null)
+        subtitles.choose(if (next.burnedSubtitleId == null) text else null)
         lifecycleScope.launch {
             try {
                 present(next, at)
@@ -356,25 +353,16 @@ class VideoPlayerActivity : ComponentActivity() {
      * to playing without it, and returns true; anything else is shown.
      */
     private fun streamFailed(message: String, stopped: Boolean = false): Boolean {
-        if (stopped) burn?.close()
-        if (burn?.failed() == true) {
-            player.stop()
-            toast(PICTURE_SUBTITLES_REFUSED)
-            return true
-        }
-        // A pick still waiting must not bring a failed playback back.
-        burn?.close()
-        error = message
-        return false
+        val covered = player.streamGone(burn, stopped)
+        if (covered) toast(PICTURE_SUBTITLES_REFUSED) else error = message
+        return covered
     }
 
     private fun toast(message: String) = Toast.makeText(this, message, Toast.LENGTH_LONG).show()
 
-    private fun setStream(path: String, startMs: Long, play: Boolean = true) {
+    private fun setStream(path: String, startMs: Long) {
         val url = app.api.absoluteUrl(path) ?: throw ApiException.BadResponse("No server is configured.")
-        player.setMediaItem(MediaItem.fromUri(url), startMs)
-        player.prepare()
-        player.playWhenReady = play
+        player.show(url, startMs)
     }
 
     private suspend fun startDownload(key: String, fromStart: Boolean = false) {
@@ -450,9 +438,8 @@ class VideoPlayerActivity : ComponentActivity() {
         positionMs = pos()
         durationMs = dur() ?: 0
         playing = player.isPlaying
-        cue = if (cues.isEmpty()) null else WebVtt.at(cues, positionMs)
-        val s = session
-        skip = if (s == null) null else SkipMarkers.actionAt(s.markers, positionMs, durationMs, hasNext = false, mode = s.skipMarkers)
+        cue = subtitles.at(positionMs)
+        skip = PhonePlaybackPolicy.skipAt(session, positionMs, durationMs, failed = error != null)
         skip?.let { a -> if (a.auto && autoSkipped.add(a.kind)) seekTo(a.targetMs) }
     }
 
@@ -495,7 +482,7 @@ class VideoPlayerActivity : ComponentActivity() {
             // With a subtitle drawn in, the text track waits for the session without it.
             if (drawn) return
         }
-        chooseSubtitle(source)
+        subtitles.choose(source)
     }
 
     /** Asks for the picture track [trackId] to be drawn in. */
@@ -505,33 +492,6 @@ class VideoPlayerActivity : ComponentActivity() {
         textAfterSwitch = null
         toast("Loading picture subtitles")
         switch.pick(trackId)
-    }
-
-    private fun chooseSubtitle(source: SubtitleSource?) {
-        subtitleChoice = source
-        cues = emptyList()
-        source ?: return
-        lifecycleScope.launch {
-            val started = System.currentTimeMillis()
-            while (isActive && subtitleChoice == source) {
-                val answer = try {
-                    app.api.subtitle(source.url)
-                } catch (e: ApiException) {
-                    error = "Subtitles: ${e.message}"
-                    return@launch
-                }
-                when (answer) {
-                    is SubtitleAnswer.Ready -> {
-                        cues = WebVtt.parse(String(answer.bytes, Charsets.UTF_8))
-                        return@launch
-                    }
-                    is SubtitleAnswer.Preparing -> {
-                        if (System.currentTimeMillis() - started > SUBTITLE_GIVE_UP_MS) return@launch
-                        delay((answer.retryAfterSeconds ?: 5).coerceIn(2, 15) * 1000L)
-                    }
-                }
-            }
-        }
     }
 
     private val listener = object : Player.Listener {
@@ -736,7 +696,7 @@ class VideoPlayerActivity : ComponentActivity() {
         val options = session?.webVttSubtitles.orEmpty()
         val drawn = burn?.selected
         // While a drawn-in subtitle is leaving, the list marks what will replace it.
-        val text = if (drawn == null && burn?.shown != null) textAfterSwitch else subtitleChoice
+        val text = if (drawn == null && burn?.shown != null) textAfterSwitch else subtitles.choice
         AlertDialog(
             onDismissRequest = { pickingSubtitles = false },
             title = { Text("Subtitles") },
@@ -772,7 +732,6 @@ class VideoPlayerActivity : ComponentActivity() {
         private const val MODE_LIVE = "live"
         private const val MODE_DLNA = "dlna"
         private const val TICK_MS = 500L
-        private const val SUBTITLE_GIVE_UP_MS = 20 * 60 * 1000L
         private const val PICTURE_SUBTITLES_REFUSED = "Those subtitles could not be turned on."
 
         fun playItem(context: Context, itemId: Long, versionId: Long?, fromStart: Boolean, title: String) {
