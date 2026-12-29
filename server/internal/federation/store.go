@@ -200,7 +200,10 @@ func (s *Store) Delete(ctx context.Context, id int64) error {
 	return nil
 }
 
-// SetState records how the peer answered last.
+// SetState records how the peer answered last. A link the peer has ended is
+// over for good, and takes everyone's places in its titles with it: an answer to
+// an earlier question that comes in later does not bring it back. Linking again
+// makes a new row.
 func (s *Store) SetState(ctx context.Context, id int64, state, lastErr string) {
 	now := s.now()
 	var ok, msg any
@@ -210,6 +213,20 @@ func (s *Store) SetState(ctx context.Context, id int64, state, lastErr string) {
 	if lastErr != "" {
 		msg = lastErr
 	}
-	_, _ = s.DB.ExecContext(ctx, `UPDATE peers SET state = ?, last_error = ?, last_checked_at = ?, last_ok_at = COALESCE(?, last_ok_at)
-		WHERE id = ?`, state, msg, now, ok, id)
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `UPDATE peers SET state = ?, last_error = ?, last_checked_at = ?, last_ok_at = COALESCE(?, last_ok_at)
+		WHERE id = ? AND state <> ?`, state, msg, now, ok, id, StateUnlinked); err != nil {
+		return
+	}
+	if state == StateUnlinked {
+		// Both or neither: a link marked as ended is not asked again.
+		if _, err := tx.ExecContext(ctx, `DELETE FROM peer_places WHERE peer_id = ?`, id); err != nil {
+			return
+		}
+	}
+	_ = tx.Commit()
 }
