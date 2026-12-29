@@ -22,6 +22,8 @@ On NixOS, run `nix-shell` at the repo root first: [shell.nix](../shell.nix) prov
 
 Design notes and the verified facts the build relies on: [REFERENCE.md](REFERENCE.md).
 
+The phone and TV apps: [what they share and why](adr/SHARED-CLIENT-ARCHITECTURE.md), and [what changed in them lately](CLIENT-MODERNIZATION.md).
+
 ## Brand
 
 The VCRX wordmark, split V mark, app icons and TV tile live in [brand/](../brand/README.md): VCRX Green `#008F11` on Black, Rajdhani for display type and Inter for interface text. The kit is raster artwork, so the logo is always the image, never retyped in a font. `brand/tools/make-assets.py` derives the Android launcher icons, TV banners, in-app logo files and the web app's icons from it; rerun it after changing the kit.
