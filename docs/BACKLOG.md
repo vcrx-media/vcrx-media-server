@@ -220,7 +220,8 @@ Found while building or reviewing the items above. None loses data; most need an
 
 - Android Auto reads an audiobook or podcast list again for each page the car asks for. A kept list must not outlive a profile switch.
 - ~~Music albums and artists are still asked for once, 500 at most.~~ (fixed)
-- Phone: a film or show library lists 500 titles at most. The rest is reached by search only.
+- ~~Phone: a film or show library lists 500 titles at most. The rest is reached by search only.~~ (fixed)
+- TV: when a later page of a library fails, nothing says so. The next move up or down in the grid asks for it again.
 
 **Server**
 

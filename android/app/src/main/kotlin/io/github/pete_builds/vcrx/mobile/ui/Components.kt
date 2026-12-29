@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
@@ -56,15 +57,33 @@ fun <T> Loadable(key: Any?, load: suspend () -> T, content: @Composable (T) -> U
             Load.Failed(e.message ?: "Something went wrong.")
         }
     }
-    when (val s = state) {
+    LoadView(state, onRetry = { attempt++ }, content)
+}
+
+/** The data, a spinner, or the error with Try again. */
+@Composable
+fun <T> LoadView(state: Load<T>, onRetry: () -> Unit, content: @Composable (T) -> Unit) {
+    when (state) {
         Load.Loading -> Centered { CircularProgressIndicator(color = Brand.Green) }
         is Load.Failed -> Centered {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(s.message, textAlign = TextAlign.Center, color = Brand.Muted, modifier = Modifier.padding(horizontal = 24.dp))
-                BrandButton("Try again", onClick = { attempt++ })
+                Text(state.message, textAlign = TextAlign.Center, color = Brand.Muted, modifier = Modifier.padding(horizontal = 24.dp))
+                BrandButton("Try again", onClick = onRetry)
             }
         }
-        is Load.Ready -> content(s.value)
+        is Load.Ready -> content(state.value)
+    }
+}
+
+/** The end of a list with more to come: the next page on its way, or why it failed with another try. */
+@Composable
+fun MoreToCome(error: String?, onRetry: () -> Unit) {
+    Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
+        if (error == null) return@Box CircularProgressIndicator(color = Brand.Green, modifier = Modifier.size(24.dp))
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(error, textAlign = TextAlign.Center, color = Brand.Muted)
+            QuietButton("Try again", onClick = onRetry)
+        }
     }
 }
 
