@@ -7,11 +7,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/pete-builds/vcrx-media-server/server/internal/auth"
 	"github.com/pete-builds/vcrx-media-server/server/internal/policy"
@@ -139,5 +141,87 @@ func TestALiveViewerIsNotOneWhoseSignInEnded(t *testing.T) {
 	}
 	if r := f.do("GET", fmt.Sprintf("/api/v1/live/channels/%d/hls/%s/index.m3u8", news, run), laptop, nil); r.code != 200 {
 		t.Errorf("the new sign-in's channel stopped: %d %s", r.code, r.body)
+	}
+}
+
+// A browser plays a channel as one request that lasts for hours. It ends with
+// its sign-in, however that ends, and with no other.
+func TestAnOpenLiveStreamEndsWithItsSignIn(t *testing.T) {
+	t.Parallel()
+	for name, end := range map[string]func(f *fixture, tok string, sum []byte){
+		"signed out": func(f *fixture, tok string, _ []byte) {
+			if r := f.do("POST", "/api/v1/auth/logout", tok, nil); r.code != 204 {
+				t.Errorf("sign out: %d %s", r.code, r.body)
+			}
+		},
+		"expired": func(f *fixture, _ string, sum []byte) {
+			if _, err := f.db.Exec(`UPDATE auth_sessions SET expires_at = 1 WHERE token_hash = ?`, sum); err != nil {
+				t.Error(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			news := withLive(t, f)
+			withLiveStream(t, f, news)
+			// One account on two devices.
+			tablet, laptop := f.login("pete", "adminpass1"), f.login("pete", "adminpass1")
+			srv := httptest.NewServer(f.h)
+			defer srv.Close()
+			defer f.srv.Live.Streams.Close() // ends what is still open
+			// play returns once the stream has begun; the channel says when it ends.
+			play := func(tok string) (string, chan struct{}) {
+				run := startLiveWatch(t, f, tok, news)
+				req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, fmt.Sprintf("%s/api/v1/live/channels/%d/hls/%s/stream.mp4", srv.URL, news, run), nil)
+				req.Header.Set("Authorization", "Bearer "+tok)
+				r, err := http.DefaultClient.Do(req) //nolint:bodyclose // closed when the reader below ends
+				if err != nil || r.StatusCode != 200 {
+					t.Fatalf("play: %v %v", r, err)
+				}
+				ended := make(chan struct{})
+				go func() {
+					defer close(ended)
+					_, _ = io.Copy(io.Discard, r.Body)
+					_ = r.Body.Close()
+				}()
+				return run, ended
+			}
+			_, tabletEnded := play(tablet)
+			run, laptopEnded := play(laptop)
+			// The laptop's sign-in is about to run out, last used long ago. Watching is using it.
+			mine, theirs := sha256.Sum256([]byte(tablet)), sha256.Sum256([]byte(laptop))
+			soon := time.Now().Add(8 * time.Second)
+			if _, err := f.db.Exec(`UPDATE auth_sessions SET expires_at = ?, last_seen_at = 1 WHERE token_hash = ?`, soon.UnixMilli(), theirs[:]); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case <-tabletEnded:
+				t.Fatal("the stream ended by itself")
+			default:
+			}
+			end(f, tablet, mine[:])
+			select {
+			case <-tabletEnded:
+			case <-time.After(20 * time.Second):
+				t.Fatal("the stream still runs 20 seconds after its sign-in ended")
+			}
+			select {
+			case <-laptopEnded:
+				t.Error("the other device was interrupted")
+			case <-time.After(time.Until(soon) + 4*time.Second): // past its old end and one more check
+			}
+			var until int64
+			if err := f.db.QueryRow(`SELECT expires_at FROM auth_sessions WHERE token_hash = ?`, theirs[:]).Scan(&until); err != nil || until <= soon.UnixMilli() {
+				t.Errorf("watching did not keep the sign-in: it ends at %d, was %d (%v)", until, soon.UnixMilli(), err)
+			}
+			// The one that ended holds no place: the last viewer leaving stops the pull.
+			if n := f.srv.Live.Streams.Running(); n != 1 {
+				t.Errorf("%d pulls, want the one the other device watches", n)
+			}
+			if r := f.do("POST", fmt.Sprintf("/api/v1/live/channels/%d/hls/%s/leave", news, run), laptop, nil); r.code != 204 || f.srv.Live.Streams.Running() != 0 {
+				t.Errorf("leaving: %d, %d pulls run on with nobody watching", r.code, f.srv.Live.Streams.Running())
+			}
+		})
 	}
 }

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/pete-builds/vcrx-media-server/server/internal/auth"
 	"github.com/pete-builds/vcrx-media-server/server/internal/live"
 	"github.com/pete-builds/vcrx-media-server/server/internal/policy"
 )
@@ -640,28 +641,28 @@ func (s *Server) liveWatchPlaylist(w http.ResponseWriter, r *http.Request) {
 }
 
 // liveWatchStream is the same pull as one endless fragmented MP4, for
-// browsers that have no HLS (every one but Safari). It asks the grant again
-// every few segments.
+// browsers that have no HLS (every one but Safari). It asks the sign-in and
+// the grant again every few segments.
 func (s *Server) liveWatchStream(w http.ResponseWriter, r *http.Request) {
 	t, ok := s.liveRun(w, r)
 	if !ok {
 		return
 	}
 	run := r.PathValue("run")
-	was, small := info(r).Policy, s.Live.Streams.IsSmall(t.Channel, run)
+	small := s.Live.Streams.IsSmall(t.Channel, run)
 	allowed := func() bool {
 		// Read again: this one request can last for hours.
-		pol, err := policy.Load(r.Context(), s.DB, was.UserID, was.IsAdmin)
-		if err != nil {
+		ri, err := s.refreshStream(r)
+		if err != nil && !errors.Is(err, auth.ErrInvalidToken) {
 			return false
 		}
-		if !small || maySplitScreen(pol) {
-			_, err = s.Live.Store.WatchTarget(r.Context(), t.Channel, pol.CanWatchLive())
+		if err == nil && (!small || maySplitScreen(ri.Policy)) {
+			_, err = s.Live.Store.WatchTarget(r.Context(), t.Channel, ri.Policy.CanWatchLive())
 			if !errors.Is(err, live.ErrNotFound) {
 				return err == nil
 			}
 		}
-		// Refused, not a failed read or a closed connection: off the pull
+		// Signed out or refused, not a failed read or a closed connection: off the pull
 		// now, not after a minute without requests.
 		_ = s.Live.Streams.Leave(t.Channel, run, viewer(r))
 		return false
