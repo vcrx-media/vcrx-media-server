@@ -161,8 +161,17 @@ func (s *Store) Remove(ctx context.Context, id int64) error {
 }
 
 // Move hands a pairing on to the sign-in that replaced the TV's at a profile
-// switch. Pairings not moved end with the old sign-in.
-func (s *Store) Move(ctx context.Context, id, tvSession int64) error {
-	_, err := s.DB.ExecContext(ctx, `UPDATE remote_pairings SET tv_session_id = ? WHERE id = ?`, tvSession, id)
-	return err
+// switch. Pairings not moved end with the old sign-in. The new one is found by
+// its key, as in Pair: it may have ended by now, and its row id be another's.
+func (s *Store) Move(ctx context.Context, id int64, to TVIdentity) error {
+	res, err := s.DB.ExecContext(ctx, `UPDATE remote_pairings SET tv_session_id = ts.id FROM auth_sessions ts
+		WHERE remote_pairings.id = ? AND ts.token_hash = ? AND ts.user_id = ? AND ts.expires_at > ?`,
+		id, to.Session[:], to.UserID, s.now())
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 0 {
+		return errors.Join(err, ErrNotPaired)
+	}
+	return nil
 }

@@ -200,6 +200,39 @@ export async function guideChecks({ s, base, evaluate, press, fail, net, onEvent
     now = await state();
     expect("Home goes back to now", now.at.startsWith("Evening Film 41,") && now.left === 0, now);
 
+    // Sideways in small steps from now, by wheel and by keys: a cell over every
+    // half hour in sight, with its time above it, and none that stays unread.
+    const whole = () => evaluate(`const g = ${grid}, px = (n) => parseFloat(getComputedStyle(g).getPropertyValue(n));
+      const col = px("--guide-col"), slot = px("--guide-slot"), from = g.scrollLeft + col, to = g.scrollLeft + g.clientWidth;
+      const box = g.getBoundingClientRect(), inSight = (e) => { const b = e.getBoundingClientRect(); return b.top < box.bottom && b.bottom > box.top + px("--guide-head"); };
+      const place = (e) => [parseFloat(e.style.left), parseFloat(e.style.left) + parseFloat(e.style.width)];
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const bad = [];
+      for (const row of [...document.querySelectorAll(".guide-row")].filter(inSight)) {
+        let at = from;
+        for (const [a, b] of [...row.querySelectorAll(".guide-cell")].map(place).sort((p, q) => p[0] - q[0])) if (a <= at + 1) at = Math.max(at, b);
+        if (at < to - 1) bad.push(row.querySelector(".guide-name").textContent + " is blank");
+      }
+      const ticks = [...document.querySelectorAll(".guide-ticks span")].map((e) => Math.round(parseFloat(e.style.left)));
+      for (let x = col + Math.ceil(g.scrollLeft / slot) * slot; x < to - 1; x += slot) if (!ticks.includes(Math.round(x))) bad.push("no time at " + x);
+      const unread = () => [...document.querySelectorAll(".guide-cell.loading")].filter((e) => inSight(e) && place(e)[0] < to && place(e)[1] > from).length;
+      ${wait("!unread()")}
+      if (unread()) bad.push(unread() + " unread");
+      return { left: g.scrollLeft, bad: bad.slice(0, 3) };`);
+    const middle = await evaluate(`const b = ${grid}.getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 };`);
+    for (const how of ["wheel", "keys"]) {
+      let step = null;
+      for (let i = 0; i < (how === "wheel" ? 36 : 20) && !step?.bad.length; i++) {
+        if (how === "wheel") await s("Input.dispatchMouseEvent", { type: "mouseWheel", ...middle, deltaX: 90, deltaY: 0 });
+        else await key("ArrowRight");
+        await sleep(60);
+        step = await whole();
+      }
+      expect(`no hole in the guide, sideways by ${how}`, step.left > 2000 && !step.bad.length, step);
+      await key("Home");
+      await sleep(200);
+    }
+
     // Watching a channel, and back to the same place. Nothing answers the
     // stream, so the player says so; the way back is what counts here.
     await key("Enter");
@@ -308,6 +341,29 @@ export async function guideChecks({ s, base, evaluate, press, fail, net, onEvent
       expect(`the last channel stays above the music bar on ${name}`, last.bar && last.at && last.about.includes(`Sample ${CHANNELS}`) && last.row <= 0 && last.box <= 0, last);
       await evaluate(`${bar}.querySelector('[aria-label="Stop and clear the queue"]')?.click();`);
     }
+
+    // An answer that breaks off is a read that failed too.
+    await net.intercept("*/live/guide?*", "Request", (p) => s("Fetch.fulfillRequest", { requestId: p.requestId, responseCode: 200,
+      responseHeaders: [{ name: "Content-Type", value: "application/json" }], body: Buffer.from('{"channels":[').toString("base64") }));
+    await freshGuide();
+    now = await state(wait(`document.querySelector(".guide-cell.failed")`));
+    expect("says so when an answer breaks off", now.note.includes("did not load") && now.at.startsWith("Could not load"), now);
+    await net.stopIntercepting();
+
+    // The clock at the press counts, not the page's of up to half a minute ago:
+    // here Evening Film has ended and Short is on since the page was drawn.
+    const later = `const real = Date.now.bind(Date), on = Math.floor(real() / ${SLOT}) * ${SLOT} + ${HOUR + 60000} - real(); Date.now = () => real() + on;`;
+    await freshGuide();
+    await evaluate(ready);
+    await key("ArrowRight");
+    await evaluate(later);
+    await key("Enter");
+    now = await state();
+    expect("Enter on a programme that has begun plays it", /^#\/live\/\d+\?guide=/.test(now.hash) && !now.dialog, now);
+    await freshGuide();
+    await evaluate(`${ready} ${later} document.querySelector(".guide-cell.programme").click();`);
+    now = await state();
+    expect("a click on one that has ended shows its details", now.dialog.includes("Evening Film 1") && now.hash.startsWith("#/live/guide"), now);
 
     // A phone: nothing wider than the screen, and a tap shows the details.
     await s("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });

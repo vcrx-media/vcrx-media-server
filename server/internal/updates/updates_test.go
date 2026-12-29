@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -261,6 +262,73 @@ func TestCheckFindsAndDownloads(t *testing.T) {
 	f.checkIfDue(context.Background())
 	if f.offered("tv") != "0.6.0" {
 		t.Fatalf("stable again: %q", f.offered("tv"))
+	}
+}
+
+// With test releases on, a newer test release hides neither a finished server
+// version nor a finished release's apps.
+func TestATestReleaseHidesNothingFinished(t *testing.T) {
+	h := newHost(t)
+	h.publish("v0.5.1", nil, "tv")
+	h.publish("v0.6.0", nil, "tv")
+	for _, tag := range []string{"v0.7.0-rc.1", "v0.7.0-rc.2", "v0.7.0-rc.3", "v0.7.0-rc.4"} {
+		h.publish(tag, map[string]any{"prerelease": true})
+	}
+	f := newFixture(t, h, Settings{Enabled: true, Prerelease: true, IntervalHours: 24})
+	f.check()
+	f.restart() // it is kept, too
+	st := f.Status()
+	if st.Latest == nil || st.Latest.Version != "0.7.0-rc.4" || st.Server != "available" {
+		t.Errorf("the newest release: %+v, %s", st.Latest, st.Server)
+	}
+	if st.Update == nil || st.Update.Version != "0.6.0" || st.Update.Notes == "" {
+		t.Errorf("the version to update this server to: %+v", st.Update)
+	}
+	if got := f.offered("tv"); got != "0.6.0" {
+		t.Errorf("the TV app offered is %q", got)
+	}
+	f.opt.Version = "v0.6.0"
+	f.restart()
+	if st := f.Status(); st.Update != nil {
+		t.Errorf("a server on the newest finished version is told to update to %+v", st.Update)
+	}
+	if err := f.Save(context.Background(), Settings{Prerelease: true, IntervalHours: 24}); err != nil {
+		t.Fatal(err)
+	}
+	f.opt.Version = "v0.5.1"
+	f.restart()
+	if st := f.Status(); st.Update != nil {
+		t.Errorf("checks are off, yet it says %+v", st.Update)
+	}
+}
+
+// A test release's app that is offered stays while newer test releases have
+// none, also when so many came that it is not looked at any more: the finished
+// release before it is older.
+func TestNoOlderAppReplacesTheOneOffered(t *testing.T) {
+	h := newHost(t)
+	h.publish("v0.6.0", nil, "tv")
+	h.publish("v0.7.0-rc.1", map[string]any{"prerelease": true}, "tv")
+	f := newFixture(t, h, Settings{Enabled: true, Prerelease: true, IntervalHours: 24})
+	f.check()
+	had := f.cacheFiles()
+	if got := f.offered("tv"); got != "0.7.0-rc.1" || len(had) != 1 {
+		t.Fatalf("control: offered %q, files %v", got, had)
+	}
+	for _, tag := range []string{"v0.7.0-rc.2", "v0.7.0-rc.3", "v0.7.0-rc.4"} {
+		h.publish(tag, map[string]any{"prerelease": true})
+	}
+	f.check()
+	if got := f.offered("tv"); got != "0.7.0-rc.1" {
+		t.Errorf("offered %q", got)
+	}
+	if got := f.cacheFiles(); !slices.Equal(got, had) {
+		t.Errorf("files %v, want %v", got, had)
+	}
+	h.publish("v0.7.0", nil, "tv")
+	f.check()
+	if got := f.offered("tv"); got != "0.7.0" {
+		t.Errorf("a newer app is out, offered %q", got)
 	}
 }
 

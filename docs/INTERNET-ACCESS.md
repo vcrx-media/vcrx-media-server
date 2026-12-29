@@ -54,8 +54,9 @@ the Caddyfile. What the Caddyfile does:
   DNS token), automatic renewal.
 - HSTS, `nosniff`, `X-Frame-Options`, `Referrer-Policy`, a closed `Permissions-Policy`; VCRX's own
   Content-Security-Policy passes through.
-- Refuses `/api/v1/admin*`, `/api/v1/hooks/*` and `/api/v1/federation/*` from the internet. VCRX refuses admin from
-  public addresses too; this is the second wall.
+- Refuses `/api/v1/admin*`, `/api/v1/hooks/*`, `/api/v1/federation/*` and `/api/v1/cast/*` from the internet. VCRX
+  refuses admin and Cast tickets from public addresses too; this is the second wall, and it keeps a ticket out of
+  this proxy's answers. Its own log still writes the address that was asked for.
 - Streams without buffering (`flush_interval -1`), no write timeout (films run for hours), Range requests pass
   through untouched. No WebSockets are needed.
 - Replaces any `X-Forwarded-For` a client sends with the real client address, and drops `Forwarded` and
