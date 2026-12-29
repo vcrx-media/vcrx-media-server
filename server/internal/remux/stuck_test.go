@@ -95,6 +95,25 @@ func TestStuckStartEndsWithTheViewer(t *testing.T) {
 	}
 }
 
+// The last try must have time to answer before a player gives up.
+func TestStuckLimitsLeaveTimeForTheLastTry(t *testing.T) {
+	h, _ := newHLS(t, "ffmpeg", 1)
+	var spent time.Duration
+	for try := 1; try < stuckTries; try++ {
+		limit := h.svc.startLimit(subtitled(), try)
+		if limit <= 0 {
+			t.Fatalf("try %d has no limit", try)
+		}
+		spent += limit
+	}
+	if spent > h.Ready/2 {
+		t.Errorf("%s spent before the last try, of the %s a player waits", spent, h.Ready)
+	}
+	if last := h.svc.startLimit(subtitled(), stuckTries); last != 0 {
+		t.Errorf("the last try is limited to %s", last)
+	}
+}
+
 func TestNoFFmpegIsAnError(t *testing.T) {
 	s := New(filepath.Join(t.TempDir(), "none"), "ffprobe", 1, nil)
 	if err := s.Stream(context.Background(), &bytes.Buffer{}, subtitled()); err == nil {

@@ -15,9 +15,10 @@ import (
 // load, that none of the arguments tried avoid, and always before the first byte is written. So a start
 // that has written nothing for stuckAfter is killed and made again, as the next
 // is after twice that, since it can lock up too. The last of stuckTries has no
-// limit: a source that is only slow still plays.
+// limit: a source that is only slow still plays. Players and HLS.Ready give up
+// after 30 s, so the limits leave the last try more than half of that.
 const (
-	stuckAfter = 10 * time.Second
+	stuckAfter = 4 * time.Second
 	stuckTries = 3
 )
 

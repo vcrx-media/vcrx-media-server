@@ -90,5 +90,5 @@ with #84 merged (#84 was not isolated as the cause); the fixture's start time al
 no code change. Pinning it is a release-checklist item.
 
 ffmpeg 8.0.1 (Ubuntu 26.04's own package, so CI and some Linux installs) can lock up while it starts to draw a picture
-subtitle, about 1 start in 200 under load; the image's 7.1.6 did not in 2,900 runs. The server starts it again after 10 s
+subtitle, about 1 start in 200 under load; the image's 7.1.6 did not in 2,900 runs. The server starts it again after 4 s
 without output (`server/internal/remux/stuck.go`).
