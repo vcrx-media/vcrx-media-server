@@ -130,6 +130,7 @@ A Macrobenchmark module was considered and left out. It needs a second app to in
 
 - Any real Google TV or phone: no start time, frame time, D-pad response or memory figure exists yet.
 - How long playback takes to start.
-- Opening the subtitle picker. Its list is made once, when it opens.
+- How long the subtitle picker takes to open. Its list is made once, when it opens, and a test holds that the clock leaves the TV's list alone.
+- Frame times while a player's bar shows. The counts above say what is drawn again, not how long it takes.
 - The server on a NAS or another slow machine, or with its database on a network share.
 - Slow networks between a client and the server.
