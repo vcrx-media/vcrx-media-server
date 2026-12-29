@@ -85,12 +85,39 @@ proc.stdio[4].on("data", (chunk) => {
     }
   }
 });
-function send(method, params = {}, sessionId) {
+function command(method, params, sessionId) {
   const id = ++nextId;
   return new Promise((resolve, reject) => {
     pending.set(id, (m) => (m.error ? reject(new Error(`${method}: ${m.error.message}`)) : resolve(m.result)));
     proc.stdio[3].write(JSON.stringify({ id, method, params, sessionId }) + "\0");
   });
+}
+
+// From one #/ address to another the document stays, and the app draws the new
+// page a moment after the address changed. Until then the old page can answer
+// for the new one, most of all when both show the same form. These two lines,
+// run in the page around such a change, hold on to the old page and wait until
+// it is gone. With the same address again, nothing is redrawn or waited for.
+const HOLD_PAGE = `window.smokeOld = { hash: location.hash, el: document.getElementById("view")?.firstElementChild };`;
+const PAGE_GONE = `for (let i = 0; window.smokeOld?.el?.isConnected && smokeOld.hash !== location.hash; i++) {
+  if (i === 400) throw new Error("the page at " + smokeOld.hash + " never made way for " + location.hash);
+  await new Promise((r) => setTimeout(r, 25));
+}`;
+// The same change made by code in the page.
+const toHash = (hash) => `${HOLD_PAGE} location.hash = ${JSON.stringify(hash)}; ${PAGE_GONE}`;
+
+// Every Page.navigate to a #/ address waits for the old page to go, so no step
+// has to remember to.
+async function send(method, params = {}, sessionId) {
+  if (method !== "Page.navigate" || !params.url.includes("#")) return command(method, params, sessionId);
+  const run = async (code) => {
+    const r = await command("Runtime.evaluate", { expression: `(async () => { ${code} })()`, awaitPromise: true }, sessionId);
+    if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
+  };
+  await run(HOLD_PAGE);
+  const result = await command(method, params, sessionId);
+  await run(PAGE_GONE);
+  return result;
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -247,6 +274,7 @@ async function main() {
     ["/settings/dlna", ".dlna-form .dlna-libraries input[type=checkbox]"],
     // Discovery: off on the dev server (mdns.enabled: false), following that default.
     ["/settings/discovery", ".discovery-form input[name=enabled]"],
+    ["/settings/updates", ".updates-form input[name=enabled]"],
     // IPTV providers: none on the dev server, so the list says so above the add form.
     ["/settings/iptv", ".iptv-add input[name=playlist]"],
     // Music: artists, albums, live shows, an album's tracklist, an artist, and
@@ -1355,6 +1383,7 @@ async function main() {
     if (!del.ok) fail("subtitles delete", del.why);
   }
   await dlnaSettings(s, evaluate);
+  await updateSettings(s, evaluate);
   await profilePicker(s, evaluate, () => exceptions, (v) => { exceptions = v; });
   await inviteLoop(s, evaluate, () => exceptions, (v) => { exceptions = v; });
   await invitedListening(s, evaluate, ids);
@@ -2477,6 +2506,45 @@ async function hlsMSE(evaluate, ids) {
   if (!(Math.abs(res.total - 90) < 1 && Math.abs(res.duration - 90) < 1)) fail("play HLS (MSE)", `playlist ${res.total} s, media ${res.duration} s, want 90`);
 }
 
+// Settings, Updates: off, nothing is checked; on, the invented release "vcrx
+// dev-feeds" answers with is shown, its notes as plain text, with the steps
+// for how the server was installed and the apps ready to be offered.
+async function updateSettings(s, evaluate) {
+  console.log("settings: Updates finds a release, shows its notes as text and turns off again");
+  await s("Page.navigate", { url: `${base}/#/settings/updates` });
+  const r = await evaluate(`
+    const wait = async (fn, n = 100) => { for (let i = 0; i < n; i++) { const v = fn(); if (v) return v; await new Promise((r) => setTimeout(r, 100)); } return null; };
+    const $ = (sel) => document.querySelector(sel);
+    const put = (enabled) => fetch("/api/v1/admin/updates", { method: "PUT", headers: { "Content-Type": "application/json", "X-VCRX-Client": "web" },
+      body: JSON.stringify({ enabled, prerelease: false, interval_hours: 24 }) });
+    await put(false); // whatever an earlier run left
+    location.hash = "#/settings/home";
+    await wait(() => !$(".updates-form"));
+    location.hash = "#/settings/updates";
+    if (!(await wait(() => $(".updates-form")))) return { why: "no form" };
+    if (!$(".updates-check").disabled || $(".updates-available")) return { why: "off, yet it can check or shows a release" };
+    $(".updates-form input[name=enabled]").click();
+    $(".updates-form button[type=submit]").click();
+    if (!(await wait(() => $(".updates-available")))) return { why: "no release shown after turning checks on: " + $(".updates-status")?.textContent };
+    const ready = await wait(() => /9\\.9\\.9 ready/.test($(".updates-app-tv").textContent) && /9\\.9\\.9 ready/.test($(".updates-app-phone").textContent));
+    const pre = $(".updates-notes pre");
+    const pick = $(".updates-available select");
+    const before = !!$(".updates-steps");
+    pick.value = "synology";
+    pick.dispatchEvent(new Event("change", { bubbles: true }));
+    const out = { ready: !!ready, notes: pre.textContent, markup: pre.children.length, before, steps: $(".updates-steps")?.textContent || "" };
+    $(".updates-form input[name=enabled]").click();
+    $(".updates-form button[type=submit]").click();
+    out.off = !!(await wait(() => !$(".updates-available") && $(".updates-check").disabled));
+    return out;`);
+  if (r.why) return fail("updates", r.why);
+  if (!r.ready) fail("updates", "the apps were not ready after the check");
+  if (r.markup || !r.notes.includes("<b>")) fail("updates", `the notes were read as markup: ${r.notes}`);
+  if (r.before) fail("updates", "steps shown before anyone said how the server was installed");
+  if (!r.steps.includes("9.9.9")) fail("updates", `Synology steps: ${r.steps}`);
+  if (!r.off) fail("updates", "the release is still shown after turning checks off");
+}
+
 // "Who's watching?" on a phone: a kid's profile with a PIN refuses a wrong
 // PIN on the pad and opens with the right one; back on the admin, reached
 // from the kid, it asks for the password. Leaves the browser as the admin.
@@ -2657,7 +2725,7 @@ async function closeLink(s, evaluate) {
     const m = await (await post("/admin/devices", { name: "Close Me", library_ids: [libs[0].id], expires_in_days: 1 }, "same-origin")).json();
     const redeem = () => post("/invites/redeem", { invite: m.invite, device: { name: "Kept phone" } }, "omit");
     const joined = await (await redeem()).json();
-    location.hash = "#/settings/devices?close=2";
+    ${toHash("#/settings/devices?close=2")}
     const find = () => document.querySelector('.device-row[data-id="' + m.device.id + '"][data-state="active"]');
     for (let i = 0; i < 40 && !find(); i++) await sleep(150);
     if (!find()) return { why: "the joined device is not listed as active" };
@@ -3005,7 +3073,7 @@ async function lendLoop(s, evaluate, ids, getExceptions, setExceptions) {
   // The owner's copy is out: the admin cannot play it.
   const owner = await evaluate(`${helpers}
     const r = await call("/playback/sessions", "POST", { item_id: ${movie}, capabilities: { containers: ["mp4", "mkv"], video_codecs: [{ codec: "h264" }], audio_codecs: [{ codec: "aac" }] } });
-    location.hash = "#/item/${movie}?out";
+    ${toHash(`#/item/${movie}?out`)}
     const note = await wait(".loan-note");
     return { status: r.status, error: r.body && r.body.error, note: note ? note.innerText : "", ret: !!(note && note.querySelector("button")) };`);
   if (owner.status !== 409 || owner.error !== "on_loan") fail("lend", `the owner playing a lent tape got ${owner.status} ${owner.error}, not 409 on_loan`);
