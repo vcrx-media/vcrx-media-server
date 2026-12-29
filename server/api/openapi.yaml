@@ -2693,6 +2693,97 @@ paths:
         "400": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
+  /api/v1/admin/updates:
+    get:
+      operationId: adminUpdates
+      summary: >-
+        New VCRX releases (docs/APP-UPDATES.md): the settings, what the last check found, the app versions this server
+        offers its phone and TV apps, and the folder an admin may put app files in by hand. Reading this never contacts
+        the internet.
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/UpdatesStatus" } } } }
+        "403": { $ref: "#/components/responses/Error" }
+    put:
+      operationId: adminSetUpdates
+      summary: >-
+        Keep the settings and apply them at once; they hold over the vcrx.yaml defaults. While enabled, the server reads
+        this project's releases on GitHub every interval_hours and downloads the newest apps into its cache. Turning
+        checks on, or changing prerelease, starts a check; turning them off stops one. Every field is required.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [enabled, prerelease, interval_hours]
+              properties:
+                enabled: { type: boolean }
+                prerelease: { type: boolean, description: Include test releases. }
+                interval_hours: { type: integer, minimum: 1, maximum: 720 }
+      responses:
+        "200": { description: The settings and state as they now stand., content: { application/json: { schema: { $ref: "#/components/schemas/UpdatesStatus" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /api/v1/admin/updates/check:
+    post:
+      operationId: adminCheckUpdates
+      summary: >-
+        Check for releases now. Answers at once with checking true; read GET /api/v1/admin/updates until it is false.
+        409 updates_off while checks are off, 429 too_soon within a minute of the last check.
+      responses:
+        "202": { description: The check has started., content: { application/json: { schema: { $ref: "#/components/schemas/UpdatesStatus" } } } }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+  /api/v1/app-update:
+    get:
+      operationId: appUpdate
+      summary: >-
+        The newest phone or TV app this server can offer, for the app to compare with its own version. Only a file whose
+        SHA-256 its release lists is offered. The app must still check the file's signer against its own before it
+        installs it. Refused to linked servers.
+      parameters:
+        - { name: platform, in: query, required: true, schema: { type: string, enum: [tv, phone] } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [server_version, api_version, checks_on, last_checked, app]
+                properties:
+                  server_version: { type: string }
+                  api_version: { type: integer }
+                  checks_on: { type: boolean, description: "Whether this server looks for releases on the internet. App files put in its folder are offered either way." }
+                  last_checked: { type: integer, description: "Milliseconds since 1970; 0 for never." }
+                  app:
+                    description: Null when the server has none to offer. It may be the version the app already is, or an older one.
+                    type: [object, "null"]
+                    required: [version, size, sha256, notes, url]
+                    properties:
+                      version: { type: string, examples: ["0.6.0"] }
+                      size: { type: integer }
+                      sha256: { type: string }
+                      notes: { type: string, description: "The release's notes, plain text to be shown as it is; empty when not known." }
+                      url: { type: string, description: The file's address on this server. }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /api/v1/app-update/file:
+    get:
+      operationId: appUpdateFile
+      summary: >-
+        The offered app file. Supports Range and If-Range. 404 once the server offers another file, so a download never
+        changes file half way. Refused to linked servers.
+      parameters:
+        - { name: platform, in: query, required: true, schema: { type: string, enum: [tv, phone] } }
+        - { name: sha256, in: query, required: true, schema: { type: string } }
+      responses:
+        "200": { description: The app., content: { application/vnd.android.package-archive: {} } }
+        "206": { description: Part of the app., content: { application/vnd.android.package-archive: {} } }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
   # Music libraries (kind music): artists, albums and tracks, live shows
   # included. Every route goes through the caller's library grants, like video;
   # a library that is not granted, or not a music library, answers 404.
@@ -5229,6 +5320,45 @@ components:
         interfaces_error: { type: string }
         error: { type: string }
         clash: { type: string, description: "Set when another host on the network advertised this server's own name within the last day: most likely a copy restored from the same backup, which shares the server id." }
+    UpdatesStatus:
+      type: object
+      required: [enabled, prerelease, interval_hours, chosen, checking, last_checked, error, installed, install, server, latest, apps_pending, apps, folder, problems]
+      properties:
+        enabled: { type: boolean }
+        prerelease: { type: boolean }
+        interval_hours: { type: integer }
+        chosen: { type: boolean, description: "True once an admin has chosen here; that holds over vcrx.yaml." }
+        checking: { type: boolean, description: "A check, or a download it started, is running." }
+        last_checked: { type: integer, description: "When GitHub last answered, in milliseconds since 1970; 0 for never." }
+        error: { type: string, description: "Why the last check failed; empty when it did not." }
+        installed: { type: string, description: The running server's version. }
+        install: { type: string, enum: [docker, synology, linux, homebrew, ""], description: "How the packaging says this server was installed; empty when it does not say. Never guessed." }
+        server: { type: string, enum: [current, available, unknown], description: "Whether latest is newer than installed; unknown before a check, or for a build that is not a release's." }
+        latest:
+          description: The newest release, or null.
+          type: [object, "null"]
+          required: [version, prerelease, published_at, url, notes]
+          properties:
+            version: { type: string }
+            prerelease: { type: boolean }
+            published_at: { type: integer }
+            url: { type: string }
+            notes: { type: string, description: "Plain text written on GitHub; never to be read as markup." }
+        apps_pending: { type: boolean, description: The newest release does not have its apps attached yet. }
+        apps:
+          type: array
+          description: The apps offered now.
+          items:
+            type: object
+            required: [platform, version, size, sha256, source]
+            properties:
+              platform: { type: string, enum: [tv, phone] }
+              version: { type: string }
+              size: { type: integer }
+              sha256: { type: string }
+              source: { type: string, enum: [folder, release] }
+        folder: { type: string, description: Where an admin can put app files and SHA256SUMS.txt by hand. }
+        problems: { type: array, items: { type: string }, description: What is wrong with files in the folder. }
     DLNASettings:
       type: object
       required: [enabled, port, library_ids]

@@ -34,7 +34,7 @@ RUN driver= \
  && mkdir -p /config /cache /media && chown vcrx:vcrx /config /cache
 COPY --from=build /out/vcrx /usr/local/bin/vcrx
 USER vcrx
-ENV VCRX_CONFIG_DIR=/config VCRX_CACHE_DIR=/cache VCRX_MEDIA_ROOTS=/media
+ENV VCRX_CONFIG_DIR=/config VCRX_CACHE_DIR=/cache VCRX_MEDIA_ROOTS=/media VCRX_INSTALL=docker
 EXPOSE 3750
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
   CMD ["vcrx", "healthcheck"]
