@@ -892,6 +892,104 @@ paths:
         "409": { $ref: "#/components/responses/Error" }
         "410": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
+  /api/v1/playback/sessions/{session_id}/cast:
+    post:
+      operationId: startCast
+      summary: >-
+        A ticket that lets a Google Cast device read one open playback session, which this same sign-in must have
+        started. The device sends no sign-in: base_url holds the ticket, so treat it as a secret. Put it in front of
+        file, hls/{run}/index.m3u8, subtitles/{stream_id} or artwork/{kind}; the hls path is the one the seek endpoint
+        gave, after the session id. It answers on the home network only, for 12 hours at most, and ends with the
+        session, the sign-in, the caller's access to the title or a server restart: ask for another. A session keeps
+        its four newest. 409 cast_needs_hls: a converted session must have been started with hls_stream. Accounts and
+        household profiles only.
+      parameters:
+        - { name: session_id, in: path, required: true, schema: { type: string } }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [base_url, expires_at]
+                properties:
+                  base_url: { type: string, description: Path relative to the server base URL. }
+                  expires_at: { type: integer, description: Unix milliseconds. }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /api/v1/cast/{ticket}/file:
+    get:
+      operationId: castFile
+      security: []
+      summary: >-
+        The file of a session that plays it directly, with Range. Every cast URL may be read by a page from any origin, and answers 403 lan_only away from the home network and 404 once its ticket has ended.
+      parameters:
+        - { name: ticket, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: The file }
+        "206": { description: Partial content }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/v1/cast/{ticket}/hls/{run}/index.m3u8:
+    get:
+      operationId: castHLSPlaylist
+      security: []
+      summary: >-
+        As the session's own HLS playlist.
+      parameters:
+        - { name: ticket, in: path, required: true, schema: { type: string } }
+        - { name: run, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: The playlist, content: { application/vnd.apple.mpegurl: {} } }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/v1/cast/{ticket}/hls/{run}/{segment}:
+    get:
+      operationId: castHLSSegment
+      security: []
+      summary: >-
+        As the session's own HLS segments.
+      parameters:
+        - { name: ticket, in: path, required: true, schema: { type: string } }
+        - { name: run, in: path, required: true, schema: { type: string } }
+        - { name: segment, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: Fragmented MP4, content: { video/mp4: {} } }
+        "206": { description: Partial content }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/v1/cast/{ticket}/subtitles/{stream_id}:
+    get:
+      operationId: castSubtitle
+      security: []
+      summary: >-
+        One text subtitle of the session's file as WebVTT. start_ms is the start_ms the seek endpoint gave: subtitles are moved back by it, because a converted stream counts from 0. An embedded track still being read out answers 202.
+      parameters:
+        - { name: ticket, in: path, required: true, schema: { type: string } }
+        - { name: stream_id, in: path, required: true, schema: { type: integer } }
+        - { name: start_ms, in: query, schema: { type: integer, minimum: 0 } }
+      responses:
+        "200": { description: WebVTT, content: { text/vtt: {} } }
+        "202": { description: Still extracting; retry after the Retry-After seconds. }
+        "422": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/v1/cast/{ticket}/artwork/{kind}:
+    get:
+      operationId: castArtwork
+      security: []
+      summary: >-
+        A picture of the title the session plays: poster, backdrop or thumb.
+      parameters:
+        - { name: ticket, in: path, required: true, schema: { type: string } }
+        - { name: kind, in: path, required: true, schema: { type: string } }
+        - { name: width, in: query, schema: { type: integer } }
+      responses:
+        "200": { description: A picture, content: { image/jpeg: {} } }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
   /api/v1/playback/sessions/{session_id}/hls/{run}/index.m3u8:
     get:
       operationId: getHLSPlaylist

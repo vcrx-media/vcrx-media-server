@@ -209,6 +209,10 @@ func (s *Server) gate(rt route) http.Handler {
 			rt.handler(w, r)
 			return
 		}
+		if rt.access == castTicketOnly {
+			s.castGate(w, r, rt.handler)
+			return
+		}
 		if rt.access == adminOnly && !s.AdminAllowRemote && !IsLAN(ri.IP) {
 			writeError(w, http.StatusForbidden, "lan_only", "Admin actions are only available on the local network.")
 			return
@@ -288,7 +292,7 @@ func (s *Server) gate(rt route) http.Handler {
 }
 
 func (s *Server) internal(w http.ResponseWriter, r *http.Request, err error) {
-	s.Log.Error("request failed", "method", r.Method, "path", r.URL.Path, "err", err)
+	s.Log.Error("request failed", "method", r.Method, "path", logPath(r), "err", err)
 	writeError(w, http.StatusInternalServerError, "internal", "Something went wrong on the server.")
 }
 
@@ -336,7 +340,7 @@ func (s *Server) logRequests(next http.Handler) http.Handler {
 		if r.URL.Path == "/healthz" || r.URL.Path == "/readyz" || strings.Contains(r.URL.Path, "/artwork/") || r.URL.Path == tvStatePath {
 			level = s.Log.Debug
 		}
-		level("http", "method", r.Method, "path", r.URL.Path, "status", sw.status, "bytes", sw.bytes,
+		level("http", "method", r.Method, "path", logPath(r), "status", sw.status, "bytes", sw.bytes,
 			"ms", time.Since(start).Milliseconds(), "ip", s.clientIP(r), "range", r.Header.Get("Range"))
 	})
 }
@@ -348,7 +352,7 @@ func (s *Server) recoverer(next http.Handler) http.Handler {
 				if err, ok := v.(error); ok && errors.Is(err, http.ErrAbortHandler) {
 					panic(v)
 				}
-				s.Log.Error("panic", "path", r.URL.Path, "panic", v, "stack", string(debug.Stack()))
+				s.Log.Error("panic", "path", logPath(r), "panic", v, "stack", string(debug.Stack()))
 				writeError(w, http.StatusInternalServerError, "internal", "Something went wrong on the server.")
 			}
 		}()
