@@ -10,6 +10,7 @@ import io.github.pete_builds.vcrx.net.PicksRequest
 import io.github.pete_builds.vcrx.net.ServerApi
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -45,6 +46,8 @@ class PicksTest {
     /** Requests refused with a 403 and this code. */
     private val refused = HashMap<String, String>()
 
+    private var token = "one"
+
     /** Set, it keeps the next answer on its way until released. */
     private val slow = AtomicReference<CountDownLatch?>()
 
@@ -59,7 +62,7 @@ class PicksTest {
             Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(if (code != null) 403 else if (body == null) 404 else 200).message("answer")
                 .body((body.takeIf { code == null } ?: """{"error":"${code ?: "not_found"}","message":"Not this time."}""").toResponseBody("application/json".toMediaType())).build()
         }.build(),
-        { "http://192.168.1.20:3750" }, ApiJson, { null },
+        { "http://192.168.1.20:3750" }, ApiJson, { token },
     ) {}
 
     @After
@@ -390,16 +393,60 @@ class PicksTest {
         val m = model()
         m.setSharing(true)
         assertEquals(false, m.settle { it.notice != null }.options?.sharing?.on)
-        allDone() // A press while a change is still being saved does nothing.
         answers["PUT /me/shared-picks"] = "{}"
         m.setSharing(true)
         m.settle { it.options?.sharing?.on == true }
-        allDone()
         assertEquals("""PUT /me/shared-picks {"shared":true}""", sent.last())
-        // Two at once could reach the server in the other order.
-        m.held({ setSharing(false) }) { setSharing(true) }
+    }
+
+    private fun sharingSent() = sent.filter { it.startsWith("PUT /me/shared-picks") }.map { "true" in it }
+
+    @Test
+    fun theLastPressMadeDuringAChangeOfSharingGoesOutNext() {
+        val m = model()
+        answers["PUT /me/shared-picks"] = "{}"
+        m.held({ setSharing(true) }) {
+            setSharing(false)
+            setSharing(true)
+            setSharing(false)
+            assertEquals("two at once could reach the server in the other order", listOf(true), sharingSent())
+        }
+        assertEquals(listOf(true, false), sharingSent())
         assertEquals(false, m.state.value.options?.sharing?.on)
-        assertEquals(3, sent.count { it.startsWith("PUT /me/shared-picks") })
+    }
+
+    @Test
+    fun theLastPressGoesOutWhenTheChangeBeforeItFailed() {
+        val m = model()
+        answers["PUT /me/shared-picks"] = "{}"
+        m.setSharing(true)
+        m.settle { it.options?.sharing?.on == true }
+        refused["PUT /me/shared-picks"] = "forbidden"
+        m.held({ setSharing(true) }) {
+            refused.clear()
+            setSharing(false)
+        }
+        assertEquals(listOf(true, true, false), sharingSent())
+        assertEquals(false, m.state.value.options?.sharing?.on)
+        assertNull("what failed is not what is set", m.state.value.notice)
+    }
+
+    @Test
+    fun aPressStillWaitingGoesOutAfterThePageIsLeftButNeverForSomeoneElse() {
+        answers["PUT /me/shared-picks"] = "{}"
+        fun leave(then: () -> Unit) {
+            sent.clear()
+            val page = CoroutineScope(scope.coroutineContext + Job(scope.coroutineContext.job))
+            PicksModel(api, page).held({ setSharing(true) }) {
+                setSharing(false)
+                page.cancel()
+                then()
+            }
+        }
+        leave {}
+        assertEquals(listOf(true, false), sharingSent())
+        leave { token = "two" }
+        assertEquals(listOf(true), sharingSent())
     }
 
     @Test

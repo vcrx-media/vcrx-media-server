@@ -43,6 +43,9 @@ class ServerApi(
     /** The server's address now, null before there is one. */
     val server: String? get() = baseUrl()
 
+    /** Whose requests these are now: it changes when someone else signs in. */
+    internal val session: String? get() = currentToken()
+
     /** This same API that follows no redirect, for what may come from this server and nowhere else. */
     internal val staying: ServerApi by lazy {
         ServerApi(client.newBuilder().followRedirects(false).followSslRedirects(false).build(), baseUrl, json, currentToken, clientName, onUnauthorized)

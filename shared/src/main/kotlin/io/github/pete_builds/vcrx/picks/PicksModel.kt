@@ -14,11 +14,13 @@ import io.github.pete_builds.vcrx.net.setPickDismissed
 import io.github.pete_builds.vcrx.net.setSharedPicks
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 data class PicksState(
     /** Null until the server has said what can be chosen. */
@@ -80,6 +82,7 @@ class PicksModel(private val api: ServerApi, private val scope: CoroutineScope) 
     val state: StateFlow<PicksState> = _state.asStateFlow()
 
     private var saving: Job? = null
+    private var presses = 0
     private var job: Job? = null
     private var listing: Job? = null
     private var last: () -> Unit = ::load
@@ -214,12 +217,23 @@ class PicksModel(private val api: ServerApi, private val scope: CoroutineScope) 
         }
     }
 
-    /** One change at a time: two at once could reach the server in the other order. */
+    /**
+     * One change at a time: two at once could reach the server in the other order.
+     * The last press made meanwhile goes out next, also when the change before it
+     * failed or the page is left, but never for someone else who signed in since.
+     */
     fun setSharing(on: Boolean) {
-        if (saving?.isActive == true) return
+        val press = ++presses
+        val before = saving
+        val session = api.session
         saving = small {
-            api.setSharedPicks(on)
-            _state.update { it.copy(options = it.options?.copy(sharing = it.options.sharing?.copy(on = on))) }
+            withContext(NonCancellable) {
+                before?.join()
+                if (press != presses || session != api.session) return@withContext
+                _state.update { it.copy(notice = null) }
+                api.setSharedPicks(on)
+                _state.update { it.copy(options = it.options?.copy(sharing = it.options.sharing?.copy(on = on))) }
+            }
         }
     }
 
