@@ -5,13 +5,15 @@ import io.github.pete_builds.vcrx.net.ApiJson
 import io.github.pete_builds.vcrx.net.PlaybackEvent
 import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -145,24 +147,22 @@ class PlaybackEventSenderTest {
         assertEquals(listOf(3L, 4L, 5L), savedAt())
     }
 
+    /** On the test's own clock, so the retry cannot come before the newer stop on a slow machine. */
+    @OptIn(ExperimentalCoroutinesApi::class)
     @Test
-    fun aRetryOfAnOlderStopNeverFollowsANewerOne() = runBlocking {
+    fun aRetryOfAnOlderStopNeverFollowsANewerOne() = runTest(UnconfinedTestDispatcher()) {
         val got = mutableListOf<Long>()
-        val retry = CompletableDeferred<Unit>()
-        var fail = true
-        val sender = PlaybackEventSender(store, ApiJson, scope(), { 3L }, { 20 }, { clock }) { _, e, _ ->
-            if (fail) {
-                fail = false
-                retry.complete(Unit)
-                throw ApiException.Unreachable(IOException("down"))
-            }
+        var tries = 0
+        val sender = PlaybackEventSender(store, ApiJson, backgroundScope, { 3L }, { 20 }, { clock }) { _, e, _ ->
+            if (++tries == 1) throw ApiException.Unreachable(IOException("down"))
             got += e.positionMs
         }
         sender.send("friend", event("stop", 1))
-        retry.await()
         clock++
         sender.send("friend", event("stop", 2))
-        delay(200)
+        assertEquals(listOf(2L), got)
+        // Past the older one's retry.
+        advanceTimeBy(21)
         assertEquals(listOf(2L), got)
         assertEquals(emptyList<Long>(), savedAt())
     }

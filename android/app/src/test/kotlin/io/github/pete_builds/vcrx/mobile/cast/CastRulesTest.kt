@@ -161,6 +161,27 @@ class CastRulesTest {
         assertEquals(listOf("start" to 105_000L, "progress" to 115_000L, "pause" to 120_000L, "seek" to 140_000L, "resume" to 140_000L), sent())
     }
 
+    /** The server closes a session it hears nothing of for ten minutes, and its ticket with it. */
+    @Test
+    fun aLongPauseKeepsTheSessionOpen() {
+        reports.on(CastState(Phase.Playing, 5_000, 0), 0)
+        reports.on(CastState(Phase.Paused, 20_000, 15_000), 15_000)
+        sent()
+        for (at in 25_000L..615_000L step 10_000) {
+            // The device says it is paused at every other change too, such as the volume.
+            reports.on(CastState(Phase.Paused, 20_000, 15_000), at)
+            reports.beat(at)
+        }
+        assertEquals(List(5) { "pause" to 120_000L }, sent())
+        reports.on(CastState(Phase.Lost), 620_000)
+        for (at in 630_000L..900_000L step 10_000) reports.beat(at)
+        assertEquals("a lost device is not known to be paused", emptyList<Any>(), sent())
+        reports.on(CastState(Phase.Paused, 20_000, 905_000), 905_000)
+        reports.beat(910_000)
+        reports.beat(920_000)
+        assertEquals("still paused when it is back", listOf("pause" to 120_000L), sent())
+    }
+
     @Test
     fun newsBeforeAnythingPlaysIsNotAStop() {
         reports.on(CastState(Phase.Ready, volume = 0.5), 0)

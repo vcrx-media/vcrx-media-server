@@ -901,7 +901,8 @@ paths:
         file, hls/{run}/index.m3u8, subtitles/{stream_id} or artwork/{kind}; the hls path is the one the seek endpoint
         gave, after the session id. It answers on the home network only, for 12 hours at most, and ends with the
         session, the sign-in, the caller's access to the title or a server restart: ask for another. A session keeps
-        its four newest. Accounts and household profiles only.
+        its four newest. 409 cast_needs_hls: a converted session must have been started with hls_stream. Accounts and
+        household profiles only.
       parameters:
         - { name: session_id, in: path, required: true, schema: { type: string } }
       responses:
