@@ -8,6 +8,7 @@ import { homeView } from "./views/home.js";
 import { libraryView } from "./views/library.js";
 import { libraryCollectionsView, collectionView } from "./views/collections.js";
 import { rowView } from "./views/rows.js";
+import { picksView } from "./views/picks.js";
 import { itemView } from "./views/item.js";
 import { searchView } from "./views/search.js";
 import { playerView } from "./views/player.js";
@@ -38,13 +39,14 @@ const routes = [
   [/^\/library\/(\d+)\/collections$/, () => libraryCollectionsView],
   [/^\/collection\/(\d+)$/, () => collectionView],
   [/^\/row\/([^/]+)$/, () => rowView],
+  [/^\/picks$/, () => picksView],
   [/^\/item\/(\d+)$/, () => itemView],
   [/^\/search$/, () => searchView],
   [/^\/play\/(\d+)$/, () => playerView],
   [/^\/peer\/(\d+)\/item\/(\d+)$/, () => peerItemView],
   [/^\/peer\/(\d+)\/play\/(\d+)$/, () => playerView],
   [/^\/activity(?:\/(now|history|stats|users|loans))?$/, () => activityView],
-  [/^\/settings(?:\/(account|home|libraries|users|devices|friends|newsletter|dlna|discovery|iptv|markers))?$/, () => settingsView],
+  [/^\/settings(?:\/(account|home|libraries|users|devices|friends|newsletter|dlna|discovery|iptv|markers|updates))?$/, () => settingsView],
   [/^\/login$/, () => loginView],
   [/^\/setup$/, () => setupView],
   [/^\/music\/(\d+)$/, () => musicLibraryView],

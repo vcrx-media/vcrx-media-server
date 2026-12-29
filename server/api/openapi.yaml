@@ -892,6 +892,104 @@ paths:
         "409": { $ref: "#/components/responses/Error" }
         "410": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
+  /api/v1/playback/sessions/{session_id}/cast:
+    post:
+      operationId: startCast
+      summary: >-
+        A ticket that lets a Google Cast device read one open playback session, which this same sign-in must have
+        started. The device sends no sign-in: base_url holds the ticket, so treat it as a secret. Put it in front of
+        file, hls/{run}/index.m3u8, subtitles/{stream_id} or artwork/{kind}; the hls path is the one the seek endpoint
+        gave, after the session id. It answers on the home network only, for 12 hours at most, and ends with the
+        session, the sign-in, the caller's access to the title or a server restart: ask for another. A session keeps
+        its four newest. 409 cast_needs_hls: a converted session must have been started with hls_stream. Accounts and
+        household profiles only.
+      parameters:
+        - { name: session_id, in: path, required: true, schema: { type: string } }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [base_url, expires_at]
+                properties:
+                  base_url: { type: string, description: Path relative to the server base URL. }
+                  expires_at: { type: integer, description: Unix milliseconds. }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /api/v1/cast/{ticket}/file:
+    get:
+      operationId: castFile
+      security: []
+      summary: >-
+        The file of a session that plays it directly, with Range. Every cast URL may be read by a page from any origin, and answers 403 lan_only away from the home network and 404 once its ticket has ended.
+      parameters:
+        - { name: ticket, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: The file }
+        "206": { description: Partial content }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/v1/cast/{ticket}/hls/{run}/index.m3u8:
+    get:
+      operationId: castHLSPlaylist
+      security: []
+      summary: >-
+        As the session's own HLS playlist.
+      parameters:
+        - { name: ticket, in: path, required: true, schema: { type: string } }
+        - { name: run, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: The playlist, content: { application/vnd.apple.mpegurl: {} } }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/v1/cast/{ticket}/hls/{run}/{segment}:
+    get:
+      operationId: castHLSSegment
+      security: []
+      summary: >-
+        As the session's own HLS segments.
+      parameters:
+        - { name: ticket, in: path, required: true, schema: { type: string } }
+        - { name: run, in: path, required: true, schema: { type: string } }
+        - { name: segment, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: Fragmented MP4, content: { video/mp4: {} } }
+        "206": { description: Partial content }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/v1/cast/{ticket}/subtitles/{stream_id}:
+    get:
+      operationId: castSubtitle
+      security: []
+      summary: >-
+        One text subtitle of the session's file as WebVTT. start_ms is the start_ms the seek endpoint gave: subtitles are moved back by it, because a converted stream counts from 0. An embedded track still being read out answers 202.
+      parameters:
+        - { name: ticket, in: path, required: true, schema: { type: string } }
+        - { name: stream_id, in: path, required: true, schema: { type: integer } }
+        - { name: start_ms, in: query, schema: { type: integer, minimum: 0 } }
+      responses:
+        "200": { description: WebVTT, content: { text/vtt: {} } }
+        "202": { description: Still extracting; retry after the Retry-After seconds. }
+        "422": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/v1/cast/{ticket}/artwork/{kind}:
+    get:
+      operationId: castArtwork
+      security: []
+      summary: >-
+        A picture of the title the session plays: poster, backdrop or thumb.
+      parameters:
+        - { name: ticket, in: path, required: true, schema: { type: string } }
+        - { name: kind, in: path, required: true, schema: { type: string } }
+        - { name: width, in: query, schema: { type: integer } }
+      responses:
+        "200": { description: A picture, content: { image/jpeg: {} } }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
   /api/v1/playback/sessions/{session_id}/hls/{run}/index.m3u8:
     get:
       operationId: getHLSPlaylist
@@ -5108,9 +5206,10 @@ components:
         seed: { type: [integer, "null"], description: Repeats an answer. Leave out for a new shuffle; the answer says which seed it used. }
         exclude: { type: array, maxItems: 1000, items: { type: integer }, description: "Item ids already shown, for a fresh set. Their other copies are left out too." }
         limit: { type: integer, minimum: 1, maximum: 12, default: 3 }
+        only: { type: [array, "null"], maxItems: 12, items: { type: integer }, description: "Item ids picked before. Leave out, or null, to ask for new picks: an empty list asks about none and is answered with none (empty is gone). The answer is which of them may still be shown, in this order, with their watch state now; exclude, limit and the choices that can be dropped do not count, relaxed is empty and more false. Ask this before showing kept picks again: access may have changed." }
     Picks:
       type: object
-      required: [seed, picks, relaxed, more]
+      required: [seed, picks, relaxed, more, restricted]
       properties:
         seed: { type: integer }
         picks: { type: array, items: { $ref: "#/components/schemas/Pick" } }
@@ -5124,14 +5223,16 @@ components:
               choice: { type: string, enum: [decade, min_rating, hide_recent, mood, genre, unfinished, seen, kind] }
               text: { type: string }
         more: { type: boolean, description: Another request that excludes these too would find others. }
-        empty: { type: string, enum: [ran_out, time, audience, dismissed, together, nothing], description: "Why there are no picks. ran_out: every title that fits is in exclude, so start again without it." }
+        restricted: { type: boolean, description: "Picked for kids, for a family or for others too. When one of these plays, start no trailer before it and no episode after it unless somebody asks: what comes by itself goes by the caller's access alone." }
+        empty: { type: string, enum: [ran_out, time, audience, dismissed, together, nothing, gone], description: "Why there are no picks. ran_out: every title that fits is in exclude, so start again without it. gone: none of only may be shown any more." }
         message: { type: string, description: The same as a sentence to show. }
     Pick:
       type: object
-      required: [item, episode, genres, reasons, confidence]
+      required: [item, episode, content_rating, genres, reasons, confidence]
       properties:
         item: { $ref: "#/components/schemas/ItemSummary" }
         episode: { oneOf: [{ $ref: "#/components/schemas/ItemSummary" }, { type: "null" }], description: "For a show, the episode to play: the caller's next one. Null for a movie." }
+        content_rating: { type: [string, "null"], description: "The age rating of what would play: the episode's own, else its show's. Null when not known." }
         overview: { type: string }
         genres: { type: array, items: { type: string } }
         reasons:
@@ -5647,7 +5748,7 @@ components:
         clash: { type: string, description: "Set when another host on the network advertised this server's own name within the last day: most likely a copy restored from the same backup, which shares the server id." }
     UpdatesStatus:
       type: object
-      required: [enabled, prerelease, interval_hours, chosen, checking, last_checked, error, installed, install, server, latest, apps_pending, apps, folder, problems]
+      required: [enabled, prerelease, interval_hours, chosen, checking, last_checked, error, installed, install, server, latest, update, apps_pending, apps, folder, problems]
       properties:
         enabled: { type: boolean }
         prerelease: { type: boolean }
@@ -5657,10 +5758,20 @@ components:
         last_checked: { type: integer, description: "When GitHub last answered, in milliseconds since 1970; 0 for never." }
         error: { type: string, description: "Why the last check failed; empty when it did not." }
         installed: { type: string, description: The running server's version. }
-        install: { type: string, enum: [docker, synology, linux, homebrew, ""], description: "How the packaging says this server was installed; empty when it does not say. Never guessed." }
+        install: { type: string, enum: [docker, clone, synology, linux, homebrew, ""], description: "How the packaging says this server was installed; empty when it does not say. Never guessed." }
         server: { type: string, enum: [current, available, unknown], description: "Whether latest is newer than installed; unknown before a check, or for a build that is not a release's." }
         latest:
           description: The newest release, or null.
+          type: [object, "null"]
+          required: [version, prerelease, published_at, url, notes]
+          properties:
+            version: { type: string }
+            prerelease: { type: boolean }
+            published_at: { type: integer }
+            url: { type: string }
+            notes: { type: string, description: "Plain text written on GitHub; never to be read as markup." }
+        update:
+          description: The newest finished release when it is newer than installed, or null. A test release has no server to install.
           type: [object, "null"]
           required: [version, prerelease, published_at, url, notes]
           properties:
