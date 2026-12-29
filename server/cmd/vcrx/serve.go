@@ -113,6 +113,9 @@ func serve() error {
 	s.setupDLNAUpdates()
 	s.setupPeople()
 	s.setupFriends(ctx)
+	if err := s.setupUpdates(ctx); err != nil {
+		return err
+	}
 	s.setupRemote()
 
 	s.expireDevices(ctx)
