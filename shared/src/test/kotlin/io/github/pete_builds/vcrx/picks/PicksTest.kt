@@ -135,12 +135,12 @@ class PicksTest {
         val after = m.settle { it.answer?.picks?.size == 1 }
         assertEquals(PicksRequest(with = listOf(5), seed = 77, only = listOf(1, 2)), lastAsked())
         assertEquals(2L, after.answer?.picks?.single()?.item?.id)
-        assertTrue("Play goes on from the new place", after.answer.picks.single().resumes)
+        assertTrue("Play goes on from the new place", after.answer!!.picks.single().resumes)
         assertTrue("there are still others", after.more)
 
         // None is left, or every one was dismissed: nothing is asked in its place.
         answers["PUT /picks/dismissed/2"] = "{}"
-        m.dismiss(after.answer.picks.single())
+        m.dismiss(after.answer!!.picks.single())
         m.settle { it.dismissed == setOf(2L) }
         val asked = sent.count { it.startsWith(PICKS) }
         m.lookAgain()
