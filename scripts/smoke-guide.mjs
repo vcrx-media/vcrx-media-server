@@ -164,6 +164,10 @@ export async function guideChecks({ s, base, evaluate, press, fail, net, onEvent
     expect("opens on what is on now with the keyboard in the grid", now.focus && now.at.startsWith("Evening Film 1,") && now.left === 0, now);
     expect("draws only the rows near the screen", now.rows > 5 && now.rows < 30, now.rows);
     expect("reads only the channels near the screen", reads.length <= 4 && reads.every((n) => n <= 20), reads);
+    // The now line stops at a title: the title lies over it, on its block's own colour.
+    const line = await evaluate(`const z = (e) => Number(getComputedStyle(e).zIndex), fill = (e) => getComputedStyle(e).backgroundColor;
+      return [...document.querySelectorAll(".guide-cell span")].filter((t) => z(t) <= z(document.querySelector(".guide-now")) || fill(t) !== fill(t.parentElement) || fill(t) === "rgba(0, 0, 0, 0)").length;`);
+    expect("no title is crossed by the now line", line === 0, line);
     const early = await evaluate(`return document.querySelector(".guide-cell.programme").classList.contains("early");`);
     expect("marks a programme that began before the window", early, early);
 

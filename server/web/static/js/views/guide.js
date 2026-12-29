@@ -180,6 +180,8 @@ export async function guideView({ params }) {
       Object.assign(marker.style, { top: `${cursor.row * size.row}px`, left: `${size.col + left}px`, width: `${x(to) - left}px` });
     }
     const cell = drawn.get(cursor.row)?.cells.find((e) => cursor.at >= e.block.start && cursor.at < e.block.stop);
+    body.querySelector(".guide-cell.at")?.classList.remove("at");
+    if (cell && b?.program) cell.classList.add("at");
     if (cell) grid.setAttribute("aria-activedescendant", cell.id);
     else grid.removeAttribute("aria-activedescendant");
     const p = b && b.program;
