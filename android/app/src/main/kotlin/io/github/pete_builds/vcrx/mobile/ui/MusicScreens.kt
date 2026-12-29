@@ -59,12 +59,13 @@ import io.github.pete_builds.vcrx.mobile.music.SleepTimer
 import io.github.pete_builds.vcrx.music.PodcastPlayback
 import io.github.pete_builds.vcrx.net.MusicAlbum
 import io.github.pete_builds.vcrx.net.albumCoverUrl
+import io.github.pete_builds.vcrx.net.allMusicAlbums
+import io.github.pete_builds.vcrx.net.allMusicArtists
 import io.github.pete_builds.vcrx.net.artistImageUrl
 import io.github.pete_builds.vcrx.net.line
 import io.github.pete_builds.vcrx.net.musicAlbum
 import io.github.pete_builds.vcrx.net.musicAlbums
 import io.github.pete_builds.vcrx.net.musicArtist
-import io.github.pete_builds.vcrx.net.musicArtists
 import io.github.pete_builds.vcrx.mobile.offline.DownloadKeys
 
 /** Music: recently added albums, every album, and artists, from the first music library. */
@@ -87,8 +88,8 @@ fun MusicScreen(onAlbum: (Long) -> Unit, onArtist: (Long) -> Unit) {
         }
         when (tab) {
             0 -> Loadable("recent${lib.id}", { graph.api.musicAlbums(lib.id, "added", null, limit = 100).albums }) { AlbumGrid(it, onAlbum) }
-            1 -> Loadable("albums${lib.id}", { graph.api.musicAlbums(lib.id, "title", null, limit = 500).albums }) { AlbumGrid(it, onAlbum) }
-            else -> Loadable("artists${lib.id}", { graph.api.musicArtists(lib.id, limit = 500).artists }) { artists ->
+            1 -> Loadable("albums${lib.id}", { graph.api.allMusicAlbums(lib.id) }) { AlbumGrid(it, onAlbum) }
+            else -> Loadable("artists${lib.id}", { graph.api.allMusicArtists(lib.id) }) { artists ->
                 LazyColumn(Modifier.fillMaxSize()) {
                     items(artists, key = { it.id }) { a ->
                         Row(
