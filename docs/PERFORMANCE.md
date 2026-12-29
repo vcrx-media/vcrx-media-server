@@ -17,8 +17,11 @@ Three kinds of check:
 - how many statements it runs. A question asked again for every card shows up here.
 - that no table is read from end to end, from SQLite's own query plan. The few that may be are listed in the test with the reason.
 - how many memory allocations it makes, with room to spare.
+- that a page with a limit is full. A page with a few titles hides what each title costs.
 
 `TestIdleScanCostsTheSameForMoreFiles` (`server/internal/library/idle_scan_test.go`) holds that a scan that finds nothing new opens no file, and asks the database the same number of questions for 160 files as for 40.
+
+`TestNowNextReadsNoMoreOfALongGuide` (`server/internal/live/nownext_test.go`) holds that the channel list finds what is on now and next with one statement, and reads the programmes that have ended and are still kept, never the two weeks ahead.
 
 `TestPosterIsCachedAndRevalidated` (`server/internal/api/artwork_cache_test.go`) holds that a client may keep a picture for a day, that asking again costs a 304 with no picture in it, and that a caller with no access gets a 404 even then.
 
@@ -26,7 +29,7 @@ When one of these fails after a change that is right, raise its number in the sa
 
 ### Web
 
-`scripts/web-smoke.mjs` opens Home with an empty browser cache, then again. It prints requests and bytes. It fails when Home asks the API more than 14 questions, or when the second visit fetches a picture again.
+`scripts/web-smoke.mjs` opens Home with an empty browser cache, then again. It prints requests and bytes. It fails when Home asks the API more than 14 questions, or when the second visit fetches a picture again. The second visit must draw Home and load every picture the first one did, so a Home that failed does not pass.
 
 ### Apps
 
@@ -46,7 +49,7 @@ Compose draws a screen again by running the functions whose data changed. When a
 
 These were wrong until 2026-12-29 and are fixed. Every answer from the server is decoded into new objects, and Compose compares a title by its object, so each answer redrew every card: now `keeping` puts back the objects of the titles that did not change. It is used for Home and a library's rows on the TV, and for search on the phone. On the TV, a Home card also held its whole row, Home's list of rows was built again on each press, and one new favorite redrew the whole IPTV lineup.
 
-Elsewhere a list starts from nothing when it loads again, so all its cards are new: Home and a library on the phone, and a poster grid in a new order or a search on the TV.
+Elsewhere a list starts from nothing when it loads again, so all its cards are new: Home and a library on the phone, and a poster grid in a new order or a search on the TV. A season page on the TV does redraw every episode after playback (read in the code, not measured).
 
 The player's clock moves twice a second. On both apps each move ran the function of the whole bar again; now it runs only the part with the progress and the times. Counted for one move that changes no digit: 18 composables before and 8 now on the TV, 30 and 19 on the phone. The TV's buttons were left alone before too, so the gain is small. The phone's figures were counted once by hand, with plain colours for the icons, because its player cannot be composed in a unit test. `PlayerClockTest` reads the source instead. The TV's Skip button reads the clock too, as a function of its own beside the bar, and is not in these counts.
 
@@ -92,6 +95,17 @@ A scan of the 5,000 films that finds nothing new took 219 ms, with the files on 
 
 The statement counts are exact. The film pages do not use what changed: the differences in their times are the machine's.
 
+### What is on now and next
+
+`GET /live/channels` numbered every programme of the guide to find two for each channel. It now asks channel by channel, through an index that was there already. Measured 2026-12-29 on the same Mac, quieter (load average 12), with a generated guide of 700 channels and 190,347 programmes: two weeks ahead. The time is the median of 15 calls of the query with nothing else around it.
+
+| | Before | After |
+|---|---|---|
+| Programmes read | 379,089 | 4,097 |
+| Time | 481 ms | 4.3 ms |
+
+The programmes read are counted when their end time is asked for, so the old way counted most of them twice. Once a guide has run for a day, about a day of ended programmes is read as well: near 50 for each channel with half-hour programmes. This guide had few of those.
+
 ### Web Home
 
 Measured 2026-12-29 on the same Mac, headless Chrome against the dev server's sample library, which is small and has little artwork:
@@ -131,6 +145,7 @@ A Macrobenchmark module was considered and left out. It needs a second app to in
 
 ## Not measured
 
+- `scripts/app-perf.sh` has not run on a device yet. How it knows that Home shows was written from the app's code.
 - Any real Google TV or phone: no start time, frame time, D-pad response or memory figure exists yet.
 - How long playback takes to start.
 - How long the subtitle picker takes to open. Its list is made once, when it opens, and a test holds that the clock leaves the TV's list alone.

@@ -204,8 +204,8 @@ Found while building or reviewing the items above. None loses data; most need an
 
 **Players**
 
-- Web: the "Playback failed" box stays after a seek that then works.
-- Web: after leaving in the middle of a subtitle switch, its message can still show on the next page.
+- ~~Web: the "Playback failed" box stays after a seek that then works.~~ (fixed)
+- ~~Web: after leaving in the middle of a subtitle switch, its message can still show on the next page.~~ (fixed)
 - Phone: a seek while a converted film is paused starts it.
 - Phone: Home pressed while a converted stream loads closes the player instead of opening the small window.
 - Phone: after a failed seek the error shows while the old stream plays on.
@@ -214,6 +214,7 @@ Found while building or reviewing the items above. None loses data; most need an
 - A drawn-in picture subtitle on a narrow phone video is small; nobody has looked at one.
 - TV: the screen does not go black while a dialog is open, so one left open for hours of music is a still picture.
 - TV: the IPTV guide's cache should drop what was used longest ago.
+- TV: a season page asks for its episodes again after playback, and its strip then draws every card on screen again, not only the one that changed. `loadEpisodes` (`DetailsScreen.kt`) puts the decoded list in place as it is, and `EpisodeStrip` (`ShowDetails.kt`) hands each card new objects. Read in the code, not measured. `keeping` (shared) is what Home uses for this.
 
 **Lists**
 
@@ -222,9 +223,9 @@ Found while building or reviewing the items above. None loses data; most need an
 
 **Server**
 
-- Automatic subtitles: two refused files in one pass pause it for a day even when a download between them worked. Count again from zero after one that works, and test that the second refusal pauses.
-- Automatic subtitles: a used-up quota is logged on every pass, not once.
-- A failed ffmpeg run keeps its size guess for ten minutes.
+- ~~Automatic subtitles: two refused files in one pass pause it for a day even when a download between them worked. Count again from zero after one that works, and test that the second refusal pauses.~~ (fixed)
+- ~~Automatic subtitles: a used-up quota is logged on every pass, not once.~~ (fixed)
+- ~~A failed ffmpeg run keeps its size guess for ten minutes.~~ (fixed)
 
 **Code**
 
