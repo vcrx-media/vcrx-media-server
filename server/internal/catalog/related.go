@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -58,22 +57,6 @@ func (c *Catalog) Related(ctx context.Context, pol policy.Policy, userID, itemID
 	return c.Summaries(ctx, pol, userID, ids)
 }
 
-// filmID is what tells one title's copies from another title.
-type filmID struct {
-	tmdb, year  sql.NullInt64
-	imdb, title string
-}
-
-// sameTitle reports whether two items are copies: they share a TMDb or IMDb
-// id, or, where either has no TMDb id, the title and year. Related's query
-// leaves out the anchor's copies by the same rule.
-func (a filmID) sameTitle(b filmID) bool {
-	if a.tmdb.Valid && b.tmdb.Valid && a.tmdb == b.tmdb || a.imdb != "" && a.imdb == b.imdb {
-		return true
-	}
-	return (!a.tmdb.Valid || !b.tmdb.Valid) && a.title == b.title && a.year == b.year
-}
-
 // oneCopyEach keeps one of each title among ids, in order, up to n: the first
 // copy with a TMDb id, or the first of all when none has one. The ids are
 // already filtered by the caller's policy, so a hidden copy never decides
@@ -105,12 +88,12 @@ func (q *homeQuery) oneCopyEach(ids []int64, n int) ([]int64, error) {
 	// Matched copies are chosen first, so that one without a TMDb id never
 	// stands for, and so removes, two different films of its name.
 	kept := map[int64]bool{}
-	var chosen []filmID
+	var chosen filmSet
 	for _, matched := range []bool{true, false} {
 		for _, id := range ids {
 			f := films[id]
-			if f.tmdb.Valid == matched && !slices.ContainsFunc(chosen, f.sameTitle) {
-				chosen = append(chosen, f)
+			if f.tmdb.Valid == matched && !chosen.has(f) {
+				chosen.add(f)
 				kept[id] = true
 			}
 		}
