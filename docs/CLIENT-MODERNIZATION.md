@@ -46,4 +46,4 @@ On the TV, anything that is not a key acts on the film through `PlaybackRemote`.
 
 - The players, `PlaybackController` and `PlaybackService`, still need a device to test. Their parts do not.
 - The minified TV app can only be built where the FFmpeg library is.
-- On the phone, the end of a track is reported to Activity with the next track's position, about 0. Two very quick track changes can leave a listen open. Both are older than this work.
+- On the phone, the old queue plays on while the server answers for a new one. A listen that an invited phone opens in that moment is closed only with the new queue. One that is being opened as the app closes gets no stop, so the server ends it when it has been idle.
