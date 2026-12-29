@@ -59,10 +59,10 @@ func (s *Server) remotePair(w http.ResponseWriter, r *http.Request) {
 		tooManyCodes(w, wait)
 		return
 	}
-	tv, err := s.RemoteCodes.Use(clip(req.Code, 32))
+	tv, err := s.RemoteCodes.Look(clip(req.Code, 32))
 	if errors.Is(err, remote.ErrBadCode) {
 		attempt.Failed()
-		writeError(w, http.StatusNotFound, "code_not_found", "No TV is showing that code. Codes last five minutes and work once.")
+		noSuchCode(w)
 		return
 	}
 	attempt.Refund()
@@ -77,6 +77,11 @@ func (s *Server) remotePair(w http.ResponseWriter, r *http.Request) {
 	}
 	if can == noReach {
 		writeError(w, http.StatusForbidden, "profile_not_allowed", "This profile can only control a TV that is using the same profile.")
+		return
+	}
+	// Spent only now, and in one step: of two phones with the same code, one pairs.
+	if _, err := s.RemoteCodes.Use(clip(req.Code, 32)); err != nil {
+		noSuchCode(w)
 		return
 	}
 	p, err := s.Remotes.Pair(r.Context(), tv, ri.Session)
@@ -99,6 +104,10 @@ func (s *Server) remotePair(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{"device": d})
+}
+
+func noSuchCode(w http.ResponseWriter) {
+	writeError(w, http.StatusNotFound, "code_not_found", "No TV is showing that code. Codes last five minutes and work once.")
 }
 
 // remoteDeviceJSON is a TV as one controller may see it.

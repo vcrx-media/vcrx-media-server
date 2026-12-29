@@ -297,6 +297,9 @@ func TestCodesWorkOnceAndExpire(t *testing.T) {
 		t.Fatal(err)
 	}
 	b, _ := codes.New(TVIdentity{Session: tvB, UserID: 2})
+	if tv, err := codes.Look(a); err != nil || tv.Session != tvA {
+		t.Errorf("looking at a code: %+v %v", tv, err)
+	}
 	if tv, err := codes.Use(" " + a[:4] + "-" + a[4:] + " "); err != nil || tv.Session != tvA {
 		t.Errorf("typed with a dash: %+v %v", tv, err)
 	}

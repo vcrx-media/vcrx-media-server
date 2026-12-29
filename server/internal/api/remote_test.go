@@ -361,10 +361,10 @@ func TestRemoteCodes(t *testing.T) {
 	}
 	code := tv.code()
 	f.refused("the TV itself", pair(tv.tok, code), 400, "same_device")
-	f.refused("a used code", pair(phone, code), 404, "code_not_found")
-	if r := pair(phone, strings.ToLower(tv.code())); r.code != 201 {
-		t.Errorf("control: %d %s", r.code, r.body)
+	if r := pair(phone, strings.ToLower(code)); r.code != 201 {
+		t.Errorf("the phone, after the TV was refused: %d %s", r.code, r.body)
 	}
+	f.refused("a used code", pair(phone, code), 404, "code_not_found")
 	// A TV that turned remote control off takes its code back.
 	code = tv.code()
 	if r := f.call("DELETE", "/api/v1/remote/tv", tv.tok, nil); r.code != 204 {
@@ -411,6 +411,13 @@ func TestRemoteWhoMayControlWhom(t *testing.T) {
 	}
 	kid := f.signIn("Junior", "Tablet")
 	f.refused("a kid with an adult's TV", pair(kid, tv), 403, "profile_not_allowed")
+	// The refusal leaves the code on the TV's screen working, once.
+	code := map[string]any{"code": tv.code()}
+	f.refused("a kid with the code on screen", f.call("POST", "/api/v1/remote/pair", kid, code), 403, "profile_not_allowed")
+	if r := f.call("POST", "/api/v1/remote/pair", f.adminTok, code); r.code != 201 {
+		t.Errorf("an adult after a kid was refused: %d %s", r.code, r.body)
+	}
+	f.refused("the same code again", f.call("POST", "/api/v1/remote/pair", f.adminTok, code), 404, "code_not_found")
 	f.refused("a kid with another kid's TV", pair(kid, f.tv("Other Kid", "Attic TV")), 403, "profile_not_allowed")
 	kidTV := f.tv("Junior", "Play room TV")
 	if r := pair(kid, kidTV); r.code != 201 {
