@@ -20,7 +20,7 @@ Measured on `main` at 377cc7a, compared with 11b8043, before this work. Lines in
 | TV test | 61 | 6,228 | 49 | 5,104 |
 
 - Shared code is 42% of the phone app's source and 23% of the TV app's.
-- The 282 shared tests run in both apps.
+- There are 283 shared tests. 282 run in both apps; one needs a real server and is skipped without it.
 - `scripts/check-shared-kotlin.sh` fails CI when a file is copied between the apps. Its list of allowed copies is empty.
 - What is shared: the API client and its models, playback events, converted streams, skip markers, listens, podcast and book rules, settings, the token store, the device probe, finding servers, the home network client and the opening splash.
 - What is not: every screen, and the players themselves.
