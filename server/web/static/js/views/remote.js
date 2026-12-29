@@ -71,6 +71,10 @@ function fill(list, shows, children) {
 // The TV shown last, kept while the app is open.
 let lastTV = 0;
 
+// A move is under way, also once this page was left: the server finishes it. A
+// second one of the same title would leave it playing twice.
+let moving = false;
+
 export async function remoteView() {
   if (!state.me.remote) return notHere();
   const root = h("div", { class: "remote" });
@@ -84,8 +88,10 @@ export async function remoteView() {
     h("section", { class: "section" }, h("h2", {}, "Pair a TV"), h("p", { class: "muted" }, HOW), form));
 
   let devices = [], panel = null, up = true;
+  let shown = 0; // the first TV shown stays: another that starts to play does not take the remote
   const draw = () => {
-    const tv = devices.find((d) => d.id === lastTV) || devices.find((d) => d.playback) || devices.find((d) => d.online) || devices[0];
+    const tv = devices.find((d) => d.id === lastTV) || devices.find((d) => d.id === shown) || devices.find((d) => d.playback) || devices.find((d) => d.online) || devices[0];
+    if (tv) shown = tv.id;
     tabs.hidden = devices.length < 2;
     fill(tabs, devices.map((d) => [d.id, d.name, d === tv]), () => devices.map((d) => h("button", { class: "btn btn-small" + (d === tv ? " is-current" : ""),
       type: "button", "data-id": String(d.id), "aria-pressed": String(d === tv), onclick: () => { lastTV = d.id; draw(); } }, d.name)));
@@ -199,20 +205,27 @@ function controls(id) {
     const to = await choose("Move to", [["here", "This device", "", "phone"], ...others.map((d) => [d.id, d.name, d.profile])]);
     if (!to) return;
     // The TVs went on while the list was open: go by what they do now.
-    if (!meant || meant !== current() || !movable()) return toast("The TV is no longer playing that.");
-    if (to === "here") return playHere(tv);
+    const gone = () => toast("The TV is no longer playing that.");
+    if (!meant || meant !== current() || !movable()) return gone();
     const target = others.find((d) => d.id === to);
-    if (!target) return toast("That TV is not on any more.");
-    const { name } = target, from = tv.name;
-    toast(`Starting on ${name}`);
+    if (to !== "here" && !target) return toast("That TV is not on any more.");
+    if (moving) return;
+    moving = move.disabled = true;
     try {
+      if (to === "here") {
+        if (!await playHere(id, meant, () => tv && !document.hidden)) gone();
+        return;
+      }
+      const { name } = target, from = tv.name;
+      toast(`Starting on ${name}`);
       const out = await moveTo(id, meant, to);
       toast(out.source_stopped ? `Playing on ${name}` : `Playing on ${name}. ${from} may still be playing.`);
       lastTV = to;
-    } catch (e) { said(e); }
+    } catch (e) { said(e); } finally { moving = move.disabled = false; }
   });
 
   const drawTime = () => {
+    move.disabled = moving;
     const p = tv && tv.playback;
     if (!p || p.position_ms == null) return;
     if (held && Date.now() > held.until) held = null;

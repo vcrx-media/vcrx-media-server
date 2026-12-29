@@ -143,10 +143,17 @@ export function positionOf(playback) {
 // player calls). Leaving the player before that leaves the TV playing.
 let taking = null;
 
-export function playHere(tv) {
-  const p = tv.playback;
-  taking = { tv: tv.id, playbackId: p.id, item: p.item.id };
+// What the page shows may be from before the connection was lost, so the server
+// is asked first. here tells whether the viewer is still on the page by then.
+// Resolves false when the TV no longer plays this.
+export async function playHere(tv, playbackId, here) {
+  const now = (await pairedTVs()).find((d) => d.id === tv);
+  if (!here()) return true;
+  const p = now && now.playback;
+  if (!p || p.id !== playbackId || !p.item || !now.can.includes("stop")) return false;
+  taking = { tv, playbackId, item: p.item.id };
   go(`/play/${p.item.id}?start=${Math.round(positionOf(p))}&before=done`);
+  return true;
 }
 
 export function startedHere(itemId) {
@@ -154,8 +161,8 @@ export function startedHere(itemId) {
   taking = null;
   if (!t || t.item !== itemId) return;
   command(t.tv, { type: "stop", playback_id: t.playbackId }).catch((e) => {
-    // It ended there by itself, or the TV has gone: nothing left to stop.
-    if (e.code !== "playback_ended" && e.code !== "tv_offline") toast("The TV could not be stopped. It may still be playing.");
+    // A TV the server cannot reach may be playing on: only this answer says that it is over there.
+    if (e.code !== "playback_ended") toast("The TV could not be stopped. It may still be playing.");
   });
 }
 
