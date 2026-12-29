@@ -193,6 +193,7 @@ fun LibraryRowsSection(library: Library, focus: BrowseFocus) {
                     )
                 } else {
                     val list = rememberLazyListState()
+                    StartsOver(list, focus)
                     val scope = rememberCoroutineScope()
                     val rowScroll = LocalBringIntoViewSpec.current
                     CompositionLocalProvider(LocalBringIntoViewSpec provides RowsSnapThemselves) {
