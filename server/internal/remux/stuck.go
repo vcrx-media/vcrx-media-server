@@ -12,13 +12,14 @@ import (
 // its scheduler pauses the input with the video and waits for the one with the
 // subtitle, which has already ended (upstream's 133a0bcb13 looks like the
 // fix; Ubuntu 26.04's 8.0.1 lacks it). It is a race, about 1 start in 200 under
-// load, that none of the arguments tried avoid, and always before the first byte is written. So a start
-// that has written nothing for stuckAfter is killed and made again, as the next
-// is after twice that, since it can lock up too. The last of stuckTries has no
-// limit: a source that is only slow still plays. Players and HLS.Ready give up
-// after 30 s, so the limits leave the last try more than half of that.
+// load, that none of the arguments tried avoid, and always before the first
+// byte is written. So a start that has written nothing for stuckAfter is killed
+// and made again, as the next is after half that, since it can lock up too. The
+// last of stuckTries has no limit. Players and HLS.Ready give up after 30 s: the
+// first limit is long, so a slow start is not taken for a stuck one, and the
+// second short, so the last try has time left.
 const (
-	stuckAfter = 4 * time.Second
+	stuckAfter = 10 * time.Second
 	stuckTries = 3
 )
 
@@ -32,7 +33,7 @@ func (s *Service) startLimit(o Options, n int) time.Duration {
 	if o.Video == nil || o.Video.Subtitle == nil || n >= stuckTries {
 		return 0
 	}
-	return time.Duration(n) * s.stuckAfter
+	return s.stuckAfter / time.Duration(n)
 }
 
 // startWatch kills a process that has written nothing after a time. Written

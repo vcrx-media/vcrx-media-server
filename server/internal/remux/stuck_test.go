@@ -98,6 +98,9 @@ func TestStuckStartEndsWithTheViewer(t *testing.T) {
 // The last try must have time to answer before a player gives up.
 func TestStuckLimitsLeaveTimeForTheLastTry(t *testing.T) {
 	h, _ := newHLS(t, "ffmpeg", 1)
+	if first := h.svc.startLimit(subtitled(), 1); first < 10*time.Second {
+		t.Errorf("a slow first try is stopped after %s", first)
+	}
 	var spent time.Duration
 	for try := 1; try < stuckTries; try++ {
 		limit := h.svc.startLimit(subtitled(), try)
