@@ -13,7 +13,10 @@ import (
 // account with limits has the slowest queries.
 type page struct {
 	name string
-	run  func() error
+	// run answers with how many titles the page holds, and fills is how many
+	// it must hold on guardLibrary: its limit. A page with no limit has 0.
+	run   func() (int, error)
+	fills int
 	// statements is the most it may run on guardLibrary, and allocs the most
 	// memory allocations it may make: about double today's, which vary a little.
 	statements int
@@ -23,8 +26,26 @@ type page struct {
 	scans []string
 }
 
-// guardLibrary fills every page and is small enough for the race detector.
+// guardLibrary is small enough for the race detector. fillPages makes it fill
+// every page.
 var guardLibrary = librarySize{films: 200, shows: 60, plays: 600}
+
+// fillPages gives every film one genre and one director in common, and every
+// show another title to search for: by chance only a few titles would match
+// what pages asks for, and a page with a few hides what each title costs.
+func fillPages(f *homeFx) {
+	f.t.Helper()
+	for _, q := range []string{
+		`INSERT OR IGNORE INTO item_tags (item_id, kind, value, position) SELECT id, 'genre', 'Drama', 9 FROM items WHERE kind = 'movie'`,
+		`INSERT OR IGNORE INTO item_tags (item_id, kind, value, position) SELECT id, 'director', 'Director 0', 9 FROM items WHERE kind = 'movie'`,
+		// Shows, because their cards cost more than a film's.
+		`UPDATE items SET original_title = 'Show 12' WHERE kind = 'show'`,
+	} {
+		if _, err := f.db.Exec(q); err != nil {
+			f.t.Fatal(err)
+		}
+	}
+}
 
 // Everything a page may read from end to end. The names without a table are
 // steps of a query (a WITH), already narrowed to a few rows. Anything new in a
@@ -53,29 +74,29 @@ func pages(f *homeFx) []page {
 		}
 		return id
 	}
-	list := func(lib int64, q ListQuery) func() error {
-		return func() error { _, _, err := f.c.LibraryItems(ctx, p, p.UserID, lib, q); return err }
+	list := func(lib int64, q ListQuery) func() (int, error) {
+		return func() (int, error) { got, _, err := f.c.LibraryItems(ctx, p, p.UserID, lib, q); return len(got), err }
 	}
-	item := func(id int64) func() error {
-		return func() error { _, err := f.c.Item(ctx, p, p.UserID, id); return err }
+	item := func(id int64) func() (int, error) {
+		return func() (int, error) { _, err := f.c.Item(ctx, p, p.UserID, id); return 0, err }
 	}
 	film, show, episode := one("movie"), one("show"), one("episode")
 	return []page{
-		{"home", func() error { _, err := f.c.Home(ctx, p, p.UserID); return err }, 140, 40000, homeScans},
-		{"films_10", list(f.movies, ListQuery{Limit: 10}), 7, 1100, nil},
-		{"films_100", list(f.movies, ListQuery{Limit: 100}), 7, 6200, nil},
-		{"films_100_by_date_added", list(f.movies, ListQuery{Limit: 100, Sort: "added"}), 7, 6200, nil},
-		{"films_100_unwatched_of_a_genre", list(f.movies, ListQuery{Limit: 100, Genre: "Drama", Unwatched: true}), 7, 6200, nil},
+		{"home", func() (int, error) { _, err := f.c.Home(ctx, p, p.UserID); return 0, err }, 0, 140, 40000, homeScans},
+		{"films_10", list(f.movies, ListQuery{Limit: 10}), 10, 7, 1100, nil},
+		{"films_100", list(f.movies, ListQuery{Limit: 100}), 100, 7, 6200, nil},
+		{"films_100_by_date_added", list(f.movies, ListQuery{Limit: 100, Sort: "added"}), 100, 7, 6200, nil},
+		{"films_100_unwatched_of_a_genre", list(f.movies, ListQuery{Limit: 100, Genre: "Drama", Unwatched: true}), 100, 7, 6200, nil},
 		// The same for 50 shows as for 10: the counts on the cards are not asked
 		// for show by show.
-		{"shows_10", list(f.tv, ListQuery{Limit: 10}), 9, 1400, nil},
-		{"shows_50", list(f.tv, ListQuery{Limit: 50}), 9, 4400, nil},
-		{"library_filters", func() error { _, err := f.c.LibraryFilters(ctx, p, f.movies); return err }, 2, 400, nil},
-		{"search", func() error { _, err := f.c.Search(ctx, p, p.UserID, "12", 50); return err }, 9, 3000, nil},
-		{"film_page", item(film), 13, 1200, itemScans},
-		{"show_page", item(show), 17, 1700, itemScans},
-		{"episode_page", item(episode), 18, 1700, itemScans},
-		{"related_titles", func() error { _, err := f.c.Related(ctx, p, p.UserID, film); return err }, 10, 3000, []string{"m"}},
+		{"shows_10", list(f.tv, ListQuery{Limit: 10}), 10, 9, 1400, nil},
+		{"shows_50", list(f.tv, ListQuery{Limit: 50}), 50, 9, 4400, nil},
+		{"library_filters", func() (int, error) { _, err := f.c.LibraryFilters(ctx, p, f.movies); return 0, err }, 0, 2, 400, nil},
+		{"search", func() (int, error) { got, err := f.c.Search(ctx, p, p.UserID, "12", 50); return len(got), err }, 50, 9, 3000, nil},
+		{"film_page", item(film), 0, 13, 1200, itemScans},
+		{"show_page", item(show), 0, 17, 1700, itemScans},
+		{"episode_page", item(episode), 0, 18, 1700, itemScans},
+		{"related_titles", func() (int, error) { got, err := f.c.Related(ctx, p, p.UserID, film); return len(got), err }, HomeRowSize, 10, 3000, []string{"m"}},
 	}
 }
 
@@ -91,16 +112,21 @@ func (f *homeFx) record() *dbtest.Recorder {
 func TestPagesStayCheap(t *testing.T) {
 	f := newHomeFx(t)
 	seedLibrary(t, f, guardLibrary)
+	fillPages(f)
 	plain := f.c.DB
 	rec := f.record()
 	recorded := f.c.DB
 	for _, p := range pages(f) {
 		t.Run(p.name, func(t *testing.T) {
+			var titles int
 			var err error
 			f.c.DB = recorded
-			run := rec.During(func() { err = p.run() })
+			run := rec.During(func() { titles, err = p.run() })
 			if err != nil {
 				t.Fatal(err)
+			}
+			if titles != p.fills {
+				t.Fatalf("%d titles, want %d: a page that is not full hides what each title costs", titles, p.fills)
 			}
 			if len(run) == 0 {
 				t.Fatal("no statement was recorded: this test checks nothing")
@@ -117,7 +143,7 @@ func TestPagesStayCheap(t *testing.T) {
 				}
 			}
 			f.c.DB = plain
-			if n := testing.AllocsPerRun(1, func() { _ = p.run() }); n > p.allocs {
+			if n := testing.AllocsPerRun(1, func() { _, _ = p.run() }); n > p.allocs {
 				t.Errorf("%.0f allocations, want at most %.0f", n, p.allocs)
 			}
 		})
@@ -134,7 +160,7 @@ func BenchmarkLargeLibrary(b *testing.B) {
 		b.Run(p.name, func(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {
-				if err := p.run(); err != nil {
+				if _, err := p.run(); err != nil {
 					b.Fatal(err)
 				}
 			}

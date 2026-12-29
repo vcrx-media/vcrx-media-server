@@ -821,7 +821,7 @@ async function main() {
   await podcasts(s, evaluate, ids, { reset: () => { exceptions = []; }, first: () => exceptions[0] });
   await podcastDashboard(s, evaluate, ids, { reset: () => { exceptions = []; }, first: () => exceptions[0] }, net);
   exceptions = [];
-  await guideChecks({ s, base, evaluate, press, fail, net, exceptions: () => exceptions,
+  await guideChecks({ s, base, evaluate, press, fail, net, album: ids.liveAlbum, exceptions: () => exceptions,
     onEvent: (fn) => listeners.push((m) => { if (m.sessionId === sessionId) fn(m); }) });
   await liveMusicArchive(s, evaluate, ids, { reset: () => { exceptions = []; }, first: () => exceptions[0] });
   // Extras: Harbor Lights has a -trailer file and two extras folders, and Quiet
@@ -1575,21 +1575,28 @@ async function main() {
 // The second time the pictures must come from the browser's own copies, and
 // neither time may Home ask the API more than a fixed number of questions: a
 // question per card would show here first. The sizes are printed, not checked.
+// The second visit counts only once Home has drawn and every picture of the
+// first has loaded again: a Home that failed fetches no picture either.
 const HOME_API_REQUESTS = 14;
 async function homeCost(s, evaluate) {
   console.log("home: requests and bytes, with an empty cache and again");
-  const visit = async () => {
+  const visit = async (expected = []) => {
     await s("Page.navigate", { url: "about:blank" });
     await s("Page.navigate", { url: `${base}/#/` });
     await sleep(500);
     return evaluate(`
       for (let i = 0; i < 60 && !document.querySelector(".row .card img"); i++) await new Promise((r) => setTimeout(r, 150));
       const all = () => performance.getEntriesByType("resource").concat(performance.getEntriesByType("navigation"));
+      // One that failed is listed too, with no bytes, as a cached one is: the status tells them apart.
+      const loaded = (list) => list.filter((e) => e.responseStatus === 200).map((e) => e.name);
+      const missing = () => { const got = new Set(loaded(all())); return ${JSON.stringify(expected)}.filter((u) => !got.has(u)); };
+      for (let i = 0; i < 60 && missing().length; i++) await new Promise((r) => setTimeout(r, 150));
       // Done once nothing new has loaded for a second.
       for (let n = -1; n !== all().length;) { n = all().length; await new Promise((r) => setTimeout(r, 1000)); }
       const path = (e) => new URL(e.name).pathname;
       const pictures = all().filter((e) => /[/](artwork|cover|image)([/]|$)/.test(path(e)));
-      return { requests: all().length, bytes: all().reduce((n, e) => n + e.transferSize, 0),
+      return { drawn: !!document.querySelector(".row .card img"), missing: missing(), loaded: loaded(pictures),
+        requests: all().length, bytes: all().reduce((n, e) => n + e.transferSize, 0),
         api: all().filter((e) => path(e).startsWith("/api/") && !pictures.includes(e)).map(path),
         pictures: pictures.length, fetched: pictures.filter((e) => e.transferSize > 0).length,
         pictureBytes: pictures.reduce((n, e) => n + e.transferSize, 0) };`);
@@ -1597,7 +1604,7 @@ async function homeCost(s, evaluate) {
   await s("Network.enable");
   await s("Network.clearBrowserCache");
   const first = await visit();
-  const again = await visit();
+  const again = await visit(first.loaded);
   await s("Network.disable");
   for (const [name, v] of [["empty cache", first], ["again", again]]) {
     console.log(`  ${name}: ${v.requests} requests, ${Math.round(v.bytes / 1024)} KB; ${v.api.length} to the API; ` +
@@ -1605,6 +1612,8 @@ async function homeCost(s, evaluate) {
     if (v.api.length > HOME_API_REQUESTS) fail("home cost", `${name}: ${v.api.length} API requests, at most ${HOME_API_REQUESTS}: ${v.api.join(" ")}`);
   }
   if (!first.fetched) fail("home cost", "no picture was fetched with an empty cache, so this check shows nothing");
+  if (!again.drawn) fail("home cost", "Home did not draw on the second visit");
+  if (again.missing.length) fail("home cost", `${again.missing.length} of ${first.loaded.length} pictures did not load on the second visit: ${again.missing.join(" ")}`);
   if (again.fetched) fail("home cost", `${again.fetched} of ${again.pictures} pictures were fetched again on the second visit`);
 }
 
