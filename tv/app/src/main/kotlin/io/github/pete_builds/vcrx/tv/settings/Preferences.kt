@@ -22,7 +22,7 @@ data class Preferences(
     val trailers: TrailerMode = TrailerMode.LocalAndYouTube,
     /** A show's theme.mp3 plays quietly on its details screen. */
     val themeMusic: Boolean = true,
-    /** Mirrors the server's skip_markers (player/SkipMarkers.kt rememberServerSkipIntro), which the player reads from each session. */
+    /** Mirrors the server's skip_markers (rememberServerSkipIntro in player/SkipButton.kt), which the player reads from each session. */
     val skipIntro: SkipIntroMode = SkipIntroMode.ShowButton,
 ) {
     companion object {

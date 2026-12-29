@@ -32,10 +32,16 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.extractor.DefaultExtractorsFactory
 import io.github.pete_builds.vcrx.caps.CapabilityPolicy
-import io.github.pete_builds.vcrx.caps.CapabilityProbe
+import io.github.pete_builds.vcrx.caps.tvCapabilities
 import io.github.pete_builds.vcrx.dlna.DlnaMediaSourceFactory
 import io.github.pete_builds.vcrx.dlna.DlnaUri
 import io.github.pete_builds.vcrx.player.BurnSwitch
+import io.github.pete_builds.vcrx.player.PlaybackReporter
+import io.github.pete_builds.vcrx.player.SeekSteps
+import io.github.pete_builds.vcrx.player.SkipAction
+import io.github.pete_builds.vcrx.player.SkipMarkers
+import io.github.pete_builds.vcrx.player.StreamKinds
+import io.github.pete_builds.vcrx.player.StreamTimeline
 import io.github.pete_builds.vcrx.tv.graph
 import io.github.pete_builds.vcrx.net.ApiException
 import io.github.pete_builds.vcrx.net.Capabilities
@@ -148,7 +154,7 @@ class PlaybackController(
     var isPlaying by mutableStateOf(false)
         private set
 
-    /** This item's intro and credits, and the user's choice for them (player/SkipMarkers.kt). */
+    /** This item's intro and credits, and the user's choice for them ([SkipMarkers]). */
     var markers by mutableStateOf<List<Marker>>(emptyList())
         private set
 
@@ -305,7 +311,7 @@ class PlaybackController(
                         runCatching { graph.api.itemFrom(friend, itemId) }.getOrNull()
                     }
                 }
-                val probed = async(Dispatchers.Default) { CapabilityProbe.probe(activity) }
+                val probed = async(Dispatchers.Default) { tvCapabilities(activity) }
                 details = item.await()
                 nextEpisode = details?.takeIf { it.kind == "episode" }?.nextEpisode
                 val capabilities = CapabilityPolicy.apply(probed.await(), prefs)
@@ -955,7 +961,7 @@ class PlaybackController(
         }
         // The Skip button has focus while it shows: OK presses it.
         skipAction?.let { action ->
-            if (SkipMarkers.isSelect(event.keyCode)) {
+            if (isSelect(event.keyCode)) {
                 if (up) skipMarker(action)
                 return true
             }

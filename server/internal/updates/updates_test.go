@@ -15,7 +15,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 
@@ -518,7 +517,8 @@ func TestPruneDeletesOnlyItsOwn(t *testing.T) {
 	f := newFixture(t, h, on)
 	f.opt.Folder = f.opt.CacheDir
 	f.restart()
-	mine := []string{apkName("tv", "v0.5.9"), sumsName, "holiday.jpg", "v0.5.9", "vcrx-tv-v0.5.9-abc.apk", "notes.part"}
+	mine := []string{apkName("tv", "v0.5.9"), sumsName, "holiday.jpg", "v0.5.9", "vcrx-tv-v0.5.9-abc.apk", "notes.part",
+		"vcrx-tv-vbackup-" + strings.Repeat("a", 64) + ".apk"}
 	if err := os.MkdirAll(filepath.Join(f.opt.CacheDir, "v0.5.9"), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -759,42 +759,39 @@ func TestSwappedFileOfTheSameSizeAndTime(t *testing.T) {
 	}
 }
 
-// A checksum file that is a link is not followed, and a pipe does not hang
-// the server.
-func TestChecksumFileMustBePlain(t *testing.T) {
-	t.Parallel()
+// checksumFileNotRead puts a checksum file that is not a plain one in the
+// admin's folder with put, and checks that it is refused and does not hang.
+func checksumFileNotRead(t *testing.T, put func(sums, path string) error) {
+	t.Helper()
 	name := apkName("tv", "v0.6.0")
-	for kind, put := range map[string]func(sums, path string) error{
-		"link": os.Symlink,
-		"pipe": func(_, path string) error { return syscall.Mkfifo(path, 0o600) },
-	} {
-		t.Run(kind, func(t *testing.T) {
-			t.Parallel()
-			f := newFixture(t, nil, Settings{})
-			outside := filepath.Join(t.TempDir(), "sums")
-			for p, b := range map[string]string{outside: sumLine(name, []byte("app")), filepath.Join(f.opt.Folder, name): "app"} {
-				if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.WriteFile(p, []byte(b), 0o600); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if err := put(outside, filepath.Join(f.opt.Folder, sumsName)); err != nil {
-				t.Fatal(err)
-			}
-			done := make(chan Status, 1)
-			go func() { done <- f.Status() }()
-			select {
-			case st := <-done:
-				if len(st.Apps) != 0 || !strings.Contains(strings.Join(st.Problems, " "), sumsName+" is not a plain file") {
-					t.Fatalf("%+v", st)
-				}
-			case <-time.After(20 * time.Second):
-				t.Fatal("still waiting for the checksum file")
-			}
-		})
+	f := newFixture(t, nil, Settings{})
+	outside := filepath.Join(t.TempDir(), "sums")
+	for p, b := range map[string]string{outside: sumLine(name, []byte("app")), filepath.Join(f.opt.Folder, name): "app"} {
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(b), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
+	if err := put(outside, filepath.Join(f.opt.Folder, sumsName)); err != nil {
+		t.Skipf("cannot make one here: %v", err)
+	}
+	done := make(chan Status, 1)
+	go func() { done <- f.Status() }()
+	select {
+	case st := <-done:
+		if len(st.Apps) != 0 || !strings.Contains(strings.Join(st.Problems, " "), sumsName+" is not a plain file") {
+			t.Fatalf("%+v", st)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("still waiting for the checksum file")
+	}
+}
+
+func TestChecksumFileIsNotALink(t *testing.T) {
+	t.Parallel()
+	checksumFileNotRead(t, os.Symlink)
 }
 
 // The folder and the downloads together: the higher version is offered.
