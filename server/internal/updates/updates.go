@@ -314,6 +314,9 @@ func (s *Service) check(ctx context.Context, prerelease bool, st *state) error {
 			}
 		}
 		for i, r := range look {
+			if d, ok := st.Apps[p]; ok && r.v.compare(d.v) < 0 {
+				break // what is offered is newer, also when look does not have it
+			}
 			sum, err := s.fetch(ctx, p, r)
 			if err != nil {
 				errs = append(errs, err)
@@ -324,7 +327,7 @@ func (s *Service) check(ctx context.Context, prerelease bool, st *state) error {
 				break
 			}
 			if st.Apps[p].Version == r.Version {
-				break // the releases after this one are older than what is offered
+				break // it is offered already, and its files are only missing for now
 			}
 			st.AppsPending = st.AppsPending || i == 0
 		}

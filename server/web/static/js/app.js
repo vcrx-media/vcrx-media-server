@@ -27,6 +27,7 @@ import { pairView, inviteView } from "./views/devices.js";
 import { lendView, rewindView } from "./views/lend.js";
 import { peerItemView } from "./views/peer.js";
 import { liveView, livePlayerView } from "./views/live.js";
+import { guideView } from "./views/guide.js";
 
 // rewind is set once a lent tape's loan is over: {title, message}.
 export const state = { me: null, server: null, libraries: [], rewind: null };
@@ -63,6 +64,7 @@ const routes = [
   [/^\/lend\/(\d+)$/, () => lendView],
   [/^\/rewind$/, () => rewindView],
   [/^\/live$/, () => liveView],
+  [/^\/live\/guide$/, () => guideView],
   [/^\/live\/(\d+)$/, () => livePlayerView],
 ];
 

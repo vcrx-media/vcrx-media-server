@@ -307,7 +307,7 @@ class ServerApi(
             }
         }
     } catch (e: IOException) {
-        throw ApiException.Unreachable(e)
+        throw unreachable(e)
     }
 
     /**
@@ -365,7 +365,7 @@ class ServerApi(
             }
         }
     } catch (e: IOException) {
-        throw ApiException.Unreachable(e)
+        throw unreachable(e)
     }
 
     /**
@@ -393,7 +393,7 @@ class ServerApi(
                 }
             }
         } catch (e: IOException) {
-            throw ApiException.Unreachable(e)
+            throw unreachable(e)
         }
         if (status !in 200..299) {
             val error = httpError(status, body, json)

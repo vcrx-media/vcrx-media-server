@@ -47,6 +47,7 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { guideChecks } from "./smoke-guide.mjs";
 
 const base = (process.argv[2] || "http://127.0.0.1:3751").replace(/\/$/, "");
 const peer = (process.env.VCRX_SMOKE_PEER || "").replace(/\/$/, "");
@@ -820,6 +821,9 @@ async function main() {
   await audiobookDashboard(s, evaluate, ids, { reset: () => { exceptions = []; }, first: () => exceptions[0] }, net);
   await podcasts(s, evaluate, ids, { reset: () => { exceptions = []; }, first: () => exceptions[0] });
   await podcastDashboard(s, evaluate, ids, { reset: () => { exceptions = []; }, first: () => exceptions[0] }, net);
+  exceptions = [];
+  await guideChecks({ s, base, evaluate, press, fail, net, album: ids.liveAlbum, exceptions: () => exceptions,
+    onEvent: (fn) => listeners.push((m) => { if (m.sessionId === sessionId) fn(m); }) });
   await liveMusicArchive(s, evaluate, ids, { reset: () => { exceptions = []; }, first: () => exceptions[0] });
   // Extras: Harbor Lights has a -trailer file and two extras folders, and Quiet
   // Street a theme.mp3 (scripts/dev-server.sh). None may become a title of its
@@ -1268,6 +1272,66 @@ async function main() {
     if (exceptions.length) fail("picture subtitles", `threw: ${exceptions[0]}`);
   }
 
+  // "Playback failed" goes away once a seek plays after all, and a message
+  // about a film the viewer has left is not shown on the next page.
+  if (ids.converted && ids.direct) {
+    console.log(`player: a seek that works clears "Playback failed" (#/play/${ids.converted})`);
+    exceptions = [];
+    await s("Page.navigate", { url: `${base}/#/` });
+    await sleep(500);
+    let refuse = true;
+    const away = { error: "unavailable", message: "The server is away." };
+    await net.intercept("*/api/v1/playback/sessions/*/seek?*", "Request", async (p) => {
+      if (refuse) return net.fulfill(p, 503, away);
+      await s("Fetch.continueRequest", { requestId: p.requestId });
+    });
+    await s("Page.navigate", { url: `${base}/#/play/${ids.converted}?start=0` });
+    const failed = await evaluate(`
+      ${wait(`document.querySelector(".player .overlay:not([hidden]) .error-box h2")`)}
+      const h = document.querySelector(".player .overlay:not([hidden]) .error-box h2");
+      return h ? h.textContent : "";`);
+    refuse = false;
+    const after = await evaluate(`
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+      ${wait(`document.querySelector(".player video").currentTime > 1`)}
+      return { played: document.querySelector(".player video").currentTime > 1, box: !document.querySelector(".player .overlay").hidden };`);
+    await net.stopIntercepting();
+    if (failed !== "Playback failed") fail("player", `the first stream was refused, and the player shows "${failed}"`);
+    else if (!after.played) fail("player", "the seek after it did not play");
+    else if (after.box) fail("player", '"Playback failed" stays over a film that plays');
+    else console.log("  the box is gone");
+
+    console.log(`player: no message about a film that was left (#/play/${ids.direct})`);
+    for (const c of [
+      { name: "a picture subtitle", url: "*/api/v1/playback/sessions", option: `o.value.startsWith("picture-")` },
+      { name: "a text subtitle", url: "*/api/v1/subtitles/*", option: `/^\\d+$/.test(o.value)` },
+    ]) {
+      await s("Page.navigate", { url: `${base}/#/` });
+      await sleep(500);
+      await s("Page.navigate", { url: `${base}/#/play/${ids.direct}?start=0` });
+      await evaluate(`${wait(`document.querySelector(".player video") && document.querySelector(".player video").currentTime > 1`)} return true;`);
+      let held = null;
+      await net.intercept(c.url, "Request", async (p) => { held = p; });
+      await evaluate(`
+        const menu = document.querySelector('.player select[aria-label="Subtitles"]');
+        menu.value = [...menu.options].find((o) => ${c.option}).value;
+        menu.dispatchEvent(new Event("change"));
+        return true;`);
+      for (let i = 0; i < 40 && !held; i++) await sleep(150);
+      await evaluate(`location.hash = "#/"; return true;`);
+      await sleep(500);
+      await evaluate(`document.getElementById("toast").hidden = true; return true;`);
+      if (held) await net.fulfill(held, 503, away);
+      await sleep(500);
+      const said = await evaluate(`const t = document.getElementById("toast"); return t.hidden ? "" : t.textContent;`);
+      await net.stopIntercepting();
+      if (!held) fail("player", `${c.name}: nothing was asked for`);
+      else if (said) fail("player", `${c.name}: Home shows "${said}"`);
+      else console.log(`  ${c.name}: Home says nothing`);
+    }
+    if (exceptions.length) fail("player", `threw: ${exceptions[0]}`);
+  }
+
   // Subtitles: "Search for subtitles…" (the dev server's offline stub, never
   // OpenSubtitles), download and switch in one click, then the timing control,
   // which must change the cues the server serves, and Delete on the item page.
@@ -1513,21 +1577,28 @@ async function main() {
 // The second time the pictures must come from the browser's own copies, and
 // neither time may Home ask the API more than a fixed number of questions: a
 // question per card would show here first. The sizes are printed, not checked.
+// The second visit counts only once Home has drawn and every picture of the
+// first has loaded again: a Home that failed fetches no picture either.
 const HOME_API_REQUESTS = 14;
 async function homeCost(s, evaluate) {
   console.log("home: requests and bytes, with an empty cache and again");
-  const visit = async () => {
+  const visit = async (expected = []) => {
     await s("Page.navigate", { url: "about:blank" });
     await s("Page.navigate", { url: `${base}/#/` });
     await sleep(500);
     return evaluate(`
       for (let i = 0; i < 60 && !document.querySelector(".row .card img"); i++) await new Promise((r) => setTimeout(r, 150));
       const all = () => performance.getEntriesByType("resource").concat(performance.getEntriesByType("navigation"));
+      // One that failed is listed too, with no bytes, as a cached one is: the status tells them apart.
+      const loaded = (list) => list.filter((e) => e.responseStatus === 200).map((e) => e.name);
+      const missing = () => { const got = new Set(loaded(all())); return ${JSON.stringify(expected)}.filter((u) => !got.has(u)); };
+      for (let i = 0; i < 60 && missing().length; i++) await new Promise((r) => setTimeout(r, 150));
       // Done once nothing new has loaded for a second.
       for (let n = -1; n !== all().length;) { n = all().length; await new Promise((r) => setTimeout(r, 1000)); }
       const path = (e) => new URL(e.name).pathname;
       const pictures = all().filter((e) => /[/](artwork|cover|image)([/]|$)/.test(path(e)));
-      return { requests: all().length, bytes: all().reduce((n, e) => n + e.transferSize, 0),
+      return { drawn: !!document.querySelector(".row .card img"), missing: missing(), loaded: loaded(pictures),
+        requests: all().length, bytes: all().reduce((n, e) => n + e.transferSize, 0),
         api: all().filter((e) => path(e).startsWith("/api/") && !pictures.includes(e)).map(path),
         pictures: pictures.length, fetched: pictures.filter((e) => e.transferSize > 0).length,
         pictureBytes: pictures.reduce((n, e) => n + e.transferSize, 0) };`);
@@ -1535,7 +1606,7 @@ async function homeCost(s, evaluate) {
   await s("Network.enable");
   await s("Network.clearBrowserCache");
   const first = await visit();
-  const again = await visit();
+  const again = await visit(first.loaded);
   await s("Network.disable");
   for (const [name, v] of [["empty cache", first], ["again", again]]) {
     console.log(`  ${name}: ${v.requests} requests, ${Math.round(v.bytes / 1024)} KB; ${v.api.length} to the API; ` +
@@ -1543,6 +1614,8 @@ async function homeCost(s, evaluate) {
     if (v.api.length > HOME_API_REQUESTS) fail("home cost", `${name}: ${v.api.length} API requests, at most ${HOME_API_REQUESTS}: ${v.api.join(" ")}`);
   }
   if (!first.fetched) fail("home cost", "no picture was fetched with an empty cache, so this check shows nothing");
+  if (!again.drawn) fail("home cost", "Home did not draw on the second visit");
+  if (again.missing.length) fail("home cost", `${again.missing.length} of ${first.loaded.length} pictures did not load on the second visit: ${again.missing.join(" ")}`);
   if (again.fetched) fail("home cost", `${again.fetched} of ${again.pictures} pictures were fetched again on the second visit`);
 }
 
@@ -2600,9 +2673,14 @@ async function updateSettings(s, evaluate) {
     const release = (change) => { st.latest = { ...st.latest, ...change }; st.update = st.latest.prerelease ? null : st.latest; };
     const answer = () => new Response(JSON.stringify(st), { headers: { "Content-Type": "application/json" } });
     let hold = null; // when set, a poll's answer waits for it
+    let slow = 0; // how long the server takes to save
     window.fetch = async (url, opts) => {
       if (!String(url).endsWith("/admin/updates")) return real(url, opts);
-      if (opts?.method === "PUT") { Object.assign(st, JSON.parse(opts.body)); return answer(); }
+      if (opts?.method === "PUT") {
+        await new Promise((r) => setTimeout(r, slow));
+        Object.assign(st, JSON.parse(opts.body));
+        return answer();
+      }
       asked++;
       const r = answer();
       if (hold) await hold;
@@ -2675,6 +2753,25 @@ async function updateSettings(s, evaluate) {
       hold = null;
       await new Promise((r) => setTimeout(r, 300));
       out.stands = off();
+
+      // A save that takes longer than the time between two polls: none is asked
+      // meanwhile, for its answer would be from before the save.
+      const last = asked;
+      await wait(() => asked > last);
+      await new Promise((r) => setTimeout(r, 200));
+      slow = 1500;
+      hold = new Promise((r) => { answerNow = r; });
+      const during = asked;
+      $(".updates-form input[name=enabled]").click();
+      $(".updates-form button[type=submit]").click();
+      out.slowSaved = !!(await wait(() => !off()));
+      out.askedDuring = asked - during;
+      answerNow();
+      hold = null;
+      await new Promise((r) => setTimeout(r, 300));
+      out.slowStands = !off();
+      const after = asked;
+      out.follows = !!(await wait(() => asked > after));
       return out;
     } finally { window.fetch = real; location.hash = "#/settings/home"; }`);
   if (c.why) return fail("updates", c.why);
@@ -2688,6 +2785,8 @@ async function updateSettings(s, evaluate) {
   if (!c.notes || !c.flag) fail("updates", `new notes or the test mark on the same version were not shown: ${JSON.stringify(c)}`);
   if (!c.notesKept) fail("updates", "new notes closed the notes or forgot how the server was installed");
   if (!c.problem || !c.solved) fail("updates", `the folder's problems were not drawn again: ${JSON.stringify(c)}`);
+  if (!c.slowSaved || c.askedDuring || !c.slowStands) fail("updates", `a poll asked during a slow save, or undid it: ${JSON.stringify(c)}`);
+  if (!c.follows) fail("updates", "after a save the page no longer follows the running check");
   if (!c.saved || !c.stands) fail("updates", `a late answer undid a saved setting: ${JSON.stringify(c)}`);
 }
 

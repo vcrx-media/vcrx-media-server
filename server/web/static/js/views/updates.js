@@ -63,9 +63,12 @@ export async function updatesTab(body) {
     }, 1000);
   };
 
-  // Changes go one at a time, so the last answer is the last change.
+  // Changes go one at a time, so the last answer is the last change. Nothing is
+  // asked while one is out: the answer could be from before it. Whoever writes
+  // draws the state afterwards, which follows the check again.
   let writes = 0, writing = 0, line = Promise.resolve();
   const write = (path, opts) => {
+    clearTimeout(timer);
     writes++;
     writing++;
     const done = line.then(() => api(path, opts)).then((got) => { st = got; }).finally(() => { writing--; });
