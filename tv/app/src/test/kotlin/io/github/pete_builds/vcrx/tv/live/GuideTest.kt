@@ -2,6 +2,7 @@ package io.github.pete_builds.vcrx.tv.live
 
 import io.github.pete_builds.vcrx.net.LiveProgram
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -361,6 +362,27 @@ class GuideTest {
             listOf(GuideCell.Kind.Gap, GuideCell.Kind.Loading),
             half.line(1, edge - Guide.SLOT_MS, edge + Guide.SLOT_MS).map { it.kind },
         )
+    }
+
+    @Test
+    fun aFullCacheDropsWhatWasLeftLongestAgo() {
+        // Three lists of 20 channels, with room for two of them.
+        val cache = GuideCache(capacity = 40)
+        val at = GuideCache.chunk(view)
+        fun list(n: Long) = (n * 20 + 1..n * 20 + 20).toList()
+        fun show(n: Long) = cache.wanted(list(n), 0, 6, at, now).forEach {
+            cache.begin(it)
+            cache.loaded(it, list(n).associateWith { data[0] }, now)
+        }
+        show(0)
+        show(1)
+        // Back on the first list, which is all known, and then on to the third.
+        assertEquals(emptyList<GuideRequest>(), cache.wanted(list(0), 0, 6, at, now))
+        show(2)
+        fun kinds(n: Long) = cache.line(list(n).first(), at, at + Guide.SLOT_MS).map { it.kind }.toSet()
+        assertFalse("the list just left is gone", GuideCell.Kind.Loading in kinds(0))
+        assertEquals("the one left before it makes room", setOf(GuideCell.Kind.Loading), kinds(1))
+        assertFalse(GuideCell.Kind.Loading in kinds(2))
     }
 
     @Test

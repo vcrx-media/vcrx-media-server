@@ -78,7 +78,7 @@ class CastCheckTest {
         }
         val unreached = check { t -> t.on(CastStep.Reach, "connecting"); CastConnection.over({ 1 }, null, times, t) { throw ConnectException("no") } }
         assertEquals(unreached.text, Verdict.UNCLEAR, unreached.verdict)
-        val secure = check { t -> CastConnection.over({ 1 }, null, times, t) { CastConnection.secure("127.0.0.1", device.port, t) } }
+        val secure = check { t -> CastConnection.over({ 1 }, null, times, t, { CastConnection.secure(it, "127.0.0.1", device.port) }) { CastConnection.reach("127.0.0.1", device.port, t) } }
         assertTrue(secure.text, secure.verdict == Verdict.REFUSED && "step 2" in secure.text)
         // It hangs up at the first question, or never answers it.
         closeOn("GET_STATUS")

@@ -80,10 +80,9 @@ class AudiobookPlayer private constructor(private val context: Context, private 
     // A converted file started part way through: its stream begins at this
     // offset, which currentPosition does not include.
     private var convertedOffsetMs = 0L
-    private var listenSession: String? = null
-    private var listenFile: Long? = null
+    private var listen: TvListen? = null
     private var listenJob: Job? = null
-    private val listens = ListenSessions(ListenSessions.BOOK_FILES) { id ->
+    private val listens = ListenSessions(ListenSessions.BOOK_FILES, closeLate = ::closeUnheard) { id ->
         graph.api.audiobookListen(id, capabilities()).let { OpenListen(it.sessionId, it.heartbeatIntervalMs) }
     }
     private var ticker: Job? = null
@@ -101,7 +100,7 @@ class AudiobookPlayer private constructor(private val context: Context, private 
         }
         saveNow()
         endListen()
-        closeUnplayed(listens) { id -> graph.playbackEvents.send(id, PlaybackEvent(type = "stop", positionMs = 0)) }
+        closeUnplayed(listens, ::closeUnheard)
         book = q
         files = q.files
         var pos = atS ?: if (fromStart || q.progress.finished) 0.0 else q.progress.positionS
@@ -166,7 +165,7 @@ class AudiobookPlayer private constructor(private val context: Context, private 
     private fun positionS(): Double {
         val p = player ?: return 0.0
         val f = files.getOrNull(p.currentMediaItemIndex) ?: return 0.0
-        return f.startS + (convertedOffsetMs + p.currentPosition) / 1000.0
+        return f.startS + BookPosition.inFile(convertedOffsetMs, p.currentPosition) / 1000.0
     }
 
     private fun currentFile(): AudiobookFile? = player?.let { files.getOrNull(it.currentMediaItemIndex) }
@@ -224,7 +223,7 @@ class AudiobookPlayer private constructor(private val context: Context, private 
     fun stop() {
         saveNow()
         endListen()
-        closeUnplayed(listens) { id -> graph.playbackEvents.send(id, PlaybackEvent(type = "stop", positionMs = 0)) }
+        closeUnplayed(listens, ::closeUnheard)
         ticker?.cancel()
         player?.run {
             removeListener(listener)
@@ -237,6 +236,11 @@ class AudiobookPlayer private constructor(private val context: Context, private 
     }
 
     private val listener = object : Player.Listener {
+        /** Comes before [onMediaItemTransition], which opens the next listen. */
+        override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
+            if (ListenSessions.ends(oldPosition, newPosition, reason)) endListen(oldPosition.positionMs)
+        }
+
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) convertedOffsetMs = 0L
             beginListen()
@@ -280,13 +284,15 @@ class AudiobookPlayer private constructor(private val context: Context, private 
         }
     }
 
+    private fun closeUnheard(sessionId: String) = graph.playbackEvents.send(sessionId, PlaybackEvent(type = "stop", positionMs = 0))
+
     private fun beginListen() {
         endListen()
         val file = currentFile() ?: return
         listenJob = scope.launch {
             val session = try {
                 if (listens.enabled) {
-                    listens.get(file.id)
+                    listens.get(file.id) ?: return@launch
                 } else {
                     graph.api.audiobookListen(file.id, capabilities()).let { OpenListen(it.sessionId, it.heartbeatIntervalMs) }
                 }
@@ -294,8 +300,7 @@ class AudiobookPlayer private constructor(private val context: Context, private 
                 publish(message = e.message)
                 return@launch
             }
-            listenSession = session.sessionId
-            listenFile = file.id
+            listen = TvListen(session.sessionId, file.id, fileDuration(), convertedOffsetMs)
             report("start")
             val beat = session.heartbeatMs.coerceAtLeast(5_000)
             while (isActive) {
@@ -305,30 +310,31 @@ class AudiobookPlayer private constructor(private val context: Context, private 
         }
     }
 
-    private fun endListen() {
+    /** Closes the listen at [positionMs] in its stream: where the player is now, unless it has already moved on. */
+    private fun endListen(positionMs: Long = player?.currentPosition ?: 0L) {
         listenJob?.cancel()
         listenJob = null
-        listenFile?.let { listens.forget(it) }
-        listenFile = null
-        val id = listenSession ?: return
-        listenSession = null
-        graph.playbackEvents.send(id, PlaybackEvent(type = "stop", positionMs = fileMs(), durationMs = fileDuration()))
+        val l = listen ?: return
+        listen = null
+        listens.forget(l.id)
+        graph.playbackEvents.send(l.sessionId, l.stop(positionMs))
     }
 
-    private fun fileMs(): Long = (player?.currentPosition ?: 0L) + convertedOffsetMs
+    private fun fileMs(): Long = BookPosition.inFile(convertedOffsetMs, player?.currentPosition ?: 0L)
 
     private fun fileDuration(): Long? = currentFile()?.let { (it.durationS * 1000).toLong() }
 
     /** Reports an event; a 410 means an admin stopped this listen from Activity. */
     private fun report(type: String) {
-        val id = listenSession ?: return
+        val id = listen?.sessionId ?: return
         val event = PlaybackEvent(type = type, positionMs = fileMs(), durationMs = fileDuration())
         scope.launch {
             try {
                 graph.api.postEvent(id, event)
             } catch (e: ApiException) {
-                if (e is ApiException.Http && e.code == "session_terminated" && listenSession == id) {
-                    listenSession = null
+                if (e is ApiException.Http && e.code == "session_terminated" && listen?.sessionId == id) {
+                    listen?.let { listens.forget(it.id) }
+                    listen = null
                     stop()
                     publish(message = "The book was stopped on the server: ${e.message}")
                 }

@@ -31,6 +31,9 @@ class FakeCastDevice(private val server: ServerSocket = ServerSocket(0, 5, InetA
     /** Its player is open, with nothing in it. */
     @Volatile var nothingOn = false
 
+    /** The number of what it plays. */
+    @Volatile var media = 7
+
     @Volatile private var volume = "0.5"
 
     private val pongs = Semaphore(0)
@@ -83,7 +86,7 @@ class FakeCastDevice(private val server: ServerSocket = ServerSocket(0, 5, InetA
         say("""{"type":"RECEIVER_STATUS","requestId":$id,"status":{"applications":[$apps],"volume":{"level":$volume}}}""", "receiver")
     }
 
-    fun playing(state: String, id: String = "0", at: String = "12.5", media: Int = 7, reason: String? = null) {
+    fun playing(state: String, id: String = "0", at: String = "12.5", media: Int = this.media, reason: String? = null) {
         val why = reason?.let { ""","idleReason":"$it"""" }.orEmpty()
         say("""{"type":"MEDIA_STATUS","requestId":$id,"status":[{"mediaSessionId":$media,"playerState":"$state","currentTime":$at$why}]}""", "media", "t-$session")
     }
