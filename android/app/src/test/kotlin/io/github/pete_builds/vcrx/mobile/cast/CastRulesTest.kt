@@ -140,7 +140,11 @@ class CastRulesTest {
         reports.on(CastState(Phase.Playing, 5_000, 0), 0)
         reports.on(CastState(Phase.Paused, 20_000, 15_000), 15_000)
         sent()
-        for (at in 25_000L..615_000L step 10_000) reports.beat(at)
+        for (at in 25_000L..615_000L step 10_000) {
+            // The device says it is paused at every other change too, such as the volume.
+            reports.on(CastState(Phase.Paused, 20_000, 15_000), at)
+            reports.beat(at)
+        }
         assertEquals(List(5) { "pause" to 120_000L }, sent())
         reports.on(CastState(Phase.Lost), 620_000)
         for (at in 630_000L..900_000L step 10_000) reports.beat(at)
