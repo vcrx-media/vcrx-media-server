@@ -41,7 +41,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import io.github.pete_builds.vcrx.mobile.R
-import io.github.pete_builds.vcrx.data.DeviceInfo
+import io.github.pete_builds.vcrx.mobile.DeviceInfo
 import io.github.pete_builds.vcrx.discovery.NEARBY_DEVICES_NEEDED
 import io.github.pete_builds.vcrx.discovery.ServerDiscovery
 import io.github.pete_builds.vcrx.discovery.rememberFoundServers

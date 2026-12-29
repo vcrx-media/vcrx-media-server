@@ -228,7 +228,7 @@ Found while building or reviewing the items above. None loses data; most need an
 
 **Code**
 
-- Copied helpers left inside the TV app: `capabilities`, `toggle` and `stopIfRunning` (music and audiobook players), `rect` (two icon files), `Progress` (two playing screens), `refreshIfStale` (three screens). In both apps: `PlaybackReporter.kt` and two test files, on the list in `scripts/check-shared-kotlin.sh`.
+- Copied helpers left inside the TV app: `capabilities`, `toggle` and `stopIfRunning` (music and audiobook players), `rect` (two icon files), `Progress` (two playing screens), `refreshIfStale` (three screens).
 - `RewindLogic.fromStream` in the TV app is called only by its test.
 
 ## Asked for earlier (Pete, 2026-11-03)

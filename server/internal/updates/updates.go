@@ -358,9 +358,17 @@ func (s *Service) cachePath(platform string, d download) string {
 // partName is a download that has not finished, for os.CreateTemp.
 const partName = "vcrx-download-*.part"
 
-// ownRE matches the names this service gives files in its cache, and no name
-// a release gives.
-var ownRE = regexp.MustCompile(`^(vcrx-(tv|phone)-v.+-[0-9a-f]{64}\.apk|vcrx-download-[0-9]+\.part)$`)
+var ownRE = regexp.MustCompile(`^(?:vcrx-(?:tv|phone)-v(.+)-[0-9a-f]{64}\.apk|vcrx-download-[0-9]+\.part)$`)
+
+// ownFile reports whether name is one this service gives a file in its cache.
+func ownFile(name string) bool {
+	m := ownRE.FindStringSubmatch(name)
+	if m == nil {
+		return false
+	}
+	_, ok := parseVersion(m[1])
+	return ok || m[1] == ""
+}
 
 // cached is d's app for platform in the cache, checked, or nil.
 func (s *Service) cached(platform string, d download) *App {
@@ -385,7 +393,7 @@ func (s *Service) prune(st state) {
 		return // nothing was ever downloaded
 	}
 	for _, e := range entries {
-		if keep[e.Name()] || !e.Type().IsRegular() || !ownRE.MatchString(e.Name()) {
+		if keep[e.Name()] || !e.Type().IsRegular() || !ownFile(e.Name()) {
 			continue
 		}
 		if err := os.Remove(filepath.Join(s.opt.CacheDir, e.Name())); err != nil {
