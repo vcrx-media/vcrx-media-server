@@ -5647,7 +5647,7 @@ components:
         clash: { type: string, description: "Set when another host on the network advertised this server's own name within the last day: most likely a copy restored from the same backup, which shares the server id." }
     UpdatesStatus:
       type: object
-      required: [enabled, prerelease, interval_hours, chosen, checking, last_checked, error, installed, install, server, latest, apps_pending, apps, folder, problems]
+      required: [enabled, prerelease, interval_hours, chosen, checking, last_checked, error, installed, install, server, latest, update, apps_pending, apps, folder, problems]
       properties:
         enabled: { type: boolean }
         prerelease: { type: boolean }
@@ -5657,10 +5657,20 @@ components:
         last_checked: { type: integer, description: "When GitHub last answered, in milliseconds since 1970; 0 for never." }
         error: { type: string, description: "Why the last check failed; empty when it did not." }
         installed: { type: string, description: The running server's version. }
-        install: { type: string, enum: [docker, synology, linux, homebrew, ""], description: "How the packaging says this server was installed; empty when it does not say. Never guessed." }
+        install: { type: string, enum: [docker, clone, synology, linux, homebrew, ""], description: "How the packaging says this server was installed; empty when it does not say. Never guessed." }
         server: { type: string, enum: [current, available, unknown], description: "Whether latest is newer than installed; unknown before a check, or for a build that is not a release's." }
         latest:
           description: The newest release, or null.
+          type: [object, "null"]
+          required: [version, prerelease, published_at, url, notes]
+          properties:
+            version: { type: string }
+            prerelease: { type: boolean }
+            published_at: { type: integer }
+            url: { type: string }
+            notes: { type: string, description: "Plain text written on GitHub; never to be read as markup." }
+        update:
+          description: The newest finished release when it is newer than installed, or null. A test release has no server to install.
           type: [object, "null"]
           required: [version, prerelease, published_at, url, notes]
           properties:
