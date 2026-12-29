@@ -138,6 +138,8 @@ func emptyText(why string, w PicksQuery) string {
 		return "You have dismissed everything that fits. Take one back to see it again."
 	case "together":
 		return "Nothing that fits is open to everyone you picked."
+	case "gone":
+		return "These titles can no longer be picked. Show others, or change your choices."
 	}
 	return "There is nothing here to pick from yet."
 }
