@@ -43,6 +43,25 @@ export async function phoneRemote({ s, evaluate, base, movie, fail, exceptions, 
     // Same account, not paired: neither TV may be named.
     if (await page(`/Den TV|Attic TV/.test($("#view").innerText)`)) bad("a TV that was never paired is listed");
     await shot("1-unpaired");
+    // An invited device has no remote, whatever address it opens.
+    const remoteIs = (v) => evaluate(`(await import(new URL("js/app.js", document.baseURI))).state.me.remote = ${v};`);
+    await remoteIs(false);
+    for (const at of ["/remote/pair/BCDFGHJK", "/remote"]) {
+      await open(at);
+      await see(`${at} does not say who may use it`, `/Only an account/.test($("#view").innerText)`);
+      if (await page(`!!$(".pair-form")`)) bad(`${at} shows a pairing form to an invited device`);
+    }
+    await remoteIs(true);
+    // With no TV paired, the film goes on here until the viewer leaves it.
+    await open(`/play/${movie}?start=1000&before=done`);
+    await see("nothing plays in this browser", `$(".player video") && $(".player video").currentTime > 1.3`);
+    await tap('.player button[title="Play on TV"]');
+    await see("no word that a TV must be paired first", `shown(".chooser .choice") && /Pair a TV/.test($(".chooser").innerText)`);
+    await shot("0-none-paired");
+    const ran = await page(`$(".player video").currentTime`);
+    await see("the film stopped although no TV has it", `$(".player video") && !$(".player video").paused && $(".player video").currentTime > ${ran} + 0.3`);
+    await tap(".chooser .choice");
+    await see("Pair a TV does not lead to the remote", `location.hash === "#/remote" && shown(".pair-form")`);
     const { code, url } = await den.code();
     if (!url.endsWith(`/#/remote/pair/${code.replace("-", "")}`)) bad(`the QR code's address is ${url}`);
     await open(`/remote/pair/${code.replace("-", "")}`);
@@ -102,6 +121,7 @@ export async function phoneRemote({ s, evaluate, base, movie, fail, exceptions, 
     await evaluate(`const i = document.querySelector(".remote > .section .pair-code-input"); i.value = ${JSON.stringify((await attic.code()).code)}; i.form.querySelector("button").click();`);
     await see("the second TV is not offered", `document.querySelectorAll(".remote-tvs button").length === 2`);
     const pick = async (tv) => {
+      await see(`${tv} is not offered`, `[...document.querySelectorAll(".remote-tvs button")].some((b) => b.textContent === "${tv}")`);
       await evaluate(`[...document.querySelectorAll(".remote-tvs button")].find((b) => b.textContent === "${tv}").click()`);
       await see(`${tv} was not chosen`, `$(".remote-tvs .is-current") && $(".remote-tvs .is-current").textContent === "${tv}" && shown(".remote-options .btn:last-child")`);
     };
@@ -132,9 +152,14 @@ export async function phoneRemote({ s, evaluate, base, movie, fail, exceptions, 
     await tap('.player button[title="Play on TV"]');
     await see("two TVs, and no question which", `shown(".chooser .choice")`);
     if (await page(`!!document.fullscreenElement`)) bad("the list of TVs is behind a player in full screen");
+    // It plays on while the viewer chooses, and the TV goes on from there.
+    await sleep(1500);
+    const chosenAt = await page(`$(".player video").currentTime * 1000`);
     await tap(".chooser .choice");
     await see("the browser still plays after the TV took over", `!$(".player")`);
     await until("the TV did not take over", () => den.playback || attic.playback);
+    const from = [den, attic].find((tv) => tv.playback).got.filter((c) => c.type === "open").pop().position_ms;
+    if (from < chosenAt) bad(`the TV starts at ${from}, and the film was at ${chosenAt} when it was chosen`);
 
     // An episode with one after it: Next episode plays that one.
     const eps = await evaluate(`const j = (p) => fetch("/api/v1" + p).then((r) => r.json());
@@ -149,6 +174,104 @@ export async function phoneRemote({ s, evaluate, base, movie, fail, exceptions, 
     await see("the episode is not named", `$(".remote-now h2").textContent === ${JSON.stringify(eps[0].title)} && /Quiet Street S01E01/.test($(".remote-now p").textContent)`);
     await tap(label("Next episode"));
     await see("Next episode did not show the next one", `$(".remote-now h2").textContent === ${JSON.stringify(eps[1].title)}`);
+
+    // What is held or open when another episode starts was meant for the one before.
+    let on = 1;
+    const turn = async () => {
+      on = 1 - on;
+      await den.stop();
+      await den.play(eps[on].id, 0);
+      await den.report();
+      await see("the TV's new episode is not shown", `$(".remote-now h2").textContent === ${JSON.stringify(eps[on].title)}`);
+    };
+    const dropped = async (what, type) => {
+      await see(`${what} for the episode before is not said to be dropped`, `/no longer playing/.test($("#toast").textContent)`);
+      await sleep(300);
+      if (den.got.some((c) => c.type === type && c.playback_id === den.playback.id)) bad(`${what} for the episode before reached the next one`);
+      await evaluate(`document.querySelector("#toast").textContent = "";`);
+    };
+    await evaluate(`const b = document.querySelector('${label("Position")}'); b.value = 5000; b.dispatchEvent(new Event("input"));`);
+    await turn();
+    if (await page(`Number($('${label("Position")}').value)`) >= 5000) bad("the bar stands where the finger left it in the episode before");
+    await evaluate(`const b = document.querySelector('${label("Position")}'); b.value = 6000; b.dispatchEvent(new Event("input")); b.dispatchEvent(new Event("change"));`);
+    await dropped("a drag", "seek");
+    await evaluate(`document.querySelector('${label("Subtitles")}').dispatchEvent(new Event("pointerdown"));`);
+    await turn();
+    await evaluate(`const b = document.querySelector('${label("Subtitles")}'); b.value = "en"; b.dispatchEvent(new Event("change"));`);
+    await dropped("a subtitle", "subtitle");
+    const pickPlace = (where) => evaluate(`[...document.querySelectorAll(".chooser .choice")].find((b) => b.textContent.startsWith("${where}")).click()`);
+    const places = async () => {
+      await tap(".remote-options .btn:last-child");
+      await see("no list of places to move to", `shown(".chooser .choice")`);
+    };
+    await places();
+    await turn();
+    await pickPlace("This device");
+    await dropped("a move", "stop");
+    if (await page(`location.hash`) !== "#/remote") bad("the episode before was moved here although the TV plays another");
+    // Nor can it go to a TV that went off while the list was open.
+    await places();
+    attic.close();
+    await see("the second TV still shows as on", `/· ?Off|Off ·/.test($(".remote-list").innerText)`);
+    await pickPlace("Attic TV");
+    await see("a TV that went off meanwhile is not said to be off", `/not on any more/.test($("#toast").textContent)`);
+    attic.stopped = false;
+    await attic.connect();
+    // Moving ends with a stop, so a TV that cannot stop is not moved from.
+    den.cannot = ["stop"];
+    await den.report();
+    await see("Move to is offered for a TV that cannot stop", `!shown(".remote-options .btn:last-child")`);
+    den.cannot = [];
+    await den.report();
+
+    // Word that was held up on its way does not set the clock back; a new
+    // connection may, to a server whose clock was set.
+    await open("/");
+    await evaluate(`window.RealSource = EventSource; window.EventSource = class extends RealSource { constructor(u) { super(u); window.source = this; } };`);
+    await open("/remote");
+    await see("no remote", `!!window.source && shown(".remote-pad")`);
+    const clock = await evaluate(`const m = await import(new URL("js/remote.js", document.baseURI));
+      const old = (ms) => source.dispatchEvent(new MessageEvent("ping", { data: JSON.stringify({ now: Date.now() - ms }) }));
+      const off = () => m.serverNow() - Date.now();
+      old(8000); const late = off();
+      window.dispatchEvent(new Event("online")); old(60000); const anew = off();
+      window.EventSource = RealSource; return { late, anew };`);
+    if (clock.late < -2000) bad(`a late event set the clock back by ${-clock.late} ms`);
+    if (clock.anew > -50000) bad("a new connection's clock is not believed");
+
+    // The pretend TV follows the rules too: nothing late is obeyed or started.
+    const was2 = den.playback.id;
+    await den.obey({ id: "late", type: "pause", playback_id: was2, expires_at: den.now() - 1 });
+    if (den.playback.state !== "playing") bad("the pretend TV obeyed a command that came too late");
+    const call = den.call;
+    den.call = async function (path, ...rest) { if (path === "/playback/sessions") await sleep(400); return call.call(this, path, ...rest); };
+    await den.obey({ id: "slow-start", type: "open", item_id: movie, expires_at: den.now() + 200 }).catch(() => {});
+    den.call = call;
+    if (den.playback) bad("the pretend TV started a title after its time was up");
+    await den.report();
+
+    // From the second episode, whose page came straight after the first one's:
+    // the TV has it, and the first must not start again here.
+    await open(`/play/${eps[0].id}?start=0&before=done`);
+    await see("nothing plays in this browser", `$(".player video") && $(".player video").currentTime > 0.3`);
+    await evaluate(`location.hash = "/play/${eps[1].id}?start=0&before=done";`);
+    await see("the second episode does not play", `$(".player video") && $(".player").textContent.includes(${JSON.stringify(eps[1].title)}) && $(".player video").currentTime > 0.3`);
+    // Word that is not the promised one is no reason to stop here.
+    await evaluate(`window.realFetch = window.fetch;
+      window.fetch = (u, o) => (/commands$/.test(u) ? Promise.resolve(new Response("", { status: 202 })) : realFetch(u, o));`);
+    const send = async () => {
+      await tap('.player button[title="Play on TV"]');
+      await see("two TVs, and no question which", `shown(".chooser .choice")`);
+      await pickPlace("Den TV");
+    };
+    await send();
+    await see("an answer that says nothing is taken for playing", `/did not say/.test($("#toast").textContent) && !!$(".player video")`);
+    await evaluate(`window.fetch = realFetch;`);
+    await send();
+    await until("the episode did not start on the TV", () => den.playback);
+    await see("the player is still here", `!$(".player")`);
+    await sleep(1000);
+    if (await page(`!!$(".player")`)) bad("another episode started here after the TV took over");
     await den.stop();
     await den.report();
 

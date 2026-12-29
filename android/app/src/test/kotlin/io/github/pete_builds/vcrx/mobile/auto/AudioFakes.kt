@@ -6,6 +6,7 @@ import io.github.pete_builds.vcrx.net.Capabilities
 import io.github.pete_builds.vcrx.net.PodcastEpisode
 import io.github.pete_builds.vcrx.net.ServerApi
 import java.io.IOException
+import java.util.concurrent.CountDownLatch
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -24,10 +25,14 @@ class FakeServer(vararg answers: Pair<String, String>) {
     val asked = mutableListOf<String>()
     var down = false
 
+    /** Paths whose answer waits until the latch opens. */
+    val held = mutableMapOf<String, CountDownLatch>()
+
     val api = ServerApi(
         OkHttpClient.Builder().addInterceptor { chain ->
             val path = chain.request().url.encodedPath
             synchronized(asked) { asked += path }
+            held[path]?.await()
             if (down) throw IOException("no route")
             val body = this.answers[path]
             Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
