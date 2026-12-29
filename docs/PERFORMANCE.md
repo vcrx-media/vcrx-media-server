@@ -39,17 +39,18 @@ Compose draws a screen again by running the functions whose data changed. When a
 |---|---|---|
 | After playback the server sends Home again, with one film's progress or watched mark changed, in a row of 12 (TV) | 1 card | 12 cards |
 | It sends Home again with nothing changed (TV) | nothing | |
+| After playback a season page asks for its episodes again, and one has a new place or is watched, with 5 on screen (TV) | 1 still | 5 stills |
 | Scrolling a poster grid loads its next titles (TV) | the new cards | |
 | The next letter of a search keeps 7 titles and adds 2 (phone) | 2 cards | 9 cards |
 | Focus moves along a Home row (TV) | the hero | the hero and the list of rows |
 | An IPTV channel becomes a favorite (TV) | its 2 cards | all 14 cards |
 | The first favorite, which adds a row above the others (TV) | its new card and the row that was first | |
 
-These were wrong until 2026-12-29 and are fixed. Every answer from the server is decoded into new objects, and Compose compares a title by its object, so each answer redrew every card: now `keeping` puts back the objects of the titles that did not change. It is used for Home and a library's rows on the TV, and for search on the phone. On the TV, a Home card also held its whole row, Home's list of rows was built again on each press, and one new favorite redrew the whole IPTV lineup.
+These were wrong until 2026-12-29 and are fixed. Every answer from the server is decoded into new objects, and Compose compares a title by its object, so each answer redrew every card: now `keeping` puts back the objects of the titles that did not change. It is used for Home, a library's rows and a season's episodes on the TV, and for search on the phone. On the TV, a Home card also held its whole row, Home's list of rows was built again on each press, and one new favorite redrew the whole IPTV lineup.
 
-Elsewhere a list starts from nothing when it loads again, so all its cards are new: Home and a library on the phone, and a poster grid in a new order or a search on the TV. A season page on the TV does redraw every episode after playback (read in the code, not measured).
+Elsewhere a list starts from nothing when it loads again, so all its cards are new: Home and a library on the phone, and a poster grid in a new order or a search on the TV.
 
-A lazy row makes its cards while the screen is measured, which does not happen in these tests: they call the cards one by one, as the row does.
+A lazy row makes its cards while the screen is measured, which does not happen in these tests: they call the cards one by one, as the row does. `SeasonPageTest` is the exception: it opens the real page in a window (Robolectric), so it also checks that focus and the place in the strip stay as they were. Its control, 5 stills, is the count from before the fix.
 
 ## Run by hand
 
