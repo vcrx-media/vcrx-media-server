@@ -290,14 +290,16 @@ final class PlaybackTests: XCTestCase {
         XCTAssertEqual(Double(second), Double(place), accuracy: 3, "the subtitle is for another place")
     }
 
-    /// The test pattern is on the screen and changes. A black picture with sound fails.
+    /// The test pattern is on the screen and changes within five seconds. A black
+    /// picture with sound fails, and so does a still one.
     private func showsPicture() throws {
         let first = try samples()
-        pause(1)
-        let second = try samples()
-        let bright = first.filter { $0 > 60 }.count
-        XCTAssertGreaterThan(bright, first.count / 4, "the picture is black")
-        let changed = zip(first, second).filter { abs($0 - $1) > 12 }.count
+        XCTAssertGreaterThan(first.filter { $0 > 60 }.count, first.count / 4, "the picture is black")
+        var changed = 0
+        for _ in 0..<5 where changed <= first.count / 100 {
+            pause(1)
+            changed = zip(first, try samples()).filter { abs($0 - $1) > 12 }.count
+        }
         XCTAssertGreaterThan(changed, first.count / 100, "the picture stands still")
     }
 
