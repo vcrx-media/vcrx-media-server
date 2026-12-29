@@ -171,6 +171,7 @@ type fakeTV struct {
 	ev   *events
 	conn string
 	seq  int64
+	can  []string
 }
 
 func (f *remoteFixture) tv(user, name string) *fakeTV {
@@ -186,6 +187,9 @@ func (tv *fakeTV) connect() {
 	var hello struct{ Connection string }
 	tv.ev.next("hello", &hello)
 	tv.conn, tv.seq = hello.Connection, 0
+	if tv.can == nil {
+		tv.can = everything
+	}
 	tv.report(nil)
 }
 
@@ -194,7 +198,7 @@ var everything = []string{"open", "play", "pause", "stop", "seek", "seek_by", "n
 func (tv *fakeTV) report(playback map[string]any) {
 	tv.f.t.Helper()
 	tv.seq++
-	r := tv.f.call("PUT", tvStatePath, tv.tok, map[string]any{"connection": tv.conn, "seq": tv.seq, "can": everything, "playback": playback})
+	r := tv.f.call("PUT", tvStatePath, tv.tok, map[string]any{"connection": tv.conn, "seq": tv.seq, "can": tv.can, "playback": playback})
 	if r.code != 204 {
 		tv.f.t.Fatalf("report: %d %s", r.code, r.body)
 	}
@@ -667,6 +671,12 @@ func TestRemoteTransfer(t *testing.T) {
 		f.call("POST", "/api/v1/remote/tv/results", b.tok, map[string]any{"id": c.ID, "ok": ok})
 		return c
 	}
+	// A source that cannot stop would play on beside the target.
+	a.can = []string{"open", "pause"}
+	a.plays(f.movieID, "p1", 600_000)
+	f.refused("the source cannot stop", <-move(), 409, "not_supported")
+	a.can = everything
+	a.plays(f.movieID, "p1", 600_000)
 	done := move()
 	answer(false)
 	f.refused("the target failed", <-done, 409, "tv_failed")

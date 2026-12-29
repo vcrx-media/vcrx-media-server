@@ -17,7 +17,7 @@ const CAPS = { containers: ["mp4", "mkv", "avi"],
 
 export class FakeTV {
   constructor(base, name = "Fake TV", { user = "dev", password = "devpassword" } = {}) {
-    Object.assign(this, { base, name, user, password, got: [], volume: { level: 40, muted: false }, playback: null, refuse: false, phones: [] });
+    Object.assign(this, { base, name, user, password, got: [], volume: { level: 40, muted: false }, playback: null, refuse: false, cannot: [], phones: [] });
   }
 
   async call(path, method = "GET", body) {
@@ -63,6 +63,8 @@ export class FakeTV {
         const [, event, data] = /^event: (\w+)\ndata: (.*)$/.exec(buf.slice(0, i)) || [];
         if (!event) continue;
         const v = JSON.parse(data);
+        // By the server's clock, which within one stream only moves forward.
+        if (v.now) this.offset = Math.max(event === "hello" ? -Infinity : this.offset, v.now - Date.now());
         if (event === "hello") {
           Object.assign(this, { connection: v.connection, seq: 0, phones: v.phones });
           hello();
@@ -81,9 +83,13 @@ export class FakeTV {
     Object.assign(this.playback, { at: Math.max(0, Math.min(ms, this.playback.duration)), since: Date.now() });
   }
 
-  async play(itemId, at) {
+  now() { return Date.now() + this.offset; }
+
+  // play gives up when it has not started at until: nobody waits for it then.
+  async play(itemId, at, until = Infinity) {
     const s = await this.call("/playback/sessions", "POST", { item_id: itemId, capabilities: CAPS });
     const item = await this.call(`/items/${itemId}`);
+    if (this.now() >= until) throw new Error("too late to start");
     this.playback = { id: randomUUID(), session: s.session_id, state: "playing", at: at ?? s.resume_position_ms ?? 0, since: Date.now(),
       duration: s.version.duration_ms, next: item.next_episode, audio: 0, subtitle: "" };
     await this.event("start");
@@ -100,6 +106,7 @@ export class FakeTV {
   }
 
   async obey(c) {
+    if (this.now() >= c.expires_at) return; // it waited too long behind another
     this.got.push(c);
     const p = this.playback;
     if (c.playback_id && (!p || p.id !== c.playback_id)) return;
@@ -108,7 +115,7 @@ export class FakeTV {
         let ok = !this.refuse;
         if (ok) {
           await this.stop();
-          ok = await this.play(c.item_id, c.position_ms).then(() => true, () => false);
+          ok = await this.play(c.item_id, c.position_ms, c.expires_at).then(() => true, () => false);
         }
         await this.report();
         await this.call("/remote/tv/results", "POST", { id: c.id, ok });
@@ -129,7 +136,7 @@ export class FakeTV {
 
   report() {
     const p = this.playback;
-    const can = ["open", "key", "text", "volume", ...(p ? ["play", "pause", "stop", "seek", "seek_by", "audio", "subtitle", ...(p.next ? ["next"] : [])] : [])];
+    const can = ["open", "key", "text", "volume", ...(p ? ["play", "pause", "stop", "seek", "seek_by", "audio", "subtitle", ...(p.next ? ["next"] : [])] : [])].filter((c) => !this.cannot.includes(c));
     return this.call("/remote/tv/state", "PUT", { connection: this.connection, seq: ++this.seq, can, volume: this.volume,
       playback: p && { id: p.id, session_id: p.session, state: p.state, position_ms: Math.round(this.position()), duration_ms: p.duration,
         audio: ["English 5.1", "Commentary"].map((label, i) => ({ id: String(i), label, selected: i === p.audio })),

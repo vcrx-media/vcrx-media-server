@@ -40,11 +40,15 @@ function pairForm(value = "") {
   return form;
 }
 
+// The way here is hidden from an invited device, but an address can be typed.
+const notHere = () => ({ el: errorBox("Phone remote", "Only an account on this server can control a TV."), title: "Phone remote" });
+
 const HOW = "On the TV, open VCRX, then Settings, then Phone remote. Scan the QR code with this phone, or type the code here.";
 
 // The code is not spent by opening the link, only by pressing Pair, and it
 // leaves the address bar once used.
 export async function remotePairView({ match }) {
+  if (!state.me.remote) return notHere();
   const form = pairForm(spaced(match[1]));
   form.addEventListener("paired", () => location.replace("#/remote"));
   return { el: h("div", { class: "remote" }, h("h1", {}, "Pair with a TV"),
@@ -68,6 +72,7 @@ function fill(list, shows, children) {
 let lastTV = 0;
 
 export async function remoteView() {
+  if (!state.me.remote) return notHere();
   const root = h("div", { class: "remote" });
   const status = h("p", { class: "remote-status muted", role: "status", hidden: true }, "Reconnecting to the server");
   const tabs = h("div", { class: "remote-tvs", role: "group", "aria-label": "TVs" });
@@ -126,10 +131,23 @@ function pairedRow(d, up) {
 // slider away.
 function controls(id) {
   let tv = null;
-  let dragging = false;
+  let dragging = null; // the playback whose position is under the finger
   let held = null; // the position just asked for, shown until the TV reports
   const send = (fields) => command(id, fields).catch(said);
-  const act = (type, more = {}) => send({ type, playback_id: tv.playback.id, ...more });
+  // Everything done to a playback is meant for the one the viewer had in front
+  // of them. A button is that at the press. A slider or a list is held for a
+  // while first, and another episode may start meanwhile: what was chosen for
+  // the one before is then dropped.
+  const current = () => (tv && tv.playback ? tv.playback.id : null);
+  const act = (type, more = {}, meant = current()) => {
+    if (meant && meant === current()) send({ type, playback_id: meant, ...more });
+    else toast("The TV is no longer playing that.");
+  };
+  const holds = (el) => {
+    let seen = null;
+    for (const start of ["focus", "pointerdown", "keydown"]) el.addEventListener(start, () => { seen = current(); });
+    return () => { const id = seen || current(); seen = null; return id; };
+  };
   const button = (name, label, onclick, cls = "") => h("button", { class: `pc-icon ${cls}`, type: "button", "aria-label": label, title: label, onclick }, icon(name));
   const jump = (name, label, secs) => {
     const b = button(name, label, () => act("seek_by", { offset_ms: secs * 1000 }), "pc-skip");
@@ -151,8 +169,9 @@ function controls(id) {
   const next = button("next", "Next episode", () => act("next"));
   const transport = h("div", { class: "remote-transport" }, stopBtn, back, main, fwd, next);
   const skip = h("button", { class: "btn btn-primary", type: "button", onclick: () => act("skip") });
-  const audio = h("select", { "aria-label": "Audio", onchange: () => act("audio", { track_id: audio.value }) });
-  const subs = h("select", { "aria-label": "Subtitles", onchange: () => act("subtitle", { track_id: subs.value }) });
+  const audio = h("select", { "aria-label": "Audio", onchange: () => act("audio", { track_id: audio.value }, audioFor()) });
+  const subs = h("select", { "aria-label": "Subtitles", onchange: () => act("subtitle", { track_id: subs.value }, subsFor()) });
+  const audioFor = holds(audio), subsFor = holds(subs);
   const move = h("button", { class: "btn", type: "button" }, icon("tv"), "Move to…");
   const options = h("div", { class: "remote-options" }, skip, audio, subs, move);
 
@@ -173,16 +192,22 @@ function controls(id) {
   const el = h("div", { class: "panel remote-panel" }, now, scrub, transport, options, volume, pad, text);
 
   let others = [];
+  // A move ends with a stop here, so a TV that cannot stop cannot be moved from.
+  const movable = () => !!(tv && tv.playback && tv.playback.item && tv.can.includes("stop"));
   move.addEventListener("click", async () => {
-    const from = tv;
+    const meant = current();
     const to = await choose("Move to", [["here", "This device", "", "phone"], ...others.map((d) => [d.id, d.name, d.profile])]);
     if (!to) return;
-    if (to === "here") return playHere(from);
-    const name = others.find((d) => d.id === to).name;
+    // The TVs went on while the list was open: go by what they do now.
+    if (!meant || meant !== current() || !movable()) return toast("The TV is no longer playing that.");
+    if (to === "here") return playHere(tv);
+    const target = others.find((d) => d.id === to);
+    if (!target) return toast("That TV is not on any more.");
+    const { name } = target, from = tv.name;
     toast(`Starting on ${name}`);
     try {
-      const out = await moveTo(from.id, from.playback.id, to);
-      toast(out.source_stopped ? `Playing on ${name}` : `Playing on ${name}. ${from.name} did not answer.`);
+      const out = await moveTo(id, meant, to);
+      toast(out.source_stopped ? `Playing on ${name}` : `Playing on ${name}. ${from} did not answer.`);
       lastTV = to;
     } catch (e) { said(e); }
   });
@@ -191,23 +216,29 @@ function controls(id) {
     const p = tv && tv.playback;
     if (!p || p.position_ms == null) return;
     if (held && Date.now() > held.until) held = null;
-    const ms = dragging ? Number(bar.value) : held ? held.ms : positionOf(p);
-    if (!dragging) bar.value = String(ms);
+    const drag = dragging === p.id;
+    const ms = drag ? Number(bar.value) : held ? held.ms : positionOf(p);
+    if (!drag) bar.value = String(ms);
     fillBar(bar);
     at.textContent = clock(ms);
     left.textContent = `-${clock(Math.max(0, p.duration_ms - ms))}`;
     bar.setAttribute("aria-valuetext", `${clock(ms)} of ${clock(p.duration_ms)}`);
   };
-  bar.addEventListener("input", () => { dragging = true; drawTime(); });
+  let grabbed = null; // the same, until the slider says where it was let go
+  bar.addEventListener("input", () => {
+    if (!dragging) dragging = grabbed = current();
+    drawTime();
+  });
   bar.addEventListener("change", () => {
-    dragging = false;
-    held = { ms: Number(bar.value), until: Date.now() + 3000 };
-    act("seek", { position_ms: held.ms });
+    const ms = Number(bar.value);
+    dragging = null;
+    if (grabbed === current()) held = { ms, until: Date.now() + 3000 };
+    act("seek", { position_ms: ms }, grabbed);
     drawTime();
   });
   // Let go at the value it started from, a slider says nothing more. Waited for,
   // because the change that may come with it uses the value under the finger.
-  for (const over of ["pointerup", "pointercancel", "blur"]) bar.addEventListener(over, () => setTimeout(() => { dragging = false; drawTime(); }));
+  for (const over of ["pointerup", "pointercancel", "blur"]) bar.addEventListener(over, () => setTimeout(() => { dragging = null; drawTime(); }));
   const timer = setInterval(drawTime, 500);
 
   let drawn = "";
@@ -235,7 +266,7 @@ function controls(id) {
     select.value = on ? on.id : "";
   };
 
-  return { id, el, stop: () => clearInterval(timer),
+  return { id, el, stop: () => { clearInterval(timer); tv = null; },
     update(d, all) {
       if (held && d.playback && d.playback.position_at !== (tv && tv.playback && tv.playback.position_at)) held = null;
       tv = d;
@@ -264,7 +295,7 @@ function controls(id) {
       if (!audio.hidden) fillTracks(audio, p.audio);
       subs.hidden = !(p && can("subtitle") && p.subtitles.length);
       if (!subs.hidden) fillTracks(subs, p.subtitles, "Subtitles off");
-      move.hidden = !(p && p.item);
+      move.hidden = !movable();
       options.hidden = [skip, audio, subs, move].every((x) => x.hidden);
       volume.hidden = !(d.volume && can("volume"));
       if (!volume.hidden) {

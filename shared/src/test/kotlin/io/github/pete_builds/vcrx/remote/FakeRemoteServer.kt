@@ -34,6 +34,10 @@ internal class FakeRemoteServer {
     @Volatile
     var answer: (Sent) -> Pair<Int, String>? = { 204 to "" }
 
+    /** The list of TVs, asked for once. Such a call is not one of [calls]. */
+    @Volatile
+    var devices: (() -> String)? = null
+
     val api = ServerApi(
         OkHttpClient.Builder().addInterceptor { chain -> respond(chain.request(), chain.call()::isCanceled) }.build(),
         { "http://192.168.1.20:3750" },
@@ -82,8 +86,9 @@ internal class FakeRemoteServer {
             return response.code(200).body(stream).build()
         }
         val sent = Sent(request.method, request.url.encodedPath, Buffer().also { request.body?.writeTo(it) }.readUtf8())
-        calls += sent
-        val (code, body) = answer(sent) ?: throw IOException("connection lost")
+        val list = devices?.takeIf { sent.method == "GET" && sent.path.endsWith("/devices") }
+        if (list == null) calls += sent
+        val (code, body) = (if (list != null) 200 to list() else answer(sent)) ?: throw IOException("connection lost")
         return response.code(code).body(body.toResponseBody("application/json".toMediaType())).build()
     }
 

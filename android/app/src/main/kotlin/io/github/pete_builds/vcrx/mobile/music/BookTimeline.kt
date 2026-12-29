@@ -40,7 +40,7 @@ class BookTimeline(val bookId: Long, val durationS: Double, val files: List<Book
     /** Seconds into the book: file [index], whose stream began [convertedStartMs] in, at the player's [positionMs]. */
     fun positionS(index: Int, convertedStartMs: Long, positionMs: Long): Double {
         val f = files.getOrNull(index) ?: return 0.0
-        return f.startS + (convertedStartMs + positionMs.coerceAtLeast(0)) / 1000.0
+        return f.startS + BookPosition.inFile(convertedStartMs, positionMs) / 1000.0
     }
 
     /**

@@ -105,7 +105,7 @@ Ignore events and fields you do not know. If nothing at all arrives for 30 secon
 | `phones` | `phones`: `id`, `name`, `user`, `paired_at` | Update the paired list. It also comes, within ten seconds, when a phone signed out, expired or changed profile. If a code is on screen and the list grew, pairing worked |
 | `ping` | `now` | Nothing |
 
-**Reports.** `PUT /api/v1/remote/tv/state` with everything each time: after `hello`, on every change (at most about four a second, the latest wins), and at least every `report_every_ms` (15 s) even when idle. Send one at a time, with a rising `seq`. A report the server does not hear for 40 seconds makes the TV offline; its stream is closed within ten seconds more, so **a TV that lost power is gone after 50 seconds at most**. On 409 `not_connected`, open the stream again.
+**Reports.** `PUT /api/v1/remote/tv/state` with everything each time: after `hello`, on every change (at most about four a second, the latest wins), and at least every `report_every_ms` (15 s) even when idle, counted from when the last one was sent. Send one at a time, with a rising `seq`. A report the server does not hear for 40 seconds makes the TV offline; its stream is closed within ten seconds more, so **a TV that lost power is gone after 50 seconds at most**. On 409 `not_connected`, close the stream and reconnect, even if it still looks open.
 
 ```json
 {"connection":"9f…","seq":12,"can":["open","play","pause","stop","seek","seek_by","next","key","text"],
@@ -118,7 +118,7 @@ Ignore events and fields you do not know. If nothing at all arrives for 30 secon
 - `playback.id` is new for every playback, the next episode included. `session_id` is the VCRX playback session; leave it out for anything else.
 - `playback` is null when nothing plays.
 
-**Commands.** Before acting, drop a command whose `expires_at` has passed, or whose `playback_id` is not what plays now. For `open`, answer `POST /api/v1/remote/tv/results` with `{"id":"…","ok":true}` once the picture is up, or `false` when it cannot play. Do not start a title after its command has expired, and stop trying at that moment: the server sets `expires_at` a second before it stops waiting for the answer, which can be earlier than the phone asked for.
+**Commands.** Before acting, drop a command whose `expires_at` has passed, or whose `playback_id` is not what plays now. For `open`, answer `POST /api/v1/remote/tv/results` with `{"id":"…","ok":true}` once the picture is up, or `false` when it cannot play. Do not start a title after its command has expired, and stop trying at that moment: the server sets `expires_at` a second before it stops waiting for the answer, which can be earlier than the phone asked for. Stop trying too when the stream is lost: the server has then told the phone that it failed, and what plays there goes on. Begin an `open` before looking at the command after it, but do not make that one wait until the title plays.
 
 **Pairing screen.** `POST /api/v1/remote/tv/code` gives `code`, `url`, `qr_png` and `expires_in`. Ask for a new one shortly before it runs out, and after a reconnect, since a restarted server has forgotten it. `DELETE /api/v1/remote/tv/code` when the screen closes. `DELETE /api/v1/remote/tv/phones/{id}` removes a phone.
 
@@ -165,10 +165,17 @@ While `state` is `playing`, the position now is `position_ms` plus the server's 
 
 Nothing is stored for a TV that is away. A command for it is refused with 409 `tv_offline`, and one still on its way when the TV's stream breaks is dropped, never sent again.
 
+**Say what is meant, and look again before sending.** The TV goes on while someone holds a slider or reads a list. So:
+
+- A command about a playback carries the `playback_id` that was on screen when the viewer took hold of the slider or opened the list. If another one plays when they let go, drop it and say so.
+- After a choice from a list, go by what the TVs do now, not by what they did when the list opened: the position, whether the TV is still on, and whether the same title still plays.
+- Read this device's own position when `open` is sent, not when the button is pressed.
+- Send nothing before the server has told its time once.
+
 ### Moving playback
 
-- **TV to TV:** `POST /api/v1/remote/devices/{id}/transfer` with `playback_id` and `to`, the other pairing. The server takes the position from the first TV's last report, starts the second, and stops the first only when the second plays. It checks again at that point that this phone may still control the first TV; if not, the first plays on and the answer says `"source_stopped":false`. If the second fails or does not answer, the first plays on.
-- **This device to a TV:** send `open` with your own position. Stop only on 204.
+- **TV to TV:** `POST /api/v1/remote/devices/{id}/transfer` with `playback_id` and `to`, the other pairing. The server takes the position from the first TV's last report, starts the second, and stops the first only when the second plays. It checks again at that point that this phone may still control the first TV; if not, the first plays on and the answer says `"source_stopped":false`, which the viewer should be told. If the second fails or does not answer, the first plays on. A TV that does not offer `stop` cannot be moved from (409 `not_supported`), so show no way to.
+- **This device to a TV:** send `open` with your own position. Stop only on 204, not on any other 2xx. If no TV is paired, say so and keep playing.
 - **A TV to this device:** start here at the TV's position. When it plays, send `stop` with the TV's `playback_id`.
 
 The web app and the phone app do all three: **Move to…** on the remote, and **Play on TV** in the player and on a title's page.

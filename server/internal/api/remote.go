@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/pete-builds/vcrx-media-server/server/internal/auth"
@@ -342,6 +343,10 @@ func (s *Server) remoteTransfer(w http.ResponseWriter, r *http.Request) {
 		return
 	case rep.Playback == nil || rep.Playback.ID != req.PlaybackID:
 		s.remoteErr(w, r, remote.ErrPlaybackEnded)
+		return
+	case !slices.Contains(rep.Can, remote.Stop):
+		// It would play on beside the other.
+		s.remoteErr(w, r, remote.ErrUnsupported)
 		return
 	}
 	if !s.openable(w, r, to.TV, rep.ItemID) {

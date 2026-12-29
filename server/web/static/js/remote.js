@@ -10,10 +10,15 @@ const COMMAND_MS = 5000; // a press older than this is dropped, not sent late
 const OPEN_MS = 20000; // how long a TV has to start a title
 const SILENT_MS = 30000; // the server says something every 10 s
 
-// Expiry times and positions go by the server's clock.
-let clockOffset = 0;
+// Expiry times and positions go by the server's clock. An event held up on its
+// way carries an old time, so while a stream is open the clock only ever moves
+// forward. A new stream may be to a server whose clock was set.
+let clockOffset = 0, streaming = false;
 export const serverNow = () => Date.now() + clockOffset;
-const setClock = (now) => { clockOffset = now - Date.now(); };
+const setClock = (now) => {
+  const said = now - Date.now();
+  clockOffset = streaming ? Math.max(clockOffset, said) : said;
+};
 
 export async function pairedTVs() {
   const out = await api("/remote/devices");
@@ -28,6 +33,7 @@ export function watchTVs(onDevices, onLive) {
   const heard = (e) => {
     const data = JSON.parse(e.data);
     setClock(data.now);
+    streaming = true;
     wait = 1000;
     onLive(true);
     clearTimeout(silence);
@@ -38,6 +44,7 @@ export function watchTVs(onDevices, onLive) {
     clearTimeout(timer);
     clearTimeout(silence);
     if (source) source.close();
+    streaming = false;
     source = new EventSource("/api/v1/remote/events");
     source.addEventListener("devices", (e) => onDevices(heard(e).devices));
     source.addEventListener("ping", heard);
@@ -50,6 +57,7 @@ export function watchTVs(onDevices, onLive) {
   function lost() {
     if (stopped) return;
     source.close();
+    streaming = false;
     clearTimeout(silence);
     clearTimeout(timer);
     onLive(false);
@@ -67,6 +75,7 @@ export function watchTVs(onDevices, onLive) {
   connect();
   return () => {
     stopped = true;
+    streaming = false;
     clearTimeout(timer);
     clearTimeout(silence);
     source.close();
@@ -83,10 +92,10 @@ const stamp = (ms) => ({ id: [...crypto.getRandomValues(new Uint32Array(4))].map
 // server refuses a second copy, so a copy it already has means it arrived. For
 // a title being opened that is not enough: whether it plays is then unknown,
 // and nothing may stop here on a guess.
-async function post(path, body, signalMs, mustAnswer = false) {
+async function post(path, body, signalMs, mustAnswer = false, only) {
   for (let again = false; ; again = true) {
     try {
-      return await api(path, { method: "POST", body, signal: AbortSignal.timeout(signalMs) });
+      return await api(path, { method: "POST", body, only, signal: AbortSignal.timeout(signalMs) });
     } catch (e) {
       if (again && e.code === "duplicate_command") {
         if (mustAnswer) throw new ApiError(504, "no_answer", "The connection dropped before the TV answered.");
@@ -111,8 +120,9 @@ export function command(tv, fields) {
 
 // openOn starts a title on a TV and resolves once it plays there. Without a
 // position the TV resumes where its own profile left the title.
-export function openOn(tv, itemId, positionMs) {
-  return post(`/remote/devices/${tv}/commands`, { ...stamp(OPEN_MS), type: "open", item_id: itemId, position_ms: positionMs }, OPEN_MS + 5000, true);
+// Only a 204 says that it plays, and what plays here stops on that word.
+function openOn(tv, itemId, positionMs) {
+  return post(`/remote/devices/${tv}/commands`, { ...stamp(OPEN_MS), type: "open", item_id: itemId, position_ms: positionMs }, OPEN_MS + 5000, true, 204);
 }
 
 // moveTo moves playback from one TV to another. The server stops the first
@@ -191,16 +201,19 @@ export function choose(title, options) {
 }
 
 // playOnTV sends a title to a TV, asking which when there are several, and
-// resolves true once it plays there.
-export async function playOnTV(item, positionMs) {
+// resolves true once it plays there. What plays here goes on meanwhile, so a
+// player gives where, which is asked for its position only when the title is
+// sent, and answers null when it plays that title no longer.
+export async function playOnTV(item, where = () => undefined) {
   // Nothing outside the player shows in full screen: not the list of TVs, nor
   // what is said about it.
   if (document.fullscreenElement) await document.exitFullscreen().catch(() => {});
   try {
     const all = await pairedTVs();
+    if (where() === null) return false;
     if (!all.length) {
-      go("/remote");
-      toast("Pair a TV first");
+      // Asked, because going there ends what plays here.
+      if (await choose("No TV is paired yet", [["pair", "Pair a TV", "On the Phone remote page"]])) go("/remote");
       return false;
     }
     const ready = all.filter((d) => d.can.includes("open"));
@@ -211,8 +224,10 @@ export async function playOnTV(item, positionMs) {
     const id = ready.length === 1 ? ready[0].id : await choose("Play on", ready.map((d) => [d.id, d.name, d.profile]));
     if (!id) return false;
     const name = ready.find((d) => d.id === id).name;
+    const at = where();
+    if (at === null) return false;
     toast(`Starting on ${name}`);
-    await openOn(id, item.id, positionMs);
+    await openOn(id, item.id, at);
     toast(`Playing on ${name}`);
     return true;
   } catch (e) {

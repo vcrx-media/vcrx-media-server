@@ -410,7 +410,7 @@ class ServerApi(
      * dispatcher: callers are often on Main, and a body larger than OkHttp's first
      * buffer is still on the socket.
      */
-    internal suspend fun <T> send(request: Request, serializer: KSerializer<T>?, authRoute: Boolean = true): T {
+    internal suspend fun <T> send(request: Request, serializer: KSerializer<T>?, authRoute: Boolean = true, only: Int? = null): T {
         val (status, body, authorization) = try {
             withContext(Dispatchers.IO) {
                 client.newCall(request).await().use { response ->
@@ -425,6 +425,7 @@ class ServerApi(
             if (error is ApiException.Unauthorized && authRoute) unauthorized(error, authorization)
             throw error
         }
+        if (only != null && status != only) throw ApiException.BadResponse("The server did not say whether it was done.")
         @Suppress("UNCHECKED_CAST")
         if (serializer == null) return Unit as T
         return try {

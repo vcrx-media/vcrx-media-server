@@ -47,7 +47,10 @@ data class RemoteDevice(
     val volume: RemoteVolume? = null,
     /** Null when nothing plays. */
     val playback: RemotePlayback? = null,
-)
+) {
+    /** Whether to offer moving what it plays: that ends with a stop here, or both would play. */
+    val movable: Boolean get() = playback?.item != null && RemoteType.STOP in can
+}
 
 /**
  * What a TV plays. [item] is null for a title this account may not see and for
