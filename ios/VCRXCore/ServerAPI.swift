@@ -155,6 +155,11 @@ public final class ServerAPI: Sendable {
         return try await call("\(path)?position_ms=\(ms)\(track)", timeout: 40)
     }
 
+    /// Answers once the server has the first piece of a converted stream. AVPlayer
+    /// must not be the one that waits: when the list takes more than about four
+    /// seconds it asks for it again, and then never for a piece, without an error.
+    func waitForStream(_ list: String) async throws { _ = try await send(list, timeout: 40) }
+
     func post(_ event: PlaybackEvent, to sessionId: String) async throws {
         _ = try await send("/api/v1/playback/sessions/\(sessionId)/events", body: event)
     }

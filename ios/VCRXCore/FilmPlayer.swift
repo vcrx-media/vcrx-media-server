@@ -270,6 +270,9 @@ public final class FilmPlayer {
             guard mine == opening else { return }
             streamStartMs = stream.startMs
             path = stream.url
+            movedAt = .now
+            try await api.waitForStream(path)
+            guard mine == opening else { return }
         default:
             throw APIError.unreadable
         }
@@ -374,7 +377,7 @@ public final class FilmPlayer {
         for name in [AVPlayerItem.didPlayToEndTimeNotification, AVPlayerItem.failedToPlayToEndTimeNotification] {
             watching.append(Task { [weak self] in
                 for await note in NotificationCenter.default.notifications(named: name) {
-                    guard let self, let item = note.object as? AVPlayerItem, item === player.currentItem else { continue }
+                    guard let self, settled, let item = note.object as? AVPlayerItem, item === player.currentItem else { continue }
                     if name == AVPlayerItem.didPlayToEndTimeNotification { reachedEnd() } else { broke(item.error) }
                 }
             })
@@ -424,7 +427,7 @@ public final class FilmPlayer {
     /// Once a second: a player that has failed, or has stood still too long.
     private func check() {
         guard wantsToPlay, state == .playing || state == .loading || state == .reconnecting else { return }
-        if let item = player.currentItem, item.status == .failed {
+        if settled, let item = player.currentItem, item.status == .failed {
             player.replaceCurrentItem(with: nil)
             return broke(item.error)
         }

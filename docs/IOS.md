@@ -32,6 +32,7 @@ and restarts the server. Both used a real VCRX server with invented films.
 | Pause, then play | Simulator, Mac | Simulator, Mac; also for longer than the server keeps the stream (2 minutes) |
 | Network gone for ten seconds | Simulator, Mac | Simulator, Mac |
 | Server restarted | Simulator, Mac | Simulator, Mac |
+| Server needs 8 seconds for the first piece | does not apply | Mac |
 
 Also seen: 10-bit HEVC in MKV, copied into HLS; an old codec turned into H.264; HEVC that a file marks `hev1`; a
 picture subtitle, drawn into the film by the server.
@@ -66,6 +67,11 @@ request (#332) says which test passed in which run.
   which repackages the film without converting it. It costs one more question at the start.
 - **AVPlayer does not say when pieces of a stream are gone,** as after a server restart. It skips them, and its clock
   ran on over a still picture once. The app reads AVPlayer's own error log, and opens the stream again.
+- **AVPlayer must not wait for a slow server.** When the list of a converted stream took more than about four seconds,
+  AVPlayer asked for it a second time and then never for a piece, and it gave no error. The film did not start. This
+  was behind two failed tests of the picture subtitle on GitHub's Macs, and could be repeated on the Mac: four slow
+  starts of four. The app now waits for the list itself and gives it to AVPlayer when it is there. A real app needs
+  the same rule.
 - **Picture subtitles** (Blu-ray, DVD) make the server convert the film. The test film's picture subtitle is empty:
   the switch was seen, a drawn subtitle was not.
 - **Choice of audio.** The app has one since the Apple TV trial ([APPLE-TV.md](APPLE-TV.md)). It was tested there, not on

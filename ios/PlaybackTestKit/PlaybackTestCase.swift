@@ -9,6 +9,7 @@ class PlaybackTestCase: XCTestCase {
 
     override func setUp() async throws {
         continueAfterFailure = false
+        try await server.ask("slow?seconds=0")
         try await server.signIn()
     }
 

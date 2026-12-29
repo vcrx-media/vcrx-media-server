@@ -114,6 +114,18 @@ final class PlaybackTests: PlaybackTestCase {
         try plays(from: before, within: 20) { self.decision != "transcode" }
     }
 
+    /// The server needs eight seconds for the first piece of each converted stream.
+    /// AVPlayer left to wait for this film's list never asks for a piece.
+    func testSlowServer() async throws {
+        try await server.ask("slow?seconds=8")
+        try await open("Tin Kettle Road")
+        try plays(from: 0)
+        XCTAssertEqual(decision, "transcode")
+        app.buttons["forward"].tap()
+        try plays(from: 30, within: 12)
+        try showsPicture()
+    }
+
     // MARK: 5: trouble in mid film
 
     func testNetworkGoneForTenSeconds() async throws {
