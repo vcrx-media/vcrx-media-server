@@ -100,9 +100,7 @@ import io.github.pete_builds.vcrx.player.SeekSteps
 import io.github.pete_builds.vcrx.player.SkipAction
 import io.github.pete_builds.vcrx.player.StreamKinds
 import io.github.pete_builds.vcrx.player.StreamTimeline
-import io.github.pete_builds.vcrx.remote.RemoteCommand
 import io.github.pete_builds.vcrx.remote.RemoteController
-import io.github.pete_builds.vcrx.remote.RemoteType
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -132,6 +130,9 @@ class VideoPlayerActivity : ComponentActivity() {
 
     /** Not the controls': they are taken away while a TV is still starting, and the film here must then stop all the same. */
     private val sendToTv by lazy { SendToTv(RemoteController(app.api), lifecycleScope) { say(applicationContext, it) } }
+
+    /** Set while a title is moving here from a TV. */
+    private var handOver: HandOver? = null
 
     /** The text track to show (null: none) once a session without a drawn subtitle arrives. */
     private var textAfterSwitch: SubtitleSource? = null
@@ -183,6 +184,9 @@ class VideoPlayerActivity : ComponentActivity() {
         mode = intent.getStringExtra(EXTRA_MODE) ?: MODE_ITEM
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, mode != MODE_DLNA).build()
         player.addListener(listener)
+        handOver = intent.getStringExtra(EXTRA_TV_PLAYBACK)?.let { playbackId ->
+            HandOver(RemoteController(app.api), app.appScope, intent.getLongExtra(EXTRA_TV, 0), playbackId) { say(applicationContext, it) }
+        }
         title = intent.getStringExtra(EXTRA_TITLE).orEmpty()
         setContent { VcrxTheme { Screen() } }
         // An error ends the film without a word from the player when its stream never opened.
@@ -512,7 +516,11 @@ class VideoPlayerActivity : ComponentActivity() {
     private val listener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             playing = isPlaying
-            if (isPlaying) stopTheTv()
+            if (isPlaying) {
+                handOver?.plays()
+                // An activity made again from this intent has no TV left to stop.
+                intent.removeExtra(EXTRA_TV_PLAYBACK)
+            }
             if (isPlaying) reporter?.onPlaying(pos(), dur()) else if (!player.playWhenReady) reporter?.onPaused(pos(), dur())
             if (!isPlaying && mode == MODE_DOWNLOAD) recordOffline(ended = false)
         }
@@ -545,21 +553,10 @@ class VideoPlayerActivity : ComponentActivity() {
         }
     }
 
-    /** A title moved here from a TV plays now, so the TV stops. Leaving before that leaves the TV playing. */
-    private fun stopTheTv() {
-        val playbackId = intent.getStringExtra(EXTRA_TV_PLAYBACK) ?: return
-        intent.removeExtra(EXTRA_TV_PLAYBACK)
-        val tv = intent.getLongExtra(EXTRA_TV, 0)
-        app.appScope.launch {
-            try {
-                // The time is asked for first: a slow answer to that must not make the stop too old to send.
-                RemoteController(app.api).apply { refresh() }.send(tv, RemoteCommand(RemoteType.STOP, playbackId = playbackId))
-            } catch (e: ApiException) {
-                // It ended there by itself, or the TV has gone: nothing left to stop.
-                val over = e is ApiException.Http && (e.code == "playback_ended" || e.code == "tv_offline")
-                if (!over) say(applicationContext, "The TV could not be stopped. It may still be playing.")
-            }
-        }
+    /** Every way out of the player but a kill by Android comes through here. */
+    override fun finish() {
+        handOver?.left()
+        super.finish()
     }
 
     private fun recordOffline(ended: Boolean) {

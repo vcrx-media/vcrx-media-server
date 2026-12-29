@@ -70,7 +70,6 @@ import io.github.pete_builds.vcrx.mobile.graph
 import io.github.pete_builds.vcrx.mobile.player.VideoPlayerActivity
 import io.github.pete_builds.vcrx.mobile.player.VolumeSteps
 import io.github.pete_builds.vcrx.net.ApiException
-import io.github.pete_builds.vcrx.net.Item
 import io.github.pete_builds.vcrx.net.remotePair
 import io.github.pete_builds.vcrx.net.remoteUnpair
 import io.github.pete_builds.vcrx.remote.RemoteCommand
@@ -98,20 +97,20 @@ fun RemoteScreen() {
     val devices by controller.devices.collectAsState()
     val live by controller.live.collectAsState()
     val online by graph.online.collectAsState()
-    var chosen by rememberSaveable { mutableLongStateOf(0L) }
+    var picked by rememberSaveable { mutableLongStateOf(0L) }
     var removing by remember { mutableStateOf<RemoteDevice?>(null) }
 
     val owner = LocalLifecycleOwner.current
     LaunchedEffect(owner) { owner.repeatOnLifecycle(Lifecycle.State.STARTED) { controller.run() } }
     LaunchedEffect(online) { if (online) controller.retryNow() }
 
-    val tv = devices.firstOrNull { it.id == chosen } ?: devices.firstOrNull { it.playback != null } ?: devices.firstOrNull { it.online } ?: devices.firstOrNull()
+    val tv = tvToControl(devices, picked)
     val scroll = rememberScrollState()
     Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         if (!live) Text("Connecting to the server", color = Brand.Muted)
-        if (devices.size > 1) Tvs(devices, tv) { chosen = it }
+        if (devices.size > 1) Tvs(devices, tv) { picked = it }
         // A server that stops says every TV is off, and then nobody can know.
-        if (tv != null && (live || tv.online)) Controls(controller, tv, devices, onMoved = { chosen = it })
+        if (tv != null && (live || tv.online)) Controls(controller, tv, devices, onMoved = { picked = it })
         if (devices.isNotEmpty()) {
             Text("Paired TVs", style = SectionTitle)
             devices.forEach { d ->
@@ -125,7 +124,7 @@ fun RemoteScreen() {
             }
         }
         PairForm {
-            chosen = it
+            picked = it
             scope.launch { scroll.animateScrollTo(0) }
         }
     }
@@ -145,6 +144,19 @@ fun RemoteScreen() {
     }
 }
 
+/**
+ * The TV on the remote: the one [picked], else the first one shown, for as long as
+ * its pairing lasts. Another TV that starts to play must not take over the remote.
+ */
+@Composable
+internal fun tvToControl(devices: List<RemoteDevice>, picked: Long): RemoteDevice? {
+    var shown by rememberSaveable { mutableLongStateOf(0L) }
+    val tv = devices.firstOrNull { it.id == picked } ?: devices.firstOrNull { it.id == shown }
+        ?: devices.firstOrNull { it.playback != null } ?: devices.firstOrNull { it.online } ?: devices.firstOrNull()
+    LaunchedEffect(tv?.id) { if (tv != null) shown = tv.id }
+    return tv
+}
+
 private suspend fun orSay(context: android.content.Context, run: suspend () -> Unit) {
     try {
         run()
@@ -158,7 +170,7 @@ private suspend fun orSay(context: android.content.Context, run: suspend () -> U
 private fun Tvs(devices: List<RemoteDevice>, tv: RemoteDevice?, onPick: (Long) -> Unit) {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         devices.forEach { d ->
-            if (d.id == tv?.id) BrandButton(d.name, onClick = {}, maxLines = 1) else QuietButton(d.name, onClick = { onPick(d.id) }, maxLines = 1)
+            if (d.id == tv?.id) BrandButton(d.name, onClick = { onPick(d.id) }, maxLines = 1) else QuietButton(d.name, onClick = { onPick(d.id) }, maxLines = 1)
         }
     }
 }
@@ -236,7 +248,7 @@ private fun Controls(controller: RemoteController, tv: RemoteDevice, devices: Li
                 if (playback.subtitles.isNotEmpty() && RemoteType.SUBTITLE in tv.can) {
                     TrackButton("Subtitles", playback.subtitles, "Off") { act(RemoteCommand(RemoteType.SUBTITLE, trackId = it)) }
                 }
-                playback.item?.takeIf { tv.movable }?.let { MoveButton(controller, tv, playback, it, devices, scope, onMoved) }
+                if (tv.movable) MoveButton(tv, playback, devices, scope, onMoved)
             }
         }
     }
@@ -364,31 +376,23 @@ private fun TrackButton(label: String, tracks: List<RemoteTrack>, off: String?, 
 }
 
 @Composable
-private fun MoveButton(controller: RemoteController, tv: RemoteDevice, playback: RemotePlayback, item: Item, devices: List<RemoteDevice>, scope: CoroutineScope, onMoved: (Long) -> Unit) {
+private fun MoveButton(tv: RemoteDevice, playback: RemotePlayback, devices: List<RemoteDevice>, screen: CoroutineScope, onMoved: (Long) -> Unit) {
     val context = LocalContext.current
+    val move = context.graph.moveFromTv
     var open by remember { mutableStateOf(false) }
-    QuietButton("Move to…", onClick = { open = true })
+    QuietButton("Move to…", onClick = { open = true }, enabled = !move.busy)
     if (!open) return
     val others = devices.filter { it.id != tv.id && RemoteType.OPEN in it.can }
     ChooseDialog("Move to", listOf("This phone") + others.map { "${it.name}, ${it.profile}" }, onDismiss = { open = false }) { i ->
         open = false
         val to = others.getOrNull(i - 1)
-        if (to == null) {
-            VideoPlayerActivity.playFromTv(context, item, controller.positionOf(playback) ?: 0L, tv.id, playback.id)
-            return@ChooseDialog
-        }
-        scope.launch {
-            orSay(context) {
-                say(context, "Starting on ${to.name}")
-                say(context, moved(tv.name, to.name, controller.transfer(tv.id, playback.id, to.id)))
-                onMoved(to.id)
-            }
+        if (to != null) {
+            move.toTv(tv, playback.id, to) { onMoved(to.id) }
+        } else {
+            move.toPhone(screen, tv, playback.id) { now, at -> now.item?.let { VideoPlayerActivity.playFromTv(context, it, at, tv.id, now.id) } }
         }
     }
 }
-
-/** What to say after a move: the first TV may play on when it has not said that it [stopped]. */
-internal fun moved(from: String, to: String, stopped: Boolean) = if (stopped) "Playing on $to" else "Playing on $to. $from may still be playing."
 
 /** The TV's volume, and the phone's volume keys for it while this is on screen. */
 @Composable
@@ -416,7 +420,7 @@ private fun Volume(controller: RemoteController, tv: RemoteDevice, send: (Remote
             value = if (drag >= 0) drag else volume.level / 100f,
             onChange = { drag = it },
             onDone = {
-                if (drag >= 0) set(RemoteCommand(RemoteType.VOLUME, level = (drag * 100).toInt(), muted = if (volume.muted) false else null))
+                if (drag >= 0) set(steps.slide((drag * 100).toInt(), volume, SystemClock.elapsedRealtime()))
                 drag = -1f
             },
             enabled = true,

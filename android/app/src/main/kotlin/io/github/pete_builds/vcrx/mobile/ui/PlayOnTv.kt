@@ -32,15 +32,35 @@ import kotlinx.coroutines.launch
 
 internal fun say(context: Context, message: String?) = Toast.makeText(context, message.orEmpty(), Toast.LENGTH_LONG).show()
 
+/** Runs one thing at a time, and says why it failed. */
+class OneAtATime(private val say: (String?) -> Unit) {
+    var busy by mutableStateOf(false)
+        private set
+
+    /** Does nothing while the one before is under way. */
+    fun start(scope: CoroutineScope, run: suspend () -> Unit) {
+        if (busy) return
+        busy = true
+        scope.launch {
+            try {
+                run()
+            } catch (e: ApiException) {
+                say(e.message)
+            }
+        }.invokeOnCompletion { busy = false } // also when the scope had ended before it began
+    }
+}
+
 /**
  * Sends titles to a paired TV, asking which when several are on. It works in
  * [scope], which must live as long as what plays here does, not as long as the
  * button: a TV that starts after its button has gone still stops the film here.
  */
 class SendToTv(private val controller: RemoteController, private val scope: CoroutineScope, private val say: (String?) -> Unit) {
+    private val sending = OneAtATime(say)
+
     /** One is on its way. */
-    var busy by mutableStateOf(false)
-        private set
+    val busy: Boolean get() = sending.busy
 
     /** The TVs to choose from, while the viewer is asked. */
     var choices by mutableStateOf<List<RemoteDevice>>(emptyList())
@@ -55,7 +75,7 @@ class SendToTv(private val controller: RemoteController, private val scope: Coro
             say("Playing on ${tv.name}")
             onPlaying()
         }
-        work {
+        sending.start(scope) {
             val all = controller.refresh()
             val ready = all.filter { RemoteType.OPEN in it.can }
             when {
@@ -72,25 +92,11 @@ class SendToTv(private val controller: RemoteController, private val scope: Coro
 
     fun choose(tv: RemoteDevice) {
         choices = emptyList()
-        work { chosen(tv) }
+        sending.start(scope) { chosen(tv) }
     }
 
     fun dismiss() {
         choices = emptyList()
-    }
-
-    private fun work(run: suspend () -> Unit) {
-        if (busy) return
-        busy = true
-        scope.launch {
-            try {
-                run()
-            } catch (e: ApiException) {
-                say(e.message)
-            } finally {
-                busy = false
-            }
-        }
     }
 }
 
