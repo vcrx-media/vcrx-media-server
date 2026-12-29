@@ -18,6 +18,7 @@ class Vcrx < Formula
       VCRX_CONFIG_DIR:  var/"vcrx",
       VCRX_CACHE_DIR:   var/"vcrx/cache",
       VCRX_CONFIG_FILE: etc/"vcrx.yaml",
+      VCRX_INSTALL:     "homebrew",
       VCRX_FFMPEG:      formula_opt_bin("ffmpeg")/"ffmpeg",
       VCRX_FFPROBE:     formula_opt_bin("ffmpeg")/"ffprobe"
 

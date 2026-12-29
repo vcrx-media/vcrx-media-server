@@ -57,6 +57,9 @@ type Policy struct {
 	LibraryIDs       []int64
 	MaxResolution    string
 	MaxContentRating string
+	// Kid is a kid's profile: under its ceiling, an episode marked NR or
+	// Unrated is hidden too, whatever its show is rated.
+	Kid              bool
 	AllowLabels      []string
 	DenyLabels       []string
 	AllowTranscode   bool
@@ -99,8 +102,9 @@ func Load(ctx context.Context, conn *sql.DB, userID int64, isAdmin bool) (Policy
 	var maxRes, maxRating sql.NullString
 	var allow, deny string
 	err = conn.QueryRowContext(ctx, `SELECT max_resolution, max_content_rating, allow_labels, deny_labels, allow_transcode, allow_4k_transcode,
-		allow_subtitle_download, allow_live_tv FROM user_policies WHERE user_id = ?`, userID).Scan(&maxRes, &maxRating, &allow, &deny, &p.AllowTranscode,
-		&p.Allow4KTranscode, &p.AllowSubtitleDownload, &p.AllowLiveTV)
+		allow_subtitle_download, allow_live_tv, COALESCE((SELECT kid FROM users WHERE id = user_id), 0)
+		FROM user_policies WHERE user_id = ?`, userID).Scan(&maxRes, &maxRating, &allow, &deny, &p.AllowTranscode,
+		&p.Allow4KTranscode, &p.AllowSubtitleDownload, &p.AllowLiveTV, &p.Kid)
 	if errors.Is(err, sql.ErrNoRows) {
 		return p, nil
 	}
@@ -185,7 +189,9 @@ func ratingRankSQL(expr string) string {
 // ratingCond hides items above the content-rating ceiling. A season or episode
 // is judged by its show's rating, and by its own when it has a stricter one; a
 // title with no known rating anywhere is hidden, like an unprobed version, so
-// an unrated horror film cannot slip past a PG-13 ceiling.
+// an unrated horror film cannot slip past a PG-13 ceiling. An episode with no
+// rating of its own goes by its show's; ownRatingCond has the rule for one
+// that is marked NR.
 func (p Policy) ratingCond(i string) (string, []any) {
 	if p.IsAdmin || p.MaxContentRating == "" {
 		return "", nil
@@ -200,8 +206,19 @@ func (p Policy) ratingCond(i string) (string, []any) {
 		WHEN 'episode' THEN (SELECT rg.content_rating FROM items rp JOIN items rg ON rg.id = rp.parent_id WHERE rp.id = ` + i + `.parent_id)
 		ELSE ` + i + `.content_rating END)`
 	lineage := ratingRankSQL("COALESCE(NULLIF(" + show + ", ''), " + i + ".content_rating, '')")
-	own := ratingRankSQL("COALESCE(" + i + ".content_rating, '')")
-	return "(" + lineage + " BETWEEN 0 AND ? AND " + own + " <= ?)", []any{ceiling, ceiling}
+	return "(" + lineage + " BETWEEN 0 AND ? AND " + p.ownRatingCond(i) + ")", []any{ceiling, ceiling}
+}
+
+// ownRatingCond holds an items alias's own rating to the ceiling, its one
+// argument. No rating passes. One that is not a known rating, such as NR,
+// passes too, except for a kid's profile.
+func (p Policy) ownRatingCond(i string) string {
+	own := "COALESCE(" + i + ".content_rating, '')"
+	cond := ratingRankSQL(own) + " <= ?"
+	if p.Kid {
+		cond += " AND (TRIM(" + own + ") = '' OR " + ratingRankSQL(own) + " >= 0)"
+	}
+	return cond
 }
 
 // VersionCond returns a SQL condition on a media_versions alias: present on disk
@@ -309,7 +326,7 @@ func (p Policy) episodeCond(ids string) (string, []any) {
 	var cond string
 	var args []any
 	if p.MaxContentRating != "" {
-		cond += " AND " + ratingRankSQL("COALESCE(pe.content_rating, '')") + " <= ?"
+		cond += " AND " + p.ownRatingCond("pe")
 		args = append(args, ContentRatingRank(p.MaxContentRating))
 	}
 	if len(p.DenyLabels) > 0 {
