@@ -5,12 +5,13 @@ import io.github.pete_builds.vcrx.net.Library
 import io.github.pete_builds.vcrx.net.MusicAlbum
 import io.github.pete_builds.vcrx.net.ServerApi
 import io.github.pete_builds.vcrx.net.allAudiobooks
+import io.github.pete_builds.vcrx.net.allMusicAlbums
+import io.github.pete_builds.vcrx.net.allMusicArtists
 import io.github.pete_builds.vcrx.net.audiobook
 import io.github.pete_builds.vcrx.net.audiobooksInProgress
 import io.github.pete_builds.vcrx.net.musicAlbum
 import io.github.pete_builds.vcrx.net.musicAlbums
 import io.github.pete_builds.vcrx.net.musicArtist
-import io.github.pete_builds.vcrx.net.musicArtists
 import io.github.pete_builds.vcrx.net.podcastNewEpisodes
 import io.github.pete_builds.vcrx.net.podcasts
 import io.github.pete_builds.vcrx.net.wholePodcastShow
@@ -40,8 +41,8 @@ class AudioLibrary(
                 )
                 BrowseTree.MUSIC -> BrowseTree.music()
                 BrowseTree.RECENT_ALBUMS -> musicLibrary()?.let { BrowseTree.albums(api.musicAlbums(it, "added", null, limit = 50).albums) }.orEmpty()
-                BrowseTree.ALBUMS -> musicLibrary()?.let { BrowseTree.albums(api.musicAlbums(it, "title", null, limit = 500).albums) }.orEmpty()
-                BrowseTree.ARTISTS -> musicLibrary()?.let { BrowseTree.artists(api.musicArtists(it, limit = 500).artists) }.orEmpty()
+                BrowseTree.ALBUMS -> musicLibrary()?.let { BrowseTree.albums(api.allMusicAlbums(it, keepRead = true)) }.orEmpty()
+                BrowseTree.ARTISTS -> musicLibrary()?.let { BrowseTree.artists(api.allMusicArtists(it, keepRead = true)) }.orEmpty()
                 BrowseTree.AUDIOBOOKS -> {
                     val all = bookLibraries().flatMap { api.allAudiobooks(it.id, keepRead = true) }
                     BrowseTree.books(api.audiobooksInProgress(), all)
@@ -75,7 +76,7 @@ class AudioLibrary(
         val f = features()
         val music = musicLibrary()?.let { lib ->
             runCatching {
-                BrowseTree.search(query, api.musicAlbums(lib, "title", null, limit = 500).albums, api.musicArtists(lib, limit = 500).artists)
+                BrowseTree.search(query, api.allMusicAlbums(lib, keepRead = true), api.allMusicArtists(lib, keepRead = true))
             }.getOrDefault(emptyList())
         }.orEmpty()
         val books = if (f.audiobooks) {
