@@ -160,9 +160,11 @@ export async function phoneRemote({ s, evaluate, base, movie, fail, exceptions, 
     await den.report();
     const place = await evaluate(`return ((await fetch("/api/v1/items/${movie}").then((r) => r.json())).watch || {}).position_ms`);
     if (!(place >= 40000)) bad(`the saved place is ${place}, so this proves nothing`);
-    await s("Fetch.enable", { patterns: [{ urlPattern: "*", resourceType: "Media" }] }); // held until disabled
+    // A film given to the page's player goes nowhere until the real src is back.
+    await evaluate(`window.realSrc = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "src");
+      Object.defineProperty(HTMLMediaElement.prototype, "src", { ...realSrc, set() { window.held = true; } }); window.held = false;`);
     await open(`/play/${movie}`);
-    await see("no player", `!!$(".player video")`);
+    await see("no player", `!!$(".player video") && window.held === true`);
     if (await page(`$(".player video").readyState`)) bad("the film loaded although it was held back, so this proves nothing");
     await tap('.player button[title="Play on TV"]');
     await see("two TVs, and no question which", `shown(".chooser .choice")`);
@@ -170,7 +172,7 @@ export async function phoneRemote({ s, evaluate, base, movie, fail, exceptions, 
     await until("the film sent while loading did not start on the TV", () => den.playback);
     const sent = den.got.filter((c) => c.type === "open").pop().position_ms;
     if (sent !== place) bad(`a film sent while it loads starts at ${sent}, and its place is ${place}`);
-    await s("Fetch.disable");
+    await evaluate(`Object.defineProperty(HTMLMediaElement.prototype, "src", realSrc);`);
 
     // A move to this browser that cannot play here is over: playing the title
     // later is no move, and leaves the TV alone.
@@ -189,17 +191,15 @@ export async function phoneRemote({ s, evaluate, base, movie, fail, exceptions, 
     // The same while a film that played loads again, as after a dropped connection.
     await evaluate(`document.querySelector(".player video").currentTime = 20;`);
     await see("the film did not go to 20 s", `$(".player video").currentTime > 20.5`);
-    await s("Fetch.enable", { patterns: [{ urlPattern: "*", resourceType: "Media" }] });
-    const was = await evaluate(`const v = document.querySelector(".player video"); const at = v.currentTime * 1000; v.src = v.currentSrc + (v.currentSrc.includes("?") ? "&" : "?") + "again=1"; // not from memory
-       await new Promise((r) => setTimeout(r, 400)); return v.readyState ? -1 : at;`);
-    if (was < 20000) bad("the film loaded again although it was held back, so this proves nothing");
+    const was = await evaluate(`const v = document.querySelector(".player video"); const at = v.currentTime * 1000; v.removeAttribute("src"); v.load();
+      await new Promise((r) => setTimeout(r, 400)); return v.readyState ? -1 : at;`);
+    if (was < 20000) bad("the film did not go back to loading, so this proves nothing");
     await tap('.player button[title="Play on TV"]');
     await see("two TVs, and no question which", `shown(".chooser .choice")`);
     await evaluate(`[...document.querySelectorAll(".chooser .choice")].find((b) => b.textContent.startsWith("Attic TV")).click()`);
     await until("the film sent while loading again did not start on the TV", () => attic.playback);
     const again = attic.got.filter((c) => c.type === "open").pop().position_ms;
     if (Math.abs(again - was) > 1000) bad(`a film sent while it loads again starts at ${again}, and it was at ${was}`);
-    await s("Fetch.disable");
     await attic.stop();
     await attic.report();
     await den.stop();
