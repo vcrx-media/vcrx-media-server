@@ -52,12 +52,12 @@ fun HomeHero(
     featured: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val api = LocalContext.current.graph.api
+    val context = LocalContext.current
     Box(modifier.fillMaxWidth().height(HERO_HEIGHT)) {
         // An episode borrows its show's backdrop.
         val artId = if (item.kind == "episode") item.showId ?: item.id else item.id
         val hasArt = item.hasBackdrop || item.kind == "episode"
-        val url = if (hasArt) api.artworkUrl(artId, "backdrop", 1280) else null
+        val url = if (hasArt) context.graph.api.artworkUrl(artId, "backdrop", 1280) else null
         if (url != null) {
             // Cropped around the picture's top third, not its middle: backdrops put
             // faces high, and a centred crop of a 16:9 picture into the hero's strip

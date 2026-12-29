@@ -28,6 +28,23 @@ When one of these fails after a change that is right, raise its number in the sa
 
 `scripts/web-smoke.mjs` opens Home with an empty browser cache, then again. It prints requests and bytes. It fails when Home asks the API more than 14 questions, or when the second visit fetches a picture again.
 
+### Apps
+
+Compose draws a screen again by running the functions whose data changed. When a function runs that did not need to, a slow TV drops frames. The tests run the real cards and rows on the Compose runtime, with no device, and count the runs of each (`CompositionCounter`, in `shared/src/test`). Beside most rules stands a control: the shape that breaks the rule, counted the same way.
+
+| What changes | What is drawn again | The control |
+|---|---|---|
+| One film's progress or watched mark, in a Home row of 12 (TV) | 1 card | 12 cards |
+| The same, in a poster grid (TV) | 1 card | |
+| The same, on Home and in a grid (phone) | 1 card | 12 cards |
+| The server sends the same titles again (both) | nothing | |
+| Focus moves along a Home row (TV) | the hero | the hero and the list of rows |
+| An IPTV channel becomes a favorite (TV) | its 2 cards | all 14 cards |
+
+Three of these were wrong on the TV until 2026-12-29 and are fixed: a Home card held its whole row, so one card's change redrew the row; Home's list of rows was built again on each press; and one new favorite redrew the whole IPTV lineup. The phone needed no change.
+
+A lazy row makes its cards while the screen is measured, which does not happen in these tests: they call the cards one by one, as the row does.
+
 ## Run by hand
 
 ### Server times
@@ -77,13 +94,40 @@ Measured 2026-12-29 on the same Mac, headless Chrome against the dev server's sa
 | Empty cache | 65 | 1,010 KB | 8 |
 | Again | 64 | 64 KB | 8 |
 
+### Apps on a real device
+
+Start time, frame times, D-pad movement and memory need the hardware. `scripts/app-perf.sh` measures them over adb:
+
+```bash
+adb connect 192.168.1.50:5555
+scripts/app-perf.sh 192.168.1.50:5555          # the TV app, 10 cold starts
+scripts/app-perf.sh <device> phone 5           # the phone app, 5 cold starts
+```
+
+Install a release build and sign in first: a debug build is slower. Nothing should be playing, because the script closes the app and opens it again. It changes nothing else, and talks only to the device you name.
+
+| It prints | What it is |
+|---|---|
+| Cold start | The time until Android has drawn the app's first frame, from `am start -W`. The splash screen counts as drawn, so Home comes later. |
+| Janky frames, percentiles | `dumpsys gfxinfo`, while the script moves the D-pad along the first row and down five rows. At 60 Hz a frame has 16 ms. |
+| Memory | `dumpsys meminfo`, on Home. |
+
+Compare two builds on the same device, one after the other. Two devices, or two days, do not compare.
+
+A Macrobenchmark module was considered and left out. It needs a second app to install, a build type of its own and a device on every run, and it reads the same start and frame figures. CI has no Google TV, and an emulator's times say little about one. It is worth another look if a device can stay connected to a runner, or for a baseline profile.
+
 ## Known costs, not changed
 
 - Home asks about six questions for each next episode in Continue Watching. The row stops at 40 titles, so the cost has a ceiling.
 - `collection_items` has no index by title, so a film, show or episode page reads all of its key. That is a few thousand rows at most. An index needs a migration.
 - The jobs that keep franchises (every 30 minutes) and smart collections (every 15 minutes) up to date write their members again even when nothing changed. This was read in the code, not measured.
 
+- While the TV player's bar shows, each move of the clock runs all of the bar's function again, not only its time and progress. The rest of the player is left alone. The phone's player does the same twice a second (read in the code, not measured).
+
 ## Not measured
 
+- Any real Google TV or phone: no start time, frame time, D-pad response or memory figure exists yet.
+- How long playback takes to start.
+- Opening the subtitle picker. Its list is made once, when it opens.
 - The server on a NAS or another slow machine, or with its database on a network share.
 - Slow networks between a client and the server.

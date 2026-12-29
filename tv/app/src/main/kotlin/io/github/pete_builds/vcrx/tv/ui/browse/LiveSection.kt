@@ -34,6 +34,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -233,7 +234,6 @@ fun LiveSection(focus: BrowseFocus) {
             EmptyView("No channels", "An admin lists playlists under live_tv on the server, and grants IPTV in Settings.")
             return@LoadStateContent
         }
-        val context = LocalContext.current
         val rows = remember(channels, vm.favourites, vm.recent) { LiveRows.build(channels, vm.favourites, vm.recent) }
         val byId = remember(channels) { channels.associateBy { it.id } }
         val hero = vm.heroId?.let { byId[it] } ?: rows.firstOrNull()?.channels?.firstOrNull()
@@ -273,23 +273,11 @@ fun LiveSection(focus: BrowseFocus) {
         }
         val scope = rememberCoroutineScope()
         val rowScroll = LocalBringIntoViewSpec.current
-        val toggle = { row: LiveRow, c: LiveChannel ->
-            // Unfavouriting from the Favourites row takes the card away: focus
-            // moves to its neighbour there, or to the channel in its group row.
-            if (row.id == LiveRows.FAVOURITES && c.id in vm.favourites) {
-                LiveRows.focusAfterUnfavourite(rows, c.id)?.let { (rowId, channelId) ->
-                    focus.restoreItemId = channelId
-                    focus.restoreRowId = rowId
-                    if (rowId != LiveRows.FAVOURITES) {
-                        // The Favourites row goes with its last card, one place above.
-                        val target = rows.indexOfFirst { it.id == rowId }
-                        val at = rows.getOrNull(target)?.channels?.indexOfFirst { it.id == channelId } ?: -1
-                        if (target > 0) list.requestScrollToItem(target - 1)
-                        if (at >= 0) rowStates.getOrPut(rowId) { LazyListState() }.requestScrollToItem(at)
-                    }
-                }
-            }
-            vm.toggleFavourite(c.id)
+        val toggle = rememberFavouriteToggle(rows, focus, list, rowStates, favourites = { vm.favourites }, onToggle = vm::toggleFavourite)
+        val tookFocus = { rowId: String, channelId: Long ->
+            vm.heroId = channelId
+            focused.rowId = rowId
+            focused.channelId = channelId
         }
         val actions = LocalAppActions.current
         val guideButton = remember { FocusRequester() }
@@ -339,25 +327,12 @@ fun LiveSection(focus: BrowseFocus) {
                                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                                 ) {
                                     itemsIndexed(row.channels, key = { _, c -> c.id }) { i, c ->
-                                        ChannelCard(
-                                            c,
-                                            now = now,
-                                            favourite = c.id in vm.favourites,
-                                            onFocused = {
-                                                vm.heroId = c.id
-                                                focused.rowId = row.id
-                                                focused.channelId = c.id
-                                            },
-                                            onLongClick = { toggle(row, c) },
-                                            onClick = {
-                                                // Back from the player lands on this card.
-                                                focus.restoreItemId = c.id
-                                                focus.restoreRowId = row.id
-                                                context.startActivity(LivePlayerActivity.intent(context, c.id))
-                                            },
-                                            modifier = itemFocus(focus, c.id, first = index == 0 && i == 0, rowId = row.id)
-                                                // Up from the first row reaches the Guide button, wherever the card is.
-                                                .focusProperties { if (index == 0) up = guideButton },
+                                        LiveCard(
+                                            row.id, c, now, favourite = c.id in vm.favourites, first = index == 0 && i == 0, focus,
+                                            onFocused = tookFocus,
+                                            onHold = toggle,
+                                            // Up from the first row reaches the Guide button, wherever the card is.
+                                            Modifier.focusProperties { if (index == 0) up = guideButton },
                                         )
                                     }
                                 }
@@ -368,6 +343,74 @@ fun LiveSection(focus: BrowseFocus) {
             }
         }
     }
+}
+
+/**
+ * What holding OK on a card does. The function stays the same one while the
+ * rows and favourites change under it, so adding one channel redraws that
+ * channel's cards and no other (LiveRecompositionTest).
+ */
+@Composable
+internal fun rememberFavouriteToggle(
+    rows: List<LiveRow>,
+    focus: BrowseFocus,
+    list: LazyListState,
+    rowStates: MutableMap<String, LazyListState>,
+    favourites: () -> Set<Long>,
+    onToggle: (Long) -> Unit,
+): (String, Long) -> Unit {
+    val now by rememberUpdatedState(Triple(rows, favourites, onToggle))
+    return remember(focus, list, rowStates) {
+        { rowId, channelId ->
+            val (shown, favourite, send) = now
+            // Unfavouriting from the Favourites row takes the card away: focus
+            // moves to its neighbour there, or to the channel in its group row.
+            if (rowId == LiveRows.FAVOURITES && channelId in favourite()) {
+                LiveRows.focusAfterUnfavourite(shown, channelId)?.let { (nextRow, nextChannel) ->
+                    focus.restoreItemId = nextChannel
+                    focus.restoreRowId = nextRow
+                    if (nextRow != LiveRows.FAVOURITES) {
+                        // The Favourites row goes with its last card, one place above.
+                        val target = shown.indexOfFirst { it.id == nextRow }
+                        val at = shown.getOrNull(target)?.channels?.indexOfFirst { it.id == nextChannel } ?: -1
+                        if (target > 0) list.requestScrollToItem(target - 1)
+                        if (at >= 0) rowStates.getOrPut(nextRow) { LazyListState() }.requestScrollToItem(at)
+                    }
+                }
+            }
+            send(channelId)
+        }
+    }
+}
+
+/** One channel in one row. It takes the row's id, not the row, as Home's [HomeCard] does. */
+@Composable
+internal fun LiveCard(
+    rowId: String,
+    c: LiveChannel,
+    now: Long,
+    favourite: Boolean,
+    first: Boolean,
+    focus: BrowseFocus,
+    onFocused: (rowId: String, channelId: Long) -> Unit,
+    onHold: (rowId: String, channelId: Long) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    ChannelCard(
+        c,
+        now = now,
+        favourite = favourite,
+        onFocused = { onFocused(rowId, c.id) },
+        onLongClick = { onHold(rowId, c.id) },
+        onClick = {
+            // Back from the player lands on this card.
+            focus.restoreItemId = c.id
+            focus.restoreRowId = rowId
+            context.startActivity(LivePlayerActivity.intent(context, c.id))
+        },
+        modifier = itemFocus(focus, c.id, first = first, rowId = rowId).then(modifier),
+    )
 }
 
 /** The card with focus, for bringing it back into view after a reload; not state, so it draws nothing. */
@@ -383,12 +426,12 @@ private fun tint(c: LiveChannel): Color = Color.hsv(Math.floorMod(c.name.hashCod
 /** A channel's logo centred on its tinted 16x9 tile, or its name when it has none. */
 @Composable
 private fun ChannelTile(c: LiveChannel, modifier: Modifier = Modifier, logoPadding: Dp = 18.dp) {
-    val api = LocalContext.current.graph.api
+    val context = LocalContext.current
     Box(
         modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(CornerRadius)).background(tint(c)),
         contentAlignment = Alignment.Center,
     ) {
-        val logo = if (c.hasLogo) api.liveLogoUrl(c.id) else null
+        val logo = if (c.hasLogo) context.graph.api.liveLogoUrl(c.id) else null
         if (logo != null) {
             AsyncImage(model = logo, contentDescription = c.name, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize().padding(logoPadding))
         } else {
