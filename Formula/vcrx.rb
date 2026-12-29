@@ -3,8 +3,8 @@
 class Vcrx < Formula
   desc "Self-hosted media server"
   homepage "https://github.com/vcrx-media/vcrx-media-server"
-  url "https://github.com/vcrx-media/vcrx-media-server/releases/download/v0.5.0/vcrx-server-v0.5.0-darwin-arm64.tar.gz"
-  sha256 "d900f6dbca75cdd1b9043d25d115221c494ecc8dc00b742509a2a44b900ee019"
+  url "https://github.com/vcrx-media/vcrx-media-server/releases/download/v0.5.1/vcrx-server-v0.5.1-darwin-arm64.tar.gz"
+  sha256 "6490b3fad6251e30e9fa41546d8d3a06078f72e0f07f951b941804f27a45dff0"
   license "AGPL-3.0-or-later"
 
   depends_on arch: :arm64
