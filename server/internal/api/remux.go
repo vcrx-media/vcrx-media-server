@@ -285,7 +285,7 @@ func (s *Server) convertedStream(w http.ResponseWriter, r *http.Request) {
 	if beforeStreamRegister != nil {
 		beforeStreamRegister(id)
 	}
-	if s.streams.addConverted(id, &cancel) && opts.Wait == 0 {
+	if s.streams.addConverted(id, &cancel, info(r).Session) && opts.Wait == 0 {
 		// The stream this one replaced frees its slot a moment after it is stopped.
 		opts.Wait = 3 * time.Second
 	}

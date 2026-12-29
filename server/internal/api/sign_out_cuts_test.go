@@ -49,6 +49,12 @@ func (f *fixture) hold(path, tok string) *heldPlayer {
 	r.Header.Set("Authorization", "Bearer "+tok)
 	go func() {
 		defer close(p.done)
+		defer func() {
+			// How a relayed film breaks off, which a real server recovers from.
+			if e := recover(); e != nil && e != http.ErrAbortHandler { //nolint:errorlint // the value itself is panicked
+				panic(e)
+			}
+		}()
 		f.h.ServeHTTP(p, r)
 	}()
 	select {
@@ -159,13 +165,7 @@ func TestEndingASignInCutsWhatItPlays(t *testing.T) {
 			t.Errorf("%s plays on after its device was signed out", name)
 			close(onTablet.free)
 		}
-		sum := sha256.Sum256([]byte(old))
-		if _, err := f.db.Exec(`UPDATE auth_sessions SET expires_at = 1 WHERE token_hash = ?`, sum[:]); err != nil {
-			t.Fatal(err)
-		}
-		if n, err := f.srv.Auth.PurgeExpired(context.Background()); err != nil || n != 1 {
-			t.Fatalf("%d sign-ins ran out: %v", n, err)
-		}
+		f.runOut(old)
 		f.srv.CutExpiredDevices(context.Background()) // what runs every minute
 		wantError(t, name+", the next request", f.do("GET", "/api/v1/me", old, nil), 401, "unauthorized")
 		onOld.playsOn(t, name+" of a sign-in that ran out")
@@ -185,6 +185,145 @@ func TestEndingASignInCutsWhatItPlays(t *testing.T) {
 		close(friend.free)
 	}
 	mine.playsOn(t, "another account's film")
+}
+
+// runOut lets a sign-in reach its age: it is purged, and the server knew when
+// it would end.
+func (f *fixture) runOut(tok string) {
+	f.t.Helper()
+	key := auth.SessionKey(sha256.Sum256([]byte(tok)))
+	if _, err := f.db.Exec(`UPDATE auth_sessions SET expires_at = 1 WHERE token_hash = ?`, key[:]); err != nil {
+		f.t.Fatal(err)
+	}
+	if n, err := f.srv.Auth.PurgeExpired(context.Background()); err != nil || n != 1 {
+		f.t.Fatalf("%d sign-ins ran out: %v", n, err)
+	}
+	f.srv.streams.seen(auth.Session{Key: key, ExpiresAt: 1})
+}
+
+// A player that reports nothing for ten minutes has its playback closed while
+// it may still be reading. Ending its sign-in cuts it all the same.
+func TestEndingASignInCutsAQuietPlayer(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	d := f.invite(nil)
+	out, stays, old, friend := f.login("pete", "adminpass1"), f.login("pete", "adminpass1"), f.login("pete", "adminpass1"), f.friendTok
+	films := map[string]*heldPlayer{}
+	for _, tok := range []string{out, stays, old, friend, d.token} {
+		films[tok] = holdFilm(t, f, tok)
+	}
+	ctx := context.Background()
+	if _, err := f.db.Exec(`UPDATE playback_sessions SET last_event_at = last_event_at - 700000`); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := f.srv.Playback.SweepStale(ctx); err != nil || n != 5 {
+		t.Fatalf("%d playbacks went quiet, want 5: %v", n, err)
+	}
+	if n := f.srv.CutExpiredDevices(ctx); n != 0 {
+		t.Fatalf("%d films cut with everyone signed in", n)
+	}
+	// Use has moved the end of a sign-in: the check a minute later knows it.
+	later := time.Now().Add(1000 * time.Hour).UnixMilli()
+	key := auth.SessionKey(sha256.Sum256([]byte(stays)))
+	if _, err := f.db.Exec(`UPDATE auth_sessions SET expires_at = ? WHERE token_hash = ?`, later, key[:]); err != nil {
+		t.Fatal(err)
+	}
+	f.srv.CutExpiredDevices(ctx)
+	if got := f.srv.streams.senders()[key]; got != later {
+		t.Errorf("the sign-in ends at %d, the server has %d", later, got)
+	}
+
+	if r := f.do("POST", "/api/v1/auth/logout", out, nil); r.code != 204 {
+		t.Fatalf("sign out: %d %s", r.code, r.body)
+	}
+	if !films[out].wasCut() {
+		t.Error("a quiet film plays on after its device was signed out")
+		close(films[out].free)
+	}
+	// In one minute: a password changed by the command, an invite that ran
+	// out, and a sign-in that reached its age.
+	if err := (&auth.Store{DB: f.db, TTL: time.Hour}).SetPassword(ctx, f.userID("friend"), "friendpass2"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.Exec(`UPDATE device_tokens SET expires_at = 1 WHERE id = ?`, d.id); err != nil {
+		t.Fatal(err)
+	}
+	f.runOut(old)
+	if n := f.srv.CutExpiredDevices(ctx); n != 2 {
+		t.Errorf("%d films cut, want the friend's and the invited device's", n)
+	}
+	for tok, who := range map[string]string{friend: "the friend, whose password changed", d.token: "the device whose invite ran out"} {
+		if !films[tok].wasCut() {
+			t.Errorf("a quiet film plays on for %s", who)
+			close(films[tok].free)
+		}
+	}
+	films[old].playsOn(t, "a quiet film of a sign-in that ran out")
+	films[stays].playsOn(t, "a quiet film of a device still signed in")
+}
+
+// A password changed by the command and a loan that runs out in the same
+// minute both count.
+func TestTheMinuteCheckCountsEveryStreamItCuts(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	loan := f.borrow(f.movieID, nil)
+	other, _ := sessionID(t, f.do("POST", "/api/v1/playback/sessions", f.friendTok,
+		map[string]any{"item_id": f.episodeID, "version_id": f.episodeVerID, "capabilities": tclCaps()}))
+	film := f.hold(fmt.Sprintf("/api/v1/versions/%d/file?session=%s", f.episodeVerID, other), f.friendTok)
+	sid, _ := sessionID(t, f.tryPlay(loan.token, f.movieID, nil))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	f.srv.streams.add(sid, &cancel, auth.Session{})
+	if err := (&auth.Store{DB: f.db, TTL: time.Hour}).SetPassword(context.Background(), f.userID("friend"), "friendpass2"); err != nil {
+		t.Fatal(err)
+	}
+	f.expire(loan)
+	if n := f.srv.CutExpiredDevices(context.Background()); n != 2 || ctx.Err() == nil || !film.wasCut() {
+		t.Errorf("%d streams cut, want 2", n)
+	}
+}
+
+// An HLS conversion runs between the player's requests. A password changed by
+// the command ends it within the minute, with its slot and its files.
+func TestAPasswordChangeStopsAnHLSConversion(t *testing.T) {
+	t.Parallel()
+	f, _, _ := castConverted(t)
+	ctx := context.Background()
+	f.srv.CutExpiredDevices(ctx)
+	if got := f.srv.HLS.Sessions(); len(got) != 1 || got[0] != f.session {
+		t.Fatalf("control: converting %v, want %s", got, f.session)
+	}
+	if err := (&auth.Store{DB: f.db, TTL: time.Hour}).SetPassword(ctx, f.userID("friend"), "friendpass2"); err != nil {
+		t.Fatal(err)
+	}
+	if n := f.srv.CutExpiredDevices(ctx); n != 1 || len(f.srv.HLS.Sessions()) != 0 {
+		t.Errorf("%d cut, still converting %v", n, f.srv.HLS.Sessions())
+	}
+}
+
+// A film from a friend's server is one long answer too.
+func TestASignOutCutsAFriendsFilm(t *testing.T) {
+	t.Parallel()
+	p := newPeerPair(t, nil)
+	tablet, laptop := p.b.login("pete", "adminpass1"), p.b.login("pete", "adminpass1")
+	play := func(tok string) *heldPlayer {
+		t.Helper()
+		s, r := p.start(tok, map[string]any{"item_id": p.a.movieID, "version_id": p.a.v1080, "capabilities": tclCaps()})
+		if r.code != 201 {
+			t.Fatalf("start: %d %s", r.code, r.body)
+		}
+		return p.b.hold(s.Stream.URL, tok)
+	}
+	onTablet, onLaptop := play(tablet), play(laptop)
+	if r := p.b.do("POST", "/api/v1/auth/logout", tablet, nil); r.code != 204 {
+		t.Fatalf("sign out: %d %s", r.code, r.body)
+	}
+	if !onTablet.wasCut() {
+		t.Error("a friend's film plays on after its device was signed out")
+		close(onTablet.free)
+	}
+	onLaptop.playsOn(t, "a friend's film on the other device")
 }
 
 // holdFilm holds the 1080p film as tok.

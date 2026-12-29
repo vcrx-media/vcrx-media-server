@@ -317,6 +317,8 @@ func (s *Server) endSignIn(ctx context.Context, session auth.SessionKey) error {
 		return err
 	}
 	s.cutStreams(open)
+	// And what the server had closed as quiet, but is still sending.
+	s.streams.cancelSignIn(session)
 	s.dropRemote(session)
 	return nil
 }

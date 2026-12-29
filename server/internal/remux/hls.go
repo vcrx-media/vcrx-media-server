@@ -31,10 +31,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -325,6 +327,13 @@ func (h *HLS) finish(j *hlsJob) {
 	}
 	// Fails, harmlessly, while a newer run of the session is in there.
 	_ = os.Remove(filepath.Dir(j.dir))
+}
+
+// Sessions lists the playback sessions with a stream.
+func (h *HLS) Sessions() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Collect(maps.Keys(h.jobs))
 }
 
 // Stop ends a session's stream, if it has one, and deletes its files.

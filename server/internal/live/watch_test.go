@@ -40,9 +40,22 @@ func testStream(t *testing.T) (ffmpeg, url string) {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
 			}
-			_, _ = w.Write(b)
-			_ = http.NewResponseController(w).Flush()
-			<-r.Context().Done()
+			// All of it at once, then again and again at twice its speed.
+			flush, part := http.NewResponseController(w), len(b)
+			for {
+				for rest := b; len(rest) > 0; rest = rest[min(part, len(rest)):] {
+					if _, err := w.Write(rest[:min(part, len(rest))]); err != nil {
+						return
+					}
+					_ = flush.Flush()
+					select {
+					case <-r.Context().Done():
+						return
+					case <-time.After(100 * time.Millisecond):
+					}
+				}
+				part = len(b)/100 + 1
+			}
 		case "/ends.ts":
 			http.ServeFile(w, r, ts)
 		default:
@@ -137,8 +150,9 @@ func TestFollowWritesOneFragmentedMP4(t *testing.T) {
 		t.Fatal(err)
 	}
 	out.Reset()
-	if err := s.Follow(ctx, 8, run, "", &out, func() {}, func() bool { return false }); !errors.Is(err, ErrNoStream) {
-		t.Errorf("revoked: %v", err)
+	asked := 0
+	if err := s.Follow(ctx, 8, run, "", &out, func() {}, func() bool { asked++; return false }); !errors.Is(err, ErrNoStream) || asked != 1 {
+		t.Errorf("revoked: %v, permission asked %d times, want once", err, asked)
 	}
 }
 

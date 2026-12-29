@@ -338,8 +338,14 @@ func (s *Server) streamAudioFile(w http.ResponseWriter, r *http.Request, root, r
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 	if session != "" {
-		s.streams.add(session, &cancel)
+		if beforeStreamRegister != nil {
+			beforeStreamRegister(session)
+		}
+		s.streams.add(session, &cancel, info(r).Session)
 		defer s.streams.remove(session, &cancel)
+		if s.terminatedSinceCheck(w, r, session) {
+			return
+		}
 	} else {
 		// The same key as the file's own: one stream whichever way it plays.
 		defer s.streaming(r, fmt.Sprintf("%s %d", what, id))()
