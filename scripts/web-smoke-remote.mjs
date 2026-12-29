@@ -419,6 +419,28 @@ export async function phoneRemote({ s, evaluate, base, movie, fail, exceptions, 
     await evaluate(`answer();`);
     await sleep(700);
     if (await page(`!!$(".player")`)) bad("the player opened after the viewer had left the remote");
+    // An answer that never comes: the page says so in its own words, and offers a move again.
+    await evaluate(`window.fetch = (u, o) => (/remote\\/devices$/.test(u) ? new Promise((_, no) => { if (o.signal) o.signal.addEventListener("abort", () => no(o.signal.reason)); }) : realFetch(u, o));
+      document.querySelector("#toast").textContent = "";`);
+    await open("/remote");
+    await pick(two.name);
+    await moveTo("This device");
+    await see("nothing is said when the server does not answer", `$("#toast").textContent === "Could not reach the server."`);
+    await see("no move is offered after an answer that never came", canMove);
+    // The answer about a move between TVs is lost: both may play, and that is said. First
+    // the second try is told that the server has the move; then the time is up.
+    const lostMove = async (what, answer) => {
+      await evaluate(`document.querySelector("#toast").textContent = ""; window.tries = 0;
+        window.fetch = (u, o) => (/transfer$/.test(u) ? (window.tries++, ${answer}) : realFetch(u, o));`);
+      await moveTo(one.name);
+      await see(`${what}: it is not said that both TVs may play`, `/may be playing on both/.test($("#toast").textContent)`);
+      await see(`${what}: no move is offered afterwards`, canMove);
+    };
+    await lostMove("a lost connection", `window.tries === 1 ? Promise.reject(new TypeError("Failed to fetch"))
+      : Promise.resolve(new Response('{"error":"duplicate_command","message":"Sent before."}', { status: 409, headers: { "Content-Type": "application/json" } }))`);
+    await evaluate(`window.realNow = Date.now;`);
+    await lostMove("a move without an answer", `(Date.now = () => realNow() + 30000, Promise.reject(new DOMException("signal timed out", "TimeoutError")))`);
+    await evaluate(`Date.now = realNow;`);
     // A TV that cannot be reached may be playing on, which is said.
     await evaluate(`window.fetch = (u, o) => (/commands$/.test(u) ? Promise.resolve(new Response('{"error":"tv_offline","message":"That TV is not on."}',
       { status: 409, headers: { "Content-Type": "application/json" } })) : realFetch(u, o));`);

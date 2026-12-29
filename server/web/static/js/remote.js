@@ -20,8 +20,8 @@ const setClock = (now) => {
   clockOffset = streaming ? Math.max(clockOffset, said) : said;
 };
 
-export async function pairedTVs() {
-  const out = await api("/remote/devices");
+export async function pairedTVs(signal) {
+  const out = await api("/remote/devices", { signal });
   setClock(out.now);
   return out.devices;
 }
@@ -98,7 +98,7 @@ async function post(path, body, signalMs, mustAnswer = false, only) {
       return await api(path, { method: "POST", body, only, signal: AbortSignal.timeout(signalMs) });
     } catch (e) {
       if (again && e.code === "duplicate_command") {
-        if (mustAnswer) throw new ApiError(504, "no_answer", "The connection dropped before the TV answered.");
+        if (mustAnswer) throw new ApiError(504, "answer_lost", "The connection dropped before the TV answered.");
         return null;
       }
       if (e instanceof ApiError || serverNow() + 500 > body.expires_at) throw e;
@@ -126,10 +126,14 @@ function openOn(tv, itemId, positionMs) {
 }
 
 // moveTo moves playback from one TV to another. The server stops the first
-// only once the second plays.
+// only once the second plays. Its own limits (20 s for the second TV, 3 s for the
+// stop) end before the one here. An error for which answerLost is true says
+// nothing about the move: it may have been made in part.
 export function moveTo(from, playbackId, to) {
   return post(`/remote/devices/${from}/transfer`, { ...stamp(OPEN_MS), playback_id: playbackId, to }, OPEN_MS + 5000, true);
 }
+
+export const answerLost = (e) => !(e instanceof ApiError) || e.code === "answer_lost";
 
 // positionOf is where a TV's playback is now, from its last report.
 export function positionOf(playback) {
@@ -147,7 +151,7 @@ let taking = null;
 // is asked first. here tells whether the viewer is still on the page by then.
 // Resolves false when the TV no longer plays this.
 export async function playHere(tv, playbackId, here) {
-  const now = (await pairedTVs()).find((d) => d.id === tv);
+  const now = (await pairedTVs(AbortSignal.timeout(5000))).find((d) => d.id === tv);
   if (!here()) return true;
   const p = now && now.playback;
   if (!p || p.id !== playbackId || !p.item || !now.can.includes("stop")) return false;

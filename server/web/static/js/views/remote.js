@@ -6,7 +6,7 @@
 import { api, artUrl, ApiError } from "../api.js";
 import { h, icon, clock, when, toast, episodeCode, fadeImg, errorBox } from "../dom.js";
 import { state, go } from "../app.js";
-import { watchTVs, command, positionOf, moveTo, playHere, choose } from "../remote.js";
+import { watchTVs, command, positionOf, moveTo, answerLost, playHere, choose } from "../remote.js";
 
 // A code as the TV shows it, in two halves, so the two can be compared.
 const spaced = (code) => (code.length === 8 ? `${code.slice(0, 4)}-${code.slice(4)}` : code);
@@ -221,7 +221,10 @@ function controls(id) {
       const out = await moveTo(id, meant, to);
       toast(out.source_stopped ? `Playing on ${name}` : `Playing on ${name}. ${from} may still be playing.`);
       lastTV = to;
-    } catch (e) { said(e); } finally { moving = move.disabled = false; }
+    } catch (e) {
+      if (to !== "here" && answerLost(e)) toast("No answer about the move. The title may be playing on both TVs.");
+      else said(e);
+    } finally { moving = move.disabled = false; }
   });
 
   const drawTime = () => {
