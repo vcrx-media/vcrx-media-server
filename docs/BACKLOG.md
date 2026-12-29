@@ -198,6 +198,18 @@ The rest of the scan's findings are tracked outside this repository until they a
 
 **Shape of the work:** two or three people install a release on their own machines from the README alone, with no help. Everything that stops them becomes an issue, and fixing those comes before new features. Ask which devices they watch on; the answer picks the next app.
 
+### 21. Subtitles inside the server's HLS, for Apple devices
+
+**Today:** a converted film is one HLS playlist with picture and sound. The iPhone and Apple TV trials ([IOS.md](IOS.md)) draw a WebVTT subtitle over the picture themselves, because AVPlayer cannot add a subtitle file to a film. So picture in picture, AirPlay and Apple's own player show no subtitle.
+
+**What the apps need:**
+- A master playlist for each session, with `CODECS`, resolution and frame rate for the picture. Apple's rules ask for `CODECS`.
+- Each text subtitle as a WebVTT rendition (`EXT-X-MEDIA`, `TYPE=SUBTITLES`) with its language, name, default and forced marks, in pieces that start at the same place as the picture after a seek (`X-TIMESTAMP-MAP`).
+- The same for a film the device could play as it is, when it is to go to picture in picture or AirPlay: AVPlayer takes subtitles from HLS only, or from inside the file.
+- The sign-in for the new playlists and pieces like that of the old ones. Over AirPlay the receiver fetches the film itself, without the app's cookie: find out what it sends before building.
+
+**Shape of the work:** server first, asked for by a new capability, so the apps of today get what they get now. Then picture in picture, AirPlay and Apple's own player on the TV. Do not start before the player was tried on a real iPhone.
+
 ## Small things left over from 2026-12-24
 
 Found while building or reviewing the items above. None loses data; most need an unusual moment. Seen in code or in a test model unless it says otherwise, so reproduce one before fixing it.
