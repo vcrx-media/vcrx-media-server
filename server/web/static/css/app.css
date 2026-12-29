@@ -906,7 +906,7 @@ kbd {
   font-size: 14px; line-height: calc(var(--guide-row) - 2px); cursor: default;
 }
 /* Over the now line and the marker, and filled like its block, so the line stops at the words. */
-.guide-cell span { position: sticky; z-index: 3; left: var(--guide-col); display: inline-block; max-width: 100%; padding: 0 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: top; background: inherit; }
+.guide-cell span { position: sticky; z-index: 3; left: var(--guide-col); display: inline-block; max-width: 100%; padding: 0 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: top; background: inherit; clip-path: inset(3px 0); }
 .guide-cell.programme { background-color: var(--surface-2); cursor: pointer; }
 .guide-cell.programme:hover { background-color: var(--surface-3); }
 .guide-cell.gap, .guide-cell.failed { background-color: var(--surface); color: var(--faint); }
