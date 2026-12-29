@@ -1,4 +1,4 @@
-package io.github.pete_builds.vcrx.mobile.music
+package io.github.pete_builds.vcrx.music
 
 import android.net.Uri
 import androidx.annotation.OptIn
@@ -7,7 +7,6 @@ import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.ResolvingDataSource
 import io.github.pete_builds.vcrx.net.ApiException
 import io.github.pete_builds.vcrx.net.User
-import io.github.pete_builds.vcrx.mobile.offline.DownloadEligibility
 import java.io.IOException
 import java.net.URLEncoder
 import kotlinx.coroutines.runBlocking
@@ -18,13 +17,12 @@ import kotlinx.coroutines.sync.withLock
 data class OpenListen(val sessionId: String, val heartbeatMs: Long)
 
 /**
- * The listens of the audio player on an invited device, which is stream only:
- * the server hands it a track only inside its own open listen to that track,
- * named by session= on the URL. Media3 opens the next track of a queue ahead of
- * time, for gapless play, so a track's listen is opened when its data is first
- * asked for ([resolve], through [dataSource]), and the player's own listen for
- * that track then picks up the same one ([get]). Ported from the TV's
- * music/ListenSessions.kt.
+ * The listens of an audio player on an invited device, which is stream only:
+ * the server hands it a track or a book's file only inside its own open listen
+ * to it, named by session= on the URL. Media3 opens the next file of a queue
+ * ahead of time, for gapless play, so a file's listen is opened when its data is
+ * first asked for ([resolve], through [dataSource]), and the player's own listen
+ * for that file then picks up the same one ([get]).
  *
  * [pattern] finds a track's id in its URL (its first group). With [enabled]
  * false, as for the household's own accounts and profiles, URLs pass through
@@ -97,8 +95,11 @@ class ListenSessions(private val pattern: Regex, private val openListen: suspend
         fun withSession(url: String, session: String): String =
             if (hasSession(url)) url else url + (if ('?' in url) "&" else "?") + "session=" + URLEncoder.encode(session, "UTF-8")
 
-        /** Whether this session is stream only: an invited device, the same rule that hides Download. */
+        /**
+         * Whether this session is stream only: an invited device. [invitedDevice] is what the token
+         * store knows without asking the server, so it holds when [me] could not be read.
+         */
         fun streamOnly(me: User?, invitedDevice: Boolean): Boolean =
-            invitedDevice || me?.kind == DownloadEligibility.KIND_TOKEN
+            invitedDevice || me?.isInvitedDevice == true
     }
 }

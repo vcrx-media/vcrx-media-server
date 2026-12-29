@@ -26,7 +26,8 @@ import coil3.SingletonImageLoader
 import io.github.pete_builds.vcrx.tv.BuildConfig
 import io.github.pete_builds.vcrx.tv.R
 import io.github.pete_builds.vcrx.caps.CapabilityPolicy
-import io.github.pete_builds.vcrx.caps.CapabilityProbe
+import io.github.pete_builds.vcrx.caps.FfmpegAudio
+import io.github.pete_builds.vcrx.caps.tvCapabilities
 import io.github.pete_builds.vcrx.tv.graph
 import io.github.pete_builds.vcrx.net.ApiException
 import io.github.pete_builds.vcrx.net.Capabilities
@@ -60,9 +61,9 @@ fun AboutScreen() {
     var cache by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) {
         withContext(Dispatchers.Default) {
-            ffmpeg = CapabilityProbe.ffmpegVersion()
+            ffmpeg = FfmpegAudio.version()
             // What the server is sent: the probe narrowed by Settings (quality cap, passthrough, HDR).
-            caps = CapabilityPolicy.apply(CapabilityProbe.probe(context), graph.preferences.current)
+            caps = CapabilityPolicy.apply(tvCapabilities(context), graph.preferences.current)
         }
     }
     LaunchedEffect(Unit) {

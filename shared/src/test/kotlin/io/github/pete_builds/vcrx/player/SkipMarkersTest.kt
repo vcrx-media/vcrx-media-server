@@ -1,10 +1,9 @@
-package io.github.pete_builds.vcrx.tv.player
+package io.github.pete_builds.vcrx.player
 
 import io.github.pete_builds.vcrx.net.ApiJson
 import io.github.pete_builds.vcrx.net.Marker
 import io.github.pete_builds.vcrx.net.PlaybackSession
 import io.github.pete_builds.vcrx.net.PlaybackSettings
-import io.github.pete_builds.vcrx.tv.settings.SkipIntroMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -97,15 +96,5 @@ class SkipMarkersTest {
         val old = ApiJson.decodeFromString(PlaybackSession.serializer(), oldBody)
         assertTrue(old.markers.isEmpty())
         assertEquals("button", old.skipMarkers)
-    }
-
-    @Test
-    fun settingsRowMapsToTheServersValue() {
-        for (mode in SkipIntroMode.entries) assertEquals(mode, skipIntroMode(mode.wire()))
-        assertEquals("button", SkipIntroMode.ShowButton.wire())
-        assertEquals("auto", SkipIntroMode.Automatic.wire())
-        assertEquals("off", SkipIntroMode.Off.wire())
-        // A value from a newer server falls back to the button.
-        assertEquals(SkipIntroMode.ShowButton, skipIntroMode("sometimes"))
     }
 }

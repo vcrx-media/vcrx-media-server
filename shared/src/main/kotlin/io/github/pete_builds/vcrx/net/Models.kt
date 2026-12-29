@@ -64,7 +64,9 @@ data class User(
     @SerialName("content_limited") val contentLimited: Boolean = false,
     /** From GET /me: "user", "profile" or "token". A token is an invited device, which streams but never downloads. */
     val kind: String = "",
-)
+) {
+    val isInvitedDevice: Boolean get() = kind == "token"
+}
 
 @Serializable
 data class LoginResponse(

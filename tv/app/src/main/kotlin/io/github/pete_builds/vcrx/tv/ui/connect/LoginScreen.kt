@@ -27,7 +27,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import io.github.pete_builds.vcrx.tv.AppGraph
-import io.github.pete_builds.vcrx.data.DeviceInfo
+import io.github.pete_builds.vcrx.tv.DeviceInfo
 import io.github.pete_builds.vcrx.net.ApiException
 import io.github.pete_builds.vcrx.net.AutoLoginRequest
 import io.github.pete_builds.vcrx.net.LoginRequest

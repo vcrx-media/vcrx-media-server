@@ -16,7 +16,7 @@ object TokenSlots {
 
     fun isInvitedDevice(slot: String): Boolean = slot == DEVICE
 
-    // The unnamed slot keeps the original key names, as on the TV.
+    // The unnamed slot keeps the original key names, so an existing sign-in survives the update.
     fun ivKey(slot: String) = if (slot.isEmpty()) "iv" else "iv.$slot"
 
     fun tokenKey(slot: String) = if (slot.isEmpty()) "token" else "token.$slot"

@@ -22,7 +22,7 @@ import javax.crypto.spec.GCMParameterSpec
  * automatic sign-in uses the unnamed slot, as before profiles existed. When the
  * device switches profile the server ends the old session, so the slot it left is
  * dropped: a token kept for a profile with a PIN would let anyone holding the
- * phone back in without it.
+ * phone or the remote back in without it.
  */
 class TokenStore(context: Context) {
     private val prefs = context.getSharedPreferences("auth", Context.MODE_PRIVATE)

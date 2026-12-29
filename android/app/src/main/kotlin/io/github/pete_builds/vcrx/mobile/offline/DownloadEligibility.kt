@@ -10,13 +10,11 @@ import io.github.pete_builds.vcrx.net.User
  * it the whole-file routes anyway. Pure, so each rule is unit tested.
  */
 object DownloadEligibility {
-    const val KIND_TOKEN = "token"
-
     /** Whether this session may download at all. [invitedDevice] is what the token store knows locally. */
     fun allowed(me: User?, invitedDevice: Boolean): Boolean {
         if (invitedDevice) return false
         if (me == null) return false
-        return me.kind != KIND_TOKEN
+        return !me.isInvitedDevice
     }
 
     /** Whether [item] gets a Download button: a movie or an episode with a file to fetch. */
