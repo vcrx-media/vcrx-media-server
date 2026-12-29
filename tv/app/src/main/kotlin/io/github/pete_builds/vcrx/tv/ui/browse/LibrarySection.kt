@@ -150,6 +150,7 @@ fun SortButtons(vm: LibraryViewModel) {
 @Composable
 fun LibraryGrid(vm: LibraryViewModel, focus: BrowseFocus) {
     val grid = rememberLazyGridState()
+    StartsOver(grid, focus)
     Column {
         LoadStateContent(vm.state, onRetry = vm::reload) {
             if (vm.items.isEmpty()) {

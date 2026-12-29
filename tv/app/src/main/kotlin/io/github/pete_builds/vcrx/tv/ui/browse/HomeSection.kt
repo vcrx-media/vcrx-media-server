@@ -4,6 +4,7 @@ import android.os.SystemClock
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
+import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.rememberCoroutineScope
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -304,10 +306,17 @@ internal fun HomeRowList(
  * or in the rail, comes here from anywhere on Home. It draws nothing again.
  */
 @Composable
-internal fun StartsOver(list: LazyListState, focus: BrowseFocus) {
-    LaunchedEffect(list, focus) {
+internal fun StartsOver(list: LazyListState, focus: BrowseFocus) = StartsOver(list, focus) { list.scrollToItem(0) }
+
+/** The same for a library's poster grid. */
+@Composable
+internal fun StartsOver(grid: LazyGridState, focus: BrowseFocus) = StartsOver(grid, focus) { grid.scrollToItem(0) }
+
+@Composable
+private fun StartsOver(state: ScrollableState, focus: BrowseFocus, toStart: suspend () -> Unit) {
+    LaunchedEffect(state, focus) {
         // In a job of its own: another scroll cancels this one, and must not end the watch.
-        snapshotFlow { focus.toContent && focus.restoreItemId == null }.collect { if (it) launch { list.scrollToItem(0) } }
+        snapshotFlow { focus.toContent && focus.restoreItemId == null }.collect { if (it) launch { toStart() } }
     }
 }
 

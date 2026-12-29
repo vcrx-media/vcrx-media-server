@@ -212,6 +212,7 @@ Found while building or reviewing the items above. None loses data; most need an
 - ~~Phone: a text subtitle picked before the first stream opens is replaced by the forced one.~~ (fixed)
 - ~~Phone: a drag on the music slider is not reset when the song changes under it.~~ (fixed)
 - A drawn-in picture subtitle on a narrow phone video is small; nobody has looked at one.
+- TV: a music library or an audiobook library chosen again in the rail while it is open further down may keep its place, as Home and the film and show libraries did. Their first card is asked to take focus, but nothing scrolls it back on screen. Read in the code, not tried. `StartsOver` (`HomeSection.kt`) is the fix.
 - TV: the screen does not go black while a dialog is open, so one left open for hours of music is a still picture.
 - ~~TV: the IPTV guide's cache should drop what was used longest ago.~~ (fixed)
 - TV: a season page asks for its episodes again after playback, and its strip then draws every card on screen again, not only the one that changed. `loadEpisodes` (`DetailsScreen.kt`) puts the decoded list in place as it is, and `EpisodeStrip` (`ShowDetails.kt`) hands each card new objects. Read in the code, not measured. `keeping` (shared) is what Home uses for this.
