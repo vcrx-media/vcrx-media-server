@@ -1,8 +1,10 @@
 package io.github.pete_builds.vcrx.mobile.ui
 
 import androidx.lifecycle.viewModelScope
+import io.github.pete_builds.vcrx.compose.CompositionCounter
 import io.github.pete_builds.vcrx.net.FilmLibraryServer
 import io.github.pete_builds.vcrx.net.Item
+import io.github.pete_builds.vcrx.net.LIBRARY_GONE
 import java.util.concurrent.Executors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -129,5 +131,52 @@ class LibraryModelTest {
             loadMore()
         }
         assertEquals(server.films.take(999), model.ids())
+    }
+
+    private fun LibraryModel.message() = (state as? Load.Failed)?.message
+
+    @Test
+    fun aLibraryTakenAwayLeavesTheScreen() {
+        val back = open()
+        val scrolling = open()
+        server.taken = true
+        back.run { refresh() }
+        assertEquals("on return", LIBRARY_GONE, back.message())
+        scrolling.run { loadMore() }
+        assertEquals("on a later page", LIBRARY_GONE, scrolling.message())
+        server.taken = false
+        back.run { load() }
+        assertEquals("given back", 500, back.titles().size)
+    }
+
+    @Test
+    fun aTitleRemovedWhileBackReadsAgainHidesNoOther() {
+        val model = open()
+        model.run { loadMore() }
+        val answers = server.asked.size
+        server.before = { if (it == answers + 1) server.films = (2L..1_234L).toList() }
+        model.run { refresh() }
+        assertEquals((2L..1_000L).toList(), model.ids())
+    }
+
+    /** With 500 titles the grid would move up to fill the screen below title 498. */
+    @Test
+    fun aPlaceAtTheEndOfAPageComesBackWithAScreenfulBelowIt() {
+        val held = open(place = 498).titles().size
+        assertTrue("$held titles", held >= 498 + 100)
+    }
+
+    @Test
+    fun aCompleteListThatGrewAsksForItsNextPage() {
+        server.films = (1L..500L).toList()
+        val model = open()
+        assertTrue(model.complete)
+        CompositionCounter.of({ LoadNearEnd(true, model.titles().size, model.complete, model::loadMore) }) {
+            server.films = (1L..501L).toList()
+            during { model.run { refresh() } }
+            model.settle()
+        }
+        assertEquals(server.films, model.ids())
+        assertTrue(model.complete)
     }
 }

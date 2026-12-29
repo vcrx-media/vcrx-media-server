@@ -12,9 +12,12 @@ import org.junit.Test
 class PagedListTest {
     private var there = (1L..10L).toList()
     private var down = false
+    /** What happens on the server before it answers. */
+    private var meanwhile = {}
     private val asked = mutableListOf<Int>()
     private val list = PagedList<Long>({ it }) { offset ->
         if (down) throw IOException("no route")
+        meanwhile()
         asked += offset
         there.drop(offset).take(4) to there.size
     }
@@ -86,10 +89,33 @@ class PagedListTest {
         assertEquals(there, list.items)
     }
 
+    // The place the review of #370 found: the second page began one title late, and the first was not read again.
+    @Test
+    fun anItemRemovedWhileTheListIsReadAgain() {
+        toTheEnd()
+        asked.clear()
+        meanwhile = { if (asked.size == 1) there = (2L..10L).toList() }
+        runBlocking { list.read(10) }
+        assertEquals((2L..10L).toList(), list.items)
+        assertTrue(list.complete)
+        assertEquals("from the start again", listOf(0, 3, 0, 3, 6), asked)
+    }
+
+    @Test
+    fun aListThatNeverStandsStillFailsAndStaysAsItWas() {
+        more()
+        asked.clear()
+        meanwhile = { there = listOf(100L + asked.size) + there }
+        assertThrows(ApiException.BadResponse::class.java) { runBlocking { list.read(8) } }
+        assertEquals(listOf(1L, 2L, 3L, 4L), list.items)
+        assertFalse(list.complete)
+        assertEquals(10, asked.size)
+    }
+
     @Test
     fun readsAsFarAsAsked() {
         runBlocking { list.read(6) }
-        assertEquals((1L..8L).toList(), list.items)
+        assertEquals((1L..7L).toList(), list.items)
         assertFalse(list.complete)
     }
 

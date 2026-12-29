@@ -15,8 +15,10 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.pete_builds.vcrx.mobile.graph
 import io.github.pete_builds.vcrx.net.ApiException
 import io.github.pete_builds.vcrx.net.Item
+import io.github.pete_builds.vcrx.net.LIBRARY_GONE
 import io.github.pete_builds.vcrx.net.PagedList
 import io.github.pete_builds.vcrx.net.ServerApi
+import io.github.pete_builds.vcrx.net.gone
 import io.github.pete_builds.vcrx.net.keeping
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -30,9 +32,15 @@ private const val PAGE = 500
 private const val AHEAD = 30
 
 /**
+ * How many titles are read from the restored place on: more than any screen shows at once.
+ * With fewer, the grid moves up to fill the screen, and the place is lost.
+ */
+private const val SCREENFUL = 100
+
+/**
  * One library's titles, A to Z, a page at a time. Kept while a title's page is
  * open over it. [place] is the title at the top of the screen when Android closed
- * the app and brings it back: the first load reads as far as that.
+ * the app and brings it back: the first load reads past that.
  */
 class LibraryModel(api: ServerApi, libraryId: Long, private val place: Int) : ViewModel() {
     private val pages = PagedList<Item>({ it.id }) { offset ->
@@ -58,9 +66,9 @@ class LibraryModel(api: ServerApi, libraryId: Long, private val place: Int) : Vi
         state = Load.Loading
         viewModelScope.launch {
             try {
-                read { pages.read(place + 1) }
+                read { pages.read(place + SCREENFUL) }
             } catch (e: ApiException) {
-                state = Load.Failed(e.message ?: "Something went wrong.")
+                failed(e)
             }
         }
     }
@@ -72,7 +80,7 @@ class LibraryModel(api: ServerApi, libraryId: Long, private val place: Int) : Vi
             try {
                 read { pages.loadMore() }
             } catch (e: ApiException) {
-                error = e.message ?: "The next titles did not load."
+                if (e.gone) failed(e) else error = e.message ?: "The next titles did not load."
             }
         }
     }
@@ -83,10 +91,16 @@ class LibraryModel(api: ServerApi, libraryId: Long, private val place: Int) : Vi
         viewModelScope.launch {
             try {
                 read { pages.read(pages.items.size) }
-            } catch (_: ApiException) {
-                // The titles already shown stay usable.
+            } catch (e: ApiException) {
+                // After any other failure the titles already shown stay usable.
+                if (e.gone) failed(e)
             }
         }
+    }
+
+    /** Takes the titles off the screen. */
+    private fun failed(e: ApiException) {
+        state = Load.Failed(if (e.gone) LIBRARY_GONE else e.message ?: "Something went wrong.")
     }
 
     private suspend fun read(step: suspend () -> Unit) = oneAtATime.withLock {
@@ -109,7 +123,13 @@ fun LibraryScreen(libraryId: Long, onItem: (Long) -> Unit) {
         val nearEnd by remember(items.size) {
             derivedStateOf { (grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= items.size - AHEAD }
         }
-        LaunchedEffect(nearEnd, items.size) { if (nearEnd) model.loadMore() }
+        LoadNearEnd(nearEnd, items.size, model.complete, model::loadMore)
         ItemGrid(items, onItem, grid, footer = if (model.complete) null else ({ MoreToCome(model.error, onRetry = model::loadMore) }))
     }
+}
+
+/** Asks for the next page near the end of the [held] titles, also when a list that was [complete] has grown. */
+@Composable
+internal fun LoadNearEnd(nearEnd: Boolean, held: Int, complete: Boolean, loadMore: () -> Unit) {
+    LaunchedEffect(nearEnd, held, complete) { if (nearEnd && !complete) loadMore() }
 }

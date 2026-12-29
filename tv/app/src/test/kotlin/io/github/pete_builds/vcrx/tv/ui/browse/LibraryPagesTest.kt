@@ -2,6 +2,8 @@ package io.github.pete_builds.vcrx.tv.ui.browse
 
 import androidx.lifecycle.viewModelScope
 import io.github.pete_builds.vcrx.net.FilmLibraryServer
+import io.github.pete_builds.vcrx.net.LIBRARY_GONE
+import io.github.pete_builds.vcrx.tv.ui.components.LoadState
 import java.util.concurrent.Executors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -70,5 +72,14 @@ class LibraryPagesTest {
         server.down = false
         run(vm::loadMore)
         assertEquals(199, vm.items.size)
+    }
+
+    @Test
+    fun aLibraryTakenAwayLeavesTheScreen() {
+        run { vm = LibraryViewModel(server.api, 7) }
+        server.taken = true
+        run(vm::loadMore)
+        assertEquals(LIBRARY_GONE, (vm.state as LoadState.Failed).error.message)
+        assertEquals(0, vm.items.size)
     }
 }

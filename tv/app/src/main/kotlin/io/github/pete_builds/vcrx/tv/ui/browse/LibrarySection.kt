@@ -22,9 +22,11 @@ import androidx.lifecycle.viewModelScope
 import androidx.tv.material3.MaterialTheme
 import io.github.pete_builds.vcrx.net.ApiException
 import io.github.pete_builds.vcrx.net.Item
+import io.github.pete_builds.vcrx.net.LIBRARY_GONE
 import io.github.pete_builds.vcrx.net.Library
 import io.github.pete_builds.vcrx.net.PagedList
 import io.github.pete_builds.vcrx.net.ServerApi
+import io.github.pete_builds.vcrx.net.gone
 import io.github.pete_builds.vcrx.net.keeping
 import io.github.pete_builds.vcrx.tv.ui.components.EmptyView
 import io.github.pete_builds.vcrx.tv.ui.components.BrandButton
@@ -92,8 +94,12 @@ class LibraryViewModel(private val api: ServerApi, private val libraryId: Long) 
             try {
                 pages.loadMore()
                 items = pages.items.keeping(items)
-            } catch (_: ApiException) {
-                // The next scroll retries; the items already shown stay usable.
+            } catch (e: ApiException) {
+                if (e.gone) {
+                    items = emptyList()
+                    state = LoadState.Failed(Exception(LIBRARY_GONE, e))
+                }
+                // After any other failure the next scroll retries; the items already shown stay usable.
             }
         }
     }
