@@ -2,15 +2,16 @@
 
 Status: accepted on 2026-12-29.
 
-**Decision.** iPhone and iPad were chosen on 2026-12-29 as the next devices.
+**Decision.** iPhone and iPad were chosen on 2026-12-29 as the next devices, and Apple TV after them.
 
 1. First a playback trial, in a small app of its own. If playback is not good enough, the work stops there.
 2. If it is, the logic with no Android in it becomes a Kotlin Multiplatform module (option C). Both Android apps and the new app use it.
-3. The screens are native: SwiftUI on iPhone and iPad, Compose on Android. Compose Multiplatform for the screens (option D) stays a no.
+3. The screens are native: SwiftUI on Apple, Compose on Android. Compose Multiplatform for the screens (option D) stays a no.
+4. Apple TV comes after iPhone and iPad. It uses the same shared logic and Apple's own player (AVPlayer), with SwiftUI screens of its own.
 
 Until the trial says go, the two Android apps keep the shared source folder (option A).
 
-The owner made this choice. It does not come from requests: this repo records none for an Apple app yet, and an earlier version of this page said to wait for them. The costs below have not changed.
+The owner made this choice. It does not come from requests: this repo records none for any Apple app yet, and an earlier version of this page said to wait for them. The costs below have not changed.
 
 ## Where the code is today
 
@@ -108,7 +109,7 @@ The shared code becomes a multiplatform module. Screens stay native: Compose on 
 | Platform | What works today | What is hard |
 |---|---|---|
 | iPhone, iPad | The web app, in Safari. The server already sends HLS to it. | A player that is not Media3. Background audio, downloads and CarPlay are Apple's own. Building needs [a Mac with Xcode](https://kotlinlang.org/docs/multiplatform/quickstart.html), and giving the app to others needs [a paid Apple membership](https://developer.apple.com/support/compare-memberships/). With a free account an installed app stops after 7 days. That does not suit people who host their own server. |
-| Apple TV | Nothing. | The same, plus its own focus and remote. The logic is only beta there, and there are no shared screens. |
+| Apple TV | Nothing. | The same, plus screens moved by focus, and its own remote. For the shared logic, Kotlin [supports it one tier below iPhone](https://kotlinlang.org/docs/native-target-support.html): its makers test that it compiles, and may not test that it runs. |
 | macOS | The web app. | Little to gain over a browser. Compose needs [macOS 13 on Apple silicon](https://kotlinlang.org/docs/multiplatform/compose-compatibility-and-versioning.html). |
 | Windows | The web app. | Compose runs on Windows 10 and later, on Java. A desktop app needs a player that is not Media3, and an installer that is signed. |
 | Linux | The web app. | The same. Compose lists Ubuntu 20.04 and later. |
@@ -129,11 +130,12 @@ Today shared tests run on the computer's own Java, twice, and need no device. In
 What it costs, plainly:
 
 - The two Android apps gain nothing from it, and carry the risk of the move. So a move changes no behaviour, and is tested on real devices before it merges.
-- There will be a third app to build, test and keep up to date, in a second language.
+- There will be a third app to build, test and keep up to date, in a second language, and a fourth with Apple TV.
+- **Apple TV is separate work, not a larger iPhone app.** Its screens move by focus, with no touch: the rows, the player's controls and the way back must be designed and built for that. The remote sends presses and swipes that need handling and testing of their own. It shares the logic, and can share Swift code that has no screen in it, such as sign-in and the player's own rules. The focus rules of the Google TV app are a guide; its code cannot be used.
 - Building it needs a Mac with Xcode. CI can use GitHub's macOS machines, which are [free for a public repo](https://docs.github.com/en/actions/reference/runners/github-hosted-runners).
 - Giving it to anyone else needs a paid Apple membership. The server and the Android apps would still need no account anywhere.
 - Updates of the build tools get slower. JetBrains [lists the versions](https://kotlinlang.org/docs/multiplatform/multiplatform-compatibility-guide.html) it tests each Kotlin release with. For 2.4.21 that is the Android Gradle plugin up to 9.3.1 and Gradle up to 9.7.0. This repo already has 9.5.0 and 9.8.2. The module builds with them, but a later update of either can break it before JetBrains supports that version. Then the update waits.
-- If the trial fails, or nobody uses the app, the module is work the Android apps did not need.
+- If the trial fails, or nobody uses the apps, the module is work the Android apps did not need.
 
 ## The steps
 
@@ -144,12 +146,14 @@ Each step can be the last.
 3. Make a multiplatform module of the files that name no platform, for Android, iPhone and iPad, and the simulator. Both Android apps use it. Check: the same tests pass, and the minified builds keep every serializer. It is prepared next to the trial, and merges only after the trial says go and both Android apps have run on real devices.
 4. Put an interface in front of the network client. Android stays on OkHttp. Prove that the requests are the same with `ServerApiRequestsTest` and the contract test.
 5. Add the token store (Keychain) and the probe for iPhone and iPad.
-6. Build the screens in SwiftUI.
+6. Build the iPhone and iPad screens in SwiftUI.
+7. Then Apple TV. Try playback alone on a real one first, as in step 2: what plays on an iPhone may not be what plays there. After that, its own screens for focus and the remote.
 
-**What would change this decision:** the trial shows that playback is not good enough, or nobody can test on an iPhone and an iPad every week.
+**What would change this decision:** the trial shows that playback is not good enough, or nobody can test on an iPhone and an iPad every week. Apple TV needs the same: a real one to test on.
 
 ## Not known
 
-- Nothing on this page was compiled for another platform. The counts are from a text search. Some of the 27 files use a type from a file that does name a platform, so the module will hold fewer.
+- The counts are from a text search. Some of the 27 files use a type from a file that does name a platform, so the module holds fewer: 22 in its first draft, which is not merged. Its tests pass on the iPhone simulator, and not yet on a real device.
+- Nothing has been tried on an Apple TV.
 - Sizes of work are judgements, not measurements.
 - The linked pages were read on 2026-12-29. Check them again before starting.
