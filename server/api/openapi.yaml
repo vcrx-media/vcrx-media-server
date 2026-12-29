@@ -361,8 +361,9 @@ paths:
     post:
       operationId: logout
       summary: >-
-        Revoke the token used for this request. On an invited device this gives the invite up: the device is
-        revoked and needs a new invite.
+        Revoke the token used for this request, and stop the films, extras, music and audiobooks that are
+        still being sent under it. On an invited device this gives the invite up: the device is revoked and
+        needs a new invite.
       responses:
         "204": { description: Logged out }
   /api/v1/me:
@@ -1293,6 +1294,7 @@ paths:
                       genres: { type: array, items: { type: string } }
                       versions: { type: array, items: { type: object } }
                       next_episode: { oneOf: [{ $ref: "#/components/schemas/PeerItem" }, { type: "null" }] }
+                      watch: { $ref: "#/components/schemas/WatchState", description: "The caller's own place, kept on this server. Missing when there is none, also after the title was watched to its end." }
                       peer: { type: object, properties: { id: { type: integer }, name: { type: string } } }
         "404": { $ref: "#/components/responses/Error" }
         "502": { $ref: "#/components/responses/Error" }
@@ -1331,7 +1333,9 @@ paths:
         friend's server decides under its own policy for this server (resolution, converting, bandwidth cap).
         The answer has the shape of a local session's, with every URL this server's own: the stream is relayed
         through here, in memory, never stored. The caller's own resolution ceiling picks the version.
-        start_position_ms defaults to 0, since the friend's resume point is this whole server's.
+        Without start_position_ms it goes on from the caller's own place, which this server keeps: the friend's
+        resume point is this whole server's. That place, sent as start_position_ms or left out, becomes 0 when it
+        falls at the end of the copy that plays. An extra (extra_id) has no place.
       parameters:
         - { name: peer_id, in: path, required: true, schema: { type: integer } }
       requestBody:
@@ -5268,9 +5272,9 @@ components:
         sharing:
           type: [object, "null"]
           description: Whether others may include the caller, and whether the caller may change it (an admin does for a kid's profile).
-          required: [on, can_change]
+          required: ["on", can_change]
           properties:
-            on: { type: boolean }
+            "on": { type: boolean } # quoted: bare, YAML 1.1 readers take it for true
             can_change: { type: boolean }
     HomeLayoutRow:
       type: object

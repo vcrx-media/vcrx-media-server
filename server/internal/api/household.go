@@ -298,10 +298,10 @@ func (s *Server) switchProfile(w http.ResponseWriter, r *http.Request) {
 		s.carryRemotes(r.Context(), ri.Session.Key, sess)
 		// The device leaves the old profile: its token must not linger and
 		// let anyone back in without that profile's PIN.
-		if err := s.Auth.Logout(r.Context(), ri.Session.ID); err != nil {
+		if err := s.endSignIn(r.Context(), ri.Session.Key); err != nil {
 			s.Log.Warn("profile switch: old session not ended", "err", err)
+			s.dropRemote(ri.Session.Key)
 		}
-		s.dropRemote(ri.Session.Key)
 	}
 	if charged != nil && !pinScopeLAN(ri.IP) {
 		// The right PIN from away clears the away bucket's finished failures,

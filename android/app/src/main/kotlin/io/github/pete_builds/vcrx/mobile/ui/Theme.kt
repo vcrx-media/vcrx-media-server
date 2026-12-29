@@ -14,6 +14,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -89,6 +90,7 @@ fun BrandButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    maxLines: Int = Int.MAX_VALUE,
     leading: (@Composable RowScope.() -> Unit)? = null,
 ) {
     OutlinedButton(
@@ -100,15 +102,15 @@ fun BrandButton(
         contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
     ) {
         leading?.invoke(this)
-        Text(text, style = MaterialTheme.typography.labelLarge)
+        Text(text, maxLines = maxLines, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
     }
 }
 
 /** A quieter action: no fill, white text. */
 @Composable
-fun QuietButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
+fun QuietButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, maxLines: Int = Int.MAX_VALUE) {
     TextButton(onClick = onClick, modifier = modifier, enabled = enabled, colors = ButtonDefaults.textButtonColors(contentColor = Color.White)) {
-        Text(text, style = MaterialTheme.typography.labelLarge)
+        Text(text, maxLines = maxLines, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
     }
 }
 

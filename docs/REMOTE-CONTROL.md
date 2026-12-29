@@ -2,7 +2,7 @@
 
 A phone, or any browser, controls a VCRX TV, and playback moves between devices. This page is the design, the security rules and the protocol the apps follow. The API is in [openapi.yaml](../server/api/openapi.yaml) under `/api/v1/remote`.
 
-The server, the browser remote (`#/remote` in the web app) and the TV app's side are built. The phone app's own remote follows; until then a phone uses its browser. `node scripts/fake-tv.mjs` is a pretend TV to try the remote with against `scripts/dev-server.sh`.
+The server, the browser remote (`#/remote` in the web app), the TV app's side and the phone app's remote are built. `node scripts/fake-tv.mjs` is a pretend TV to try the remote with against `scripts/dev-server.sh`.
 
 ## How it works
 
@@ -123,19 +123,19 @@ Ignore events and fields you do not know. If nothing at all arrives for 30 secon
 
 **Just this one.** `open` with `"just_this":true` is a title picked for kids, a family or several people ([RECOMMENDATIONS.md](RECOMMENDATIONS.md)). Trailers and the next episode go by the rules of the TV's profile alone, so nothing may start by itself before or after it: no trailers, no Up Next, no next episode. Report `just_this` with that playback, so that a move to another TV or to a browser keeps the rule. An app that does not know the field ignores it and plays the title as any other. A server older than the field refuses a command or a report that has it, so send it only when it is true: a TV hears it only from a server that knows it.
 
-**Pairing screen.** `POST /api/v1/remote/tv/code` gives `code`, `url`, `qr_png` and `expires_in`. Ask for a new one shortly before it runs out, and after a reconnect, since a restarted server has forgotten it. `DELETE /api/v1/remote/tv/code` when the screen closes. `DELETE /api/v1/remote/tv/phones/{id}` removes a phone.
+**Pairing screen.** `POST /api/v1/remote/tv/code` gives `code`, `url`, `qr_png` and `expires_in`. Ask for a new one shortly before it runs out, and after a reconnect, since a restarted server has forgotten it. `DELETE /api/v1/remote/tv/code` when the screen closes or the app leaves the front. `DELETE /api/v1/remote/tv/phones/{id}` removes a phone.
 
 **Turning it off.** `DELETE /api/v1/remote/tv`, and do not open the stream again until it is turned on. Pairings are kept.
 
 #### In the VCRX TV app
 
-- **On by default,** for the TV and not per profile, in Settings, Phone remote. Nothing can control the TV before a phone is paired there. The page shows the code, a QR code and the paired phones, each with Remove.
+- **On by default,** for the TV and not per profile, in Settings, Phone remote. Nothing can control the TV before a phone is paired there. The page shows the code, a QR code and the paired phones, each with Remove. The code ends when the page is left, with the Home button too.
 - **In front only.** The stream is open while VCRX is on the screen and closes when it leaves it. A phone cannot start the app.
-- **Never past "Who's watching?".** On the sign-in and profile screens a TV shows at start, a phone has the direction buttons and nothing else: no titles, no search, no Home. A PIN is asked for as always.
+- **Never past "Who's watching?".** On the sign-in and profile screens a TV shows at start, a phone has the direction buttons and nothing else: no titles, no search, no Home, no volume. A PIN is asked for as always.
 - **Search** opens the TV's search page with the words typed in. It is not offered while a film is on, so a slip on the phone does not close it.
-- **A title sent from a phone** starts at once, without the resume question and without what plays before a movie. It replaces a film that is on, which stops first: if the new title then cannot play, the TV says why and the old one does not come back.
+- **A title sent from a phone** starts at once, without the resume question and without what plays before a movie. It replaces a film that is on, which stops first: if the new title then cannot play, the TV says why and the old one does not come back. A pause on the way holds: the title then opens paused.
 - **A title sent as "just this one"** closes the player when it ends, and the phone's Next button is off meanwhile.
-- **Music, audiobooks, podcasts and live TV** show as nothing playing. The direction buttons still work there.
+- **Music, audiobooks, podcasts and live TV** show as nothing playing. The direction buttons still work there. When the screen has gone black during music, the first press only brings the picture back; Home and a search bring it back and are carried out.
 - **Volume** is offered only when Android lets the app set it. Many TVs with a soundbar do not.
 
 ### The controller
@@ -180,9 +180,12 @@ Nothing is stored for a TV that is away. A command for it is refused with 409 `t
 
 - **TV to TV:** `POST /api/v1/remote/devices/{id}/transfer` with `playback_id` and `to`, the other pairing. The server takes the position from the first TV's last report, starts the second, and stops the first only when the second plays. It checks again at that point that this phone may still control the first TV; if not, the first plays on. `"source_stopped":true` means the first TV itself has reported that it no longer plays this. It is `false` when the TV did not say so within three seconds or may no longer be controlled: it may still be playing, which the viewer should be told. If the second fails or does not answer, the first plays on. A TV that does not offer `stop` cannot be moved from (409 `not_supported`), so show no way to.
 - **This device to a TV:** send `open` with your own position. Stop only on 204, not on any other 2xx. If no TV is paired, say so and keep playing.
-- **A TV to this device:** start here at the TV's position. When it plays, send `stop` with the TV's `playback_id`.
+- **A TV to this device:** start here at the TV's position. When it plays, send `stop` with the TV's `playback_id`. Ask for the list of TVs first: the same `playback_id` must still play, and the position comes from that answer. If the viewer leaves before it plays here, send nothing. Of the refusals to `stop`, only `playback_ended` means that the TV is done. After `tv_offline` it may be playing on: say so.
+- **One move at a time.** The server checks the first TV before the second one starts, so two moves of one title sent together can both succeed. Offer no other move until the first has its answer.
 
-The web app does all three: **Move to…** on the remote, and **Play on TV** in its player and on a title's page.
+The web app and the phone app do all three: **Move to…** on the remote, and **Play on TV** in the player and on a title's page.
+
+In the phone app the remote is the TV button at the top of every screen. The phone's volume keys set the TV's volume while the remote is open, if the TV has a volume to set. With several TVs it stays on the first one shown until you choose another or that pairing ends. The code is typed: a phone's camera opens the QR code's address in the browser, and a pairing made there is the browser's, not the app's.
 
 One case is left to the viewer: when the second TV's answer is lost on the way, both play. A TV app that follows the rule about expired commands does not start late.
 

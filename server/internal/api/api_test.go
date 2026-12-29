@@ -921,7 +921,7 @@ func TestTerminateCutsAnOpenStream(t *testing.T) {
 	t.Parallel()
 	var g streamRegistry
 	ctx, cancel := context.WithCancel(context.Background())
-	g.add("s1", &cancel)
+	g.add("s1", &cancel, auth.Session{})
 	rd := ctxReader{ctx: ctx, rs: strings.NewReader("abcdef")}
 	buf := make([]byte, 2)
 	if n, err := rd.Read(buf); n != 2 || err != nil {

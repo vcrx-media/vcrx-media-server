@@ -125,10 +125,11 @@ class RemoteController(private val api: ServerApi, private val clock: () -> Long
      * TV resumes where its own profile left the title. To move playback from this
      * device, give its position and stop here only after this returns. [positionMs]
      * is asked when the title is sent, since what plays here goes on until then.
+     * With [justThis] the TV starts nothing by itself before or after it.
      */
-    suspend fun open(deviceId: Long, itemId: Long, positionMs: () -> Long? = { null }) {
+    suspend fun open(deviceId: Long, itemId: Long, justThis: Boolean = false, positionMs: () -> Long? = { null }) {
         learnTime()
-        val command = RemoteCommand(RemoteType.OPEN, newId(), time.now() + OPEN_MS, itemId = itemId, positionMs = positionMs())
+        val command = RemoteCommand(RemoteType.OPEN, newId(), time.now() + OPEN_MS, itemId = itemId, positionMs = positionMs(), justThis = true.takeIf { justThis })
         once(command.expiresAt, mustAnswer = true) { api.remoteCommand(deviceId, command, only = PLAYS) }
     }
 

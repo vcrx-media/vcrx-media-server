@@ -75,6 +75,11 @@ class RemoteReceiver(
         change.trySend(Unit)
     }
 
+    /** Another person or server: the phones of the last one are not theirs to see. */
+    fun forget() {
+        paired.value = emptyList()
+    }
+
     fun retryNow() = link.retryNow()
 
     suspend fun run() = coroutineScope {

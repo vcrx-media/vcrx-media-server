@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/pete-builds/vcrx-media-server/server/internal/auth"
 	"github.com/pete-builds/vcrx-media-server/server/internal/remux"
 	"net"
 	"net/http"
@@ -362,7 +363,7 @@ func TestStopEventCutsOpenStreams(t *testing.T) {
 	}
 	open := func(id string) context.Context {
 		ctx, cancel := context.WithCancel(context.Background())
-		f.srv.streams.add(id, &cancel)
+		f.srv.streams.add(id, &cancel, auth.Session{})
 		t.Cleanup(func() { f.srv.streams.remove(id, &cancel); cancel() })
 		return ctx
 	}

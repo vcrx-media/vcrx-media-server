@@ -137,6 +137,10 @@ Subtitles during playback: the captions or menu key, or the Subtitles button in 
 
 The settings for trailers and skip intro are stored already (`Preferences.trailers`, `Preferences.skipIntro`); their rows appear once `FeatureHooks.TRAILERS` and `FeatureHooks.SKIP_INTRO` are on.
 
+## What should we watch?
+
+The button on Home, below Continue Watching, opens it with focus on **Find something**, so one more press gives a few titles. The choices are below that button. Back leaves from anywhere on the page and lands on the button again; Back from a title's details lands on the pick it was opened from. The button is not there when the server is too old to have the feature. How titles are chosen: [RECOMMENDATIONS.md](../docs/RECOMMENDATIONS.md).
+
 ## Remote control
 
 | Where | Key | Does |
@@ -227,6 +231,7 @@ shared/src/               Kotlin this app and the phone app both compile (packag
   caps/                   the device probe, the MIME and profile to FFprobe name mapping, and the capabilities sent
   player/                 playback events, converted streams, skip markers, drawn-in subtitles
   music/                  the play queue, listens, and the rules of podcasts and books
+  picks/                  What should we watch?: the choices, the answer and what happens to it
   discovery/              finds servers on the local network (mDNS)
   dlna/                   DLNA client for Home network: SSDP, descriptions, Browse and DIDL-Lite, address rules
 ```

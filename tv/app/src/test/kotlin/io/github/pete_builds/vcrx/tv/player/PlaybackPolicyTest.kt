@@ -35,16 +35,6 @@ class PlaybackPolicyTest {
         }
     }
 
-    /** A pick for kids sent from a phone or a browser: the next episode is not on Up Next, nor behind Skip Credits. */
-    @Test
-    fun nothingFollowsATitleSentToPlayAlone() {
-        val second = Item(id = 8, kind = "episode", title = "Two")
-        val first = Item(id = 7, kind = "episode", title = "One", nextEpisode = second)
-        assertEquals(second, PlaybackPolicy.following(first, justThis = false))
-        assertNull(PlaybackPolicy.following(first, justThis = true))
-        assertNull(PlaybackPolicy.following(null, justThis = false))
-    }
-
     @Test
     fun nothingIsAskedWithoutASavedPosition() {
         for (mode in ResumeMode.entries) {
@@ -60,6 +50,16 @@ class PlaybackPolicyTest {
         assertNull(PlaybackPolicy.countdownSeconds(PlaybackPrefs(autoPlayNext = false, countdownSeconds = 30)))
         // A stored value from outside the offered range is kept sensible.
         assertEquals(3, PlaybackPolicy.countdownSeconds(PlaybackPrefs(countdownSeconds = 0)))
+    }
+
+    /** Picked for kids or for several people: with nothing to follow, the player closes at the end. */
+    @Test
+    fun nothingFollowsATitleThatPlaysAlone() {
+        val second = Item(id = 8, kind = "episode", title = "Two")
+        val first = Item(id = 7, kind = "episode", title = "One", nextEpisode = second)
+        assertEquals(second, PlaybackPolicy.following(first, alone = false))
+        assertNull(PlaybackPolicy.following(first, alone = true))
+        assertNull(PlaybackPolicy.following(null, alone = false))
     }
 
     @Test

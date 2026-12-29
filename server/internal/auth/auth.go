@@ -230,8 +230,9 @@ func (s *Store) SetPassword(ctx context.Context, userID int64, password string) 
 	if _, err := tx.ExecContext(ctx, `UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?`, hash, db.NowMs(), userID); err != nil {
 		return err
 	}
-	// A password change signs out every device.
-	if _, err := tx.ExecContext(ctx, `DELETE FROM auth_sessions WHERE user_id = ?`, userID); err != nil {
+	// A password change signs out every device. It is made by a command, so the
+	// server finds out about the playbacks this ends within a minute.
+	if _, err := endSignIns(ctx, tx, `user_id = ?`, userID, "This account's password was changed.", "password change"); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -346,7 +347,7 @@ func (s *Store) SignInDevice(ctx context.Context, userID, tokenID, expiresAt int
 		return "", Session{}, err
 	}
 	if expiresAt < sess.ExpiresAt {
-		if _, err := s.DB.ExecContext(ctx, `UPDATE auth_sessions SET expires_at = ? WHERE id = ?`, expiresAt, sess.ID); err != nil {
+		if _, err := s.DB.ExecContext(ctx, `UPDATE auth_sessions SET expires_at = ? WHERE token_hash = ?`, expiresAt, sess.Key[:]); err != nil {
 			return "", Session{}, err
 		}
 		sess.ExpiresAt = expiresAt
@@ -403,8 +404,8 @@ func (s *Store) Authenticate(ctx context.Context, token, ip string) (Session, er
 			exp = min(exp, found.tokenExpires)
 			_, _ = s.DB.ExecContext(ctx, `UPDATE device_tokens SET last_seen_at = ?, last_ip = ? WHERE id = ?`, now.UnixMilli(), ip, sess.TokenID)
 		}
-		_, _ = s.DB.ExecContext(ctx, `UPDATE auth_sessions SET last_seen_at = ?, expires_at = ?, ip = ? WHERE id = ?`,
-			now.UnixMilli(), exp, ip, sess.ID)
+		_, _ = s.DB.ExecContext(ctx, `UPDATE auth_sessions SET last_seen_at = ?, expires_at = ?, ip = ? WHERE token_hash = ?`,
+			now.UnixMilli(), exp, ip, sess.Key[:])
 		sess.ExpiresAt = exp
 	}
 	return sess, nil
@@ -467,9 +468,19 @@ func (s *Store) session(ctx context.Context, key SessionKey) (seen, error) {
 	return out, nil
 }
 
-func (s *Store) Logout(ctx context.Context, sessionID int64) error {
-	_, err := s.DB.ExecContext(ctx, `DELETE FROM auth_sessions WHERE id = ?`, sessionID)
-	return err
+// Logout ends a sign-in, found by its key as every write to one is: by now its
+// id may be another's. It returns the playbacks that ended with it.
+func (s *Store) Logout(ctx context.Context, session SessionKey) ([]string, error) {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	open, err := endSignIns(ctx, tx, `token_hash = ?`, session[:], "This device was signed out.", "sign-out")
+	if err != nil {
+		return nil, err
+	}
+	return open, tx.Commit()
 }
 
 // PurgeExpired deletes expired sessions.

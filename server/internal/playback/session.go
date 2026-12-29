@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/pete-builds/vcrx-media-server/server/internal/auth"
 	"github.com/pete-builds/vcrx-media-server/server/internal/catalog"
 	"github.com/pete-builds/vcrx-media-server/server/internal/loans"
 	"github.com/pete-builds/vcrx-media-server/server/internal/notify"
@@ -47,7 +48,7 @@ type Client struct {
 	UserID        int64
 	Username      string
 	IsAdmin       bool
-	AuthSessionID int64
+	SignIn        auth.SessionKey
 	DeviceID      string
 	DeviceName    string
 	DeviceModel   string
@@ -59,6 +60,19 @@ type Client struct {
 	// TokenID the invited device, so history can name it and revoke it.
 	PrincipalKind string
 	TokenID       int64
+}
+
+// Stored is the outcome of storing a playback, for a statement that finds the
+// sign-in by its key as it writes: the sign-in may have ended since the request
+// came in, and its row id be another's by now. auth.ErrInvalidToken if it has.
+func Stored(res sql.Result, err error) error {
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n > 0 {
+		return err
+	}
+	return auth.ErrInvalidToken
 }
 
 type StartRequest struct {
@@ -143,7 +157,7 @@ type Event struct {
 // Thresholds for watch state.
 const (
 	PlayedFraction  = 0.90
-	samePositionMs  = 1000 // a position that moved less than this was not played
+	SamePositionMs  = 1000 // a position that moved less than this was not played
 	MinResumeMs     = 10_000
 	StaleAfter      = 10 * time.Minute
 	DefaultInterval = 10 * time.Second
@@ -307,15 +321,15 @@ func (s *Service) Start(ctx context.Context, pol policy.Policy, c Client, req St
 	if refusal != nil {
 		endedAt = now
 	}
-	_, err = s.DB.ExecContext(ctx, `INSERT INTO playback_sessions (id, user_id, auth_session_id, item_id, version_id, username, item_title,
+	err = Stored(s.DB.ExecContext(ctx, `INSERT INTO playback_sessions (id, user_id, auth_session_id, item_id, version_id, username, item_title,
 			item_kind, version_summary, device_id, device_name, device_model, platform, client, client_version, ip, decision,
 			decision_reason, video_decision, audio_decision, bitrate, capabilities, state, start_position_ms, last_position_ms,
 			duration_ms, started_at, last_event_at, ended_at, principal_kind, token_id)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		id, c.UserID, nullID(c.AuthSessionID), req.ItemID, v.ID, c.Username, title, kind, summarize(v),
+		SELECT ?, ?, id, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM auth_sessions WHERE token_hash = ?`,
+		id, c.UserID, req.ItemID, v.ID, c.Username, title, kind, summarize(v),
 		c.DeviceID, c.DeviceName, c.DeviceModel, c.Platform, c.ClientName, c.ClientVersion, c.IP,
 		decision, reason, d.VideoDecision, d.AudioDecision, v.Bitrate, string(capsJSON), state, resume, resume,
-		v.DurationMs, now, now, endedAt, principalKind(c.PrincipalKind), nullID(c.TokenID))
+		v.DurationMs, now, now, endedAt, principalKind(c.PrincipalKind), nullID(c.TokenID), c.SignIn[:]))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -573,6 +587,12 @@ var validEvents = map[string]string{
 	"buffering": "buffering", "stop": "stopped", "error": "error",
 }
 
+// KnownEvent says whether RecordEvent takes events of this type.
+func KnownEvent(typ string) bool {
+	_, ok := validEvents[typ]
+	return ok
+}
+
 // RecordEvent appends an event, advances the session, and updates watch state. A
 // repeated stop is accepted quietly so clients can retry it safely.
 //
@@ -653,7 +673,7 @@ func (s *Service) RecordEvent(ctx context.Context, userID int64, sessionID strin
 		// nothing new, so it may not reopen a title finished while it was open
 		// (on another device, or marked by hand).
 		keepFinishedSince := int64(math.MaxInt64)
-		if max(ev.PositionMs-lastPos, lastPos-ev.PositionMs) < samePositionMs {
+		if max(ev.PositionMs-lastPos, lastPos-ev.PositionMs) < SamePositionMs {
 			keepFinishedSince = startedAt
 		}
 		if err := updateWatch(ctx, tx, userID, itemID.Int64, versionID, ev.PositionMs, duration, now, keepFinishedSince); err != nil {

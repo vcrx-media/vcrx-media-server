@@ -33,3 +33,61 @@ suspend fun <T> allPages(
     } while (items.isNotEmpty() && all.size < total && !enough(all))
     return all.distinctBy(id)
 }
+
+/**
+ * A long list a screen fills as it scrolls. The server pages by offset, so a title that
+ * a scan adds or removes above the end moves every later one. Each page therefore starts
+ * at the last item held: when something else stands there, the list has moved, and all
+ * that is held is read again, with the page that follows. A read that the list moves
+ * under starts over too, [PASSES] times at most, and then fails rather than hide a title.
+ * What a failed call leaves is the list as it was. One call at a time.
+ */
+class PagedList<T>(
+    private val id: (T) -> Long,
+    private val page: suspend (offset: Int) -> Pair<List<T>, Int>,
+) {
+    var items: List<T> = emptyList()
+        private set
+
+    /** Whether the last page has been read. */
+    var complete = false
+        private set
+
+    suspend fun loadMore() {
+        if (complete) return
+        val (more, end) = after(items) ?: return read(items.size + 1)
+        items = more
+        complete = end
+    }
+
+    /** Reads from the start until [count] items are held, or all there are. */
+    suspend fun read(count: Int) {
+        repeat(PASSES) {
+            var read = emptyList<T>()
+            do {
+                val (more, end) = after(read) ?: return@repeat
+                read = more
+                if (end || read.size >= count) {
+                    items = read
+                    complete = end
+                    return
+                }
+            } while (true)
+        }
+        throw ApiException.BadResponse("The list kept changing while it was read.")
+    }
+
+    /** [held] and the page that follows it, and whether that is the end; null when the list has moved. */
+    private suspend fun after(held: List<T>): Pair<List<T>, Boolean>? {
+        val last = held.lastOrNull()
+        val offset = if (last == null) 0 else held.size - 1
+        val (answer, total) = page(offset)
+        if (last != null && answer.firstOrNull()?.let(id) != id(last)) return null
+        val end = answer.size <= (if (last == null) 0 else 1) || offset + answer.size >= total
+        return (held + answer).distinctBy(id) to end
+    }
+
+    private companion object {
+        const val PASSES = 5
+    }
+}

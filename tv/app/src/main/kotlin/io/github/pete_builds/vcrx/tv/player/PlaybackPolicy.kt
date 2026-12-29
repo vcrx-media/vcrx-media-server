@@ -37,15 +37,16 @@ object PlaybackPolicy {
         else -> Start.Ask
     }
 
+    /**
+     * The episode that may follow this one: on Up next, or by Next Episode. None after a
+     * title that plays [alone] (see [io.github.pete_builds.vcrx.tv.ui.AppActions.alone]):
+     * at its end the player closes.
+     */
+    fun following(details: Item?, alone: Boolean): Item? = details?.takeIf { it.kind == "episode" && !alone }?.nextEpisode
+
     /** Seconds of Up Next countdown, or null for no countdown (the next episode waits for Play). */
     fun countdownSeconds(prefs: PlaybackPrefs): Int? =
         if (prefs.autoPlayNext) prefs.countdownSeconds.coerceIn(MIN_COUNTDOWN, MAX_COUNTDOWN) else null
-
-    /**
-     * The episode that may follow this one: on Up Next, from Skip Credits or by a phone's
-     * Next. None after a title sent as [justThis], which ends in the player closing.
-     */
-    fun following(details: Item?, justThis: Boolean): Item? = details?.takeIf { it.kind == "episode" && !justThis }?.nextEpisode
 
     fun skipBackMs(prefs: PlaybackPrefs): Long = prefs.skipBackSeconds.coerceIn(MIN_SKIP, MAX_SKIP) * 1_000L
 

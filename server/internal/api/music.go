@@ -60,7 +60,7 @@ func (s *Server) musicErr(w http.ResponseWriter, r *http.Request, err error) {
 		writeError(w, http.StatusNotFound, "not_found", "Not found.")
 		return
 	}
-	s.internal(w, r, err)
+	s.notFoundOr(w, r, err)
 }
 
 func (s *Server) musicArtists(w http.ResponseWriter, r *http.Request) {
@@ -215,7 +215,7 @@ func (s *Server) musicListen(w http.ResponseWriter, r *http.Request) {
 	}
 	ri := info(r)
 	sess := ri.Session
-	c := music.Client{UserID: sess.User.ID, Username: sess.User.Username, AuthSessionID: sess.ID, DeviceID: sess.Device.ID,
+	c := music.Client{UserID: sess.User.ID, Username: sess.User.Username, SignIn: sess.Key, DeviceID: sess.Device.ID,
 		DeviceName: sess.Device.Name, DeviceModel: sess.Device.Model, Platform: sess.Device.Platform, ClientName: sess.Device.Client,
 		ClientVersion: sess.Device.ClientVersion, IP: ri.IP}
 	out, refusal, err := s.Music.Player.Listen(r.Context(), ri.Policy, c, id, req.Capabilities)
@@ -338,8 +338,14 @@ func (s *Server) streamAudioFile(w http.ResponseWriter, r *http.Request, root, r
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 	if session != "" {
-		s.streams.add(session, &cancel)
+		if beforeStreamRegister != nil {
+			beforeStreamRegister(session)
+		}
+		s.streams.add(session, &cancel, info(r).Session)
 		defer s.streams.remove(session, &cancel)
+		if s.terminatedSinceCheck(w, r, session) {
+			return
+		}
 	} else {
 		// The same key as the file's own: one stream whichever way it plays.
 		defer s.streaming(r, fmt.Sprintf("%s %d", what, id))()

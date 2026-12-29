@@ -12,8 +12,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 /**
- * Search is the phone's one list that changes while it is on screen: Home and a
- * library load again from nothing. The next letter draws the titles it adds, and
+ * Search changes while it is on screen, where Home loads again from nothing (a library
+ * is in [LibraryModelTest]). The next letter draws the titles it adds, and
  * leaves the cards it keeps alone.
  */
 class BrowseRecompositionTest {

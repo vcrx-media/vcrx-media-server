@@ -18,16 +18,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.viewModelScope
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import io.github.pete_builds.vcrx.net.ApiException
-import io.github.pete_builds.vcrx.net.tvCode
-import io.github.pete_builds.vcrx.net.tvDropCode
+import io.github.pete_builds.vcrx.net.ServerApi
 import io.github.pete_builds.vcrx.net.tvRemovePhone
 import io.github.pete_builds.vcrx.remote.RemotePhone
 import io.github.pete_builds.vcrx.remote.TvCode
-import io.github.pete_builds.vcrx.tv.AppGraph
+import io.github.pete_builds.vcrx.tv.remote.TvRemote
 import io.github.pete_builds.vcrx.tv.ui.components.BrandDialog
 import io.github.pete_builds.vcrx.tv.ui.components.BrandRow
 import io.github.pete_builds.vcrx.tv.ui.components.Label
@@ -36,15 +36,17 @@ import io.github.pete_builds.vcrx.tv.ui.components.QrCode
 import io.github.pete_builds.vcrx.tv.ui.graphViewModel
 import io.github.pete_builds.vcrx.tv.ui.theme.Gray
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** Shows a pairing code for as long as the page is open and the server can reach this TV. */
-class PhoneRemoteViewModel(private val graph: AppGraph) : ViewModel() {
-    val remote = graph.phoneRemote
+class PhoneRemoteViewModel(val remote: TvRemote, private val api: ServerApi) : ViewModel() {
     var code by mutableStateOf<TvCode?>(null)
         private set
 
@@ -54,6 +56,13 @@ class PhoneRemoteViewModel(private val graph: AppGraph) : ViewModel() {
 
     /** The phone that [said] names as paired. */
     private var newest: Long? = null
+
+    /** The page is on screen. The app behind another one still has the page, and nobody there sees a code. */
+    private val shown = MutableStateFlow(false)
+
+    fun shows(page: Boolean) {
+        shown.value = page
+    }
 
     init {
         viewModelScope.launch {
@@ -66,9 +75,15 @@ class PhoneRemoteViewModel(private val graph: AppGraph) : ViewModel() {
         }
         // A restarted server has forgotten the code, so a connection made again asks for a new one.
         viewModelScope.launch {
-            remote.live.collectLatest { up ->
-                code = null
-                if (up) keepCode()
+            combine(remote.live, shown) { up, seen -> up && seen }.distinctUntilChanged().collectLatest { wanted ->
+                if (!wanted) return@collectLatest
+                try {
+                    keepCode()
+                } finally {
+                    // Also one that the server made and nobody has seen yet.
+                    code = null
+                    remote.dropCode()
+                }
             }
         }
     }
@@ -76,7 +91,7 @@ class PhoneRemoteViewModel(private val graph: AppGraph) : ViewModel() {
     private suspend fun keepCode() {
         while (true) {
             try {
-                val fresh = graph.api.tvCode()
+                val fresh = remote.newCode()
                 code = fresh
                 val before = remote.phones.value
                 val paired = withTimeoutOrNull((fresh.expiresIn - RENEW_S).coerceAtLeast(RENEW_S) * 1_000L) {
@@ -98,17 +113,12 @@ class PhoneRemoteViewModel(private val graph: AppGraph) : ViewModel() {
         newest = null
         viewModelScope.launch {
             said = try {
-                graph.api.tvRemovePhone(phone.id)
+                api.tvRemovePhone(phone.id)
                 "${phone.name} was removed."
             } catch (e: ApiException) {
                 e.message
             }
         }
-    }
-
-    override fun onCleared() {
-        if (code == null) return
-        graph.appScope.launch { try { graph.api.tvDropCode() } catch (_: ApiException) { } }
     }
 
     private companion object {
@@ -122,8 +132,11 @@ internal fun newlyPaired(before: List<RemotePhone>, now: List<RemotePhone>): Rem
     now.firstOrNull { phone -> before.none { it.id == phone.id && it.pairedAt == phone.pairedAt } }
 
 @Composable
-internal fun PhoneRemoteSettings() {
-    val vm = graphViewModel { PhoneRemoteViewModel(it) }
+internal fun PhoneRemoteSettings(vm: PhoneRemoteViewModel = graphViewModel { PhoneRemoteViewModel(it.phoneRemote, it.api) }) {
+    LifecycleStartEffect(vm) {
+        vm.shows(true)
+        onStopOrDispose { vm.shows(false) }
+    }
     val on by vm.remote.on.collectAsState()
     val phones by vm.remote.phones.collectAsState()
     var removing by remember { mutableStateOf<RemotePhone?>(null) }

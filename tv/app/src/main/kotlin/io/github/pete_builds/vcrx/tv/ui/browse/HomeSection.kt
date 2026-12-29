@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.runtime.Composable
@@ -26,6 +27,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -40,6 +42,10 @@ import androidx.tv.material3.MaterialTheme
 import io.github.pete_builds.vcrx.tv.AppGraph
 import io.github.pete_builds.vcrx.tv.graph
 import io.github.pete_builds.vcrx.net.ApiException
+import io.github.pete_builds.vcrx.net.picksOptions
+import io.github.pete_builds.vcrx.tv.ui.components.BrandButton
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Star
 import io.github.pete_builds.vcrx.net.HomeRow
 import io.github.pete_builds.vcrx.net.Item
 import io.github.pete_builds.vcrx.net.PeerTitle
@@ -51,7 +57,7 @@ import io.github.pete_builds.vcrx.tv.ui.friends.FriendsRow
 import io.github.pete_builds.vcrx.tv.settings.HomeLayout
 import io.github.pete_builds.vcrx.tv.ui.LocalAppActions
 import io.github.pete_builds.vcrx.tv.ui.components.CardShape
-import io.github.pete_builds.vcrx.tv.ui.components.EmptyView
+import io.github.pete_builds.vcrx.tv.ui.components.MessageView
 import io.github.pete_builds.vcrx.tv.ui.components.ItemCard
 import io.github.pete_builds.vcrx.tv.ui.components.SectionTitle
 import io.github.pete_builds.vcrx.tv.ui.components.LoadState
@@ -79,6 +85,21 @@ class HomeViewModel(private val graph: AppGraph) : ViewModel() {
     /** The friends' row; null until their servers have been asked, or with none to show. */
     var friends by mutableStateOf<PeersHome?>(null)
         private set
+
+    /** The server picks titles ("What should we watch?"); an older one does not, and Home has no way in. */
+    var picks by mutableStateOf(false)
+        private set
+
+    private fun loadPicks() {
+        viewModelScope.launch {
+            try {
+                graph.api.picksOptions()
+                picks = true
+            } catch (e: ApiException) {
+                if (e !is ApiException.Unreachable) picks = false
+            }
+        }
+    }
 
     /** The friend's title the hero shows, while its card has focus. */
     var friendHero by mutableStateOf<PeerTitle?>(null)
@@ -158,6 +179,7 @@ class HomeViewModel(private val graph: AppGraph) : ViewModel() {
     fun load(quiet: Boolean = false) {
         if (!quiet) shown.loading()
         loadFriends()
+        loadPicks()
         viewModelScope.launch {
             try {
                 val rows = HomeRows.toShow(graph.api.home())
@@ -191,16 +213,16 @@ fun HomeSection(focus: BrowseFocus, onRetry: () -> Unit) {
     LoadStateContent(vm.state, onRetry = { vm.load(); onRetry() }) { loaded ->
         val rows = remember(loaded, homePrefs.home) { HomeLayout.arrange(loaded, homePrefs.home) { it.id } }
         val friends = vm.friends
-        if (rows.isEmpty() && loaded.isNotEmpty() && friends == null) {
-            EmptyView("Every row is hidden", "Show them again in Settings, Home screen.")
-        } else if (rows.isEmpty() && friends == null) {
-            EmptyView(
-                "Nothing here yet",
-                "Add a library on the server and scan it, or ask the server admin to grant you one.",
-            )
+        if (rows.isEmpty() && friends == null) {
+            val actions = LocalAppActions.current
+            // The rows can be hidden, here or for everyone, and the library still be full.
+            val picks = ("What should we watch?" to actions::openPicks).takeIf { vm.picks }
+            if (loaded.isNotEmpty()) MessageView("Every row is hidden", "Show them again in Settings, Home screen.", primary = picks)
+            else MessageView("Nothing here yet", "Add a library on the server and scan it, or ask the server admin to grant you one.", primary = picks)
         } else {
             HomeContent(
                 rows, friends, focus,
+                picks = vm.picks,
                 hero = { vm.hero },
                 heroFeatured = { vm.heroFeatured },
                 friendHero = { vm.friendHero },
@@ -226,11 +248,12 @@ internal fun HomeContent(
     friendHero: () -> PeerTitle?,
     onFocused: (Item) -> Unit,
     onFriendFocused: (PeerTitle) -> Unit,
+    picks: Boolean = false,
 ) {
     val heroShown by remember(hero) { derivedStateOf { hero() != null } }
     Column(Modifier.fillMaxSize()) {
         HeroSlot(hero, heroFeatured, friendHero)
-        HomeRowList(rows, friends, focus, underHero = heroShown, onFocused, onFriendFocused, Modifier.weight(1f))
+        HomeRowList(rows, friends, focus, picks, underHero = heroShown, onFocused, onFriendFocused, Modifier.weight(1f))
     }
 }
 
@@ -247,12 +270,14 @@ internal fun HomeRowList(
     rows: List<HomeRow>,
     friends: PeersHome?,
     focus: BrowseFocus,
+    picks: Boolean,
     underHero: Boolean,
     onFocused: (Item) -> Unit,
     onFriendFocused: (PeerTitle) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val list = rememberLazyListState()
+    StartsOver(list, focus)
     val scope = rememberCoroutineScope()
     val rowScroll = LocalBringIntoViewSpec.current
     // The row with focus sits at the top of the list, right under the
@@ -267,8 +292,9 @@ internal fun HomeRowList(
             contentPadding = PaddingValues(top = if (underHero) 8.dp else 24.dp, bottom = 48.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
-            // The friends' row, when there is one, takes its place among the others.
-            val friendsAt = if (friends == null) -1 else Friends.rowPosition(rows.map { it.id })
+            // What should we watch? and the friends' row, when there are any, take their place among the others.
+            val extras = listOfNotNull(PICKS_ROW.takeIf { picks }, FRIENDS_ROW.takeIf { friends != null })
+            val extrasAt = Friends.rowPosition(rows.map { it.id })
             val snap = { at: Int -> Modifier.onFocusChanged { if (it.hasFocus) scope.launch { list.animateScrollToItem(at) } } }
             fun homeRows(from: Int, part: List<HomeRow>, shift: Int) {
                 itemsIndexed(part, key = { _, row -> row.id }) { i, row ->
@@ -281,19 +307,55 @@ internal fun HomeRowList(
                     )
                 }
             }
-            if (friends == null) {
-                homeRows(0, rows, 0)
-            } else {
-                homeRows(0, rows.take(friendsAt), 0)
-                item(key = FRIENDS_ROW) {
-                    FriendsRow(friends, focus, firstRow = friendsAt == 0, onFocused = onFriendFocused, rowScroll = rowScroll,
-                        modifier = snap(friendsAt))
+            homeRows(0, rows.take(extrasAt), 0)
+            extras.forEachIndexed { i, extra ->
+                val at = extrasAt + i
+                item(key = extra) {
+                    if (extra == PICKS_ROW) {
+                        PicksEntry(focus, first = at == 0, modifier = snap(at))
+                    } else if (friends != null) {
+                        FriendsRow(friends, focus, firstRow = at == 0, onFocused = onFriendFocused, rowScroll = rowScroll,
+                            modifier = snap(at))
+                    }
                 }
-                homeRows(friendsAt, rows.drop(friendsAt), 1)
             }
+            homeRows(extrasAt, rows.drop(extrasAt), extras.size)
         }
     }
 }
+
+/**
+ * Takes a list back to its start when its first card is to take focus: while it is
+ * scrolled away that card does not exist, so nothing would. Home pressed on a phone,
+ * or in the rail, comes here from anywhere on Home. It draws nothing again.
+ */
+@Composable
+internal fun StartsOver(list: LazyListState, focus: BrowseFocus) {
+    LaunchedEffect(list, focus) {
+        // In a job of its own: another scroll cancels this one, and must not end the watch.
+        snapshotFlow { focus.toContent && focus.restoreItemId == null }.collect { if (it) launch { list.scrollToItem(0) } }
+    }
+}
+
+/** The way in to "What should we watch?". */
+@Composable
+private fun PicksEntry(focus: BrowseFocus, first: Boolean, modifier: Modifier) {
+    val actions = LocalAppActions.current
+    BrandButton(
+        "What should we watch?",
+        onClick = {
+            focus.restoreItemId = PICKS_BUTTON
+            focus.restoreRowId = PICKS_ROW
+            actions.openPicks()
+        },
+        modifier = modifier.padding(start = 24.dp).then(itemFocus(focus, PICKS_BUTTON, first = first, rowId = PICKS_ROW)),
+        icon = Icons.Filled.Star,
+    )
+}
+
+/** The button's place in Home's focus rules; no title has this id. */
+private const val PICKS_BUTTON = -1L
+private const val PICKS_ROW = "picks"
 
 /** Home's list never scrolls to a focused card itself: each row scrolls the list to its own top as it takes focus. */
 @OptIn(ExperimentalFoundationApi::class)
@@ -335,8 +397,11 @@ internal fun HomeRowView(
 
 @Composable
 private fun HomeRowCards(row: HomeRow, focus: BrowseFocus, firstRow: Boolean, onFocused: (Item) -> Unit, actions: AppActions, shape: CardShape, modifier: Modifier) {
+    val state = rememberLazyListState()
+    if (firstRow) StartsOver(state, focus)
     LazyRow(
         modifier = modifier.focusRestorer(),
+        state = state,
         contentPadding = PaddingValues(horizontal = 24.dp),
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
@@ -381,7 +446,9 @@ fun itemFocus(focus: BrowseFocus, itemId: Long, first: Boolean, rowId: String? =
     LaunchedEffect(take) {
         // Not in the frame a click navigates away in (browseInFront).
         if (take && lifecycle.inFrontNow()) {
-            runCatching { requester.requestFocus() }
+            // The page and the row each send focus that comes in to the card they remember
+            // (focusRestorer). Once it is inside, the next request reaches this card.
+            repeat(3) { runCatching { requester.requestFocus() } }
             focus.toContent = false
             if (restoring) {
                 focus.restoreItemId = null

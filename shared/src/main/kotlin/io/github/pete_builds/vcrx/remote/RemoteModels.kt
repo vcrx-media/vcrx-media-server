@@ -67,6 +67,8 @@ data class RemotePlayback(
     val audio: List<RemoteTrack> = emptyList(),
     val subtitles: List<RemoteTrack> = emptyList(),
     val skip: String = "",
+    /** It plays alone, and stays so when it is moved here. */
+    @SerialName("just_this") val justThis: Boolean = false,
 ) {
     /** Where it is at [serverNow], from the TV's last report. */
     fun positionAt(serverNow: Long): Long? {

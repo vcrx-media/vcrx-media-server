@@ -4,7 +4,7 @@ Say as much or as little as you like about tonight, and VCRX offers a few titles
 
 The server chooses, so every app gets the same answer. The routes are under `/api/v1/picks` in the [API contract](../server/api/openapi.yaml); the code is `server/internal/catalog/picks*.go`.
 
-On the web, open it from the card on Home. **Find something** answers with whatever is chosen, and nothing needs to be. Each pick has Play, Details and **Not this**, which keeps the title out of your picks until you press Undo or take it back from Dismissed titles. **Show me others** never repeats a title until you start again. After a thousand titles it asks you to start again.
+Open it from Home on the web, the TV app or the phone app. An app hides it when the server is too old to have it. **Find something** answers with whatever is chosen, and nothing needs to be. Each pick has Play, Details and **Not this**, which keeps the title out of your picks until you press Undo or take it back from Dismissed titles. **Show me others** never repeats a title until you start again. After a thousand titles it asks you to start again.
 
 Coming back to the page finds the same picks. The server is asked about them first (`only` in `POST /picks`), by the rules as they are now: a title that somebody here may no longer see is gone, and Play goes on from where you stopped. If the server does not answer, no kept pick shows. If someone you included has stopped sharing, you choose again.
 
@@ -75,9 +75,11 @@ Invited devices, linked servers and accounts outside the household get picks fro
 
 ## What plays around a pick
 
-A trailer before a film, and the next episode after one, go by the rules of the person signed in. A pick for kids, for a family or for several people may have stricter rules than that. So the server marks those answers `restricted`, and then nothing starts by itself: no trailer or pre-roll comes before the pick, and after an episode the player says that the next one waits for you. You can still start it yourself.
+A trailer before a film, and the next episode after one, go by the rules of the person signed in. A pick for kids, for a family or for several people may have stricter rules than that. So the server marks those answers `restricted`, and then nothing starts by itself: no trailer or pre-roll comes before the pick, and after an episode the web player says that the next one waits for you. You can still start it yourself.
 
 The address of the player carries this (`just=1`), and so does the pick's own page, for the Play buttons on it. For a show that page also carries the episode that was picked (`episode=`), so Play there starts the episode that is open to everyone. The show's usual next episode goes by the rules of the person signed in alone. A title opened in another way, such as from Home, plays as usual.
+
+The TV app keeps to the rule too, for the pick and for its Details page, which opens on the picked episode of a show. After such a pick the TV's player closes and you are back where you started it, with no next episode offered. The phone app plays no trailers, and its player always closes at the end. **Play on TV**, from the web or the phone app, takes the rule to the TV ([REMOTE-CONTROL.md](REMOTE-CONTROL.md)).
 
 ## Speed
 

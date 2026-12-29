@@ -65,6 +65,16 @@ fun streamRefusal(status: Int, body: ByteArray?, json: Json): String {
 /** True for the server's 503 busy answer: it is converting as many streams as it allows. */
 fun isBusy(error: ApiException): Boolean = error is ApiException.Http && error.status == 503 && error.code == BUSY
 
+/**
+ * True when the server says that what was asked for is gone or no longer this viewer's,
+ * which it answers alike. Then a screen may not go on showing it, as it may when the
+ * server only failed to answer.
+ */
+val ApiException.gone: Boolean get() = this is ApiException.Http && (status == 404 || status == 403)
+
+/** Shown in place of a library that is [gone]. */
+const val LIBRARY_GONE = "This library is no longer available."
+
 /** The 401 code for a lent tape's device once the loan is over: "Be kind, rewind." */
 const val LOAN_ENDED = "loan_ended"
 
@@ -77,8 +87,8 @@ const val BUSY_MESSAGE =
 
 /**
  * What a request that broke off throws. A cancelled one ends as cancelled instead:
- * the read of a body goes on after the cancel, and its failure is not news to
- * whoever has asked for something else since. Every catch of an IOException in the
+ * the cancel closes the call, and the failure that follows is not news to whoever
+ * has asked for something else since. Every catch of an IOException in the
  * API client goes through here.
  */
 internal suspend fun unreachable(cause: IOException): ApiException.Unreachable {

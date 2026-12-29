@@ -22,6 +22,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/pete-builds/vcrx-media-server/server/internal/auth"
 	"github.com/pete-builds/vcrx-media-server/server/internal/invites"
 	"github.com/pete-builds/vcrx-media-server/server/internal/policy"
 )
@@ -178,7 +179,7 @@ func (s *Store) Lend(ctx context.Context, by string, req Request) (Loan, string,
 		return Loan{}, "", nil, err
 	}
 	id, _ := res.LastInsertId()
-	cut, err := endOpen(ctx, tx, `(item_id = ? OR extra_id IN (SELECT id FROM item_extras WHERE item_id = ?))`, []any{req.ItemID, req.ItemID},
+	cut, err := auth.EndPlaybacks(ctx, tx, `(item_id = ? OR extra_id IN (SELECT id FROM item_extras WHERE item_id = ?))`, []any{req.ItemID, req.ItemID},
 		now, OnLoanMessage(time.UnixMilli(sc.ExpiresAt)), "loan")
 	if err != nil {
 		return Loan{}, "", nil, err
@@ -229,7 +230,7 @@ func (s *Store) Return(ctx context.Context, id int64, by string) ([]string, erro
 		if _, err := tx.ExecContext(ctx, `DELETE FROM auth_sessions WHERE user_id = ?`, userID.Int64); err != nil {
 			return nil, err
 		}
-		if cut, err = endOpen(ctx, tx, `user_id = ?`, []any{userID.Int64}, now, RewindMessage(title), by); err != nil {
+		if cut, err = auth.EndPlaybacks(ctx, tx, `user_id = ?`, []any{userID.Int64}, now, RewindMessage(title), by); err != nil {
 			return nil, err
 		}
 	}
@@ -274,7 +275,7 @@ func (s *Store) SweepExpired(ctx context.Context) ([]string, error) {
 		if !d.user.Valid {
 			continue
 		}
-		ids, err := endOpen(ctx, tx, `user_id = ?`, []any{d.user.Int64}, now, RewindMessage(d.title), "expiry")
+		ids, err := auth.EndPlaybacks(ctx, tx, `user_id = ?`, []any{d.user.Int64}, now, RewindMessage(d.title), "expiry")
 		if err != nil {
 			return nil, err
 		}
@@ -409,39 +410,6 @@ func (s *Store) Get(ctx context.Context, id int64) (Loan, error) {
 		return Loan{}, ErrNotFound
 	}
 	return list[0], nil
-}
-
-// endOpen ends the open playback sessions matching where with a message for
-// the viewer, and returns their ids.
-func endOpen(ctx context.Context, tx *sql.Tx, where string, args []any, now int64, msg, by string) ([]string, error) {
-	ids, err := openSessions(ctx, tx, where, args)
-	if err != nil {
-		return nil, err
-	}
-	for _, id := range ids {
-		if _, err := tx.ExecContext(ctx, `UPDATE playback_sessions SET state = 'stopped', ended_at = ?, last_event_at = ?,
-			terminated_message = ?, terminated_by = ? WHERE id = ? AND ended_at IS NULL`, now, now, msg, nullStr(by), id); err != nil {
-			return nil, err
-		}
-	}
-	return ids, nil
-}
-
-func openSessions(ctx context.Context, tx *sql.Tx, where string, args []any) ([]string, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT id FROM playback_sessions WHERE ended_at IS NULL AND `+where, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		ids = append(ids, id)
-	}
-	return ids, rows.Err()
 }
 
 func nullStr(s string) any {
