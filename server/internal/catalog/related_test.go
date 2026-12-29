@@ -175,11 +175,13 @@ func TestRelatedFollowsTheCallersAccess(t *testing.T) {
 	}
 }
 
-// countedDB is f's database, counting the queries that rank by alikeCTE.
+// countedDB is f's database, counting its queries and those that rank by
+// alikeCTE.
 type countedDB struct {
 	driver   driver.Driver
 	dsn      string
 	rankings atomic.Int32
+	queries  atomic.Int32
 }
 
 func (d *countedDB) Connect(context.Context) (driver.Conn, error) {
@@ -198,6 +200,7 @@ type countedConn struct {
 }
 
 func (c countedConn) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
+	c.db.queries.Add(1)
 	if strings.Contains(query, alikeCTE) {
 		c.db.rankings.Add(1)
 	}

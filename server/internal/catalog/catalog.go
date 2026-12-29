@@ -27,6 +27,7 @@ type Catalog struct {
 
 	seasonCache seasonCache
 	playsCache  idCache
+	alikeCache  alikeCache
 }
 
 // each calls fn for every row and always closes rows.
