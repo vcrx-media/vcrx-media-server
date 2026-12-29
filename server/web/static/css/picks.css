@@ -65,10 +65,9 @@
   .pick-body .btn-primary { flex-basis: 100%; }
   /* The answer is one press away wherever the choices are scrolled to. */
   .pick-form .pick-go {
-    position: sticky; bottom: calc(var(--tabbar-h) + var(--safe-bottom)); z-index: 5; flex-wrap: nowrap;
+    position: sticky; bottom: calc(var(--music-bar-h) + var(--tabbar-h) + var(--safe-bottom)); z-index: 5; flex-wrap: nowrap;
     margin: 0 calc(-1 * var(--pad)); padding: var(--s-3) var(--pad); background: linear-gradient(0deg, #000 75%, transparent);
   }
-  body.has-music-bar .pick-form .pick-go { bottom: calc(var(--music-bar-h) + var(--tabbar-h) + var(--safe-bottom)); }
   .pick-form .pick-go .btn { flex: 1 1 0; padding: 0 var(--s-3); }
 }
 @media (pointer: coarse) {
