@@ -19,7 +19,7 @@ What VCRX lacks most is maturity rather than features. In this order:
 3. **Playback tests with real files** (item 18): Dolby Vision, 4K HDR and surround sound on a real TV.
 4. ~~An ARM image and a Linux installer (item 19)~~ (built; not yet published from a real tag).
 5. **Two or three installs by friends**, on their own machines, fixing whatever trips them up (item 20).
-6. **The next device** (Apple TV, iPhone, Roku or another), chosen by what those people use. If nobody asks, build none.
+6. **The next device: iPhone and iPad** (chosen 2026-12-29). A playback trial comes first; if it is not good enough, the work stops there. The plan and its costs are in [How the apps share code](adr/SHARED-CLIENT-ARCHITECTURE.md). Any device after that is chosen by what those people use.
 
 ## Asked for (Pete, 2026-11-30)
 

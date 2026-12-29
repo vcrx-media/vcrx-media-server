@@ -1,8 +1,16 @@
 # How the apps share code
 
-Status: accepted for now. Written 2026-12-29. Look at it again when a device that is not Android is chosen.
+Status: accepted on 2026-12-29.
 
-**Decision: keep the shared source folder. Do not move to Kotlin Multiplatform now.** Two Android apps gain nothing from it that they do not have already. When outside users ask for an Apple or desktop app, start with the small step at the end of this page.
+**Decision.** iPhone and iPad were chosen on 2026-12-29 as the next devices.
+
+1. First a playback trial, in a small app of its own. If playback is not good enough, the work stops there.
+2. If it is, the logic with no Android in it becomes a Kotlin Multiplatform module (option C). Both Android apps and the new app use it.
+3. The screens are native: SwiftUI on iPhone and iPad, Compose on Android. Compose Multiplatform for the screens (option D) stays a no.
+
+Until the trial says go, the two Android apps keep the shared source folder (option A).
+
+The owner made this choice. It does not come from requests: this repo records none for an Apple app yet, and an earlier version of this page said to wait for them. The costs below have not changed.
 
 ## Where the code is today
 
@@ -69,7 +77,7 @@ The shared code becomes a multiplatform module. Screens stay native: Compose on 
 - With Android Gradle Plugin 9, which both apps use, a multiplatform module needs [its own plugin and an app module apart from it](https://kotlinlang.org/docs/multiplatform/multiplatform-project-agp-9-migration.html). That plugin has [one build variant, tests off until turned on, and keep rules that are not published until asked for](https://developer.android.com/kotlin/multiplatform/plugin).
 - The parts that differ most between devices, the player and the screens, are not shared.
 
-**Cost.** Medium to large, and it touches every request both apps make. All of it is risk for the two apps that exist, and none of it helps them.
+**Cost.** Medium for the rules and models. Large with the network client, which touches every request both apps make. All of it is risk for the two apps that exist, and none of it helps them.
 
 ### D. Compose Multiplatform for the screens too
 
@@ -81,7 +89,7 @@ The shared code becomes a multiplatform module. Screens stay native: Compose on 
 - The TV app is built on Compose for TV, a library [for Android TV](https://developer.android.com/training/tv/playback/compose). Google says the mobile Material library is "not optimized" for a TV remote, and advises against mixing the two. The TV and phone screens would stay apart even on Android.
 - The video itself is still native on each platform.
 
-**Cost.** Large: all of C, and the phone's screens. Not worth it for one more device.
+**Cost.** Large: all of C, and the phone's screens. Not worth it for iPhone and iPad.
 
 ## What the main dependencies mean
 
@@ -111,28 +119,36 @@ A desktop app would only be worth it for files the browser cannot play, such as 
 
 Today shared tests run on the computer's own Java, twice, and need no device. In a multiplatform module they would run again on each platform, and the Apple ones need a Mac in CI. No option removes the need to try playback on real devices.
 
-## Why not now
+## Why this way
 
-1. The [backlog](../BACKLOG.md) says the next device is "chosen by what those people use. If nobody asks, build none." This repo records no such request yet.
-2. Both apps are Android. What C adds over A is other platforms.
-3. The shared code is ready to be moved later. It has no copies, and 27 files name no platform class.
-4. If the next device is a Roku, or a better web app, none of this Kotlin would be used.
+1. **The trial comes first** because the player is the part that cannot be shared, and the part most likely to fail. It costs little and touches neither Android app.
+2. **The logic is worth sharing with a third app.** The API client, its models and the rules for playback, books and podcasts would otherwise be written again in Swift, and then every fix made twice.
+3. **The screens are not.** An iPhone app should look and move like one. Sharing screens would bring the phone's Compose code into it and still leave the player, downloads and background audio to write natively.
+4. **The shared code is ready to be moved.** It has no copies, and 27 files name no platform class.
 
-## The steps, when a device is chosen
+What it costs, plainly:
 
-Each step is useful alone, and each can be the last.
+- The two Android apps gain nothing from it, and carry the risk of the move. So a move changes no behaviour, and is tested on real devices before it merges.
+- There will be a third app to build, test and keep up to date, in a second language.
+- Building it needs a Mac with Xcode. CI can use GitHub's macOS machines, which are [free for a public repo](https://docs.github.com/en/actions/reference/runners/github-hosted-runners).
+- Giving it to anyone else needs a paid Apple membership. The server and the Android apps would still need no account anywhere.
+- If the trial fails, or nobody uses the app, the module is work the Android apps did not need.
 
-1. **Now, at no cost.** Put new rules in `shared/` as plain Kotlin that takes values and returns values, as `SkipMarkers` does. Keep Android and OkHttp at the edges.
-2. **When an Apple or desktop app is chosen.** First try playback alone, in a small throwaway app: one film, one converted film, subtitles, a seek. If that is not good, stop. No shared code will save it.
-3. Make a multiplatform module of the 27 files, with Android and the new platform as targets. Both Android apps use it. Check: the same tests pass, and the minified builds keep every serializer.
+## The steps
+
+Each step can be the last.
+
+1. **Always.** Put new rules in `shared/` as plain Kotlin that takes values and returns values, as `SkipMarkers` does. Keep Android and OkHttp at the edges.
+2. **Now.** Try playback alone, in a small app on iPhone and iPad: one film, one converted film, subtitles, a seek. If that is not good, stop. No shared code will save it.
+3. Make a multiplatform module of the files that name no platform, for Android, iPhone and iPad, and the simulator. Both Android apps use it. Check: the same tests pass, and the minified builds keep every serializer. It is prepared next to the trial, and merges only after the trial says go and both Android apps have run on real devices.
 4. Put an interface in front of the network client. Android stays on OkHttp. Prove that the requests are the same with `ServerApiRequestsTest` and the contract test.
-5. Add the new platform's token store and its probe.
-6. Build its screens natively. Think about shared screens only if a second new platform follows.
+5. Add the token store (Keychain) and the probe for iPhone and iPad.
+6. Build the screens in SwiftUI.
 
-**What would change this decision:** several outside users ask for the same Apple or desktop device, somebody can test on it every week, and the playback trial in step 2 works.
+**What would change this decision:** the trial shows that playback is not good enough, or nobody can test on an iPhone and an iPad every week.
 
 ## Not known
 
-- Nothing was compiled for another platform. The counts are from a text search.
+- Nothing on this page was compiled for another platform. The counts are from a text search. Some of the 27 files use a type from a file that does name a platform, so the module will hold fewer.
 - Sizes of work are judgements, not measurements.
 - The linked pages were read on 2026-12-29. Check them again before starting.

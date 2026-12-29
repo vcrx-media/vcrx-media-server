@@ -1,6 +1,6 @@
 # The apps, brought up to date
 
-What changed in the phone and TV apps in the work that began in December 2026, for people who work on the code. How the apps share code, and why they are not multiplatform, is in [How the apps share code](adr/SHARED-CLIENT-ARCHITECTURE.md).
+What changed in the phone and TV apps in the work that began in December 2026, for people who work on the code. What comes next for shared code, with iPhone and iPad in mind, is in [How the apps share code](adr/SHARED-CLIENT-ARCHITECTURE.md). "What should we watch?" has [a page of its own](RECOMMENDATIONS.md).
 
 ## One copy of what both apps need
 
