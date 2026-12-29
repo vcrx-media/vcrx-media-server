@@ -390,6 +390,10 @@ export async function guideChecks({ s, base, evaluate, press, fail, net, onEvent
     await press("Enter", "Enter", 13, "\r");
     now = await look(`group() === "All channels"`);
     expect("after the last one the page shows every channel", now.lines === CHANNELS && now.groups === "All channels,Odd,Even" && now.focus === "Sample 3 in Favorites", now);
+    expect("and its address no longer says Favorites", now.hash === "#/live", now.hash);
+    await sleep(300);
+    now = await open("/live?group=favourites", `lines().length === ${CHANNELS} && star(1)`);
+    expect("nor does it when the page opens on a group that is gone", now.group === "All channels" && now.hash === "#/live", now);
 
     // A server that refuses: the star turns back and the page says so. A slow
     // one: presses made while it answers end in one more write, the newest.
@@ -415,6 +419,55 @@ export async function guideChecks({ s, base, evaluate, press, fail, net, onEvent
     expect("then only the newest", sent.join() === "PUT,DELETE" && now.one === "false", { sent, now });
     await net.stopIntercepting();
 
+    // Two presses, the second while the first is on its way: when writes fail, the star
+    // goes back to what the server last confirmed, not to the press before.
+    const twoPresses = async (n, answers) => {
+      let release = null, count = 0;
+      await net.intercept("*/favourite", "Request", (p) => {
+        const answer = answers[count++] ? () => net.fulfill(p, 204, null) : () => net.fulfill(p, 500, { error: "internal", message: "Not now." });
+        return count === 1 ? new Promise((r) => { release = () => r(answer()); }) : answer();
+      });
+      await click(star(n));
+      for (let i = 0; i < 40 && !release; i++) await sleep(50);
+      await click(star(n));
+      release?.();
+      for (let i = 0; i < 40 && count < 2; i++) await sleep(50);
+      await sleep(300);
+      await net.stopIntercepting();
+      return [count, await evaluate(`return ${star(n)}.getAttribute("aria-pressed");`)].join();
+    };
+    const id = async (n) => (await api("GET", "/live/channels")).channels.find((c) => c.name === `Sample ${n}`).id;
+    let after = await twoPresses(1, [false, false]);
+    expect("on and off, both refused: still off", after === "2,false", after);
+    after = await twoPresses(4, [true, false]);
+    expect("on stored, off refused: on", after === "2,true", after);
+    await api("PUT", `/live/channels/${await id(1)}/favourite`);
+    await open("/live", `on(1) === "true"`);
+    after = await twoPresses(1, [false, false]);
+    expect("off and on, both refused: still a favorite", after === "2,true", after);
+
+    // Favorites in the guide, scrolled away from the marker: a click on a star leaves the grid where it is.
+    const many = (await api("GET", "/live/channels")).channels.slice(0, 40);
+    for (const c of many) await api("PUT", `/live/channels/${c.id}/favourite`);
+    await open("/live/guide?group=favourites", `group() === "Favorites" && document.querySelector(".guide-cell.programme")`);
+    const kept = await evaluate(`const sleep = (ms) => new Promise((r) => setTimeout(r, ms)), g = document.querySelector(".guide-grid");
+      const where = () => [Math.round(g.scrollTop), Math.round(g.scrollLeft)];
+      g.scrollTop = 520; g.scrollLeft = 630;
+      await sleep(400);
+      const before = where(), box = g.getBoundingClientRect();
+      const el = [...document.querySelectorAll(".live-star")].find((e) => e.getBoundingClientRect().top > box.top + 120);
+      const id = el.dataset.channel;
+      el.click();
+      await sleep(400);
+      return { before, after: where(), gone: !document.querySelector('.live-star[data-channel="' + id + '"]') };`);
+    expect("a star far from the marker does not move the grid", kept.gone && kept.before[0] > 0 && kept.before[1] > 0 && String(kept.before) === String(kept.after), kept);
+    await evaluate(`document.querySelector(".guide-grid").focus();`);
+    await press("f", "KeyF", 70, "f");
+    await sleep(400);
+    const shown = await evaluate(`const g = document.querySelector(".guide-grid"); return [g.scrollTop, g.scrollLeft];`);
+    expect("F goes back to the marker, which it acts on", String(shown) === "0,0", shown);
+    for (const c of many) await api("DELETE", `/live/channels/${c.id}/favourite`);
+
     // The guide: F, and a click on the star.
     now = await open("/live/guide", `document.querySelector(".guide-cell.programme") && star(1)`);
     await press("f", "KeyF", 70, "f");
@@ -435,6 +488,9 @@ export async function guideChecks({ s, base, evaluate, press, fail, net, onEvent
     await press("f", "KeyF", 70, "f");
     now = await look(`group() === "All channels"`);
     expect("after the last one the guide shows every channel", now.lines > 5 && now.focus === "Guide", now);
+    await press("Enter", "Enter", 13, "\r");
+    now = await look(`location.hash.startsWith("#/live/") && !location.hash.startsWith("#/live/guide")`);
+    expect("and a channel opened then leads back to every channel", /^#\/live\/\d+\?guide=all$/.test(now.hash), now.hash);
 
     // A phone, as a kid's profile: its own list, and nothing wider than the screen.
     await api("PUT", `/live/channels/${(await api("GET", "/live/channels")).channels.find((c) => c.name === "Sample 2").id}/favourite`);

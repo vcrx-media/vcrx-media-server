@@ -40,7 +40,8 @@ export class Favourites {
   }
 
   // toggle turns the star at once and tells the server: one write per channel at
-  // a time, and presses made meanwhile fold into the newest.
+  // a time, and presses made meanwhile fold into the newest. When that one fails,
+  // the star goes back to what the server confirmed last.
   async toggle(c) {
     if (!this.known) return;
     const on = !this.has(c.id);
@@ -50,16 +51,18 @@ export class Favourites {
     this.put(c.id, on);
     toast(on ? `${c.name} is in Favorites.` : `${c.name} is no longer in Favorites.`);
     if (busy) return;
+    let stored = !on;
     for (;;) {
       const want = this.wanted.get(c.id);
       let failed = null;
       try {
         await api(`/live/channels/${c.id}/favourite`, { method: want ? "PUT" : "DELETE" });
+        stored = want;
       } catch (e) { failed = e; }
       if (this.wanted.get(c.id) !== want) continue;
       this.wanted.delete(c.id);
-      if (failed) {
-        this.put(c.id, !want);
+      if (failed && stored !== want) {
+        this.put(c.id, stored);
         toast(`${c.name} could not be ${want ? "added to" : "taken off"} Favorites. ${failed.message || ""}`.trim());
       }
       return;

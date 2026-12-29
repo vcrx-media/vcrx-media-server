@@ -244,6 +244,13 @@ export async function guideView({ params }) {
     else if (top + size.row > grid.scrollTop + grid.clientHeight - size.head) grid.scrollTop = top + size.row - (grid.clientHeight - size.head);
   }
 
+  // inSight says whether the cursor is on the screen, where reveal has nothing to do.
+  function inSight() {
+    const v = view();
+    const top = cursor.row * size.row - grid.scrollTop;
+    return cursor.at >= v && cursor.at < v + span() && top >= -1 && top + size.row <= grid.clientHeight - size.head + 1;
+  }
+
   // jump goes a day on or back, or to now, from the cursor or from what is on
   // screen when it has been scrolled away.
   function jump(key) {
@@ -267,7 +274,9 @@ export async function guideView({ params }) {
 
   // turned: a star was pressed, or put back. The groups change, and in Favorites
   // so do the rows: the cursor stays on its channel, or takes the next one's row.
+  // Scrolled away from it, the grid stays where it is.
   function turned() {
+    const seen = inSight();
     const same = group.channels[cursor.row].id;
     const was = group;
     groups = groupsOf(all, favourites.ids, recent);
@@ -278,7 +287,7 @@ export async function guideView({ params }) {
       const row = group.channels.findIndex((c) => c.id === same);
       cursor = settle({ ...cursor, row: row < 0 ? cursor.row : row }, group.channels.length, now);
       layOut();
-      reveal();
+      if (seen) reveal();
       rest();
     }
     draw();
@@ -333,7 +342,10 @@ export async function guideView({ params }) {
     if (e.shiftKey && key) key = { left: "dayback", right: "dayforward" }[key];
     if (e.key === "Escape") location.hash = "/live";
     else if (e.key === "f" || e.key === "F") {
-      if (!e.repeat) favourites.toggle(group.channels[cursor.row]);
+      if (!e.repeat) {
+        reveal(); // the channel it acts on
+        favourites.toggle(group.channels[cursor.row]);
+      }
     } else if (e.key === "Enter" || e.key === " ") {
       if (!e.repeat) act(group.channels[cursor.row], focused(cursor, now, line));
     } else if (!key) return;

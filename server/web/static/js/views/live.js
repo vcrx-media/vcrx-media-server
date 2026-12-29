@@ -38,6 +38,7 @@ function channelRow(c, now) {
 }
 
 export async function liveView({ params }) {
+  let address = location.hash;
   const favourites = new Favourites(turned);
   const [data, recent] = await Promise.all([api("/live/channels"), recentIds(), favourites.load()]);
   let channels = data.channels || [];
@@ -53,8 +54,6 @@ export async function liveView({ params }) {
   const count = h("span", { class: "count" });
   const bar = groupBar((g) => {
     group = g;
-    // Kept in the address, so Back from a channel returns to the group.
-    history.replaceState(history.state, "", "#" + listHref(g.id));
     show();
   }, (key) => {
     const first = list.querySelector("a");
@@ -73,6 +72,9 @@ export async function liveView({ params }) {
   function show() {
     groups = groupsOf(channels, favourites.ids, recent);
     group = groups.find((g) => g.id === group.id) || groups[0];
+    // Kept in the address, so Back from a channel returns to the group; but not in another page's.
+    const now = "#" + listHref(group.id);
+    if (now !== address && location.hash === address) history.replaceState(history.state, "", address = now);
     bar.draw(groups, group);
     const q = filter.value.trim().toLowerCase();
     shown = group.channels.filter((c) => !q || line(c).firstChild.dataset.name.includes(q));
