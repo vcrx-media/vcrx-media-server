@@ -124,8 +124,8 @@ class AppGraph(private val context: Context) {
     val cast: CastPlayer by lazy {
         CastPlayer(
             appScope,
-            connect = { device, session ->
-                if (session == null) CastConnection.open(device, clock = SystemClock::elapsedRealtime) else CastConnection.rejoin(device, session, SystemClock::elapsedRealtime)
+            connect = { device, left ->
+                if (left == null) CastConnection.open(device, clock = SystemClock::elapsedRealtime) else CastConnection.rejoin(device, left, SystemClock::elapsedRealtime)
             },
             open = { item, model, fromMs -> CastStart.of(api, CastStart.serverFor(settings.serverUrl), item, model, fromMs) },
             nextOf = { itemId -> api.item(itemId).nextEpisode },
