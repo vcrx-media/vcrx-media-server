@@ -197,6 +197,57 @@ class RemoteControllerTest {
         assertEquals(1, server.commands().size)
     }
 
+    /** The screen went away while it was being sent, and the server may have it. */
+    @Test
+    fun aPressSentAgainByTheScreenIsStillTheSameOne() = runBlocking {
+        val arrived = CountDownLatch(1)
+        val gone = CountDownLatch(1)
+        server.answer = {
+            if (server.calls.size == 1) {
+                arrived.countDown()
+                gone.await(10, TimeUnit.SECONDS)
+                202 to ""
+            } else {
+                duplicate
+            }
+        }
+        val press = remote.pressed(RemoteCommand(RemoteType.SEEK_BY, playbackId = "p1", offsetMs = 30_000))
+        val first = scope.launch { remote.send(4, press) }
+        assertTrue(arrived.await(10, TimeUnit.SECONDS))
+        first.cancel()
+        first.join()
+        gone.countDown()
+        remote.send(4, press)
+        assertEquals(2, server.commands().size)
+        assertEquals("the server can tell that it has it", 1, server.commands().map { it.id }.toSet().size)
+    }
+
+    @Test
+    fun aPressThatIsTooOldAsksNothingOfTheServer() = runBlocking {
+        var asked = 0
+        server.devices = { playing.also { asked++ } }
+        val late = remote.pressed(RemoteCommand(RemoteType.KEY, key = "up"))
+        now += 5_000
+        remote.send(4, late)
+        assertEquals(0, asked)
+    }
+
+    /** The server says nothing more while nothing changes, so an old list would stay. */
+    @Test
+    fun anAnswerOvertakenByTheStreamDoesNotPutTheOldListBack() = runBlocking {
+        val job = scope.launch { remote.run() }
+        val stream = server.stream()
+        server.devices = {
+            stream.event("devices", playing.replace("Den TV", "Attic TV"))
+            val late = System.nanoTime() + 10_000_000_000
+            while (remote.devices.value.isEmpty() && System.nanoTime() < late) Thread.sleep(5)
+            playing
+        }
+        assertEquals("Attic TV", remote.refresh().single().name)
+        assertEquals("Attic TV", remote.devices.value.single().name)
+        job.cancel()
+    }
+
     /** A move ends with a stop, and without one both would play. */
     @Test
     fun onlyATvThatCanStopCanBeMovedFrom() {
