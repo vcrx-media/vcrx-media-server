@@ -20,6 +20,8 @@ import kotlinx.coroutines.withContext
  */
 class UpdateDownload(
     private val api: ServerApi,
+    /** "tv" or "phone". */
+    private val platform: String,
     private val dir: File,
     private val freeBytes: () -> Long = { dir.usableSpace },
     private val open: (File) -> OutputStream = { it.outputStream() },
@@ -39,7 +41,7 @@ class UpdateDownload(
         try {
             val sha = MessageDigest.getInstance("SHA-256")
             saving { open(target) }.use { out ->
-                api.appFile(file) { source ->
+                api.appFile(platform, file) { source ->
                     val chunk = ByteArray(64 * 1024)
                     while (true) {
                         coroutineContext.ensureActive()

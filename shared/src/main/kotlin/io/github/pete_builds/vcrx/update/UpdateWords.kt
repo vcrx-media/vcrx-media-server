@@ -26,6 +26,12 @@ fun updateHeadline(answer: UpdateAnswer): String = when (answer) {
     }
 }
 
+/** What a settings page that has other things on it says: nothing about a version the person put off or skipped. */
+fun updateAnnouncement(answer: UpdateAnswer): String? {
+    val offer = (answer as? UpdateAnswer.Known)?.state as? UpdateState.Available
+    return if (offer?.notify == false) null else updateHeadline(answer)
+}
+
 /** Shown when [UpdateAnswer.Known.serverTooNew]. */
 const val SERVER_TOO_NEW = "Your server is newer than this app supports, so some things may not work until the app is updated."
 
@@ -40,7 +46,8 @@ fun stepText(step: InstallStep, byHand: Boolean): String? = when (step) {
     InstallStep.Idle -> null
     InstallStep.NeedsPermission -> if (byHand) PERMISSION_BY_HAND else PERMISSION_NEEDED
     is InstallStep.Downloading -> "Downloading, ${if (step.size > 0) step.received * 100 / step.size else 0}%"
-    InstallStep.Handed -> "Android asks you to confirm. The app closes when the update is installed: open it again."
+    InstallStep.Preparing -> "Checking the update and passing it to Android"
+    InstallStep.Handed -> "Android asks you to confirm. The app closes when the update is installed: open it again. If you see no question, press Cancel and try again."
     is InstallStep.Stopped -> step.message
 }
 

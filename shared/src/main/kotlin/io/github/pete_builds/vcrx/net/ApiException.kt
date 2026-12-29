@@ -33,6 +33,7 @@ fun httpError(status: Int, body: String?, json: Json): ApiException {
 }
 
 private fun defaultMessage(status: Int): String = when (status) {
+    in 300..399 -> "The server pointed to another address, which this app does not follow. Check the server's address."
     401 -> "Please sign in again."
     403 -> "You do not have access to this."
     404 -> "Not found on the server."

@@ -25,16 +25,21 @@ data class AppFile(
     val sha256: String,
     /** The release notes: text from the internet, shown as plain text only. */
     val notes: String = "",
-    val url: String,
 )
 
 /** The update for [platform], "tv" or "phone". Null from a server too old to offer any. */
 suspend fun ServerApi.appUpdate(platform: String): AppUpdate? = try {
-    get("/api/v1/app-update?platform=$platform", AppUpdate.serializer())
+    staying.get("/api/v1/app-update?platform=$platform", AppUpdate.serializer())
 } catch (e: ApiException.Http) {
     if (e.status == 404) null else throw e
 }
 
-/** Hands [file]'s bytes to [read] as they arrive. */
-internal suspend fun <T> ServerApi.appFile(file: AppFile, read: suspend (BufferedSource) -> T): T =
-    stream(Request.Builder().url(url(file.url)).build(), read)
+/**
+ * Hands the bytes of [platform]'s [file] to [read] as they arrive. The address is
+ * made here and not taken from the server's answer, which could name another host.
+ */
+internal suspend fun <T> ServerApi.appFile(platform: String, file: AppFile, read: suspend (BufferedSource) -> T): T {
+    val url = url("/api/v1/app-update/file").newBuilder()
+        .addQueryParameter("platform", platform).addQueryParameter("sha256", file.sha256).build()
+    return staying.stream(Request.Builder().url(url).build(), read)
+}

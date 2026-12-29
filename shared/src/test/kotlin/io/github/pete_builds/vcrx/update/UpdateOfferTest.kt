@@ -9,7 +9,7 @@ import org.junit.Test
 
 class UpdateOfferTest {
     private val now = 1_800_000_000_000
-    private val file = AppFile("0.6.0", 10, "00", url = "/api/v1/app-update/file")
+    private val file = AppFile("0.6.0", 10, "00")
     private val answer = AppUpdate("0.6.0", 1, checksOn = true, lastChecked = 5, app = file)
 
     private fun notifies(choices: UpdateChoices, at: Long = now) =

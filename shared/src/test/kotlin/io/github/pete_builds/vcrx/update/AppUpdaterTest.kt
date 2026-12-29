@@ -11,7 +11,7 @@ import java.io.OutputStream
 import java.security.MessageDigest
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -32,7 +32,7 @@ class AppUpdaterTest {
     val folder = TemporaryFolder()
 
     private val apk = ByteArray(5_000) { it.toByte() }
-    private val file = AppFile("0.6.0", apk.size.toLong(), MessageDigest.getInstance("SHA-256").digest(apk).toHex(), url = "/api/v1/app-update/file")
+    private val file = AppFile("0.6.0", apk.size.toLong(), MessageDigest.getInstance("SHA-256").digest(apk).toHex())
 
     private class FakeInstaller : Installer {
         val running = PackageFacts("org.example.app", 40, setOf("aa"))
@@ -40,15 +40,39 @@ class AppUpdaterTest {
         var allowed = true
         val playing = ArrayDeque<Boolean>()
         val installed = mutableListOf<ByteArray>()
-        var answer: suspend () -> String? = { null }
+        /** What Android replies once the update is committed. */
+        var android: (reply: (InstallReply) -> Unit) -> Unit = { it(InstallReply.Ended(PackageInstaller.STATUS_SUCCESS, null)) }
+        var copying: () -> Unit = {}
+        var refuses: RuntimeException? = null
+        var opened = 0
+        var closed = 0
+        var readOn: Thread? = null
+        /** The files left beside the app when Android was asked. */
+        var staged: Int? = null
+        var dir: File? = null
 
         override fun running() = running
-        override fun read(file: File) = inFile
+        override fun read(file: File) = inFile.also { readOn = Thread.currentThread() }
         override fun allowed() = allowed
         override fun playing() = playing.removeFirstOrNull() ?: false
-        override suspend fun install(file: File): String? {
-            installed += file.readBytes()
-            return answer()
+        override fun open(size: Long): InstallSession {
+            refuses?.let { throw it }
+            opened++
+            return object : InstallSession {
+                override fun copy(file: File) {
+                    copying()
+                    installed += file.readBytes()
+                }
+
+                override fun commit(reply: (InstallReply) -> Unit) {
+                    staged = dir?.listFiles()?.size
+                    android(reply)
+                }
+
+                override fun close() {
+                    closed++
+                }
+            }
         }
     }
 
@@ -61,12 +85,18 @@ class AppUpdaterTest {
     /** Set, the server sends nothing until it completes, or fails when it completes with an error. */
     private var hold: CompletableDeferred<Unit>? = null
     private val asked = CompletableDeferred<Unit>()
+
+    /** Called with the host of each request, on its thread, before it is answered. */
+    private var holdAnswer: ((String) -> Unit)? = null
+    private var server = "http://192.168.1.20:3750"
     private var disk: (File) -> OutputStream = { it.outputStream() }
     private var body = """{"server_version": "0.6.0", "api_version": 1, "checks_on": true, "last_checked": 5,
-        "app": {"version": "0.6.0", "size": 1, "sha256": "00", "notes": "", "url": "/x"}}"""
+        "app": {"version": "0.6.0", "size": 1, "sha256": "00", "notes": ""}}"""
 
     private fun updater(scope: CoroutineScope): AppUpdater {
+        installer.dir = dir
         val client = OkHttpClient.Builder().addInterceptor { chain ->
+            holdAnswer?.invoke(chain.request().url.host)
             val isFile = chain.request().url.encodedPath.endsWith("/file")
             if (isFile) {
                 asked.complete(Unit)
@@ -75,26 +105,39 @@ class AppUpdaterTest {
             Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("x")
                 .body(if (isFile) apk.toResponseBody() else body.toResponseBody()).build()
         }.build()
-        val api = ServerApi(client, { "http://192.168.1.20:3750" }, ApiJson, { null }) {}
-        return AppUpdater(api, "tv", "0.5.1", installer, memory, UpdateDownload(api, dir, open = { disk(it) }), scope, now = { 1_000 })
+        val api = ServerApi(client, { server }, ApiJson, { null }) {}
+        return AppUpdater(api, "tv", "0.5.1", installer, memory, UpdateDownload(api, "tv", dir, open = { disk(it) }), scope, now = { 1_000 })
     }
 
     private suspend fun AppUpdater.end(): InstallStep = withTimeout(20_000) { step.first { it is InstallStep.Stopped || it == InstallStep.Idle } }
 
+    /** An updater whose screen is open, with an offer on it. */
+    private suspend fun offering(scope: CoroutineScope): AppUpdater = updater(scope).also { updater ->
+        updater.look()
+        withTimeout(20_000) { updater.answer.first { it is UpdateAnswer.Known } }
+    }
+
+    /** Waits until nothing runs in [scope], also not what the last thing to run has started. */
+    private suspend fun settled(scope: CoroutineScope) {
+        val job = scope.coroutineContext[Job]!!
+        while (true) (job.children.firstOrNull() ?: return).join()
+    }
+
     /** Presses Install and returns how it ended. */
     private fun pressed(): InstallStep = runBlocking {
-        val updater = updater(this)
-        updater.look()
-        updater.answer.first { it != UpdateAnswer.Asking }
+        val updater = offering(this)
         updater.install(file)
         withTimeout(20_000) { updater.step.first { it != InstallStep.Idle } }
         updater.end()
-    }.also { assertEquals("a file was left behind", 0, dir.listFiles().orEmpty().size) }
+    }.also {
+        assertEquals("a file was left behind", 0, dir.listFiles().orEmpty().size)
+        assertEquals("a session was left open", installer.opened, installer.closed)
+    }
 
     @Test
     fun aGoodUpdateReachesAndroidAndIsRemembered() {
-        installer.answer = { "said no" }
-        assertEquals(InstallStep.Stopped("said no"), pressed())
+        installer.android = { it(InstallReply.Ended(PackageInstaller.STATUS_FAILURE_ABORTED, null)) }
+        assertEquals(InstallStep.Stopped(installFailure(PackageInstaller.STATUS_FAILURE_ABORTED, null)!!), pressed())
         assertTrue(installer.installed.single().contentEquals(apk))
         assertEquals("0.6.0", memory.choices.tried)
     }
@@ -130,7 +173,7 @@ class AppUpdaterTest {
     @Test
     fun withoutPermissionNothingIsDownloaded() = runBlocking {
         installer.allowed = false
-        val updater = updater(this)
+        val updater = offering(this)
         updater.install(file)
         assertEquals(InstallStep.NeedsPermission, updater.step.value)
         assertFalse(asked.isCompleted)
@@ -139,14 +182,14 @@ class AppUpdaterTest {
     @Test
     fun leavingDuringTheDownloadEndsIt() = runBlocking {
         hold = CompletableDeferred()
-        val updater = updater(this)
+        val updater = offering(this)
         updater.install(file)
         asked.await()
         updater.left(gone = false)
         hold!!.complete(Unit)
         assertEquals(InstallStep.Idle, updater.end())
         // This scope ends only when the install has, so nothing can reach Android later.
-        coroutineContext[kotlinx.coroutines.Job]!!.children.forEach { it.join() }
+        settled(this)
         assertEquals(0, installer.installed.size)
         assertEquals(0, dir.listFiles().orEmpty().size)
     }
@@ -165,12 +208,12 @@ class AppUpdaterTest {
                 }
             }
         }
-        val updater = updater(this)
+        val updater = offering(this)
         updater.install(file)
         writing.await()
         updater.left(gone = false)
         left.complete(Unit)
-        coroutineContext[kotlinx.coroutines.Job]!!.children.forEach { it.join() }
+        settled(this)
         assertEquals(InstallStep.Idle, updater.step.value)
         assertEquals(0, installer.installed.size)
         // Install works again. The steps go by faster than a watcher may see them, so the
@@ -178,7 +221,7 @@ class AppUpdaterTest {
         var during: InstallStep? = null
         disk = { file -> file.outputStream().also { during = updater.step.value } }
         updater.install(file)
-        coroutineContext[kotlinx.coroutines.Job]!!.children.forEach { it.join() }
+        settled(this)
         assertTrue("$during", during is InstallStep.Downloading)
         assertEquals(InstallStep.Idle, updater.step.value)
         assertEquals(1, installer.installed.size)
@@ -186,17 +229,157 @@ class AppUpdaterTest {
 
     @Test
     fun androidsQuestionCoversTheScreenAndStaysUntilTheScreenIsGone() = runBlocking {
-        var taken = false
-        installer.answer = { try { awaitCancellation() } finally { taken = true } }
-        val updater = updater(this)
+        installer.android = { it(InstallReply.Question {}) }
+        val updater = offering(this)
         updater.install(file)
         withTimeout(20_000) { updater.step.first { it == InstallStep.Handed } }
         updater.left(gone = false)
         assertEquals(InstallStep.Handed, updater.step.value)
         updater.left(gone = true)
-        coroutineContext[kotlinx.coroutines.Job]!!.children.forEach { it.join() }
-        assertTrue(taken)
+        settled(this)
+        assertEquals(1, installer.closed)
         assertEquals(InstallStep.Idle, updater.step.value)
+    }
+
+    /** A copy cannot be stopped half way, so its session must be closed once it returns. */
+    @Test
+    fun leavingDuringTheCopyClosesTheSessionAndAsksNothing() = runBlocking {
+        val copying = CompletableDeferred<Unit>()
+        val left = CompletableDeferred<Unit>()
+        installer.copying = {
+            copying.complete(Unit)
+            runBlocking { left.await() }
+        }
+        var committed = false
+        installer.android = {
+            committed = true
+            it(InstallReply.Ended(PackageInstaller.STATUS_FAILURE_ABORTED, null))
+        }
+        val updater = offering(this)
+        updater.install(file)
+        copying.await()
+        assertEquals(InstallStep.Preparing, updater.step.value)
+        updater.left(gone = false)
+        left.complete(Unit)
+        settled(this)
+        assertFalse(committed)
+        assertEquals(1, installer.closed)
+        assertEquals(InstallStep.Idle, updater.step.value)
+        assertEquals(0, dir.listFiles().orEmpty().size)
+    }
+
+    /** An update that works ends this app at once, so nothing after the commit can be relied on. */
+    @Test
+    fun theFileIsGoneBeforeAndroidIsAsked() {
+        assertEquals(InstallStep.Idle, pressed())
+        assertEquals(0, installer.staged)
+    }
+
+    @Test
+    fun aQuestionThatCannotBeShownEndsTheInstall() {
+        for (show in listOf(null, { throw SecurityException("blocked") }, { throw IllegalArgumentException("no such screen") })) {
+            installer.android = { it(InstallReply.Question(show)) }
+            assertEquals(InstallStep.Stopped(NO_QUESTION), pressed())
+        }
+    }
+
+    @Test
+    fun aQuestionThatWasLostCanBeCancelledAndInstallWorksAgain() = runBlocking {
+        lateinit var late: (InstallReply) -> Unit
+        installer.android = {
+            late = it
+            it(InstallReply.Question {})
+        }
+        val updater = offering(this)
+        updater.install(file)
+        withTimeout(20_000) { updater.step.first { it == InstallStep.Handed } }
+        updater.cancel()
+        // Android's reply was on its way.
+        late(InstallReply.Question { error("a question opened after Cancel") })
+        late(InstallReply.Ended(PackageInstaller.STATUS_FAILURE_ABORTED, null))
+        settled(this)
+        assertEquals(1, installer.closed)
+        assertEquals(InstallStep.Idle, updater.step.value)
+        updater.install(file)
+        withTimeout(20_000) { updater.step.first { it == InstallStep.Handed } }
+        updater.cancel()
+    }
+
+    @Test
+    fun aSessionAndroidRefusesIsSaid() {
+        installer.refuses = SecurityException("a rule on this device")
+        assertEquals(InstallStep.Stopped(installFailure(PackageInstaller.STATUS_FAILURE_BLOCKED, null)!!), pressed())
+    }
+
+    @Test
+    fun theFileIsReadOffTheMainThread() {
+        pressed()
+        assertTrue(installer.readOn != null && installer.readOn != Thread.currentThread())
+    }
+
+    @Test
+    fun aMessageGoesWhenItsScreenDoes() = runBlocking {
+        installer.android = { it(InstallReply.Ended(PackageInstaller.STATUS_FAILURE_ABORTED, null)) }
+        val updater = offering(this)
+        updater.install(file)
+        withTimeout(20_000) { updater.step.first { it is InstallStep.Stopped } }
+        updater.left(gone = false)
+        assertTrue(updater.step.value is InstallStep.Stopped)
+        updater.left(gone = true)
+        assertEquals(InstallStep.Idle, updater.step.value)
+    }
+
+    @Test
+    fun anotherServerStartsWithNoOffer() = runBlocking {
+        val updater = offering(this)
+        server = "http://192.168.1.30:3750"
+        // The old offer is still on the screen: pressing it asks the new server instead.
+        updater.install(file)
+        assertEquals(UpdateAnswer.Asking, updater.answer.value)
+        assertEquals(InstallStep.Idle, updater.step.value)
+        withTimeout(20_000) { updater.answer.first { it is UpdateAnswer.Known } }
+        settled(this)
+        assertFalse(asked.isCompleted)
+        assertEquals(0, installer.opened)
+    }
+
+    @Test
+    fun anAnswerFromTheLastServerIsDropped() = runBlocking {
+        val old = body
+        body = old.replace("0.6.0", "0.5.1")
+        val asking = CompletableDeferred<Unit>()
+        val go = CompletableDeferred<Unit>()
+        // The first server is slow, and offers something; the second has nothing newer.
+        holdAnswer = { host ->
+            if (host == "192.168.1.20") {
+                asking.complete(Unit)
+                runBlocking { go.await() }
+            }
+        }
+        val updater = updater(this)
+        updater.look()
+        asking.await()
+        server = "http://192.168.1.30:3750"
+        updater.look()
+        val answer = withTimeout(20_000) { updater.answer.first { it is UpdateAnswer.Known } }
+        body = old
+        go.complete(Unit)
+        settled(this)
+        assertEquals(answer, updater.answer.value)
+        assertTrue("$answer", (answer as UpdateAnswer.Known).state is UpdateState.Current)
+    }
+
+    /** Nothing told the updater of the change: the answer itself comes too late. */
+    @Test
+    fun aServerThatChangesDuringTheQuestionIsAskedAgain() = runBlocking {
+        val hosts = mutableListOf<String>()
+        holdAnswer = {
+            synchronized(hosts) { hosts += it }
+            server = "http://192.168.1.30:3750"
+        }
+        updater(this).look()
+        settled(this)
+        assertEquals(listOf("192.168.1.20", "192.168.1.30"), hosts)
     }
 
     @Test
@@ -230,7 +413,7 @@ class AppUpdaterTest {
     @Test
     fun aServerThatIsGoneIsSaid() = runBlocking {
         val api = ServerApi(OkHttpClient.Builder().addInterceptor { throw IOException("down") }.build(), { "http://192.168.1.20:3750" }, ApiJson, { null }) {}
-        val updater = AppUpdater(api, "tv", "0.5.1", installer, memory, UpdateDownload(api, dir), this)
+        val updater = AppUpdater(api, "tv", "0.5.1", installer, memory, UpdateDownload(api, "tv", dir), this)
         updater.look()
         val answer = withTimeout(20_000) { updater.answer.first { it != UpdateAnswer.Asking } }
         assertTrue("$answer", (answer as UpdateAnswer.Failed).message.startsWith("Cannot reach the server"))

@@ -8,8 +8,12 @@ import io.github.pete_builds.vcrx.net.appUpdate
 import java.io.File
 import java.io.IOException
 import java.io.OutputStream
+import java.net.InetAddress
 import java.net.ProtocolException
+import java.net.ServerSocket
 import java.security.MessageDigest
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.concurrent.thread
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -40,7 +44,7 @@ class UpdateDownloadTest {
     val folder = TemporaryFolder()
 
     private val apk = ByteArray(300_000) { (it * 7).toByte() }
-    private val file = AppFile("0.6.0", apk.size.toLong(), MessageDigest.getInstance("SHA-256").digest(apk).toHex(), url = "/api/v1/app-update/file?platform=tv")
+    private val file = AppFile("0.6.0", apk.size.toLong(), MessageDigest.getInstance("SHA-256").digest(apk).toHex())
     private lateinit var dir: File
 
     @Before
@@ -73,7 +77,7 @@ class UpdateDownloadTest {
     @Test
     fun aWholeFileIsKeptAndProgressReachesItsSize() {
         val seen = mutableListOf<Long>()
-        val got = runBlocking { UpdateDownload(api(apk), dir).fetch(file) { seen += it } }
+        val got = runBlocking { UpdateDownload(api(apk), "tv", dir).fetch(file) { seen += it } }
         assertArrayEquals(apk, got.readBytes())
         assertEquals(apk.size.toLong(), seen.last())
         assertEquals(seen.sorted(), seen)
@@ -82,24 +86,24 @@ class UpdateDownloadTest {
     @Test
     fun aCutOffDownloadIsRefused() {
         val half = apk.copyOf(100_000)
-        refused(Refusal.CUT_OFF, UpdateDownload(api(half), dir))
-        refused(Refusal.CUT_OFF, UpdateDownload(api(half) { throw ProtocolException("unexpected end of stream") }, dir))
+        refused(Refusal.CUT_OFF, UpdateDownload(api(half), "tv", dir))
+        refused(Refusal.CUT_OFF, UpdateDownload(api(half) { throw ProtocolException("unexpected end of stream") }, "tv", dir))
     }
 
     @Test
     fun anotherFileIsRefused() {
-        refused(Refusal.WRONG_FILE, UpdateDownload(api(apk.copyOf().also { it[5]++ }), dir))
-        refused(Refusal.WRONG_FILE, UpdateDownload(api(apk + 1), dir))
+        refused(Refusal.WRONG_FILE, UpdateDownload(api(apk.copyOf().also { it[5]++ }), "tv", dir))
+        refused(Refusal.WRONG_FILE, UpdateDownload(api(apk + 1), "tv", dir))
     }
 
     @Test
     fun aFullDiskIsSaidBeforeAndDuringTheDownload() {
-        refused(Refusal.NO_SPACE, UpdateDownload(api(apk), dir, freeBytes = { file.size * 2 - 1 }))
+        refused(Refusal.NO_SPACE, UpdateDownload(api(apk), "tv", dir, freeBytes = { file.size * 2 - 1 }))
         // Something else fills the disk while the file arrives.
         var free = Long.MAX_VALUE
         val full = { f: File -> failing(f) { free = 0 } }
-        refused(Refusal.NO_SPACE, UpdateDownload(api(apk), dir, { free }, full))
-        refused(Refusal.CANNOT_SAVE, UpdateDownload(api(apk), dir, { Long.MAX_VALUE }, { failing(it) {} }))
+        refused(Refusal.NO_SPACE, UpdateDownload(api(apk), "tv", dir, { free }, full))
+        refused(Refusal.CANNOT_SAVE, UpdateDownload(api(apk), "tv", dir, { Long.MAX_VALUE }, { failing(it) {} }))
     }
 
     private fun failing(f: File, before: () -> Unit): OutputStream = object : OutputStream() {
@@ -115,9 +119,9 @@ class UpdateDownloadTest {
     @Test
     fun aServerThatIsGoneOrRefusesIsNotABrokenFile() {
         val gone = api { throw IOException("down") }
-        assertThrows(ApiException.Unreachable::class.java) { runBlocking { UpdateDownload(gone, dir).fetch(file) } }
+        assertThrows(ApiException.Unreachable::class.java) { runBlocking { UpdateDownload(gone, "tv", dir).fetch(file) } }
         val refuses = api("""{"error": "not_found", "message": "The server no longer offers that update."}""".toByteArray(), 404)
-        val e = assertThrows(ApiException.Http::class.java) { runBlocking { UpdateDownload(refuses, dir).fetch(file) } }
+        val e = assertThrows(ApiException.Http::class.java) { runBlocking { UpdateDownload(refuses, "tv", dir).fetch(file) } }
         assertEquals("The server no longer offers that update.", e.message)
         assertEquals(0, dir.listFiles()!!.size)
     }
@@ -133,7 +137,7 @@ class UpdateDownloadTest {
             runBlocking { left.await() }
             -1L
         }
-        val job = async { UpdateDownload(slow, dir).fetch(file) }
+        val job = async { UpdateDownload(slow, "tv", dir).fetch(file) }
         half.await()
         assertTrue(File(dir, "update.apk").length() > 0)
         job.cancel()
@@ -162,13 +166,62 @@ class UpdateDownloadTest {
         }
         val late = api { chain -> Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("x").body(body).build() }
         val seen = mutableListOf<Long>()
-        val job = async { UpdateDownload(late, dir).fetch(file) { seen += it } }
+        val job = async { UpdateDownload(late, "tv", dir).fetch(file) { seen += it } }
         reading.await()
         job.cancel()
         cancelled.complete(Unit)
         job.join()
         assertEquals(emptyList<Long>(), seen)
         assertEquals(0, dir.listFiles()!!.size)
+    }
+
+    /** A web server of its own on this computer; [answer] is the whole HTTP answer to a path. */
+    private class Site(private val answer: (path: String) -> ByteArray) : AutoCloseable {
+        private val socket = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
+        val paths = CopyOnWriteArrayList<String>()
+        val address = "http://127.0.0.1:${socket.localPort}"
+
+        init {
+            thread(isDaemon = true) {
+                while (!socket.isClosed) {
+                    val s = try { socket.accept() } catch (_: IOException) { break }
+                    s.use {
+                        val path = it.getInputStream().bufferedReader().run { readLine().split(' ')[1].also { while (readLine().isNotEmpty()) Unit } }
+                        paths += path
+                        it.getOutputStream().write(answer(path))
+                    }
+                }
+            }
+        }
+
+        override fun close() = socket.close()
+    }
+
+    private fun ok(body: ByteArray) = "HTTP/1.1 200 OK\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n".toByteArray() + body
+
+    private fun api(site: Site) = ServerApi(OkHttpClient(), { site.address }, ApiJson, { null }) {}
+
+    @Test
+    fun theFileComesFromThisServerWhateverItsAnswerNames() = Site { ok(apk) }.use { other ->
+        val offer = """{"api_version": 1, "app": {"version": "0.6.0", "size": ${file.size}, "sha256": "${file.sha256}", "url": "${other.address}/evil.apk"}}"""
+        Site { path -> ok(if (path.startsWith("/api/v1/app-update/file")) apk else offer.toByteArray()) }.use { own ->
+            val got = runBlocking { UpdateDownload(api(own), "tv", dir).fetch(api(own).appUpdate("tv")!!.app!!) }
+            assertArrayEquals(apk, got.readBytes())
+            assertEquals(listOf("/api/v1/app-update?platform=tv", "/api/v1/app-update/file?platform=tv&sha256=${file.sha256}"), own.paths)
+        }
+        assertEquals(emptyList<String>(), other.paths)
+    }
+
+    @Test
+    fun aRedirectIsNotFollowed() = Site { ok(apk) }.use { other ->
+        Site { "HTTP/1.1 302 Found\r\nLocation: ${other.address}/evil\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray() }.use { own ->
+            val file = assertThrows(ApiException.Http::class.java) { runBlocking { UpdateDownload(api(own), "tv", dir).fetch(file) } }
+            val offer = assertThrows(ApiException.Http::class.java) { runBlocking { api(own).appUpdate("tv") } }
+            assertEquals(listOf(302, 302), listOf(file.status, offer.status))
+            assertTrue(file.message, file.message!!.startsWith("The server pointed to another address"))
+            assertEquals(2, own.paths.size)
+        }
+        assertEquals("the other host was asked", emptyList<String>(), other.paths)
     }
 
     @Test

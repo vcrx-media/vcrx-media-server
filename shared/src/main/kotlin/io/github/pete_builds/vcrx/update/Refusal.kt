@@ -28,6 +28,9 @@ fun installFailure(status: Int, detail: String?): String? = when (status) {
     else -> "Android could not install the update" + (if (detail.isNullOrBlank()) "" else " ($detail)") + ". The app you have still works."
 }
 
+/** Android has no screen here to ask the person on, or would not open it. */
+const val NO_QUESTION = "This device could not show Android's question, so nothing was installed. The app you have still works."
+
 /** What to do after an install that did not go through. */
 const val RECOVERY = "The last update did not finish. The app you have still works. Try Install again. " +
     "If it fails again, restart this device and check its free space. " +

@@ -1,6 +1,8 @@
 package io.github.pete_builds.vcrx.update
 
+import io.github.pete_builds.vcrx.net.AppFile
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -9,10 +11,19 @@ class UpdateWordsTest {
     fun aDeviceWithoutThePageStillSaysWhatTheInstallDoes() {
         assertEquals(PERMISSION_NEEDED, stepText(InstallStep.NeedsPermission, byHand = false))
         assertEquals(PERMISSION_BY_HAND, stepText(InstallStep.NeedsPermission, byHand = true))
-        for (step in listOf(InstallStep.Idle, InstallStep.Downloading(1, 2), InstallStep.Handed, InstallStep.Stopped("No room"))) {
+        for (step in listOf(InstallStep.Idle, InstallStep.Downloading(1, 2), InstallStep.Preparing, InstallStep.Handed, InstallStep.Stopped("No room"))) {
             assertEquals(stepText(step, byHand = false), stepText(step, byHand = true))
         }
         assertEquals("No room", stepText(InstallStep.Stopped("No room"), byHand = true))
+    }
+
+    @Test
+    fun aVersionPutOffOrSkippedIsNotAnnounced() {
+        val file = AppFile("0.6.0", 1, "00")
+        fun said(state: UpdateState) = updateAnnouncement(UpdateAnswer.Known(state, failed = false, serverTooNew = false))
+        assertEquals("Version 0.6.0 is ready on your server.", said(UpdateState.Available(file, notify = true)))
+        assertNull(said(UpdateState.Available(file, notify = false)))
+        assertEquals(updateHeadline(UpdateAnswer.Asking), updateAnnouncement(UpdateAnswer.Asking))
     }
 
     @Test

@@ -23,7 +23,7 @@ import io.github.pete_builds.vcrx.update.SERVER_TOO_NEW
 import io.github.pete_builds.vcrx.update.UpdateAnswer
 import io.github.pete_builds.vcrx.update.UpdateState
 import io.github.pete_builds.vcrx.update.stepText
-import io.github.pete_builds.vcrx.update.updateHeadline
+import io.github.pete_builds.vcrx.update.updateAnnouncement
 
 /** App updates in Settings: what the server has, its notes as plain text, and Install, Remind me later and Skip. */
 @Composable
@@ -38,28 +38,34 @@ fun UpdateSection() {
 
     val known = answer as? UpdateAnswer.Known
     val offer = known?.state as? UpdateState.Available
-    val busy = step is InstallStep.Downloading || step == InstallStep.Handed
+    val announcement = updateAnnouncement(answer)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("App updates", style = SectionTitle)
-        Text("This app is ${BuildConfig.VERSION_NAME}. ${updateHeadline(answer)}")
+        Text(listOfNotNull("This app is ${BuildConfig.VERSION_NAME}.", announcement).joinToString(" "))
         if (known?.serverTooNew == true) Text(SERVER_TOO_NEW)
         if (known?.failed == true) Text(RECOVERY, color = Brand.Muted)
         if (offer == null) {
             QuietButton("Look again", onClick = updater::look, enabled = answer != UpdateAnswer.Asking)
             return@Column
         }
-        if (offer.file.notes.isNotBlank()) {
+        // After Remind me later or Skip only a quiet Install stays.
+        if (announcement != null && offer.file.notes.isNotBlank()) {
             Text("What is new", style = MaterialTheme.typography.titleSmall)
             Text(offer.file.notes, color = Brand.Muted, style = MaterialTheme.typography.bodySmall)
         }
-        BrandButton("Install ${offer.file.version}", onClick = { updater.install(offer.file) }, enabled = !busy)
+        if (offer.notify) {
+            BrandButton("Install ${offer.file.version}", onClick = { updater.install(offer.file) }, enabled = !step.busy)
+        } else {
+            QuietButton("Install ${offer.file.version}", onClick = { updater.install(offer.file) }, enabled = !step.busy)
+        }
         stepText(step, byHand)?.let { Text(it) }
+        if (step == InstallStep.Handed) QuietButton("Cancel", onClick = updater::cancel)
         if (step == InstallStep.NeedsPermission && !byHand) {
             QuietButton("Open Android's page", onClick = { byHand = !AndroidInstaller.openPermission(context) })
         }
         if (offer.notify) {
-            QuietButton("Remind me later", onClick = updater::later, enabled = !busy)
-            QuietButton("Skip this version", onClick = { updater.skip(offer.file) }, enabled = !busy)
+            QuietButton("Remind me later", onClick = updater::later, enabled = !step.busy)
+            QuietButton("Skip this version", onClick = { updater.skip(offer.file) }, enabled = !step.busy)
         }
     }
 }

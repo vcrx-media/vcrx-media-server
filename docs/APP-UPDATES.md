@@ -70,13 +70,15 @@ On the TV: **Settings > App updates**. On the phone: the gear at the top, under 
 2. The app downloads the file from your server and checks it.
 3. Android asks you to confirm. The app closes when the update is in: open it again. You stay signed in and keep your downloads.
 
-**Remind me later** says nothing for a week. **Skip this version** says nothing until there is a newer one. Install stays on the page either way.
+**Remind me later** says nothing for a week. **Skip this version** says nothing until there is a newer one. Install stays on the page either way. On the phone, nothing else about that version is shown until then.
 
-Nothing is ever installed without your press and Android's own question. There is no pop-up: a version that is ready is one line in Settings. The app does not install while Android says that sound or video is playing on the device, and leaving the page ends a download.
+Nothing is ever installed without your press and Android's own question. There is no pop-up: a version that is ready is one line in Settings. The app does not install while Android says that sound or video is playing on the device, and leaving the page ends a download. Leaving while the app passes the file to Android ends it too, so Android's question never opens over something else. If Android's question does not appear, **Cancel** on the page ends the update and you can try again.
 
 **If an update fails**, the app you have still works, and the page says why. Try Install again. If it fails again, restart the device and check its free space. Do not uninstall first: that signs the device out and deletes its downloads. The last resort is the way you installed the app the first time.
 
 ## What the apps check
+
+The app downloads only from the server it is set to: it builds the address itself, whatever the server's answer names, and follows no redirect. After you change servers it forgets what the old one offered.
 
 The server is not what an app trusts. A checksum proves only that a file arrived whole: whoever could change the file on the server could change its checksum too. Before Android's installer opens, the app checks that the file:
 

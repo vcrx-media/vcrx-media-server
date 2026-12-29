@@ -20,21 +20,15 @@ import androidx.core.content.edit
 import androidx.core.content.pm.PackageInfoCompat
 import io.github.pete_builds.vcrx.net.ServerApi
 import java.io.File
-import java.io.IOException
 import java.security.MessageDigest
-import kotlin.coroutines.resume
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.withContext
 
 /** The [AppUpdater] of an app that is [version], for [platform]. */
 fun appUpdater(context: Context, api: ServerApi, platform: String, version: String, scope: CoroutineScope): AppUpdater {
     val app = context.applicationContext
     return AppUpdater(
         api, platform, version, AndroidInstaller(app), PrefsUpdateMemory(app),
-        UpdateDownload(api, File(app.noBackupFilesDir, "update")), scope,
+        UpdateDownload(api, platform, File(app.noBackupFilesDir, "update")), scope,
     )
 }
 
@@ -74,42 +68,36 @@ class AndroidInstaller(private val context: Context) : Installer {
 
     override fun playing(): Boolean = context.getSystemService(AudioManager::class.java).isMusicActive
 
-    // Android may refuse a session outright, for example where a rule on the device forbids installs.
-    override suspend fun install(file: File): String? = try {
-        handOver(file)
-    } catch (e: IOException) {
-        Refusal.CANNOT_SAVE.message
-    } catch (e: SecurityException) {
-        installFailure(PackageInstaller.STATUS_FAILURE_BLOCKED, null)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: IllegalStateException) {
-        installFailure(PackageInstaller.STATUS_FAILURE, e.message)
+    override fun open(size: Long): InstallSession {
+        val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
+            setAppPackageName(context.packageName)
+            setSize(size)
+            // Never silent, also where Android would let an app update itself without asking.
+            if (Build.VERSION.SDK_INT >= 31) setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_REQUIRED)
+        }
+        return Session(packages.packageInstaller.createSession(params))
     }
 
-    private suspend fun handOver(file: File): String? {
-        val installer = packages.packageInstaller
-        val id = withContext(Dispatchers.IO) { write(installer, file) }
-        return suspendCancellableCoroutine { continuation ->
+    private inner class Session(private val id: Int) : InstallSession {
+        private val installer = packages.packageInstaller
+        private var receiver: BroadcastReceiver? = null
+
+        override fun copy(file: File) = installer.openSession(id).use { session ->
+            session.openWrite("app.apk", 0, file.length()).use { out ->
+                file.inputStream().use { it.copyTo(out) }
+                session.fsync(out)
+            }
+        }
+
+        override fun commit(reply: (InstallReply) -> Unit) {
             val action = "${context.packageName}.UPDATE_RESULT"
-            val receiver = object : BroadcastReceiver() {
+            val listener = object : BroadcastReceiver() {
                 override fun onReceive(received: Context, intent: Intent) {
-                    if (intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1) != id) return
-                    val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
-                    if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
-                        val question = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_INTENT, Intent::class.java)
-                        question?.let { context.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-                        return
-                    }
-                    context.unregisterReceiver(this)
-                    if (continuation.isActive) continuation.resume(installFailure(status, intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)))
+                    if (intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1) == id) reply(read(intent))
                 }
             }
-            ContextCompat.registerReceiver(context, receiver, IntentFilter(action), ContextCompat.RECEIVER_NOT_EXPORTED)
-            continuation.invokeOnCancellation {
-                runCatching { context.unregisterReceiver(receiver) }
-                runCatching { installer.abandonSession(id) }
-            }
+            ContextCompat.registerReceiver(context, listener, IntentFilter(action), ContextCompat.RECEIVER_NOT_EXPORTED)
+            receiver = listener
             val result = PendingIntent.getBroadcast(
                 context, id, Intent(action).setPackage(context.packageName),
                 // Android fills in the result, so it must be able to change the intent.
@@ -117,29 +105,21 @@ class AndroidInstaller(private val context: Context) : Installer {
             )
             installer.openSession(id).use { it.commit(result.intentSender) }
         }
-    }
 
-    /** Copies [file] into a new session and returns its id. */
-    private fun write(installer: PackageInstaller, file: File): Int {
-        val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
-            setAppPackageName(context.packageName)
-            setSize(file.length())
-            // Never silent, also where Android would let an app update itself without asking.
-            if (Build.VERSION.SDK_INT >= 31) setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_REQUIRED)
-        }
-        val id = installer.createSession(params)
-        try {
-            installer.openSession(id).use { session ->
-                session.openWrite("app.apk", 0, file.length()).use { out ->
-                    file.inputStream().use { it.copyTo(out) }
-                    session.fsync(out)
-                }
+        private fun read(intent: Intent): InstallReply {
+            val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
+            if (status != PackageInstaller.STATUS_PENDING_USER_ACTION) {
+                return InstallReply.Ended(status, intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE))
             }
-        } catch (e: IOException) {
-            runCatching { installer.abandonSession(id) }
-            throw e
+            val question = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_INTENT, Intent::class.java)
+            return InstallReply.Question(question?.let { { context.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } })
         }
-        return id
+
+        override fun close() {
+            receiver?.let { runCatching { context.unregisterReceiver(it) } }
+            // Throws for one that Android has already ended.
+            runCatching { installer.abandonSession(id) }
+        }
     }
 
     companion object {

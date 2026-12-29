@@ -7,18 +7,20 @@ import io.github.pete_builds.vcrx.net.appUpdate
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** The parts of Android an update needs ([AndroidInstaller]). */
 interface Installer {
     /** This app, as it is installed. */
     fun running(): PackageFacts
 
-    /** The app in [file], or null when Android cannot read it. */
+    /** The app in [file], or null when Android cannot read it. It blocks. */
     fun read(file: File): PackageFacts?
 
     /** Whether the person lets this app ask to install apps. */
@@ -27,11 +29,8 @@ interface Installer {
     /** Whether anything plays on this device now. Installing ends this app, and its sound with it. */
     fun playing(): Boolean
 
-    /**
-     * Hands [file] to Android, which asks the person. Null when it was installed
-     * (this app then ends), or why not. Cancelling takes the question away.
-     */
-    suspend fun install(file: File): String?
+    /** Starts a session for a file of [size] bytes. Whoever asks for it closes it ([handOver]). */
+    fun open(size: Long): InstallSession
 }
 
 /** Where [UpdateChoices] are kept on the device. */
@@ -47,9 +46,15 @@ sealed interface InstallStep {
     data object NeedsPermission : InstallStep
     data class Downloading(val received: Long, val size: Long) : InstallStep
 
-    /** Android is asking, or installing. */
+    /** The file is being checked and copied for Android. */
+    data object Preparing : InstallStep
+
+    /** Android's question is open, or it is installing. */
     data object Handed : InstallStep
     data class Stopped(val message: String) : InstallStep
+
+    /** An install is under way, so nothing else may start. */
+    val busy: Boolean get() = this is Downloading || this == Preparing || this == Handed
 }
 
 /** What the server said, for the update screen. */
@@ -85,15 +90,27 @@ class AppUpdater(
     val step: StateFlow<InstallStep> = steps.asStateFlow()
 
     private var asking: Job? = null
+
+    /** The server that [answer] is from. */
+    private var askedServer: String? = null
     private var installing: Job? = null
     private var serverApi = 0
 
     /** Asks the server, when a screen that shows updates opens. */
     fun look() {
+        val server = api.server
+        if (server != askedServer) {
+            // Another server: what the last one offered, or is still being asked, is not this one's.
+            asking?.cancel()
+            asking = null
+            askedServer = server
+            answers.value = UpdateAnswer.Asking
+        }
         if (asking?.isActive == true) return
         asking = scope.launch {
             answers.value = try {
                 val update = api.appUpdate(platform)
+                if (api.server != server) return@launch look()
                 serverApi = update?.apiVersion ?: 0
                 val choices = memory.choices
                 UpdateAnswer.Known(updateState(update, version, choices, now()), updateFailed(choices, version), serverTooNew(serverApi))
@@ -118,6 +135,8 @@ class AppUpdater(
     fun install(file: AppFile) {
         // One that was cancelled still has its file to delete.
         if (installing?.isCompleted == false) return
+        // The offer on the screen is another server's.
+        if (api.server != askedServer) return look()
         if (!installer.allowed()) {
             steps.value = InstallStep.NeedsPermission
             return
@@ -143,22 +162,26 @@ class AppUpdater(
         if (installer.playing()) return PLAYING
         steps.value = InstallStep.Downloading(0, file.size)
         val apk = download.fetch(file) { steps.value = InstallStep.Downloading(it, file.size) }
-        refusal(installer.running(), installer.read(apk), serverApi)?.let { throw UpdateRefused(it) }
+        steps.value = InstallStep.Preparing
+        withContext(Dispatchers.IO) { refusal(installer.running(), installer.read(apk), serverApi) }?.let { throw UpdateRefused(it) }
         // Music may have started on another device's request while it downloaded.
         if (installer.playing()) return PLAYING
         memory.choices = memory.choices.copy(tried = file.version)
-        steps.value = InstallStep.Handed
-        return installer.install(apk)
+        return handOver(installer, apk) { steps.value = InstallStep.Handed }
     }
 
     /**
      * The person left the update screen, for good ([gone]) or for another
-     * screen on top of it. A download ends, so Android's question never opens
-     * over what they went to. Android's own question also covers the screen,
+     * screen on top of it. A download or a copy ends, so Android's question never
+     * opens over what they went to. Android's own question also covers the screen,
      * so one that is open ends only when the screen is gone.
      */
     fun left(gone: Boolean) {
-        if (!gone && steps.value !is InstallStep.Downloading) return
+        if (gone || (steps.value.busy && steps.value != InstallStep.Handed)) cancel()
+    }
+
+    /** Ends an install, for a question that Android did not show or that was lost. */
+    fun cancel() {
         installing?.cancel()
         steps.value = InstallStep.Idle
     }
