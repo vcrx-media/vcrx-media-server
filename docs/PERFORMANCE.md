@@ -45,7 +45,7 @@ Compose draws a screen again by running the functions whose data changed. When a
 
 Three of these were wrong on the TV until 2026-12-29 and are fixed: a Home card held its whole row, so one card's change redrew the row; Home's list of rows was built again on each press; and one new favorite redrew the whole IPTV lineup. The phone's cards needed no change.
 
-The player's clock moves twice a second. On both apps each move ran the function of the whole bar again; now it runs only the part with the progress and the times. Counted for one move that changes no digit: 18 composables before and 8 now on the TV, 30 and 19 on the phone. The buttons were left alone before too, so the gain is small. The phone's figures were counted once by hand, with plain colours for the icons, because its player cannot be composed in a unit test. `PlayerClockTest` reads the source instead.
+The player's clock moves twice a second. On both apps each move ran the function of the whole bar again; now it runs only the part with the progress and the times. Counted for one move that changes no digit: 18 composables before and 8 now on the TV, 30 and 19 on the phone. The TV's buttons were left alone before too, so the gain is small. The phone's figures were counted once by hand, with plain colours for the icons, because its player cannot be composed in a unit test. `PlayerClockTest` reads the source instead.
 
 A lazy row makes its cards while the screen is measured, which does not happen in these tests: they call the cards one by one, as the row does.
 
