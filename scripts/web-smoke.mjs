@@ -1513,7 +1513,7 @@ async function homeCost(s, evaluate) {
     await s("Page.navigate", { url: `${base}/#/` });
     await sleep(500);
     return evaluate(`
-      for (let i = 0; i < 60 && !document.querySelector(".row .card img.loaded, .row .card img"); i++) await new Promise((r) => setTimeout(r, 150));
+      for (let i = 0; i < 60 && !document.querySelector(".row .card img"); i++) await new Promise((r) => setTimeout(r, 150));
       const all = () => performance.getEntriesByType("resource").concat(performance.getEntriesByType("navigation"));
       // Done once nothing new has loaded for a second.
       for (let n = -1; n !== all().length;) { n = all().length; await new Promise((r) => setTimeout(r, 1000)); }
