@@ -1367,8 +1367,7 @@ func TestKidsDoNotSeeNotRatedEpisodes(t *testing.T) {
 	get := func(path string) resp { return w.do("GET", path, w.friendTok, nil) }
 	sees := func(item int64) bool { return get(fmt.Sprintf("/api/v1/items/%d", item)).code == 200 }
 	play := func() int {
-		return w.do("POST", "/api/v1/playback/sessions", w.friendTok, map[string]any{"item_id": w.episodeID, "capabilities": map[string]any{
-			"containers": []string{"mp4", "mkv"}, "video_codecs": []map[string]any{{"codec": "h264"}}, "audio_codecs": []map[string]any{{"codec": "aac"}}}}).code
+		return w.do("POST", "/api/v1/playback/sessions", w.friendTok, map[string]any{"item_id": w.episodeID, "capabilities": tclCaps()}).code
 	}
 	for _, c := range []struct {
 		kid     bool
@@ -1389,8 +1388,12 @@ func TestKidsDoNotSeeNotRatedEpisodes(t *testing.T) {
 		if got := sees(w.episodeID); got != c.want {
 			t.Errorf("kid %v, ceiling %v, an episode rated %v: visible %v, want %v", c.kid, c.ceiling, c.rating, got, c.want)
 		}
-		if got := play() != http.StatusNotFound; got != c.want {
-			t.Errorf("kid %v, ceiling %v, an episode rated %v: playable %v, want %v", c.kid, c.ceiling, c.rating, got, c.want)
+		code := http.StatusNotFound
+		if c.want {
+			code = http.StatusCreated
+		}
+		if got := play(); got != code {
+			t.Errorf("kid %v, ceiling %v, playing an episode rated %v: got %d, want %d", c.kid, c.ceiling, c.rating, got, code)
 		}
 		// With no ceiling the TV-MA episodes hold the show up by themselves.
 		if got := sees(w.showID); c.ceiling != nil && got != c.want {
