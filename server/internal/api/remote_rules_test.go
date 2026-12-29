@@ -355,7 +355,7 @@ func TestRemotePairingsNeverMoveToAnotherSignIn(t *testing.T) {
 	}
 
 	gone := newSignIn("Den TV, switched")
-	if err := f.srv.Auth.Logout(ctx, gone.ID); err != nil {
+	if _, err := f.db.Exec(`DELETE FROM auth_sessions WHERE id = ?`, gone.ID); err != nil {
 		t.Fatal(err)
 	}
 	if other := newSignIn("Study laptop"); other.ID != gone.ID {
