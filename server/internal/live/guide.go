@@ -324,6 +324,7 @@ func (s *Store) NowNext(ctx context.Context, channels []Channel) error {
 	}
 	byID := map[int64]*Channel{}
 	for i := range channels {
+		channels[i].Now, channels[i].Next = nil, nil // what an earlier call found
 		byID[channels[i].ID] = &channels[i]
 	}
 	now := s.now()

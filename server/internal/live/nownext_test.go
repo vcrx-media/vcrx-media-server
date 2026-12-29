@@ -184,6 +184,39 @@ func TestNowNextCases(t *testing.T) {
 	}
 }
 
+// The same channels can be asked about again: what is over goes, and what was
+// on does not turn into what is next.
+func TestNowNextAgainOnTheSameChannels(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	conn := newDB(t)
+	at := guideAt
+	s := &Store{DB: conn, Now: func() time.Time { return at }}
+	addPrograms(t, conn, guideAt.UnixMilli(), addChannels(t, conn, 1)[0], slot{-30, 30}, slot{30, 60})
+	chans, err := s.Channels(ctx, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		after     time.Duration
+		now, next string
+	}{
+		{0, "0: -30 to 30", "1: 30 to 60"},
+		{0, "0: -30 to 30", "1: 30 to 60"},
+		{40 * time.Minute, "1: 30 to 60", "none"},
+		{41 * time.Minute, "1: 30 to 60", "none"},
+		{70 * time.Minute, "none", "none"},
+	} {
+		at = guideAt.Add(c.after)
+		if err := s.NowNext(ctx, chans); err != nil {
+			t.Fatal(err)
+		}
+		if a, b := shown(chans[0].Now), shown(chans[0].Next); a != c.now || b != c.next {
+			t.Errorf("%v on: now %q next %q, want %q and %q", c.after, a, b, c.now, c.next)
+		}
+	}
+}
+
 // The answer is the one the ranking of the whole guide gave, on guides made at
 // random with gaps, overlaps, equal starts, and channels turned off or gone.
 func TestNowNextAgreesWithRankingTheWholeGuide(t *testing.T) {
