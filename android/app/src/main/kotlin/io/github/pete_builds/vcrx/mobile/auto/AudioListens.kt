@@ -1,0 +1,88 @@
+package io.github.pete_builds.vcrx.mobile.auto
+
+import androidx.annotation.OptIn
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
+import io.github.pete_builds.vcrx.music.ListenSessions
+import io.github.pete_builds.vcrx.music.OpenListen
+import io.github.pete_builds.vcrx.net.Capabilities
+import io.github.pete_builds.vcrx.net.PlaybackEvent
+import io.github.pete_builds.vcrx.net.ServerApi
+import io.github.pete_builds.vcrx.net.audiobookListen
+import io.github.pete_builds.vcrx.net.musicListen
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
+
+/**
+ * The listens in Activity: one opens for each track or book file that starts, as
+ * the web and TV players do, and closes when the next one starts.
+ *
+ * On an invited device the server hands out a track, or a book's file, only
+ * inside that device's own listen to it, so every such URL Media3 opens
+ * carries its listen's session (see [ListenSessions]); for the household
+ * nothing changes. There the listen may already be open when the track starts:
+ * Media3 asked for its data ahead of time, and [start] picks up the same one.
+ */
+class AudioListens(
+    private val scope: CoroutineScope,
+    api: ServerApi,
+    capabilities: () -> Capabilities,
+    private val send: (sessionId: String, PlaybackEvent) -> Unit,
+    private val now: () -> Long = System::currentTimeMillis,
+) {
+    private data class Listen(val sessionId: String, val kind: AudioKind, val id: Long, val heartbeatMs: Long)
+
+    private val openTrack: suspend (Long) -> OpenListen = { id -> api.musicListen(id, capabilities()).let { OpenListen(it.sessionId, it.heartbeatIntervalMs) } }
+    private val openBookFile: suspend (Long) -> OpenListen = { id -> api.audiobookListen(id, capabilities()).let { OpenListen(it.sessionId, it.heartbeatIntervalMs) } }
+    private val tracks = ListenSessions(ListenSessions.TRACKS, openTrack)
+    private val bookFiles = ListenSessions(ListenSessions.BOOK_FILES, openBookFile)
+
+    /** The listen for what plays now. */
+    private var current: Listen? = null
+    private var lastBeat = 0L
+
+    /** Whether this session may only stream inside its own listens: an invited device. */
+    fun streamOnly(on: Boolean) {
+        tracks.enabled = on
+        bookFiles.enabled = on
+    }
+
+    @OptIn(UnstableApi::class)
+    fun dataSource(upstream: DataSource.Factory): DataSource.Factory = tracks.dataSource(bookFiles.dataSource(upstream))
+
+    /** Track or book file [id] started to play. A server that does not open the listen changes nothing for the listener. */
+    fun start(kind: AudioKind, id: Long) {
+        val (sessions, open) = when (kind) {
+            AudioKind.Music -> tracks to openTrack
+            AudioKind.Book -> bookFiles to openBookFile
+            AudioKind.Episode -> return
+        }
+        if (id == 0L) return
+        scope.launch {
+            runCatching { if (sessions.enabled) sessions.get(id) else open(id) }.getOrNull()?.let {
+                current = Listen(it.sessionId, kind, id, it.heartbeatMs.coerceAtLeast(5_000))
+                lastBeat = now()
+                send(it.sessionId, PlaybackEvent("start", 0))
+            }
+        }
+    }
+
+    /** Called each second while something plays: a book file's listen reports progress at its heartbeat, as the TV's does. */
+    fun playing(positionMs: Long) {
+        val l = current?.takeIf { it.kind == AudioKind.Book && now() - lastBeat >= it.heartbeatMs } ?: return
+        lastBeat = now()
+        send(l.sessionId, PlaybackEvent("progress", positionMs.coerceAtLeast(0)))
+    }
+
+    fun end(positionMs: Long) {
+        val l = current ?: return
+        current = null
+        (if (l.kind == AudioKind.Music) tracks else bookFiles).forget(l.id)
+        send(l.sessionId, PlaybackEvent("stop", positionMs.coerceAtLeast(0)))
+    }
+
+    /** Closes the listens opened ahead for tracks and files that never played: a new queue, or the player going away. */
+    fun closeUnplayed() {
+        (tracks.drain() + bookFiles.drain()).forEach { send(it, PlaybackEvent("stop", 0)) }
+    }
+}
