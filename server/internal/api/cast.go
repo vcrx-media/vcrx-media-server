@@ -7,9 +7,11 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
+	"maps"
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -42,6 +44,10 @@ const castRecheck = 30 * time.Second
 // castCheckLimit is how long one such check may take before it has failed.
 const castCheckLimit = 10 * time.Second
 
+// castQuiet is how long a session counts as playing after a Cast device last
+// read it: a TV reads ahead and then pauses.
+const castQuiet = 5 * time.Minute
+
 type castTicket struct {
 	key     [sha256.Size]byte // the secret's hash, its name in castTickets
 	session string            // the playback session
@@ -53,6 +59,9 @@ type castTicket struct {
 type castTickets struct {
 	mu  sync.Mutex
 	all map[[sha256.Size]byte]castTicket
+	// read is when a Cast device last read each session. It needs no place in
+	// the database: after a restart no ticket opens anything.
+	read map[string]time.Time
 	// Tests set these.
 	now     func() time.Time
 	recheck time.Duration
@@ -108,6 +117,25 @@ func (c *castTickets) get(key [sha256.Size]byte) (castTicket, bool) {
 	defer c.mu.Unlock()
 	t, ok := c.all[key]
 	return t, ok && c.clock().Before(t.expires)
+}
+
+// reads notes that a Cast device reads the session now.
+func (c *castTickets) reads(session string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.read == nil {
+		c.read = map[string]time.Time{}
+	}
+	c.read[session] = c.clock()
+}
+
+// playing is the sessions that a Cast device has read within castQuiet. It
+// forgets the others.
+func (c *castTickets) playing() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	maps.DeleteFunc(c.read, func(_ string, at time.Time) bool { return c.clock().Sub(at) > castQuiet })
+	return slices.Collect(maps.Keys(c.read))
 }
 
 // startCast gives the caller a ticket for an open session that this same
@@ -295,9 +323,10 @@ func (s *Server) castWatch(ctx context.Context, cancel context.CancelFunc, t cas
 	}
 }
 
-// castAlive keeps the session open while the TV reads its stream, also when
+// castAlive keeps the session open, and in Activity, while the TV reads its stream, also when
 // the phone has gone and reports nothing.
 func (s *Server) castAlive(ctx context.Context, t castTicket) {
+	s.casts.reads(t.session)
 	if err := s.Playback.KeepAlive(ctx, t.session); err != nil && ctx.Err() == nil {
 		s.Log.Warn("cast: keep the session open", "session", t.session, "err", err)
 	}
