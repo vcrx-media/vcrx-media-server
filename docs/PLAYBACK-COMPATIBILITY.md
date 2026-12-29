@@ -88,3 +88,7 @@ is the one at 8.021 s. A stream from 30 s delivers 750 frames (30 s at 25 fps) f
 `TestFederationConvertedAndHLSThroughTheProxy` failed 3 of 3 runs on macOS with ffmpeg 8.1 on fe064b5 and passes
 with #84 merged (#84 was not isolated as the cause); the fixture's start time also differs between ffmpeg builds (0 locally, a few ms before 0 in CI). The production image installs Debian's ffmpeg without a version pin, so a rebuild can change behaviour with
 no code change. Pinning it is a release-checklist item.
+
+ffmpeg 8.0.1 (Ubuntu 26.04's own package, so CI and some Linux installs) can lock up while it starts to draw a picture
+subtitle, about 1 start in 200 under load; the image's 7.1.6 did not in 2,900 runs. The server starts it again after 10 s
+without output (`server/internal/remux/stuck.go`).

@@ -215,19 +215,36 @@ func (h *HLS) Start(ctx context.Context, session string, o Options) (string, err
 		h.log.Info(onChipMsg, "session", session, "decode_on_chip", h.svc.hw.decodeArgs(*o.Video) != nil)
 	}
 	onChip := j.starting
+	watch := func(cmd *exec.Cmd, try int) *startWatch {
+		sw := &startWatch{}
+		if limit := h.svc.startLimit(o, try); limit > 0 {
+			sw.watch(cmd.Process, limit, func() bool { return emptyDir(j.dir) })
+		}
+		return sw
+	}
+	sw := watch(cmd, 1)
 	started := time.Now()
 	go func() {
 		err := cmd.Wait()
-		if onChip && h.startOver(j, err != nil && jctx.Err() == nil) {
-			h.log.Warn(cpuRetry, "session", session, "err", err, "ffmpeg", strings.TrimSpace(j.stderr.String()))
-			o.cpuOnly = true
-			var cpu *exec.Cmd
-			if cpu, err = start(o); err == nil {
-				h.mu.Lock()
-				j.proc = cpu.Process
-				h.mu.Unlock()
-				err = cpu.Wait()
+		for try := 2; ; try++ {
+			stuck, failed := sw.stuck(), err != nil && jctx.Err() == nil
+			if (!onChip && !stuck) || !h.startOver(j, failed) {
+				break
 			}
+			why := stuckRetry
+			if onChip {
+				why, onChip, o.cpuOnly = cpuRetry, false, true
+			}
+			h.log.Warn(why, "session", session, "err", err, "ffmpeg", strings.TrimSpace(j.stderr.String()))
+			var next *exec.Cmd
+			if next, err = start(o); err != nil {
+				break
+			}
+			h.mu.Lock()
+			j.proc = next.Process
+			h.mu.Unlock()
+			sw = watch(next, try)
+			err = next.Wait()
 		}
 		if jctx.Err() == nil && err != nil {
 			j.err = fmt.Errorf("ffmpeg after %s: %w: %s", time.Since(started).Round(time.Second), err, strings.TrimSpace(j.stderr.String()))
@@ -253,9 +270,9 @@ func (h *HLS) Start(ctx context.Context, session string, o Options) (string, err
 	return j.run, nil
 }
 
-// startOver ends the graphics chip's turn at a stream and reports whether the
-// CPU takes it over: the chip failed and no player has the playlist yet. The
-// failed run's files go first, so a player never gets them.
+// startOver ends one ffmpeg's turn at a stream and reports whether the
+// next takes it over: that one failed and no player has the playlist yet.
+// The failed run's files go first, so a player never gets them.
 func (h *HLS) startOver(j *hlsJob, failed bool) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
