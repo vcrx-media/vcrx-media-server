@@ -2,7 +2,7 @@
 
 A phone, or any browser, controls a VCRX TV, and playback moves between devices. This page is the design, the security rules and the protocol the apps follow. The API is in [openapi.yaml](../server/api/openapi.yaml) under `/api/v1/remote`.
 
-The server, the browser remote (`#/remote` in the web app) and the TV app's side are built. The phone app's own remote follows; until then a phone uses its browser. `node scripts/fake-tv.mjs` is a pretend TV to try the remote with against `scripts/dev-server.sh`.
+The server, the browser remote (`#/remote` in the web app), the TV app's side and the phone app's remote are built. `node scripts/fake-tv.mjs` is a pretend TV to try the remote with against `scripts/dev-server.sh`.
 
 ## How it works
 
@@ -171,7 +171,9 @@ Nothing is stored for a TV that is away. A command for it is refused with 409 `t
 - **This device to a TV:** send `open` with your own position. Stop only on 204.
 - **A TV to this device:** start here at the TV's position. When it plays, send `stop` with the TV's `playback_id`.
 
-The web app does all three: **Move to…** on the remote, and **Play on TV** in its player and on a title's page.
+The web app and the phone app do all three: **Move to…** on the remote, and **Play on TV** in the player and on a title's page.
+
+In the phone app the remote is the TV button at the top of every screen. The phone's volume keys set the TV's volume while the remote is open, if the TV has a volume to set. The code is typed: a phone's camera opens the QR code's address in the browser, and a pairing made there is the browser's, not the app's.
 
 One case is left to the viewer: when the second TV's answer is lost on the way, both play. A TV app that follows the rule about expired commands does not start late.
 

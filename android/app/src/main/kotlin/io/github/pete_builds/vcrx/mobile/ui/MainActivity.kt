@@ -95,7 +95,17 @@ class MainActivity : ComponentActivity() {
     // The splash takes the key that ends it. Activity.dispatchKeyEvent is public API;
     // androidx.core marks its override restricted, which lint reports.
     @SuppressLint("RestrictedApi")
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean = splash.takes(event) || super.dispatchKeyEvent(event)
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean = splash.takes(event) || tvVolume(event) || super.dispatchKeyEvent(event)
+
+    /** Takes the volume keys while the phone remote shows a TV whose volume can be set. */
+    var volumeKeys: ((up: Boolean) -> Unit)? = null
+
+    private fun tvVolume(event: KeyEvent): Boolean {
+        val keys = volumeKeys ?: return false
+        if (event.keyCode != KeyEvent.KEYCODE_VOLUME_UP && event.keyCode != KeyEvent.KEYCODE_VOLUME_DOWN) return false
+        if (event.action == KeyEvent.ACTION_DOWN) keys(event.keyCode == KeyEvent.KEYCODE_VOLUME_UP)
+        return true
+    }
 
     companion object {
         const val EXTRA_OPEN = "open"
@@ -122,6 +132,7 @@ private object Routes {
     const val DOWNLOADS = "downloads"
     const val SETTINGS = "settings"
     const val NOW_PLAYING = "now"
+    const val REMOTE = "remote"
     val AUTH = setOf(CONNECT, LOGIN, PROFILES, INVITE)
 }
 
@@ -223,6 +234,9 @@ private fun App(openRequest: String?, consumed: () -> Unit) {
                         if (!topLevel) IconButton(onClick = { nav.popBackStack() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
                     },
                     actions = {
+                        if (me?.remote == true && online && route != Routes.REMOTE) {
+                            IconButton(onClick = { nav.navigate(Routes.REMOTE) }) { Icon(painterResource(R.drawable.ic_tv), "Phone remote") }
+                        }
                         if (route != Routes.SETTINGS) IconButton(onClick = { nav.navigate(Routes.SETTINGS) }) { Icon(Icons.Filled.Settings, "Settings") }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = Brand.Black),
@@ -400,6 +414,7 @@ private fun App(openRequest: String?, consumed: () -> Unit) {
                 }
                 composable(Routes.DOWNLOADS) { DownloadsScreen(remote) }
                 composable(Routes.SETTINGS) { SettingsScreen(onSwitchProfile = { nav.navigate(Routes.PROFILES) }, onSignedOut = { nav.reset(Routes.LOGIN) }) }
+                composable(Routes.REMOTE) { RemoteScreen() }
                 composable(Routes.NOW_PLAYING) { NowPlayingScreen(remote) }
                 composable("library/{id}", listOf(navArgument("id") { type = NavType.LongType })) {
                     LibraryScreen(it.arguments?.getLong("id") ?: 0, onItem = { id -> nav.navigate("item/$id") })
@@ -427,6 +442,7 @@ private fun dlnaFolderRoute(udn: String, objectId: String, title: String) =
 private fun titleFor(route: String?, tabs: List<Tab>): String = when (route) {
     Routes.SETTINGS -> "Settings"
     Routes.NOW_PLAYING -> "Now playing"
+    Routes.REMOTE -> "Phone remote"
     Routes.PODCAST_ADD -> "Add a podcast"
     Routes.AUDIOBOOKS_ALL -> "All books"
     else -> tabs.firstOrNull { it.route == route }?.label ?: ""
