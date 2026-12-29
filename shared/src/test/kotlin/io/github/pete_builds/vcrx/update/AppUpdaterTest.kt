@@ -5,7 +5,9 @@ import io.github.pete_builds.vcrx.net.ApiJson
 import io.github.pete_builds.vcrx.net.AppFile
 import io.github.pete_builds.vcrx.net.ServerApi
 import java.io.File
+import java.io.FilterOutputStream
 import java.io.IOException
+import java.io.OutputStream
 import java.security.MessageDigest
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -59,6 +61,7 @@ class AppUpdaterTest {
     /** Set, the server sends nothing until it completes, or fails when it completes with an error. */
     private var hold: CompletableDeferred<Unit>? = null
     private val asked = CompletableDeferred<Unit>()
+    private var disk: (File) -> OutputStream = { it.outputStream() }
     private var body = """{"server_version": "0.6.0", "api_version": 1, "checks_on": true, "last_checked": 5,
         "app": {"version": "0.6.0", "size": 1, "sha256": "00", "notes": "", "url": "/x"}}"""
 
@@ -73,7 +76,7 @@ class AppUpdaterTest {
                 .body(if (isFile) apk.toResponseBody() else body.toResponseBody()).build()
         }.build()
         val api = ServerApi(client, { "http://192.168.1.20:3750" }, ApiJson, { null }) {}
-        return AppUpdater(api, "tv", "0.5.1", installer, memory, UpdateDownload(api, dir), scope, now = { 1_000 })
+        return AppUpdater(api, "tv", "0.5.1", installer, memory, UpdateDownload(api, dir, open = disk), scope, now = { 1_000 })
     }
 
     private suspend fun AppUpdater.end(): InstallStep = withTimeout(20_000) { step.first { it is InstallStep.Stopped || it == InstallStep.Idle } }
@@ -146,6 +149,34 @@ class AppUpdaterTest {
         coroutineContext[kotlinx.coroutines.Job]!!.children.forEach { it.join() }
         assertEquals(0, installer.installed.size)
         assertEquals(0, dir.listFiles().orEmpty().size)
+    }
+
+    /** Progress comes from another thread: here the disk was still writing when the person left. */
+    @Test
+    fun progressThatComesAfterLeavingDoesNotStay() = runBlocking {
+        val writing = CompletableDeferred<Unit>()
+        val left = CompletableDeferred<Unit>()
+        disk = { file ->
+            object : FilterOutputStream(file.outputStream()) {
+                override fun write(b: ByteArray, off: Int, len: Int) {
+                    writing.complete(Unit)
+                    runBlocking { left.await() }
+                    out.write(b, off, len)
+                }
+            }
+        }
+        val updater = updater(this)
+        updater.install(file)
+        writing.await()
+        updater.left(gone = false)
+        left.complete(Unit)
+        coroutineContext[kotlinx.coroutines.Job]!!.children.forEach { it.join() }
+        assertEquals(InstallStep.Idle, updater.step.value)
+        assertEquals(0, installer.installed.size)
+        updater.install(file)
+        withTimeout(20_000) { updater.step.first { it is InstallStep.Downloading } }
+        assertEquals("and Install works again", InstallStep.Idle, updater.end())
+        assertEquals(1, installer.installed.size)
     }
 
     @Test

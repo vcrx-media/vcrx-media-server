@@ -18,7 +18,6 @@ import io.github.pete_builds.vcrx.mobile.graph
 import io.github.pete_builds.vcrx.update.AndroidInstaller
 import io.github.pete_builds.vcrx.update.InstallStep
 import io.github.pete_builds.vcrx.update.LeaveUpdates
-import io.github.pete_builds.vcrx.update.PERMISSION_BY_HAND
 import io.github.pete_builds.vcrx.update.RECOVERY
 import io.github.pete_builds.vcrx.update.SERVER_TOO_NEW
 import io.github.pete_builds.vcrx.update.UpdateAnswer
@@ -54,7 +53,7 @@ fun UpdateSection() {
             Text(offer.file.notes, color = Brand.Muted, style = MaterialTheme.typography.bodySmall)
         }
         BrandButton("Install ${offer.file.version}", onClick = { updater.install(offer.file) }, enabled = !busy)
-        stepText(step)?.let { Text(if (byHand) PERMISSION_BY_HAND else it) }
+        stepText(step, byHand)?.let { Text(it) }
         if (step == InstallStep.NeedsPermission && !byHand) {
             QuietButton("Open Android's page", onClick = { byHand = !AndroidInstaller.openPermission(context) })
         }

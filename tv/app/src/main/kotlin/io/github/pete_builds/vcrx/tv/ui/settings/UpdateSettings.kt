@@ -13,11 +13,11 @@ import io.github.pete_builds.vcrx.tv.graph
 import io.github.pete_builds.vcrx.update.AndroidInstaller
 import io.github.pete_builds.vcrx.update.InstallStep
 import io.github.pete_builds.vcrx.update.LeaveUpdates
-import io.github.pete_builds.vcrx.update.PERMISSION_BY_HAND
 import io.github.pete_builds.vcrx.update.RECOVERY
 import io.github.pete_builds.vcrx.update.SERVER_TOO_NEW
 import io.github.pete_builds.vcrx.update.UpdateAnswer
 import io.github.pete_builds.vcrx.update.UpdateState
+import io.github.pete_builds.vcrx.update.noteBlocks
 import io.github.pete_builds.vcrx.update.stepText
 import io.github.pete_builds.vcrx.update.updateHeadline
 
@@ -43,7 +43,7 @@ internal fun UpdateSettings() {
             item(key = "install") {
                 SettingRow("Install ${file.version}", null, "Downloads it from your server. Android asks before it installs.", onClick = { updater.install(file) }, enabled = !busy)
             }
-            stepText(step)?.let { text -> item(key = "step") { FactRow("Update", if (byHand) PERMISSION_BY_HAND else text) } }
+            stepText(step, byHand)?.let { text -> item(key = "step") { FactRow("Update", text) } }
             if (step == InstallStep.NeedsPermission && !byHand) {
                 item(key = "permission") {
                     SettingRow("Open Android's page", null, "Allow VCRX to install apps.", onClick = { byHand = !AndroidInstaller.openPermission(context) })
@@ -53,7 +53,9 @@ internal fun UpdateSettings() {
                 item(key = "later") { SettingRow("Remind me later", null, "Says nothing about it for a week.", onClick = updater::later, enabled = !busy) }
                 item(key = "skip") { SettingRow("Skip this version", null, "Says nothing until there is a newer one.", onClick = { updater.skip(file) }, enabled = !busy) }
             }
-            if (file.notes.isNotBlank()) item(key = "notes") { FactRow("What is new", file.notes) }
+            noteBlocks(file.notes).forEachIndexed { i, block ->
+                item(key = "notes$i") { FactRow(if (i == 0) "What is new" else "What is new, continued", block) }
+            }
         } else {
             item(key = "again") { SettingRow("Look again", null, "Asks your server.", onClick = updater::look) }
         }

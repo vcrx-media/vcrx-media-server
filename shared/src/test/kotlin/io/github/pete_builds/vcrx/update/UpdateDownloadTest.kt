@@ -132,6 +132,34 @@ class UpdateDownloadTest {
         assertEquals(0, dir.listFiles()!!.size)
     }
 
+    /** A blocking read does not notice the cancel, and may still bring bytes. */
+    @Test
+    fun aReadThatReturnsAfterTheCancelReportsNothing() = runBlocking {
+        val reading = CompletableDeferred<Unit>()
+        val cancelled = CompletableDeferred<Unit>()
+        val source = object : ForwardingSource(Buffer().write(apk)) {
+            override fun read(sink: Buffer, byteCount: Long): Long {
+                reading.complete(Unit)
+                runBlocking { cancelled.await() }
+                return super.read(sink, byteCount)
+            }
+        }.buffer()
+        val body = object : ResponseBody() {
+            override fun contentType(): MediaType? = null
+            override fun contentLength(): Long = -1
+            override fun source(): BufferedSource = source
+        }
+        val late = api { chain -> Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("x").body(body).build() }
+        val seen = mutableListOf<Long>()
+        val job = async { UpdateDownload(late, dir).fetch(file) { seen += it } }
+        reading.await()
+        job.cancel()
+        cancelled.complete(Unit)
+        job.join()
+        assertEquals(emptyList<Long>(), seen)
+        assertEquals(0, dir.listFiles()!!.size)
+    }
+
     @Test
     fun anOlderServerOffersNothing() = runBlocking {
         val old = api { chain ->

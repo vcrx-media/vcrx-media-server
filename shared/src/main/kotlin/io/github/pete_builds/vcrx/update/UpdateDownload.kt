@@ -44,6 +44,8 @@ class UpdateDownload(
                     while (true) {
                         coroutineContext.ensureActive()
                         val n = source.read(chunk)
+                        // The read may have waited past a cancel: nothing more is reported then.
+                        coroutineContext.ensureActive()
                         if (n < 0) break
                         received += n
                         if (received > file.size) throw UpdateRefused(Refusal.WRONG_FILE)

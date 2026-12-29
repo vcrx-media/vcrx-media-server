@@ -35,11 +35,41 @@ const val PERMISSION_NEEDED = "Android must first let VCRX install apps. Turn it
 /** Shown when a device has no such page to open. */
 const val PERMISSION_BY_HAND = "This device has no page to open for it. In its settings, look for \"Install unknown apps\" or \"Unknown sources\", allow VCRX, and press Install again."
 
-/** What the install is doing, or null while it does nothing. */
-fun stepText(step: InstallStep): String? = when (step) {
+/** What the install is doing, or null while it does nothing. [byHand]: this device has no page for the permission. */
+fun stepText(step: InstallStep, byHand: Boolean): String? = when (step) {
     InstallStep.Idle -> null
-    InstallStep.NeedsPermission -> PERMISSION_NEEDED
+    InstallStep.NeedsPermission -> if (byHand) PERMISSION_BY_HAND else PERMISSION_NEEDED
     is InstallStep.Downloading -> "Downloading, ${if (step.size > 0) step.received * 100 / step.size else 0}%"
     InstallStep.Handed -> "Android asks you to confirm. The app closes when the update is installed: open it again."
     is InstallStep.Stopped -> step.message
 }
+
+/**
+ * Release notes in pieces that each fit on a TV screen, in order. A remote moves
+ * from piece to piece, so one taller than the screen could not be read to its end.
+ */
+fun noteBlocks(notes: String): List<String> {
+    val blocks = mutableListOf<String>()
+    var block = ""
+    for (line in notes.trim().lines()) {
+        var rest = line
+        do {
+            var cut = rest.length
+            if (cut > BLOCK_CHARS) {
+                cut = rest.lastIndexOf(' ', BLOCK_CHARS).takeIf { it > 0 } ?: BLOCK_CHARS
+                if (rest[cut - 1].isHighSurrogate()) cut--
+            }
+            val piece = rest.substring(0, cut)
+            rest = rest.substring(cut).trimStart()
+            if (block.isNotEmpty() && (block.length + piece.length >= BLOCK_CHARS || block.count { it == '\n' } + 1 >= BLOCK_LINES)) {
+                blocks += block.trim()
+                block = ""
+            }
+            block = if (block.isEmpty()) piece else block + "\n" + piece
+        } while (rest.isNotEmpty())
+    }
+    return (blocks + block.trim()).filter { it.isNotEmpty() }
+}
+
+private const val BLOCK_CHARS = 400
+private const val BLOCK_LINES = 6

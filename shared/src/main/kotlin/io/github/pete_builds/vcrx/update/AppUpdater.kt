@@ -5,6 +5,7 @@ import io.github.pete_builds.vcrx.net.AppFile
 import io.github.pete_builds.vcrx.net.ServerApi
 import io.github.pete_builds.vcrx.net.appUpdate
 import java.io.File
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -128,6 +129,10 @@ class AppUpdater(
                 InstallStep.Stopped(e.why.message)
             } catch (e: ApiException) {
                 InstallStep.Stopped(e.message.orEmpty())
+            } catch (e: CancellationException) {
+                // Progress from the download's own thread may have come after left() said Idle.
+                steps.value = InstallStep.Idle
+                throw e
             } finally {
                 download.clear()
             }
