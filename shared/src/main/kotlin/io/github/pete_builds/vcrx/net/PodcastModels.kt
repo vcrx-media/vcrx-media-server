@@ -6,16 +6,14 @@ package io.github.pete_builds.vcrx.net
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
-/**
- * A show the user subscribes to. [feedUrl] is the URL they subscribed with: the
- * dashboard matches search results and Popular shows to it, as the server does.
- */
+/** A show the user subscribes to (on the web, the phone or the TV). */
 @Serializable
 data class Podcast(
     val id: Long,
     val title: String = "",
     val author: String = "",
     val description: String = "",
+    /** The URL they subscribed with, as the server stores it: search results and Popular shows match on it. */
     @SerialName("feed_url") val feedUrl: String = "",
     val explicit: Boolean = false,
     @SerialName("has_artwork") val hasArtwork: Boolean = false,
@@ -77,22 +75,25 @@ data class PodcastProgressRequest(
 @Serializable
 data class PodcastPlayedRequest(val played: Boolean)
 
-@Serializable
-data class PodcastEpisodesResponse(val episodes: List<PodcastEpisode> = emptyList())
-
-/** POST /api/v1/podcasts: subscribe by feed URL. */
+/** POST /api/v1/podcasts: subscribe by the feed's URL. */
 @Serializable
 data class PodcastSubscribeRequest(val url: String)
 
 @Serializable
 data class PodcastResult(val podcast: Podcast)
 
+@Serializable
+data class PodcastEpisodeResponse(val episode: PodcastEpisode)
+
+@Serializable
+data class PodcastEpisodesResponse(val episodes: List<PodcastEpisode> = emptyList())
+
 /**
- * A show the directory search found, or one in a Popular row: subscribing sends its
- * [feedUrl]. No artwork, so nothing loads from Apple. Whether the person subscribes
- * is read from their own list of shows ([io.github.pete_builds.vcrx.tv.ui.podcasts.PodcastDashboard.subscribedId]),
- * which reloads after every subscribe, so the flags the server sent with the list are
- * not kept here.
+ * A show the directory search found, or one in a category's Popular row. Subscribing
+ * sends its [feedUrl]. [podcastId] is the person's own show when [subscribed]; an older
+ * server sends neither, and [subscribed] is then null: the server cannot say. The TV
+ * reads both from the person's own list of shows instead, which it reloads after every
+ * subscribe. No artwork, so nothing loads from Apple.
  */
 @Serializable
 data class PodcastDirectoryShow(
@@ -101,6 +102,8 @@ data class PodcastDirectoryShow(
     @SerialName("feed_url") val feedUrl: String = "",
     val genre: String = "",
     val explicit: Boolean = false,
+    val subscribed: Boolean? = null,
+    @SerialName("podcast_id") val podcastId: Long? = null,
 )
 
 @Serializable
@@ -112,7 +115,7 @@ data class PodcastCategory(val id: Int, val name: String = "")
 
 /**
  * GET and PUT /api/v1/podcasts/categories: every category, the person's picks in their
- * order, and whether they have chosen yet (picking none is a choice; false, the TV asks).
+ * order, and whether they have chosen yet (picking none is a choice; false, the app asks).
  */
 @Serializable
 data class PodcastCategories(
@@ -131,3 +134,14 @@ data class PodcastChart(
     val category: PodcastCategory = PodcastCategory(0),
     val shows: List<PodcastDirectoryShow> = emptyList(),
 )
+
+/** POST /api/v1/podcasts/opml: how many feeds were added, how many were already there, and those that failed with why. */
+@Serializable
+data class OpmlImportResult(
+    val added: Int = 0,
+    val already: Int = 0,
+    val failed: List<OpmlFailure> = emptyList(),
+)
+
+@Serializable
+data class OpmlFailure(val url: String = "", val reason: String = "")
