@@ -7,6 +7,7 @@ package activity
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"sort"
 	"strconv"
@@ -141,11 +142,17 @@ type NowPlaying struct {
 
 // Now lists sessions that have not ended. Sessions that never got past
 // "created" are left out after a minute: the client asked and never played.
-func (s *Service) NowPlaying(ctx context.Context) (NowPlaying, error) {
-	cutoff := s.now().Add(-time.Minute).UnixMilli()
+// The exception is casting, the sessions that a Cast device reads: the phone
+// may report nothing.
+func (s *Service) NowPlaying(ctx context.Context, casting []string) (NowPlaying, error) {
+	ids, err := json.Marshal(casting)
+	if err != nil {
+		return NowPlaying{}, err
+	}
 	rows, err := s.DB.QueryContext(ctx, `SELECT `+sessionColumns+sessionJoins+`
-		WHERE ps.ended_at IS NULL AND ps.decision != 'refused' AND (ps.state != 'created' OR ps.started_at >= ?)
-		ORDER BY ps.started_at`, cutoff)
+		WHERE ps.ended_at IS NULL AND ps.decision != 'refused' AND (ps.state != 'created' OR ps.started_at >= ?
+			OR ps.id IN (SELECT value FROM json_each(?)))
+		ORDER BY ps.started_at`, s.now().Add(-time.Minute).UnixMilli(), string(ids))
 	if err != nil {
 		return NowPlaying{}, err
 	}

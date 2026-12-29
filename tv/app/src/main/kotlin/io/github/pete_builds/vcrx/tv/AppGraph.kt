@@ -38,12 +38,15 @@ import io.github.pete_builds.vcrx.tv.music.MusicPlayer
 import io.github.pete_builds.vcrx.tv.player.PlaybackRemote
 import io.github.pete_builds.vcrx.tv.remote.TvRemote
 import io.github.pete_builds.vcrx.net.AuthInterceptor
+import io.github.pete_builds.vcrx.update.AppUpdater
+import io.github.pete_builds.vcrx.update.appUpdater
 import io.github.pete_builds.vcrx.net.ServerApi
 import io.github.pete_builds.vcrx.net.friendImageClient
 import io.github.pete_builds.vcrx.net.friendSessions
 import io.github.pete_builds.vcrx.net.ApiJson
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import io.github.pete_builds.vcrx.tv.ui.rewind.RewindLogic
@@ -85,6 +88,9 @@ class AppGraph(context: Context) {
         }
     }
     val profilePrefs = ProfilePrefs(context)
+
+    /** Updates of this app, from this server only. Used on the main thread. */
+    val updater: AppUpdater by lazy { appUpdater(context, api, "tv", BuildConfig.VERSION_NAME, MainScope()) }
 
     /** Settings and remembered subtitle choices, kept per server and user. */
     val preferences = PreferencesStore(context, settings)

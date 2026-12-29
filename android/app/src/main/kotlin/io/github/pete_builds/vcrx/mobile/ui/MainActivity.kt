@@ -140,6 +140,9 @@ private object Routes {
     const val NOW_PLAYING = "now"
     const val REMOTE = "remote"
     val AUTH = setOf(CONNECT, LOGIN, PROFILES, INVITE)
+
+    /** Every first page a tab or an entry under More can open, shown to this viewer or not. */
+    val TABS = setOf(HOME, SEARCH, LIBRARIES, MUSIC, AUDIOBOOKS, PODCASTS, IPTV, LIVE_MUSIC, HOME_NETWORK, DOWNLOADS)
 }
 
 private data class Tab(val route: String, val label: String, val icon: @Composable () -> Painter)
@@ -170,10 +173,9 @@ private fun NavHostController.reset(route: String) = navigate(route) {
     launchSingleTop = true
 }
 
-private fun NavHostController.tab(route: String) = navigate(route) {
-    popUpTo(Routes.HOME) { saveState = true }
-    launchSingleTop = true
-    restoreState = true
+private fun NavHostController.tab(route: String) {
+    fun id(of: String) = checkNotNull(graph.findNode(of)) { of }.id
+    TabPress.open(this, id(route), id(Routes.HOME), Routes.TABS.mapTo(HashSet(), ::id))
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

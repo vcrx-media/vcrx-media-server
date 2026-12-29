@@ -86,6 +86,7 @@ enum class SettingsPage(val title: String) {
     Home("Home screen"),
     PhoneRemote("Phone remote"),
     Account("Account and server"),
+    Updates("App updates"),
     About("About and diagnostics"),
 }
 
@@ -99,6 +100,7 @@ fun SettingsScreen(page: String) {
         SettingsPage.Home -> HomeSettings()
         SettingsPage.PhoneRemote -> PhoneRemoteSettings()
         SettingsPage.Account -> AccountSettings()
+        SettingsPage.Updates -> UpdateSettings()
         SettingsPage.About -> AboutScreen()
     }
 }
@@ -621,7 +623,7 @@ fun summary(page: SettingsPage, prefs: Preferences): String = when (page) {
     SettingsPage.Home -> if (prefs.home.hidden.isEmpty()) "All rows shown" else "${prefs.home.hidden.size} hidden"
     SettingsPage.PhoneRemote -> ""
     SettingsPage.Account -> ""
-    SettingsPage.About -> ""
+    SettingsPage.Updates, SettingsPage.About -> ""
 }
 
 /** The description each category shows when focused. */
@@ -633,5 +635,6 @@ fun pageHelp(page: SettingsPage): String = when (page) {
     SettingsPage.Home -> "Which rows Home shows, and in what order."
     SettingsPage.PhoneRemote -> "Control this TV from a phone or a browser: pair one, see which are paired, or turn it off."
     SettingsPage.Account -> "Who is signed in, switch user, change the server."
+    SettingsPage.Updates -> "A newer version of this app, from your server."
     SettingsPage.About -> "Versions, what this TV decodes, speed test, image cache."
 }

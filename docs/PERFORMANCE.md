@@ -31,6 +31,26 @@ When one of these fails after a change that is right, raise its number in the sa
 
 `scripts/web-smoke.mjs` opens Home with an empty browser cache, then again. It prints requests and bytes. It fails when Home asks the API more than 14 questions, or when the second visit fetches a picture again. The second visit must draw Home and load every picture the first one did, so a Home that failed does not pass.
 
+### Apps
+
+Compose draws a screen again by running the functions whose data changed. When a function runs that did not need to, a slow TV drops frames. The tests run the real cards and rows on the Compose runtime, with no device, and count the runs of each (`CompositionCounter`, in `shared/src/test`). Beside most rules stands a control: the shape that breaks the rule, counted the same way.
+
+| What changes | What is drawn again | The control |
+|---|---|---|
+| After playback the server sends Home again, with one film's progress or watched mark changed, in a row of 12 (TV) | 1 card | 12 cards |
+| It sends Home again with nothing changed (TV) | nothing | |
+| Scrolling a poster grid loads its next titles (TV) | the new cards | |
+| The next letter of a search keeps 7 titles and adds 2 (phone) | 2 cards | 9 cards |
+| Focus moves along a Home row (TV) | the hero | the hero and the list of rows |
+| An IPTV channel becomes a favorite (TV) | its 2 cards | all 14 cards |
+| The first favorite, which adds a row above the others (TV) | its new card and the row that was first | |
+
+These were wrong until 2026-12-29 and are fixed. Every answer from the server is decoded into new objects, and Compose compares a title by its object, so each answer redrew every card: now `keeping` puts back the objects of the titles that did not change. It is used for Home and a library's rows on the TV, and for search on the phone. On the TV, a Home card also held its whole row, Home's list of rows was built again on each press, and one new favorite redrew the whole IPTV lineup.
+
+Elsewhere a list starts from nothing when it loads again, so all its cards are new: Home and a library on the phone, and a poster grid in a new order or a search on the TV. A season page on the TV does redraw every episode after playback (read in the code, not measured).
+
+A lazy row makes its cards while the screen is measured, which does not happen in these tests: they call the cards one by one, as the row does.
+
 ## Run by hand
 
 ### Server times
@@ -91,13 +111,40 @@ Measured 2026-12-29 on the same Mac, headless Chrome against the dev server's sa
 | Empty cache | 65 | 1,010 KB | 8 |
 | Again | 64 | 64 KB | 8 |
 
+### Apps on a real device
+
+Start time, frame times, D-pad movement and memory need the hardware. `scripts/app-perf.sh` measures them over adb:
+
+```bash
+adb connect 192.168.1.50:5555
+scripts/app-perf.sh 192.168.1.50:5555          # the TV app, 10 cold starts
+scripts/app-perf.sh <device> phone 5           # the phone app, 5 cold starts
+```
+
+Install a release build and sign in first: a debug build is slower. The app must open on Home, past the profile picker, with more titles in a row than fit: the script waits up to 30 tries for that and stops if it does not come. It knows Home's rows by a name the apps give them (`home_row`), so an app of version 0.5.1 or older cannot be measured. Nothing should be playing, because the script closes the app and opens it again. It changes nothing else, and talks only to the device you name.
+
+| It prints | What it is |
+|---|---|
+| Cold start | The time until Android has drawn the app's first frame, from `am start -W`. The splash screen counts as drawn, so Home comes later. |
+| Janky frames, percentiles | `dumpsys gfxinfo`, while the script moves the D-pad along the first row and down five rows. At 60 Hz a frame has 16 ms. |
+| Memory | `dumpsys meminfo`, on Home. |
+
+Compare two builds on the same device, one after the other. Two devices, or two days, do not compare.
+
+A Macrobenchmark module was considered and left out. It needs a second app to install, a build type of its own and a device on every run, and it reads the same start and frame figures. CI has no Google TV, and an emulator's times say little about one. It is worth another look if a device can stay connected to a runner, or for a baseline profile.
+
 ## Known costs, not changed
 
 - Home asks about six questions for each next episode in Continue Watching. The row stops at 40 titles, so the cost has a ceiling.
 - `collection_items` has no index by title, so a film, show or episode page reads all of its key. That is a few thousand rows at most. An index needs a migration.
 - The jobs that keep franchises (every 30 minutes) and smart collections (every 15 minutes) up to date write their members again even when nothing changed. This was read in the code, not measured.
 
+- While the TV player's bar shows, each move of the clock runs all of the bar's function again, not only its time and progress. The rest of the player is left alone. The phone's player does the same twice a second (read in the code, not measured).
+
 ## Not measured
 
+- Any real Google TV or phone: no start time, frame time, D-pad response or memory figure exists. `scripts/app-perf.sh` was tried with debug builds of both apps on an emulator (Android 17), to see that it finds Home and stops when no row scrolls or the phone starts offline. An emulator's times say little about a device, so none are listed.
+- How long playback takes to start.
+- Opening the subtitle picker. Its list is made once, when it opens.
 - The server on a NAS or another slow machine, or with its database on a network share.
 - Slow networks between a client and the server.
