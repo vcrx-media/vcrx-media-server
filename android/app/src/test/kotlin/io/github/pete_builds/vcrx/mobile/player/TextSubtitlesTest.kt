@@ -59,10 +59,10 @@ class TextSubtitlesTest {
         assertEquals(20 * 60_000L, scope.currentTime)
     }
 
-    /** Each answer takes 7 seconds and the pause after it 10: both count, also in a request still open at the end. */
+    /** Each answer takes 9 seconds and the pause after it 10: both count, and the limit ends a request that is still open. */
     @Test
     fun theTimeTheRequestsTakeCountsToo() {
-        val busy = TextSubtitles(scope, { url -> delay(7_000).let { answer(url) } }) { messages++ }
+        val busy = TextSubtitles(scope, { url -> delay(9_000).let { answer(url) } }) { messages++ }
         busy.choose(slow)
         scope.advanceTimeBy(20 * 60_000L)
         assertEquals("still waiting", slow to 0, busy.choice to messages)
@@ -95,7 +95,7 @@ class TextSubtitlesTest {
         assertNull(late.at(1_500))
     }
 
-    /** The read of a body goes on after the cancel, so its end still arrives, as a file or as an error. */
+    /** A request can still end just after its cancel, as a file or as an error. */
     @Test
     fun aRequestThatEndsAfterItsCancelChangesNothing() {
         for (left in listOf(broken, good)) {

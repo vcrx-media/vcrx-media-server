@@ -76,8 +76,8 @@ const val BUSY_MESSAGE =
 
 /**
  * What a request that broke off throws. A cancelled one ends as cancelled instead:
- * the read of a body goes on after the cancel, and its failure is not news to
- * whoever has asked for something else since. Every catch of an IOException in the
+ * the cancel closes the call, and the failure that follows is not news to whoever
+ * has asked for something else since. Every catch of an IOException in the
  * API client goes through here.
  */
 internal suspend fun unreachable(cause: IOException): ApiException.Unreachable {
