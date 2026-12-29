@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -298,6 +299,36 @@ func TestATestReleaseHidesNothingFinished(t *testing.T) {
 	f.restart()
 	if st := f.Status(); st.Update != nil {
 		t.Errorf("checks are off, yet it says %+v", st.Update)
+	}
+}
+
+// A test release's app that is offered stays while newer test releases have
+// none, also when so many came that it is not looked at any more: the finished
+// release before it is older.
+func TestNoOlderAppReplacesTheOneOffered(t *testing.T) {
+	h := newHost(t)
+	h.publish("v0.6.0", nil, "tv")
+	h.publish("v0.7.0-rc.1", map[string]any{"prerelease": true}, "tv")
+	f := newFixture(t, h, Settings{Enabled: true, Prerelease: true, IntervalHours: 24})
+	f.check()
+	had := f.cacheFiles()
+	if got := f.offered("tv"); got != "0.7.0-rc.1" || len(had) != 1 {
+		t.Fatalf("control: offered %q, files %v", got, had)
+	}
+	for _, tag := range []string{"v0.7.0-rc.2", "v0.7.0-rc.3", "v0.7.0-rc.4"} {
+		h.publish(tag, map[string]any{"prerelease": true})
+	}
+	f.check()
+	if got := f.offered("tv"); got != "0.7.0-rc.1" {
+		t.Errorf("offered %q", got)
+	}
+	if got := f.cacheFiles(); !slices.Equal(got, had) {
+		t.Errorf("files %v, want %v", got, had)
+	}
+	h.publish("v0.7.0", nil, "tv")
+	f.check()
+	if got := f.offered("tv"); got != "0.7.0" {
+		t.Errorf("a newer app is out, offered %q", got)
 	}
 }
 

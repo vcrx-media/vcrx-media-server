@@ -2673,9 +2673,14 @@ async function updateSettings(s, evaluate) {
     const release = (change) => { st.latest = { ...st.latest, ...change }; st.update = st.latest.prerelease ? null : st.latest; };
     const answer = () => new Response(JSON.stringify(st), { headers: { "Content-Type": "application/json" } });
     let hold = null; // when set, a poll's answer waits for it
+    let slow = 0; // how long the server takes to save
     window.fetch = async (url, opts) => {
       if (!String(url).endsWith("/admin/updates")) return real(url, opts);
-      if (opts?.method === "PUT") { Object.assign(st, JSON.parse(opts.body)); return answer(); }
+      if (opts?.method === "PUT") {
+        await new Promise((r) => setTimeout(r, slow));
+        Object.assign(st, JSON.parse(opts.body));
+        return answer();
+      }
       asked++;
       const r = answer();
       if (hold) await hold;
@@ -2748,6 +2753,25 @@ async function updateSettings(s, evaluate) {
       hold = null;
       await new Promise((r) => setTimeout(r, 300));
       out.stands = off();
+
+      // A save that takes longer than the time between two polls: none is asked
+      // meanwhile, for its answer would be from before the save.
+      const last = asked;
+      await wait(() => asked > last);
+      await new Promise((r) => setTimeout(r, 200));
+      slow = 1500;
+      hold = new Promise((r) => { answerNow = r; });
+      const during = asked;
+      $(".updates-form input[name=enabled]").click();
+      $(".updates-form button[type=submit]").click();
+      out.slowSaved = !!(await wait(() => !off()));
+      out.askedDuring = asked - during;
+      answerNow();
+      hold = null;
+      await new Promise((r) => setTimeout(r, 300));
+      out.slowStands = !off();
+      const after = asked;
+      out.follows = !!(await wait(() => asked > after));
       return out;
     } finally { window.fetch = real; location.hash = "#/settings/home"; }`);
   if (c.why) return fail("updates", c.why);
@@ -2761,6 +2785,8 @@ async function updateSettings(s, evaluate) {
   if (!c.notes || !c.flag) fail("updates", `new notes or the test mark on the same version were not shown: ${JSON.stringify(c)}`);
   if (!c.notesKept) fail("updates", "new notes closed the notes or forgot how the server was installed");
   if (!c.problem || !c.solved) fail("updates", `the folder's problems were not drawn again: ${JSON.stringify(c)}`);
+  if (!c.slowSaved || c.askedDuring || !c.slowStands) fail("updates", `a poll asked during a slow save, or undid it: ${JSON.stringify(c)}`);
+  if (!c.follows) fail("updates", "after a save the page no longer follows the running check");
   if (!c.saved || !c.stands) fail("updates", `a late answer undid a saved setting: ${JSON.stringify(c)}`);
 }
 
