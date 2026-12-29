@@ -9,7 +9,8 @@
 
 import { api } from "../api.js";
 import { h, loadBar } from "../dom.js";
-import { NO_CHANNELS, logoUrl, timeOfDay } from "./live.js";
+import { Favourites, groupBar } from "../favourites.js";
+import { NO_CHANNELS, logoUrl, recentIds, timeOfDay } from "./live.js";
 import { AHEAD, CHUNK, SLOT, GuideCache, action, dayName, focused, groupsOf, lit, move, settle, slot, startsDay } from "../guide.js";
 
 const KEYS = { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right", PageUp: "pageup", PageDown: "pagedown", Home: "now" };
@@ -19,16 +20,14 @@ const REST_MS = 200;
 const SPARE_ROWS = 4;
 
 const labelOf = (c) => (c.number ? `${c.number}  ${c.name}` : c.name);
-const extra = (p) => p.then((d) => (d.channels || []).map((c) => c.id), () => []);
 
 export async function guideView({ params }) {
-  const [list, favourites, recent] = await Promise.all([
-    api("/live/channels"), extra(api("/live/favourites")), extra(api("/live/recent")),
-  ]);
+  const favourites = new Favourites(turned);
+  const [list, recent] = await Promise.all([api("/live/channels"), recentIds(), favourites.load()]);
   const all = list.channels || [];
   if (!all.length) return { el: h("div", { class: "empty" }, NO_CHANNELS), title: "Guide" };
 
-  const groups = groupsOf(all, favourites, recent);
+  let groups = groupsOf(all, favourites.ids, recent);
   const cache = new GuideCache();
   let group = groups.find((g) => g.id === params.get("group")) || groups[0];
   let now = Date.now();
@@ -44,7 +43,12 @@ export async function guideView({ params }) {
 
   const info = h("div", { class: "guide-info" });
   const failed = h("p", { class: "guide-failed muted", role: "status" });
-  const bar = h("div", { class: "guide-groups", role: "radiogroup", "aria-label": "Channels to show" });
+  const bar = groupBar(choose, (key) => {
+    if (key === "down") grid.focus({ preventScroll: true });
+    else if (key === "escape") location.hash = "/live";
+    else return false;
+    return true;
+  });
   const corner = h("div", { class: "guide-corner" });
   const ticks = h("div", { class: "guide-ticks" });
   const nowLine = h("div", { class: "guide-now" });
@@ -57,7 +61,7 @@ export async function guideView({ params }) {
     h("div", { class: "toolbar" }, h("h1", {}, "Guide"),
       button("− Day", "dayback", "A day earlier"), button("Now", "now"), button("+ Day", "dayforward", "A day later"),
       h("a", { class: "btn btn-small", href: "#/live" }, "Channels")),
-    bar, info, failed, grid);
+    bar.el, info, failed, grid);
 
   // ---- Where things are
 
@@ -132,9 +136,11 @@ export async function guideView({ params }) {
   function channelRow(i) {
     const c = group.channels[i];
     const row = h("div", { class: "guide-row", role: "row", "aria-rowindex": i + 1, style: { top: `${i * size.row}px` } },
-      h("a", { class: "guide-channel", role: "rowheader", tabindex: "-1", href: watchHref(c), title: labelOf(c), onclick: remember.bind(null, c) },
-        c.has_logo ? h("img", { src: logoUrl(c), alt: "", loading: "lazy" }) : null,
-        h("span", { class: "guide-num" }, c.number || ""), h("span", { class: "guide-name" }, c.name)));
+      h("div", { class: "guide-channel", role: "rowheader" },
+        h("a", { tabindex: "-1", href: watchHref(c), title: labelOf(c), onclick: remember.bind(null, c) },
+          c.has_logo ? h("img", { src: logoUrl(c), alt: "", loading: "lazy" }) : null,
+          h("span", { class: "guide-num" }, c.number || ""), h("span", { class: "guide-name" }, c.name)),
+        favourites.star(c, { tabindex: "-1" })));
     row.cells = [];
     return row;
   }
@@ -193,13 +199,6 @@ export async function guideView({ params }) {
 
   const facts = (p) => h("p", { class: "muted" }, [times(p), p.episode, p.sub_title, (p.categories || []).join(", ")].filter(Boolean).join("  ·  "));
 
-  function drawGroups() {
-    bar.replaceChildren(...groups.map((g) => h("button", {
-      class: "guide-group", type: "button", role: "radio", "aria-checked": g === group ? "true" : "false",
-      tabindex: g === group ? "0" : "-1", onclick: () => choose(g),
-    }, g.title)));
-  }
-
   // ---- Reading
 
   let resting = 0;
@@ -250,18 +249,34 @@ export async function guideView({ params }) {
     draw();
   }
 
-  function choose(g, focus = true) {
+  function choose(g) {
     const same = group.channels[cursor.row].id;
     group = g;
     cursor = { ...cursor, row: Math.max(0, g.channels.findIndex((c) => c.id === same)) };
     layOut();
     grid.scrollTop = cursor.row * size.row;
-    drawGroups();
-    const on = bar.querySelector("[aria-checked=true]");
-    if (focus) on.focus({ preventScroll: true });
-    on.scrollIntoView({ block: "nearest", inline: "center" });
+    bar.draw(groups, group);
     draw();
     rest();
+  }
+
+  // turned: a star was pressed, or put back. The groups change, and in Favorites
+  // so do the rows: the cursor stays on its channel, or takes the next one's row.
+  function turned() {
+    const same = group.channels[cursor.row].id;
+    const was = group;
+    groups = groupsOf(all, favourites.ids, recent);
+    group = groups.find((g) => g.id === was.id) || groups[0];
+    bar.draw(groups, group);
+    if (grid.contains(document.activeElement)) grid.focus({ preventScroll: true });
+    if (group.id === "favourites" || group.id !== was.id) {
+      const row = group.channels.findIndex((c) => c.id === same);
+      cursor = settle({ ...cursor, row: row < 0 ? cursor.row : row }, group.channels.length, now);
+      layOut();
+      reveal();
+      rest();
+    }
+    draw();
   }
 
   const watchHref = (c) => `#/live/${c.id}?guide=${encodeURIComponent(group.id)}`;
@@ -309,7 +324,9 @@ export async function guideView({ params }) {
     let key = KEYS[e.key];
     if (e.shiftKey && key) key = { left: "dayback", right: "dayforward" }[key];
     if (e.key === "Escape") location.hash = "/live";
-    else if (e.key === "Enter" || e.key === " ") {
+    else if (e.key === "f" || e.key === "F") {
+      if (!e.repeat) favourites.toggle(group.channels[cursor.row]);
+    } else if (e.key === "Enter" || e.key === " ") {
       if (!e.repeat) act(group.channels[cursor.row], focused(cursor, now, line));
     } else if (!key) return;
     else if (key === "now" || key.startsWith("day")) jump(key);
@@ -319,20 +336,10 @@ export async function guideView({ params }) {
         cursor = next;
         reveal();
         draw();
-      } else bar.querySelector("[aria-checked=true]").focus();
+      } else bar.focus();
     }
     e.preventDefault();
     e.stopPropagation(); // Space would also pause the music
-  });
-  bar.addEventListener("keydown", (e) => {
-    const step = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
-    if (step) {
-      const g = groups[groups.indexOf(group) + step];
-      if (g) choose(g);
-    } else if (e.key === "ArrowDown") grid.focus({ preventScroll: true });
-    else if (e.key === "Escape") location.hash = "/live";
-    else return;
-    e.preventDefault();
   });
 
   // The now line moves, what has ended drops off the left end, and old reads
@@ -355,7 +362,7 @@ export async function guideView({ params }) {
   document.addEventListener("visibilitychange", tick);
   const resized = new ResizeObserver(measure);
   resized.observe(grid);
-  drawGroups();
+  bar.draw(groups, group);
 
   return {
     el, title: "Guide",
