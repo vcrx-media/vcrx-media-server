@@ -96,32 +96,10 @@ fun MusicAlbumScreen(albumId: Long) {
 
     LoadStateContent(vm.state, onRetry = vm::load) { album ->
         Row(Modifier.fillMaxSize().padding(start = 48.dp, top = 40.dp, end = 32.dp), horizontalArrangement = Arrangement.spacedBy(40.dp)) {
-            Column(Modifier.width(300.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                SquareArt(if (album.hasCover) graph.api.albumCoverUrl(album.id, 640) else null, album.title)
-                Spacer(Modifier.height(10.dp))
-                Label(if (album.live) "Live recording" else if (album.compilation) "Compilation" else "Album", color = Accent)
-                Text(album.title, style = MaterialTheme.typography.headlineSmall, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                Text(album.artistName, style = MaterialTheme.typography.titleMedium, color = Gray, maxLines = 1)
-                val facts = listOfNotNull(
-                    if (album.live) album.date else album.year?.toString(),
-                    if (album.tracks.size == 1) "1 track" else "${album.tracks.size} tracks",
-                    clock(album.durationMs).takeIf { album.durationMs > 0 },
-                    album.genre,
-                ).joinToString(" · ")
-                Text(facts, style = MaterialTheme.typography.bodyMedium, color = Gray)
-                if (album.live) {
-                    listOfNotNull(
-                        listOfNotNull(album.venue, album.location).joinToString(", ").ifEmpty { null },
-                        album.sourceDetail ?: album.source,
-                        album.taper?.let { "Taper: $it" },
-                    ).forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = Gray, maxLines = 2, overflow = TextOverflow.Ellipsis) }
-                }
-                error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Accent) }
-                Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    BrandButton("Play", onClick = { play() }, primary = true, icon = Icons.Filled.PlayArrow, modifier = Modifier.focusRequester(playButton))
-                    BrandButton("Shuffle", onClick = { play(shuffle = true) }, icon = MusicIcons.Shuffle)
-                }
-            }
+            AlbumHeader(
+                album, if (album.hasCover) graph.api.albumCoverUrl(album.id, 640) else null, error, playButton,
+                onPlay = { play() }, onShuffle = { play(shuffle = true) },
+            )
             LazyColumn(contentPadding = PaddingValues(bottom = 48.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 itemsIndexed(album.tracks, key = { _, t -> t.id }) { _, t ->
                     BrandRow(onClick = { play(startTrackId = t.id) }, selected = playing.current?.id == t.id) {
@@ -140,5 +118,36 @@ fun MusicAlbumScreen(albumId: Long) {
             }
         }
         LaunchedEffect(album.id) { runCatching { playButton.requestFocus() } }
+    }
+}
+
+/** The cover, the facts and the buttons, left of the tracks. */
+@Composable
+internal fun AlbumHeader(album: MusicAlbumDetail, cover: String?, error: String?, playButton: FocusRequester, onPlay: () -> Unit, onShuffle: () -> Unit) {
+    Column(Modifier.width(300.dp).padding(bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        ShrinkingArt(cover, album.title)
+        Spacer(Modifier.height(10.dp))
+        Label(if (album.live) "Live recording" else if (album.compilation) "Compilation" else "Album", color = Accent)
+        Text(album.title, style = MaterialTheme.typography.headlineSmall, maxLines = 3, overflow = TextOverflow.Ellipsis)
+        Text(album.artistName, style = MaterialTheme.typography.titleMedium, color = Gray, maxLines = 1)
+        val facts = listOfNotNull(
+            if (album.live) album.date else album.year?.toString(),
+            if (album.tracks.size == 1) "1 track" else "${album.tracks.size} tracks",
+            clock(album.durationMs).takeIf { album.durationMs > 0 },
+            album.genre,
+        ).joinToString(" · ")
+        Text(facts, style = MaterialTheme.typography.bodyMedium, color = Gray)
+        if (album.live) {
+            listOfNotNull(
+                listOfNotNull(album.venue, album.location).joinToString(", ").ifEmpty { null },
+                album.sourceDetail ?: album.source,
+                album.taper?.let { "Taper: $it" },
+            ).forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = Gray, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+        }
+        error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Accent) }
+        Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            BrandButton("Play", onClick = onPlay, primary = true, icon = Icons.Filled.PlayArrow, modifier = Modifier.focusRequester(playButton))
+            BrandButton("Shuffle", onClick = onShuffle, icon = MusicIcons.Shuffle)
+        }
     }
 }
