@@ -4,6 +4,7 @@ import androidx.annotation.OptIn
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
+import io.github.pete_builds.vcrx.music.BookPosition
 import io.github.pete_builds.vcrx.music.ListenSessions
 import io.github.pete_builds.vcrx.music.OpenListen
 import io.github.pete_builds.vcrx.net.Capabilities
@@ -79,30 +80,33 @@ class AudioListens(
         }
     }
 
-    /** Called each second while something plays: a book file's listen reports progress at its heartbeat, as the TV's does. */
-    fun playing(positionMs: Long) {
+    /**
+     * Called each second while something plays: a book file's listen reports progress at its heartbeat, as the TV's does.
+     * [startMs] is where in its file a converted stream began.
+     */
+    fun playing(positionMs: Long, startMs: Long) {
         val l = current?.takeIf { it.kind == AudioKind.Book && now() - lastBeat >= it.heartbeatMs } ?: return
         lastBeat = now()
-        send(l.sessionId, PlaybackEvent("progress", positionMs.coerceAtLeast(0)))
+        send(l.sessionId, PlaybackEvent("progress", BookPosition.inFile(startMs, positionMs)))
     }
 
     /**
      * The player's place jumped. When that took it off the track, or round to its start on
      * repeat, the listen ends at [from], where the track was left: by the time Media3 names
-     * the next item, the player's own position is already the new one's. [startMs] is where
-     * in its file a converted stream began.
+     * the next item, the player's own position is already the new one's. [startMs] as in [playing].
      */
     @OptIn(UnstableApi::class)
     fun moved(from: Player.PositionInfo, to: Player.PositionInfo, reason: Int, startMs: Long) {
-        if (from.windowUid != to.windowUid || reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION) end(from.positionMs + startMs)
+        if (from.windowUid != to.windowUid || reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION) end(from.positionMs, startMs)
     }
 
-    fun end(positionMs: Long) {
+    /** The track or book file ends at [positionMs]; [startMs] as in [playing]. */
+    fun end(positionMs: Long, startMs: Long) {
         turn++
         val l = current ?: return
         current = null
         (if (l.kind == AudioKind.Music) tracks else bookFiles).forget(l.id)
-        send(l.sessionId, PlaybackEvent("stop", positionMs.coerceAtLeast(0)))
+        send(l.sessionId, PlaybackEvent("stop", BookPosition.inFile(startMs, positionMs)))
     }
 
     /** Closes the listens opened ahead for tracks and files that never played: a new queue, or the player going away. */

@@ -213,7 +213,7 @@ class PlaybackService : MediaLibraryService() {
 
     private fun convertedStartMs(item: MediaItem?): Long = item?.mediaMetadata?.extras?.getLong(EXTRA_CONVERTED_START_MS) ?: 0L
 
-    private fun endListen() = listens.end(player.currentPosition + convertedStartMs(player.currentMediaItem))
+    private fun endListen() = listens.end(player.currentPosition, convertedStartMs(player.currentMediaItem))
 
     // ---- the place in a book or an episode ----
 
@@ -264,7 +264,7 @@ class PlaybackService : MediaLibraryService() {
                 delay(1_000)
                 if (player.isPlaying) {
                     if (queueKind != AudioKind.Music) savePlace(force = false)
-                    listens.playing(player.currentPosition)
+                    listens.playing(player.currentPosition, convertedStartMs(player.currentMediaItem))
                 }
                 checkSleep()
             }

@@ -45,8 +45,8 @@ class AudioListensTest {
     @Test
     fun aTrackIsStartedAndStoppedOnce() {
         start(AudioKind.Music, 3)
-        listens.end(41_000)
-        listens.end(41_000)
+        listens.end(41_000, 0)
+        listens.end(41_000, 0)
         assertEquals(listOf("t3 start 0", "t3 stop 41000"), sent)
     }
 
@@ -54,15 +54,15 @@ class AudioListensTest {
     fun onlyABookFileReportsProgressAndOnlyAtItsHeartbeat() {
         start(AudioKind.Music, 3)
         now = 60_000
-        listens.playing(60_000)
-        listens.end(60_000)
+        listens.playing(60_000, 0)
+        listens.end(60_000, 0)
         start(AudioKind.Book, 7)
         sent.clear()
         now = 69_999
-        listens.playing(9_999)
+        listens.playing(9_999, 0)
         now = 70_000
-        listens.playing(10_000)
-        listens.playing(10_001)
+        listens.playing(10_000, 0)
+        listens.playing(10_001, 0)
         assertEquals(listOf("f7 progress 10000"), sent)
     }
 
@@ -74,7 +74,7 @@ class AudioListensTest {
         start(AudioKind.Music, 99)
         server.down = true
         start(AudioKind.Music, 3)
-        listens.end(1_000)
+        listens.end(1_000, 0)
         assertEquals(emptyList<String>(), sent)
     }
 
@@ -83,7 +83,7 @@ class AudioListensTest {
     fun anInvitedDeviceUsesOneListenPerTrack() {
         listens.streamOnly(true)
         start(AudioKind.Music, 3)
-        listens.end(5_000)
+        listens.end(5_000, 0)
         start(AudioKind.Book, 7)
         listens.closeUnplayed()
         assertEquals(listOf("t3 start 0", "t3 stop 5000", "f7 start 0", "f7 stop 0"), sent)
@@ -95,10 +95,10 @@ class AudioListensTest {
     fun aTrackEndsWhereItWasLeft() {
         start(AudioKind.Music, 3)
         listens.moved(at("a", 180_000), at("b", 0), Player.DISCONTINUITY_REASON_AUTO_TRANSITION, 0)
-        listens.end(0)
+        listens.end(0, 0)
         start(AudioKind.Music, 4)
         listens.moved(at("b", 20_000), at("c", 0), Player.DISCONTINUITY_REASON_SEEK, 0)
-        listens.end(0)
+        listens.end(0, 0)
         assertEquals(listOf("t3 start 0", "t3 stop 180000", "t4 start 0", "t4 stop 20000"), sent)
     }
 
@@ -122,17 +122,17 @@ class AudioListensTest {
     @Test(timeout = 10_000)
     fun aTrackSkippedBeforeTheServerAnsweredIsClosed() {
         startSlowly {
-            listens.end(200)
+            listens.end(200, 0)
             listens.start(AudioKind.Music, 4)
             while (sent.isEmpty()) Thread.sleep(5)
         }
-        listens.end(30_000)
+        listens.end(30_000, 0)
         assertEquals(listOf("t4 start 0", "t3 stop 0", "t4 stop 30000"), sent)
     }
 
     @Test(timeout = 10_000)
     fun aListenAnsweredAfterThePlayerStoppedIsClosed() {
-        startSlowly { listens.end(200) }
+        startSlowly { listens.end(200, 0) }
         assertEquals(listOf("t3 stop 0"), sent)
     }
 
@@ -140,9 +140,19 @@ class AudioListensTest {
     @Test(timeout = 10_000)
     fun anInvitedDevicesSkippedListenClosesWithTheQueue() {
         listens.streamOnly(true)
-        startSlowly { listens.end(200) }
+        startSlowly { listens.end(200, 0) }
         assertEquals(emptyList<String>(), sent)
         listens.closeUnplayed()
         assertEquals(listOf("t3 stop 0"), sent)
+    }
+
+    /** The stream began ten minutes into the file, and the player counts from there. */
+    @Test
+    fun aConvertedBookFileReportsProgressFromTheStartOfTheFile() {
+        start(AudioKind.Book, 7)
+        now = 10_000
+        listens.playing(5_000, 600_000)
+        listens.end(6_000, 600_000)
+        assertEquals(listOf("f7 start 0", "f7 progress 605000", "f7 stop 606000"), sent)
     }
 }

@@ -166,7 +166,7 @@ class AudiobookPlayer private constructor(private val context: Context, private 
     private fun positionS(): Double {
         val p = player ?: return 0.0
         val f = files.getOrNull(p.currentMediaItemIndex) ?: return 0.0
-        return f.startS + (convertedOffsetMs + p.currentPosition) / 1000.0
+        return f.startS + BookPosition.inFile(convertedOffsetMs, p.currentPosition) / 1000.0
     }
 
     private fun currentFile(): AudiobookFile? = player?.let { files.getOrNull(it.currentMediaItemIndex) }
@@ -315,7 +315,7 @@ class AudiobookPlayer private constructor(private val context: Context, private 
         graph.playbackEvents.send(id, PlaybackEvent(type = "stop", positionMs = fileMs(), durationMs = fileDuration()))
     }
 
-    private fun fileMs(): Long = (player?.currentPosition ?: 0L) + convertedOffsetMs
+    private fun fileMs(): Long = BookPosition.inFile(convertedOffsetMs, player?.currentPosition ?: 0L)
 
     private fun fileDuration(): Long? = currentFile()?.let { (it.durationS * 1000).toLong() }
 
