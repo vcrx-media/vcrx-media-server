@@ -1,5 +1,7 @@
 package io.github.pete_builds.vcrx.mobile.player
 
+import io.github.pete_builds.vcrx.net.SubtitleSource
+
 /** Where a video plays from. */
 enum class PlaySource {
     /** The downloaded copy, from the app's own storage. */
@@ -34,6 +36,16 @@ object PhonePlaybackPolicy {
         val saved = savedMs?.takeIf { it > 0 } ?: return 0
         val d = durationMs?.takeIf { it > 0 } ?: return saved
         return if (saved >= d - END_MS) 0 else saved
+    }
+
+    /**
+     * Opens a title with its default or forced subtitle in the viewer's language on, as
+     * on the TV. That one is chosen first: the viewer can pick from the moment [open]
+     * starts, and the later choice wins.
+     */
+    suspend fun openWithSubtitle(tracks: List<SubtitleSource>, choose: (SubtitleSource) -> Unit, open: suspend () -> Unit) {
+        tracks.firstOrNull { it.isForced }?.let(choose)
+        open()
     }
 
     /** Picture in picture only for video that is playing; never for music or a paused screen. */

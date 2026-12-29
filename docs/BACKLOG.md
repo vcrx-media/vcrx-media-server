@@ -209,8 +209,8 @@ Found while building or reviewing the items above. None loses data; most need an
 - Phone: a seek while a converted film is paused starts it.
 - Phone: Home pressed while a converted stream loads closes the player instead of opening the small window.
 - Phone: after a failed seek the error shows while the old stream plays on.
-- Phone: a text subtitle picked before the first stream opens is replaced by the forced one.
-- Phone: a drag on the music slider is not reset when the song changes under it.
+- ~~Phone: a text subtitle picked before the first stream opens is replaced by the forced one.~~ (fixed)
+- ~~Phone: a drag on the music slider is not reset when the song changes under it.~~ (fixed)
 - A drawn-in picture subtitle on a narrow phone video is small; nobody has looked at one.
 - TV: the screen does not go black while a dialog is open, so one left open for hours of music is a still picture.
 - TV: the IPTV guide's cache should drop what was used longest ago.

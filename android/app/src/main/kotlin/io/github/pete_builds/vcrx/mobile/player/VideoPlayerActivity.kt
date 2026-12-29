@@ -233,18 +233,17 @@ class VideoPlayerActivity : ComponentActivity() {
         burn = burnSwitch(itemId)
         // Set before anything is asked: the title starts playing, and a pick made meanwhile reads this.
         player.playWhenReady = true
-        val kept = present(s, PhonePlaybackPolicy.startMs(fromStart, s.resumePositionMs, s.version.durationMs))
-        // A default or forced subtitle in the viewer's language starts on, as on the TV,
-        // unless another session took this one's place.
-        if (kept) s.webVttSubtitles.firstOrNull { it.isForced }?.let { chooseSubtitle(it) }
+        PhonePlaybackPolicy.openWithSubtitle(s.webVttSubtitles, choose = ::chooseSubtitle) {
+            present(s, PhonePlaybackPolicy.startMs(fromStart, s.resumePositionMs, s.version.durationMs))
+        }
     }
 
     /**
      * Puts [s] on screen at [startAt]. Whether it plays is the player's own value
-     * when the stream is set, so Play or Pause tapped meanwhile counts. False when
-     * another session replaced it while its stream was asked for.
+     * when the stream is set, so Play or Pause tapped meanwhile counts. Nothing
+     * happens when another session replaced it while its stream was asked for.
      */
-    private suspend fun present(s: PlaybackSession, startAt: Long): Boolean {
+    private suspend fun present(s: PlaybackSession, startAt: Long) {
         session = s
         label = StreamKinds.label(s)
         val converted = StreamKinds.isConverted(s)
@@ -259,17 +258,16 @@ class VideoPlayerActivity : ComponentActivity() {
             } catch (e: ApiException) {
                 // The failure of a load that was replaced says nothing about what took over.
                 if (timeline === t && t.isCurrent(seek)) throw e
-                return timeline === t
+                return
             }
             // A seek or another session made while this was asked for has taken over.
-            if (timeline !== t || !t.land(seek, answer.startMs)) return timeline === t
+            if (timeline !== t || !t.land(seek, answer.startMs)) return
             pendingMs = null
             setStream(answer.url, 0, player.playWhenReady)
         } else {
             pendingMs = null
             setStream(s.stream.url, startAt, player.playWhenReady)
         }
-        return true
     }
 
     private fun burnSwitch(itemId: Long) = BurnSwitch<PlaybackSession>(
