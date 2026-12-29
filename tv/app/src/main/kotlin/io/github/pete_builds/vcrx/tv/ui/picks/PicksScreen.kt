@@ -88,7 +88,8 @@ class PicksFocus {
 internal fun PicksFocus.target(name: String, requester: FocusRequester = remember { FocusRequester() }): Modifier {
     val take = wanted == name
     LaunchedEffect(take) {
-        if (take && runCatching { requester.requestFocus() }.isSuccess) wanted = null
+        // Twice: coming from outside, a row of buttons gives focus to its first, and then the second asks from inside.
+        if (take && runCatching { repeat(2) { requester.requestFocus() } }.isSuccess) wanted = null
     }
     return Modifier.focusRequester(requester).onFocusChanged { if (it.isFocused) last = name }
 }
