@@ -81,6 +81,8 @@ docker buildx build --target check --build-context openapi=server/api --build-co
 
 ## Install on the TV with ADB
 
+This is for the first install. After that the app can update itself from your server: [APP-UPDATES.md](../docs/APP-UPDATES.md#update-an-app).
+
 ADB runs from any machine on the same LAN. On this NixOS box, `nix-shell -p android-tools` provides it.
 
 1. On the TV: Settings, System, About, then select **Android TV OS build** seven times to unlock Developer options.

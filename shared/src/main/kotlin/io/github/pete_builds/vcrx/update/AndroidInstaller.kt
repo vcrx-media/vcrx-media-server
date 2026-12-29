@@ -23,6 +23,7 @@ import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
 import kotlin.coroutines.resume
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -73,13 +74,22 @@ class AndroidInstaller(private val context: Context) : Installer {
 
     override fun playing(): Boolean = context.getSystemService(AudioManager::class.java).isMusicActive
 
-    override suspend fun install(file: File): String? {
+    // Android may refuse a session outright, for example where a rule on the device forbids installs.
+    override suspend fun install(file: File): String? = try {
+        handOver(file)
+    } catch (e: IOException) {
+        Refusal.CANNOT_SAVE.message
+    } catch (e: SecurityException) {
+        installFailure(PackageInstaller.STATUS_FAILURE_BLOCKED, null)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: IllegalStateException) {
+        installFailure(PackageInstaller.STATUS_FAILURE, e.message)
+    }
+
+    private suspend fun handOver(file: File): String? {
         val installer = packages.packageInstaller
-        val id = try {
-            withContext(Dispatchers.IO) { write(installer, file) }
-        } catch (e: IOException) {
-            return Refusal.NO_SPACE.message
-        }
+        val id = withContext(Dispatchers.IO) { write(installer, file) }
         return suspendCancellableCoroutine { continuation ->
             val action = "${context.packageName}.UPDATE_RESULT"
             val receiver = object : BroadcastReceiver() {
@@ -141,6 +151,8 @@ class AndroidInstaller(private val context: Context) : Installer {
             context.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}")))
             true
         } catch (_: ActivityNotFoundException) {
+            false
+        } catch (_: SecurityException) {
             false
         }
     }
