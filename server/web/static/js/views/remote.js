@@ -52,6 +52,18 @@ export async function remotePairView({ match }) {
   title: "Pair with a TV" };
 }
 
+// fill puts new children in a list only when what they show has changed, so a
+// press under way is not lost, and gives the focus back to the same row's button.
+function fill(list, shows, children) {
+  const want = JSON.stringify(shows);
+  if (list.dataset.shows === want) return;
+  list.dataset.shows = want;
+  const row = list.contains(document.activeElement) && document.activeElement.closest("[data-id]");
+  list.replaceChildren(...children());
+  const again = row && list.querySelector(`[data-id="${row.dataset.id}"]`);
+  if (again) (again.matches("button") ? again : again.querySelector("button")).focus();
+}
+
 // The TV shown last, kept while the app is open.
 let lastTV = 0;
 
@@ -70,8 +82,8 @@ export async function remoteView() {
   const draw = () => {
     const tv = devices.find((d) => d.id === lastTV) || devices.find((d) => d.playback) || devices.find((d) => d.online) || devices[0];
     tabs.hidden = devices.length < 2;
-    tabs.replaceChildren(...devices.map((d) => h("button", { class: "btn btn-small" + (d === tv ? " is-current" : ""), type: "button",
-      "aria-pressed": String(d === tv), onclick: () => { lastTV = d.id; draw(); } }, d.name)));
+    fill(tabs, devices.map((d) => [d.id, d.name, d === tv]), () => devices.map((d) => h("button", { class: "btn btn-small" + (d === tv ? " is-current" : ""),
+      type: "button", "data-id": String(d.id), "aria-pressed": String(d === tv), onclick: () => { lastTV = d.id; draw(); } }, d.name)));
     if (!tv) {
       if (panel) panel.stop();
       panel = null;
@@ -87,7 +99,7 @@ export async function remoteView() {
     // A server that stops says every TV is off, and then nobody can know.
     stage.hidden = !up && !!tv && !tv.online;
     paired.hidden = !devices.length;
-    manage.replaceChildren(...devices.map((d) => pairedRow(d, up)));
+    fill(manage, devices.map((d) => [d.id, d.name, d.profile, d.online, up]), () => devices.map((d) => pairedRow(d, up)));
   };
   form.addEventListener("paired", draw);
 
@@ -193,6 +205,9 @@ function controls(id) {
     act("seek", { position_ms: held.ms });
     drawTime();
   });
+  // Let go at the value it started from, a slider says nothing more. Waited for,
+  // because the change that may come with it uses the value under the finger.
+  for (const over of ["pointerup", "pointercancel", "blur"]) bar.addEventListener(over, () => setTimeout(() => { dragging = false; drawTime(); }));
   const timer = setInterval(drawTime, 500);
 
   let drawn = "";
@@ -210,7 +225,7 @@ function controls(id) {
     art.classList.toggle("wide", src.includes("/thumb"));
     art.replaceChildren(...(src ? [fadeImg(src, { lazy: false })] : []));
   };
-  const fill = (select, tracks, off) => {
+  const fillTracks = (select, tracks, off) => {
     const want = JSON.stringify(tracks);
     if (select.dataset.tracks !== want) {
       select.dataset.tracks = want;
@@ -246,18 +261,21 @@ function controls(id) {
       skip.hidden = !(p && p.skip && can("skip"));
       if (!skip.hidden) skip.textContent = p.skip === "intro" ? "Skip Intro" : "Skip Credits";
       audio.hidden = !(p && can("audio") && p.audio.length > 1);
-      if (!audio.hidden) fill(audio, p.audio);
+      if (!audio.hidden) fillTracks(audio, p.audio);
       subs.hidden = !(p && can("subtitle") && p.subtitles.length);
-      if (!subs.hidden) fill(subs, p.subtitles, "Subtitles off");
+      if (!subs.hidden) fillTracks(subs, p.subtitles, "Subtitles off");
       move.hidden = !(p && p.item);
       options.hidden = [skip, audio, subs, move].every((x) => x.hidden);
       volume.hidden = !(d.volume && can("volume"));
       if (!volume.hidden) {
         if (document.activeElement !== level || !level.matches(":active")) level.value = String(d.volume.level);
         fillBar(level);
-        mute.replaceChildren(icon(d.volume.muted ? "muted" : "volume"));
-        mute.setAttribute("aria-label", d.volume.muted ? "Unmute" : "Mute");
-        mute.title = mute.getAttribute("aria-label");
+        const does = d.volume.muted ? "Unmute" : "Mute";
+        if (mute.title !== does) {
+          mute.replaceChildren(icon(d.volume.muted ? "muted" : "volume"));
+          mute.setAttribute("aria-label", does);
+          mute.title = does;
+        }
       }
       pad.hidden = !can("key");
       text.hidden = !can("text");

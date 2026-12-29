@@ -74,6 +74,7 @@ export async function playerView({ match, params }) {
   try {
     [session, item] = await Promise.all([asked, api(`${base}/items/${itemId}`)]);
   } catch (err) {
+    notStartedHere(itemId);
     asked.then((s) => api(`${base}/playback/sessions/${s.session_id}/events`, { method: "POST", body: { type: "stop", position_ms: s.resume_position_ms || 0 } }))
       .catch(() => {});
     const why = err instanceof ApiError ? err.message : "The server could not start playback.";
@@ -96,6 +97,13 @@ export async function playerView({ match, params }) {
   // plays: before then the element says nothing about where the viewer is.
   let wanted = null;
   const pos = () => wanted ?? offsetMs + Math.round((video.currentTime || 0) * 1000);
+  // Where the viewer is, for a player that takes over. A file played directly
+  // says 0 until it has loaded, first and again after a dropped connection: then
+  // it is the place it opens at, or the last one shown.
+  const place = () => {
+    if (converted || (video.readyState > 0 && (started || video.currentTime > 0))) return pos();
+    return started ? lastPos : session.resume_position_ms || 0;
+  };
   const dur = () => (converted ? totalMs || null : Number.isFinite(video.duration) ? Math.round(video.duration * 1000) : null);
 
   // An iPhone puts only a <video> full screen, with its own controls.
@@ -301,8 +309,7 @@ export async function playerView({ match, params }) {
     return switching;
   }
   async function replaceSession(trackId, textId) {
-    // A file played directly reports where it is only once it has loaded.
-    const at = converted || started || video.currentTime > 0 ? pos() : session.resume_position_ms || 0;
+    const at = place();
     const next = { ...body, version_id: session.version.id, start_position_ms: at, subtitle_track_id: trackId || undefined };
     let made;
     try {
@@ -319,7 +326,7 @@ export async function playerView({ match, params }) {
       return true;
     }
     // A seek made while the session was asked for counts too.
-    const now = converted || started || video.currentTime > 0 ? pos() : at;
+    const now = place();
     const q = new URLSearchParams(params);
     q.set("version", String(session.version.id));
     q.set("start", String(now));
@@ -460,7 +467,7 @@ export async function playerView({ match, params }) {
     sendBtn = h("button", { class: "btn btn-small", type: "button", title: "Play on TV", "aria-label": "Play on TV" }, icon("tv"));
     sendBtn.addEventListener("click", async () => {
       sendBtn.disabled = true;
-      if (await playOnTV(item, pos()) && shell.isConnected) back();
+      if (await playOnTV(item, place()) && shell.isConnected) back();
       sendBtn.disabled = false;
     });
   }
@@ -506,7 +513,7 @@ export async function playerView({ match, params }) {
       seekFrom = null;
     });
   }
-  video.addEventListener("timeupdate", () => { if (!video.seeking) lastPos = pos(); });
+  video.addEventListener("timeupdate", () => { if (!video.seeking && video.readyState > 0) lastPos = pos(); });
   video.addEventListener("ended", () => {
     if (!ended) { ended = true; report("stop"); }
     if (item.kind === "episode" && item.next_episode) upNext(item.next_episode);
@@ -711,7 +718,7 @@ export async function playerView({ match, params }) {
     title,
     cleanup() {
       stop();
-      notStartedHere();
+      notStartedHere(itemId);
       setLoading(false);
       loadSeq++;
       clearInterval(beat);

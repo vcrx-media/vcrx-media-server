@@ -10,6 +10,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -60,6 +61,23 @@ class RemoteReceiverTest {
     }
 
     private fun sentTo(route: String) = server.calls.filter { it.path.endsWith(route) }.map { it.body }
+
+    /** The next connection may be to a server whose clock was set back, and a code asked for before is dead. */
+    @Test
+    fun turnedOffAndOnItStartsAfresh() = runBlocking {
+        val first = scope.launch { receiver.run() }
+        server.stream().hello("c1")
+        until("not live") { receiver.live.value }
+        first.cancel()
+        first.join()
+        assertFalse(receiver.live.value)
+        val again = scope.launch { receiver.run() }
+        val stream = server.stream()
+        stream.event("hello", """{"connection":"c2","now":${NOW - 60_000},"report_every_ms":15000,"phones":[]}""")
+        stream.command("1", """"type":"key","key":"up"""", expiresAt = NOW - 55_000)
+        until("a press in time by the server's clock was dropped") { obeyed.size == 1 }
+        again.cancel()
+    }
 
     private fun running(block: suspend CoroutineScope.() -> Unit) = runBlocking {
         val job = scope.launch { receiver.run() }
