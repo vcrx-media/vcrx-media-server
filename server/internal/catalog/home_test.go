@@ -22,7 +22,7 @@ import (
 // every row, and three "Zebra" titles a friend may not see (a 4K-only film, a
 // film and a show with a denied label) that also belong in every row.
 type homeFx struct {
-	t                  *testing.T
+	t                  testing.TB
 	db                 *sql.DB
 	c                  *Catalog
 	now                time.Time
@@ -52,7 +52,7 @@ type mo struct {
 	rating    string
 }
 
-func newHomeFx(t *testing.T) *homeFx {
+func newHomeFx(t testing.TB) *homeFx {
 	t.Helper()
 	conn, err := db.Open(filepath.Join(t.TempDir(), "vcrx.db"))
 	if err != nil {
@@ -788,7 +788,7 @@ func TestHomePerformance(t *testing.T) {
 	}
 	f := newHomeFx(t)
 	start := time.Now()
-	seedLarge(t, f)
+	seedLibrary(t, f, largeLibrary)
 	t.Logf("seeded in %v", time.Since(start).Round(time.Millisecond))
 	ctx := context.Background()
 	for _, who := range []struct {

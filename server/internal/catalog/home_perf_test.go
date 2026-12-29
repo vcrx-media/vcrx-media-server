@@ -10,10 +10,16 @@ import (
 
 func envOn(name string) bool { v := os.Getenv(name); return v != "" && v != "0" }
 
-// seedLarge fills the fixture with 5,000 films, 500 shows of 20 episodes,
-// 20,000 plays over two years (a fifth of them this week), tags, ratings,
-// collections and the friend's watch history. Deterministic.
-func seedLarge(t *testing.T, f *homeFx) {
+// librarySize is how much seedLibrary makes.
+type librarySize struct{ films, shows, plays int }
+
+// largeLibrary is the size measurements are quoted at.
+var largeLibrary = librarySize{films: 5000, shows: 500, plays: 20000}
+
+// seedLibrary fills the fixture with films, shows of 20 episodes, plays over
+// two years (a fifth of them this week), tags, ratings, 100 collections and
+// the friend's watch history. Deterministic.
+func seedLibrary(t testing.TB, f *homeFx, size librarySize) {
 	t.Helper()
 	r := rand.New(rand.NewPCG(1, 2))
 	tx, err := f.db.Begin()
@@ -59,7 +65,7 @@ func seedLarge(t *testing.T, f *homeFx) {
 	}
 	now := f.now
 	var movieIDs, episodeIDs []int64
-	for i := range 5000 {
+	for i := range size.films {
 		at := now.Add(-time.Duration(r.IntN(3*365*24)) * time.Hour).UnixMilli()
 		year := 1950 + r.IntN(76)
 		id := ex(`INSERT INTO items (library_id, kind, group_key, title, sort_title, year, overview, premiere_date, tmdb_id, tmdb_collection_id, added_at, updated_at)
@@ -74,7 +80,7 @@ func seedLarge(t *testing.T, f *homeFx) {
 		tag(id)
 		movieIDs = append(movieIDs, id)
 	}
-	for i := range 500 {
+	for i := range size.shows {
 		at := now.Add(-time.Duration(r.IntN(3*365*24)) * time.Hour).UnixMilli()
 		sh := ex(`INSERT INTO items (library_id, kind, group_key, title, sort_title, year, tmdb_id, added_at, updated_at) VALUES (?, 'show', ?, ?, ?, ?, ?, ?, ?)`,
 			f.tv, fmt.Sprint(i), fmt.Sprintf("Show %d", i), fmt.Sprintf("Show %d", i), 1980+r.IntN(46), 50000+i, at, at)
@@ -95,7 +101,7 @@ func seedLarge(t *testing.T, f *homeFx) {
 		}
 	}
 	users := []int64{f.adminID, f.friendID, f.kidID}
-	for i := range 20000 {
+	for i := range size.plays {
 		ago := time.Duration(r.IntN(2*365*24)) * time.Hour
 		if i%5 == 0 {
 			ago = time.Duration(r.IntN(7*24)) * time.Hour
@@ -108,7 +114,7 @@ func seedLarge(t *testing.T, f *homeFx) {
 		ex(`INSERT INTO playback_sessions (id, user_id, item_id, decision, decision_reason, state, played_ms, started_at, last_event_at, ended_at)
 			VALUES (?, ?, ?, 'direct_play', 'perf', 'stopped', ?, ?, ?, ?)`, fmt.Sprintf("p%d", i), users[r.IntN(len(users))], item, r.IntN(7200000), at, at, at)
 	}
-	for _, id := range pick(r, append(append([]int64{}, movieIDs...), episodeIDs...), 1500) {
+	for _, id := range pick(r, append(append([]int64{}, movieIDs...), episodeIDs...), size.films*3/10) {
 		at := now.Add(-time.Duration(r.IntN(2*365*24)) * time.Hour).UnixMilli()
 		ex(`INSERT INTO watch_state (user_id, item_id, played, play_count, position_ms, last_played_at, updated_at) VALUES (?, ?, ?, 1, ?, ?, ?)`,
 			f.friendID, id, r.IntN(4) > 0, r.IntN(2)*600000, at, at)

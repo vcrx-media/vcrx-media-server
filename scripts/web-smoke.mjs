@@ -304,6 +304,8 @@ async function main() {
     if (exceptions.length) fail(`#${path}`, `threw: ${exceptions[0]}`);
   }
 
+  await homeCost(s, evaluate);
+
   // The details panel: writers, country, release date and the votes behind
   // the rating, from Harbor Lights' NFO.
   if (ids.cast) {
@@ -1470,6 +1472,43 @@ async function main() {
     }
   }
   await lendLoop(s, evaluate, ids, () => exceptions, (v) => { exceptions = v; });
+}
+
+// What Home asks of the server: opened with an empty browser cache, then again.
+// The second time the pictures must come from the browser's own copies, and
+// neither time may Home ask the API more than a fixed number of questions: a
+// question per card would show here first. The sizes are printed, not checked.
+const HOME_API_REQUESTS = 14;
+async function homeCost(s, evaluate) {
+  console.log("home: requests and bytes, with an empty cache and again");
+  const visit = async () => {
+    await s("Page.navigate", { url: "about:blank" });
+    await s("Page.navigate", { url: `${base}/#/` });
+    await sleep(500);
+    return evaluate(`
+      for (let i = 0; i < 60 && !document.querySelector(".row .card img.loaded, .row .card img"); i++) await new Promise((r) => setTimeout(r, 150));
+      const all = () => performance.getEntriesByType("resource").concat(performance.getEntriesByType("navigation"));
+      // Done once nothing new has loaded for a second.
+      for (let n = -1; n !== all().length;) { n = all().length; await new Promise((r) => setTimeout(r, 1000)); }
+      const path = (e) => new URL(e.name).pathname;
+      const pictures = all().filter((e) => /[/](artwork|cover|image)([/]|$)/.test(path(e)));
+      return { requests: all().length, bytes: all().reduce((n, e) => n + e.transferSize, 0),
+        api: all().filter((e) => path(e).startsWith("/api/") && !pictures.includes(e)).map(path),
+        pictures: pictures.length, fetched: pictures.filter((e) => e.transferSize > 0).length,
+        pictureBytes: pictures.reduce((n, e) => n + e.transferSize, 0) };`);
+  };
+  await s("Network.enable");
+  await s("Network.clearBrowserCache");
+  const first = await visit();
+  const again = await visit();
+  await s("Network.disable");
+  for (const [name, v] of [["empty cache", first], ["again", again]]) {
+    console.log(`  ${name}: ${v.requests} requests, ${Math.round(v.bytes / 1024)} KB; ${v.api.length} to the API; ` +
+      `${v.pictures} pictures, ${v.fetched} fetched, ${Math.round(v.pictureBytes / 1024)} KB`);
+    if (v.api.length > HOME_API_REQUESTS) fail("home cost", `${name}: ${v.api.length} API requests, at most ${HOME_API_REQUESTS}: ${v.api.join(" ")}`);
+  }
+  if (!first.fetched) fail("home cost", "no picture was fetched with an empty cache, so this check shows nothing");
+  if (again.fetched) fail("home cost", `${again.fetched} of ${again.pictures} pictures were fetched again on the second visit`);
 }
 
 // Music: Play on a live album with a real mouse click; the bar keeps playing
