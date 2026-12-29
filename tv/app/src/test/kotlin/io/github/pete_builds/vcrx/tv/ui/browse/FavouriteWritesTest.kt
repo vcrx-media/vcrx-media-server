@@ -14,7 +14,7 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class FavouriteWritesTest {
     /** A server whose answers the test lets through one at a time. */
-    private class Server(scope: TestScope, private val refuse: Boolean = false) {
+    private class Server(scope: TestScope, private val refuse: Boolean = false, private val refuseOff: Boolean = refuse) {
         val calls = mutableListOf<Pair<Long, Boolean>>()
         val failed = mutableListOf<Pair<Long, Boolean>>()
         private val waiting = ArrayDeque<CompletableDeferred<Unit>>()
@@ -29,7 +29,7 @@ class FavouriteWritesTest {
             waiting += gate
             gate.await()
             inFlight[id] = n - 1
-            if (refuse) error("refused")
+            if (if (on) refuse else refuseOff) error("refused")
         }, failed = { id, on -> failed += id to on }, idle = { idles++ })
         var idles = 0
 
@@ -84,18 +84,46 @@ class FavouriteWritesTest {
     }
 
     @Test
-    fun aRefusalPutsBackOnlyTheNewestState() = runTest {
+    fun aRefusalPutsBackWhatWasThere() = runTest {
         val s = Server(this, refuse = true)
+        s.writes.set(1, true)
+        s.writes.set(2, false)
+        runCurrent()
+        s.answer()
+        s.answer()
+        runCurrent()
+        assertEquals(listOf(1L to false, 2L to true), s.failed)
+    }
+
+    /** Two holds, both refused: the screen shows the second one's state, which is the server's too. */
+    @Test
+    fun aHoldAndBackBothRefusedChangeNothing() = runTest {
+        for (first in listOf(true, false)) {
+            val s = Server(this, refuse = true)
+            s.writes.set(1, first)
+            runCurrent()
+            s.writes.set(1, !first)
+            s.answer()
+            runCurrent()
+            assertEquals(listOf(1L to first, 1L to !first), s.calls)
+            s.answer()
+            runCurrent()
+            assertEquals(emptyList<Pair<Long, Boolean>>(), s.failed)
+            assertTrue(s.writes.isIdle)
+        }
+    }
+
+    @Test
+    fun aRefusalAfterAWriteThatWorkedPutsThatBack() = runTest {
+        val s = Server(this, refuse = false, refuseOff = true)
         s.writes.set(1, true)
         runCurrent()
         s.writes.set(1, false)
         s.answer()
         runCurrent()
-        // The first refusal is stale: the newest state is sent, and its refusal reported.
-        assertEquals(emptyList<Pair<Long, Boolean>>(), s.failed)
         s.answer()
         runCurrent()
-        assertEquals(listOf(1L to false), s.failed)
+        assertEquals(listOf(1L to true), s.failed)
     }
 
     @Test

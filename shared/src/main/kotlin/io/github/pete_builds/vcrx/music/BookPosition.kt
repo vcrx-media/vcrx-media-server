@@ -20,9 +20,15 @@ object BookPosition {
     /** The chapter [positionS] is in, or -1 before the first. */
     fun chapterAt(chapters: List<AudiobookChapter>, positionS: Double): Int = chapters.indexOfLast { positionS >= it.startS - 0.05 }
 
+    /**
+     * The place in a book's file: a converted stream starts part way in, at [convertedStartMs],
+     * and the player counts [positionMs] from there. What a listen reports.
+     */
+    fun inFile(convertedStartMs: Long, positionMs: Long): Long = convertedStartMs + positionMs.coerceAtLeast(0)
+
     /** Seconds into the whole book: file [index]'s start, where its stream began, and the player's place in it. */
     fun inBook(fileStarts: DoubleArray, index: Int, convertedStartMs: Long, positionMs: Long): Double =
-        (fileStarts.getOrNull(index) ?: 0.0) + (convertedStartMs + positionMs.coerceAtLeast(0)) / 1000.0
+        (fileStarts.getOrNull(index) ?: 0.0) + inFile(convertedStartMs, positionMs) / 1000.0
 
     /** [chapterAt] from the chapters' starts alone, as the phone's screens get them from the player. */
     fun chapterIndex(starts: DoubleArray, positionS: Double): Int = starts.indexOfLast { positionS >= it - 0.05 }
