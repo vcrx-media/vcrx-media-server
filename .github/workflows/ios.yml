@@ -39,6 +39,10 @@ jobs:
           - runner: macos-26
             device: iPad (A16)
     runs-on: ${{ matrix.runner }}
+    env:
+      DEVICE: ${{ matrix.device }}
+      # xcodebuild writes its lines at once, so a hung test shows where it hung.
+      NSUnbufferedIO: "YES"
     # Under the hour that ci-gate waits.
     timeout-minutes: 50
     steps:
@@ -58,6 +62,10 @@ jobs:
           xcrun simctl list devices available
           go version
 
+      # The first start takes minutes, so it runs beside the build.
+      - name: Start the simulator
+        run: ios/trial/simulator.sh iOS "$DEVICE" > "$RUNNER_TEMP/simulator"
+
       - name: ffmpeg
         env:
           HOMEBREW_NO_AUTO_UPDATE: "1"
@@ -68,12 +76,10 @@ jobs:
         run: nohup python3 ios/trial/gate.py "$RUNNER_TEMP/trial" > "$RUNNER_TEMP/gate.log" 2>&1 &
 
       - name: Build
-        env:
-          DEVICE: ${{ matrix.device }}
         run: |
           set -o pipefail
           xcodebuild build-for-testing -project ios/VCRX.xcodeproj -scheme VCRX \
-            -destination "platform=iOS Simulator,name=$DEVICE" \
+            -destination "id=$(cat "$RUNNER_TEMP/simulator")" \
             -derivedDataPath "$RUNNER_TEMP/build" CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- \
             | xcbeautify --renderer github-actions
 
@@ -86,24 +92,39 @@ jobs:
           cat "$RUNNER_TEMP/gate.log" "$RUNNER_TEMP/trial/server.log"
           exit 1
 
-      - name: Unit tests, then play the films
-        env:
-          DEVICE: ${{ matrix.device }}
+      - name: Wait for the simulator
+        timeout-minutes: 12
+        run: xcrun simctl bootstatus "$(cat "$RUNNER_TEMP/simulator")"
+
+      - name: Unit tests
+        timeout-minutes: 8
         run: |
           set -o pipefail
-          xcodebuild test-without-building -project ios/VCRX.xcodeproj -scheme VCRX \
-            -destination "platform=iOS Simulator,name=$DEVICE" -parallel-testing-enabled NO \
-            -derivedDataPath "$RUNNER_TEMP/build" -resultBundlePath "$RUNNER_TEMP/result.xcresult" \
-            | tee "$RUNNER_TEMP/test.log" | xcbeautify --renderer github-actions
+          xcodebuild test-without-building -project ios/VCRX.xcodeproj -scheme VCRX -only-testing:VCRXTests \
+            -destination "id=$(cat "$RUNNER_TEMP/simulator")" -parallel-testing-enabled NO \
+            -test-timeouts-enabled YES -default-test-execution-time-allowance 420 \
+            -derivedDataPath "$RUNNER_TEMP/build" -resultBundlePath "$RUNNER_TEMP/unit.xcresult" \
+            | tee "$RUNNER_TEMP/unit.log" | xcbeautify --renderer github-actions
+
+      - name: Play the films
+        timeout-minutes: 30
+        run: |
+          set -o pipefail
+          xcodebuild test-without-building -project ios/VCRX.xcodeproj -scheme VCRX -only-testing:VCRXUITests \
+            -destination "id=$(cat "$RUNNER_TEMP/simulator")" -parallel-testing-enabled NO \
+            -test-timeouts-enabled YES -default-test-execution-time-allowance 420 \
+            -derivedDataPath "$RUNNER_TEMP/build" -resultBundlePath "$RUNNER_TEMP/play.xcresult" \
+            | tee "$RUNNER_TEMP/play.log" | xcbeautify --renderer github-actions
 
       - name: Screenshots and logs
         if: ${{ !cancelled() }}
         run: |
           out="$RUNNER_TEMP/evidence"
           mkdir -p "$out"
-          [ ! -d "$RUNNER_TEMP/result.xcresult" ] ||
-            xcrun xcresulttool export attachments --path "$RUNNER_TEMP/result.xcresult" --output-path "$out/screens"
-          for log in gate.log test.log trial/server.log; do
+          xcrun simctl io "$(cat "$RUNNER_TEMP/simulator")" screenshot "$out/simulator-at-the-end.png" || true
+          [ ! -d "$RUNNER_TEMP/play.xcresult" ] ||
+            xcrun xcresulttool export attachments --path "$RUNNER_TEMP/play.xcresult" --output-path "$out/screens"
+          for log in gate.log unit.log play.log trial/server.log; do
             [ ! -f "$RUNNER_TEMP/$log" ] || cp "$RUNNER_TEMP/$log" "$out/"
           done
 
