@@ -44,7 +44,9 @@ export async function phoneRemote({ s, evaluate, base, movie, fail, exceptions, 
     const { code, url } = await den.code();
     if (!url.endsWith(`/#/remote/pair/${code.replace("-", "")}`)) bad(`the QR code's address is ${url}`);
     await open(`/remote/pair/${code.replace("-", "")}`);
-    await see("the QR code's page has no code filled in", `$(".pair-code-input") && $(".pair-code-input").value.length > 7`);
+    await see("the QR code's page has no code filled in", `$(".pair-code-input") && $(".pair-code-input").value`);
+    const filled = await page(`$(".pair-code-input").value`);
+    if (filled !== code) bad(`the page shows ${filled} and the TV ${code}`);
     if (den.phones.length) bad("opening the link paired without a press");
     await shot("2-pair");
     await tap(".pair-form button");
@@ -59,6 +61,10 @@ export async function phoneRemote({ s, evaluate, base, movie, fail, exceptions, 
     const title = await page(`$(".hero h1").textContent`);
     await open("/remote");
     await see("the title on the TV is not shown", `$(".remote-now h2") && $(".remote-now h2").textContent === ${JSON.stringify(title)}`);
+    // A film has no next episode, and pause stays in the middle of its row.
+    if (!await page(`$('${label("Next episode")}').disabled`)) bad("Next episode can be pressed for a film");
+    const off = await page(`(() => { const mid = (q) => { const r = $(q).getBoundingClientRect(); return r.left + r.width / 2; }; return mid(".remote-transport") - mid(".remote-transport .pc-main"); })()`);
+    if (Math.abs(off) > 1) bad(`pause is ${off} px off the middle`);
     await shot("4-playing");
 
     await tap(label("Pause"));

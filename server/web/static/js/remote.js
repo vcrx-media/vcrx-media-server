@@ -152,7 +152,7 @@ export function startedHere(itemId) {
 export function notStartedHere() { taking = null; }
 
 // choose shows a short list to pick from and resolves with the value picked,
-// or null. options are [value, label, note].
+// or null. options are [value, label, note, icon].
 export function choose(title, options) {
   return new Promise((resolve) => {
     const before = document.activeElement;
@@ -164,8 +164,8 @@ export function choose(title, options) {
       resolve(v);
     };
     const dismiss = () => close(null);
-    const buttons = options.map(([v, label, note]) => h("button", { class: "choice", type: "button", onclick: () => close(v) },
-      icon("tv"), h("span", {}, label, note ? h("small", { class: "faint" }, note) : null)));
+    const buttons = options.map(([v, label, note, pic]) => h("button", { class: "choice", type: "button", onclick: () => close(v) },
+      icon(pic || "tv"), h("span", {}, label, note ? h("small", { class: "faint" }, note) : null)));
     const cancel = h("button", { class: "btn btn-small", type: "button", onclick: dismiss }, "Cancel");
     const backdrop = h("div", { class: "shortcuts-backdrop" },
       h("div", { class: "shortcuts chooser", role: "dialog", "aria-modal": "true", "aria-label": title },

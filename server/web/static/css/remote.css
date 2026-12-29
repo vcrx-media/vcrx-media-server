@@ -12,9 +12,15 @@
 .remote-art.wide { width: 132px; aspect-ratio: 16 / 9; }
 .remote-art:empty { display: none; }
 .remote-art img { width: 100%; height: 100%; object-fit: cover; }
-.remote input[type=range] { width: 100%; height: 32px; margin: 0; accent-color: var(--accent); }
+/* Drawn here: the browser's own slider turns its track white behind a dark green. --at is how far it is filled. */
+.remote input[type=range] { --at: 0%; appearance: none; -webkit-appearance: none; width: 100%; height: 32px; margin: 0; background: transparent; cursor: pointer; }
+.remote input[type=range]::-webkit-slider-runnable-track { height: 6px; border-radius: var(--r-pill); background: linear-gradient(to right, var(--accent) var(--at), var(--surface-3) var(--at)); }
+.remote input[type=range]::-moz-range-track { height: 6px; border-radius: var(--r-pill); background: linear-gradient(to right, var(--accent) var(--at), var(--surface-3) var(--at)); }
+.remote input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 18px; height: 18px; margin-top: -6px; border-radius: 50%; background: var(--text); }
+.remote input[type=range]::-moz-range-thumb { width: 18px; height: 18px; border: 0; border-radius: 50%; background: var(--text); }
+.remote input[type=range]:disabled { cursor: default; }
 .remote-times { display: flex; justify-content: space-between; color: var(--muted); font-size: var(--fs-meta); font-variant-numeric: tabular-nums; }
-/* Five places, so play and pause stay in the middle with Next missing. */
+/* Five places, so play and pause stay in the middle whatever is missing. */
 .remote-transport { display: grid; grid-template-columns: repeat(2, 1fr) auto repeat(2, 1fr); justify-items: center; align-items: center; }
 .remote-transport > :nth-child(1) { grid-column: 1; }
 .remote-transport > :nth-child(2) { grid-column: 2; }
@@ -24,6 +30,7 @@
 .remote-transport .pc-icon { width: 52px; height: 52px; }
 .remote-transport .pc-main { width: 68px; height: 68px; }
 .remote-transport .pc-main svg { width: 36px; height: 36px; }
+.remote-transport .pc-icon:disabled { opacity: .3; cursor: default; background: transparent; }
 .remote-options { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
 .remote-options select { height: var(--control); max-width: 100%; text-overflow: ellipsis; }
 .remote-volume { display: flex; align-items: center; gap: 8px; }

@@ -8,6 +8,11 @@ import { h, icon, clock, when, toast, episodeCode, fadeImg, errorBox } from "../
 import { state, go } from "../app.js";
 import { watchTVs, command, positionOf, moveTo, playHere, choose } from "../remote.js";
 
+// A code as the TV shows it, in two halves, so the two can be compared.
+const spaced = (code) => (code.length === 8 ? `${code.slice(0, 4)}-${code.slice(4)}` : code);
+// A slider is filled up to its handle.
+const fillBar = (bar) => bar.style.setProperty("--at", `${(100 * Number(bar.value)) / (Number(bar.max) || 1)}%`);
+
 const said = (e) => toast(e instanceof ApiError ? e.message : "Could not reach the server.");
 
 function pairForm(value = "") {
@@ -40,7 +45,7 @@ const HOW = "On the TV, open VCRX, then Settings, then Phone remote. Scan the QR
 // The code is not spent by opening the link, only by pressing Pair, and it
 // leaves the address bar once used.
 export async function remotePairView({ match }) {
-  const form = pairForm(match[1]);
+  const form = pairForm(spaced(match[1]));
   form.addEventListener("paired", () => location.replace("#/remote"));
   return { el: h("div", { class: "remote" }, h("h1", {}, "Pair with a TV"),
     h("section", { class: "panel" }, h("p", {}, "Check that this is the code on the TV, then press Pair. This device can then control that TV."), form)),
@@ -138,7 +143,7 @@ function controls(id) {
   const options = h("div", { class: "remote-options" }, skip, audio, subs, move);
 
   const mute = button("volume", "Mute", () => send({ type: "volume", muted: !tv.volume.muted }));
-  const level = h("input", { type: "range", min: "0", max: "100", "aria-label": "Volume", onchange: () => send({ type: "volume", level: Number(level.value) }) });
+  const level = h("input", { type: "range", min: "0", max: "100", "aria-label": "Volume", oninput: () => fillBar(level), onchange: () => send({ type: "volume", level: Number(level.value) }) });
   const volume = h("div", { class: "remote-volume" }, mute, level);
 
   const key = (k, name, label) => h("button", { class: `pad-${k}`, type: "button", "aria-label": label, onclick: () => send({ type: "key", key: k }) }, name ? icon(name) : "OK");
@@ -156,7 +161,7 @@ function controls(id) {
   let others = [];
   move.addEventListener("click", async () => {
     const from = tv;
-    const to = await choose("Move to", [["here", "This device"], ...others.map((d) => [d.id, d.name, d.profile])]);
+    const to = await choose("Move to", [["here", "This device", "", "phone"], ...others.map((d) => [d.id, d.name, d.profile])]);
     if (!to) return;
     if (to === "here") return playHere(from);
     const name = others.find((d) => d.id === to).name;
@@ -174,6 +179,7 @@ function controls(id) {
     if (held && Date.now() > held.until) held = null;
     const ms = dragging ? Number(bar.value) : held ? held.ms : positionOf(p);
     if (!dragging) bar.value = String(ms);
+    fillBar(bar);
     at.textContent = clock(ms);
     left.textContent = `-${clock(Math.max(0, p.duration_ms - ms))}`;
     bar.setAttribute("aria-valuetext", `${clock(ms)} of ${clock(p.duration_ms)}`);
@@ -226,7 +232,7 @@ function controls(id) {
       transport.hidden = !p;
       back.hidden = fwd.hidden = !can("seek_by");
       stopBtn.hidden = !can("stop");
-      next.hidden = !can("next");
+      next.disabled = !can("next");
       const paused = !!p && p.state === "paused";
       main.hidden = !can(paused ? "play" : "pause");
       if (main.dataset.paused !== String(paused)) {
@@ -246,6 +252,7 @@ function controls(id) {
       volume.hidden = !(d.volume && can("volume"));
       if (!volume.hidden) {
         if (document.activeElement !== level || !level.matches(":active")) level.value = String(d.volume.level);
+        fillBar(level);
         mute.replaceChildren(icon(d.volume.muted ? "muted" : "volume"));
         mute.setAttribute("aria-label", d.volume.muted ? "Unmute" : "Mute");
         mute.title = mute.getAttribute("aria-label");
