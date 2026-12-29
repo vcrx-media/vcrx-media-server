@@ -11,8 +11,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Search
@@ -124,10 +127,12 @@ fun LibrariesScreen(
     }
 }
 
+/** Titles as posters. [footer] is what stands under the last of them, when there is something to say there. */
 @Composable
-fun ItemGrid(items: List<Item>, onItem: (Long) -> Unit) {
+fun ItemGrid(items: List<Item>, onItem: (Long) -> Unit, grid: LazyGridState = rememberLazyGridState(), footer: (@Composable () -> Unit)? = null) {
     val graph = LocalContext.current.graph
     LazyVerticalGrid(
+        state = grid,
         columns = GridCells.Adaptive(112.dp),
         contentPadding = PaddingValues(16.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -135,15 +140,7 @@ fun ItemGrid(items: List<Item>, onItem: (Long) -> Unit) {
         modifier = Modifier.fillMaxSize(),
     ) {
         items(items, key = { it.id }) { item -> PosterCard(item, graph.api.cardArt(item), onClick = { onItem(item.id) }, width = 112.dp) }
-    }
-}
-
-/** One library's titles, A to Z. */
-@Composable
-fun LibraryScreen(libraryId: Long, onItem: (Long) -> Unit) {
-    val graph = LocalContext.current.graph
-    Loadable(libraryId, { graph.api.libraryItems(libraryId, "title", "asc", 500, 0).items }) { items ->
-        if (items.isEmpty()) Message("This library is empty.") else ItemGrid(items, onItem)
+        if (footer != null) item(key = "footer", span = { GridItemSpan(maxLineSpan) }) { footer() }
     }
 }
 
