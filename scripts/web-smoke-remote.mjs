@@ -1,0 +1,172 @@
+// The phone remote's part of scripts/web-smoke.mjs, at a phone's width, with
+// two pretend TVs (fake-tv.mjs): a TV that is not paired must not be listed;
+// the code pairs one; a title sent from its page plays there; every control
+// reaches the TV as the right command; a TV that will not play keeps nothing
+// from playing on; playback moves TV to TV, to this browser and back; and a
+// TV that goes off, comes back and is removed shows as such.
+
+import { FakeTV } from "./fake-tv.mjs";
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+export async function phoneRemote({ s, evaluate, base, movie, fail, exceptions, shot = async () => {} }) {
+  console.log("phone remote: pair, play on TV, controls, move, off and on, remove");
+  const bad = (what) => fail("phone remote", what);
+  const until = async (what, fn, n = 80) => {
+    for (let i = 0; i < n; i++) {
+      const v = await fn();
+      if (v) return v;
+      await sleep(150);
+    }
+    throw new Error(what);
+  };
+  // What the page shows, and pressing what a person would.
+  const page = (expr) => evaluate(`const $ = (q) => document.querySelector(q); const shown = (q) => !!$(q) && $(q).getClientRects().length > 0; return ${expr};`);
+  const see = (what, expr) => until(what, () => page(expr));
+  const tap = async (sel) => {
+    await see(`${sel} is not there to press`, `shown(${JSON.stringify(sel)}) && !$(${JSON.stringify(sel)}).disabled`);
+    await evaluate(`document.querySelector(${JSON.stringify(sel)}).click()`);
+  };
+  const open = (path) => s("Page.navigate", { url: `${base}/#${path}` });
+  const label = (l) => `.remote-panel [aria-label="${l}"]`;
+
+  await s("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+  const den = new FakeTV(base, "Den TV"), attic = new FakeTV(base, "Attic TV");
+  const heard = (tv, what, test) => until(`${tv.name} never got ${what}: ${JSON.stringify(tv.got.slice(-3))}`, () => tv.got.find(test));
+  try {
+    await den.start();
+    await attic.start();
+    await open("/remote");
+    await see("no pairing form", `shown(".remote .pair-form")`);
+    // Same account, not paired: neither TV may be named.
+    if (await page(`/Den TV|Attic TV/.test($("#view").innerText)`)) bad("a TV that was never paired is listed");
+    await shot("1-unpaired");
+    const { code, url } = await den.code();
+    if (!url.endsWith(`/#/remote/pair/${code.replace("-", "")}`)) bad(`the QR code's address is ${url}`);
+    await open(`/remote/pair/${code.replace("-", "")}`);
+    await see("the QR code's page has no code filled in", `$(".pair-code-input") && $(".pair-code-input").value`);
+    const filled = await page(`$(".pair-code-input").value`);
+    if (filled !== code) bad(`the page shows ${filled} and the TV ${code}`);
+    if (den.phones.length) bad("opening the link paired without a press");
+    await shot("2-pair");
+    await tap(".pair-form button");
+    await see("no remote after pairing", `location.hash === "#/remote" && shown(".remote-pad")`);
+    if (den.phones.length !== 1) bad(`the TV lists ${den.phones.length} phones after pairing one`);
+    await shot("3-idle");
+
+    // Play on TV, from the title's page.
+    await open(`/item/${movie}`);
+    await tap('.hero button[title="Play on TV"]');
+    await until("the title did not start on the TV", () => den.playback);
+    const title = await page(`$(".hero h1").textContent`);
+    await open("/remote");
+    await see("the title on the TV is not shown", `$(".remote-now h2") && $(".remote-now h2").textContent === ${JSON.stringify(title)}`);
+    // A film has no next episode, and pause stays in the middle of its row.
+    if (!await page(`$('${label("Next episode")}').disabled`)) bad("Next episode can be pressed for a film");
+    const off = await page(`(() => { const mid = (q) => { const r = $(q).getBoundingClientRect(); return r.left + r.width / 2; }; return mid(".remote-transport") - mid(".remote-transport .pc-main"); })()`);
+    if (Math.abs(off) > 1) bad(`pause is ${off} px off the middle`);
+    await shot("4-playing");
+
+    await tap(label("Pause"));
+    await see("Pause did not turn into Play", `shown(${JSON.stringify(label("Play"))})`);
+    if (den.playback.state !== "paused") bad("Pause did not pause the TV");
+    await evaluate(`const b = document.querySelector('${label("Position")}'); b.value = 9000; b.dispatchEvent(new Event("input")); b.dispatchEvent(new Event("change"));`);
+    await heard(den, "the seek", (c) => c.type === "seek" && c.position_ms === 9000);
+    await tap(label("Forward 30 seconds"));
+    await heard(den, "the jump", (c) => c.type === "seek_by" && c.offset_ms === 30000);
+    await tap(label("Mute"));
+    await heard(den, "mute", (c) => c.type === "volume" && c.muted === true);
+    await evaluate(`const b = document.querySelector('${label("Subtitles")}'); b.value = "en"; b.dispatchEvent(new Event("change"));`);
+    await heard(den, "the subtitle", (c) => c.type === "subtitle" && c.track_id === "en");
+    // Presses in a burst arrive once each and in order.
+    const burst = ["Up", "Right", "Right", "Down", "Left", "Select", "Back", "Home"];
+    await evaluate(`for (const k of ${JSON.stringify(burst)}) document.querySelector('.remote-pad [aria-label="' + k + '"]').click()`);
+    await until("the direction buttons did not all arrive", () => den.got.filter((c) => c.type === "key").length >= burst.length);
+    const keys = den.got.filter((c) => c.type === "key").map((c) => c.key).join(" ");
+    if (keys !== burst.join(" ").toLowerCase()) bad(`the TV got "${keys}"`);
+    await evaluate(`document.querySelector(".remote-text input").value = "harbor"; document.querySelector(".remote-text button").click();`);
+    await heard(den, "the typed text", (c) => c.type === "text" && c.text === "harbor");
+    await tap(label("Play"));
+
+    // A second TV: one that will not play leaves the first playing.
+    await evaluate(`const i = document.querySelector(".remote > .section .pair-code-input"); i.value = ${JSON.stringify((await attic.code()).code)}; i.form.querySelector("button").click();`);
+    await see("the second TV is not offered", `document.querySelectorAll(".remote-tvs button").length === 2`);
+    const pick = async (tv) => {
+      await evaluate(`[...document.querySelectorAll(".remote-tvs button")].find((b) => b.textContent === "${tv}").click()`);
+      await see(`${tv} was not chosen`, `$(".remote-tvs .is-current") && $(".remote-tvs .is-current").textContent === "${tv}" && shown(".remote-options .btn:last-child")`);
+    };
+    const moveTo = async (where) => {
+      await tap(".remote-options .btn:last-child");
+      await see("no list of places to move to", `shown(".chooser .choice")`);
+      if (where === "Attic TV") await shot("5-move");
+      await evaluate(`[...document.querySelectorAll(".chooser .choice")].find((b) => b.textContent.startsWith("${where}")).click()`);
+    };
+    await pick("Den TV");
+    attic.refuse = true;
+    await moveTo("Attic TV");
+    await heard(attic, "the title it refuses", (c) => c.type === "open");
+    await see("a TV that cannot play is not said", `/could not|did not/i.test($("#toast").textContent)`);
+    if (!den.playback) bad("the first TV stopped although the second never played");
+    attic.refuse = false;
+    await moveTo("Attic TV");
+    await until("playback did not move to the second TV", () => attic.playback && !den.playback);
+
+    // To this browser, which stops the TV only once it plays here; and back.
+    await pick("Attic TV");
+    await moveTo("This device");
+    await see("nothing plays in this browser", `$(".player video") && $(".player video").currentTime > 0.3`);
+    await until("the TV was not stopped", () => !attic.playback);
+    await tap('.player button[title="Play on TV"]');
+    await see("two TVs, and no question which", `shown(".chooser .choice")`);
+    await tap(".chooser .choice");
+    await see("the browser still plays after the TV took over", `!$(".player")`);
+    await until("the TV did not take over", () => den.playback || attic.playback);
+
+    // An episode with one after it: Next episode plays that one.
+    const eps = await evaluate(`const j = (p) => fetch("/api/v1" + p).then((r) => r.json());
+      const show = (await j("/search?q=Quiet%20Street")).items.find((i) => i.kind === "show");
+      const season = (await j("/items/" + show.id + "/children")).items[0];
+      return (await j("/items/" + season.id + "/children")).items.map((i) => ({ id: i.id, title: i.title }));`);
+    await den.stop();
+    await den.play(eps[0].id, 0);
+    await den.report();
+    await open("/remote");
+    await pick("Den TV");
+    await see("the episode is not named", `$(".remote-now h2").textContent === ${JSON.stringify(eps[0].title)} && /Quiet Street S01E01/.test($(".remote-now p").textContent)`);
+    await tap(label("Next episode"));
+    await see("Next episode did not show the next one", `$(".remote-now h2").textContent === ${JSON.stringify(eps[1].title)}`);
+    await den.stop();
+    await den.report();
+
+    // Off, on again with nobody pairing, then removed.
+    await open("/remote");
+    await den.play(movie, 0);
+    await den.report();
+    await pick("Den TV");
+    const tv = den;
+    await shot("6-two-tvs");
+    tv.close();
+    await see("a TV that went off still has controls", `/is off/.test($(".remote-now h2").textContent) && !shown(".remote-pad")`);
+    await shot("7-off");
+    tv.stopped = false;
+    await tv.connect();
+    await see("a TV that came back has no controls", `shown(".remote-pad")`);
+    await evaluate(`window.confirm = () => true; for (const b of document.querySelectorAll(".remote-list .btn-danger")) b.click()`);
+    await see("a removed TV is still listed", `!$(".remote-row") && /No TV is paired/.test($("#view").innerText)`);
+    await until("the TVs still list this phone", () => !den.phones.length && !attic.phones.length);
+    const wide = await page("document.documentElement.scrollWidth");
+    if (wide > 391) bad(`the page is ${wide}px wide on a 390px screen`);
+    const text = await page(`$("#view").innerText`);
+    if (/\b(null|undefined|NaN)\b/.test(text)) bad(`the page shows junk: ${text.slice(0, 200)}`);
+  } catch (e) {
+    bad(e.message);
+    await shot("failed");
+  } finally {
+    for (const tv of [den, attic]) {
+      await tv.stop().catch(() => {});
+      tv.close();
+    }
+    await s("Emulation.clearDeviceMetricsOverride");
+  }
+  if (exceptions().length) bad(`threw: ${exceptions()[0]}`);
+}

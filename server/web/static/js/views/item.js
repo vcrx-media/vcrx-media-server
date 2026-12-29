@@ -7,6 +7,7 @@ import { extraActions, extrasSection } from "./extras.js";
 import { downloadedSubtitles } from "./subtitle-admin.js";
 import { dueDate, returnButton } from "./lend.js";
 import { applyWash } from "../wash.js";
+import { playOnTV } from "../remote.js";
 import { scroller } from "./home.js";
 
 // The details page for a movie, show, season or episode.
@@ -165,6 +166,15 @@ function actions(item) {
       row.append(h("button", { class: "btn btn-primary btn-large", type: "button", onclick: () => go(playUrl(0)) }, icon("play"), "Play"));
     }
     if (versionSel) row.append(versionSel);
+    if (state.me && state.me.remote) {
+      const send = h("button", { class: "btn btn-glass btn-icon", type: "button", title: "Play on TV" }, icon("tv"), h("span", { class: "sr-only" }, "Play on TV"));
+      send.addEventListener("click", async () => {
+        send.disabled = true;
+        await playOnTV(item);
+        send.disabled = false;
+      });
+      row.append(send);
+    }
     if (item.loan) row.append(loanNote(item));
     if (isAdmin && item.kind === "movie" && !item.loan) {
       row.append(h("a", { class: "btn btn-glass", href: `#/lend/${item.id}` }, icon("tape"), "Lend this tape"));
