@@ -15,6 +15,9 @@ object StreamKinds {
     const val FMP4 = "fmp4"
     const val PROGRESSIVE = "progressive"
 
+    /** Asked for only on behalf of a Cast device. */
+    const val HLS = "hls"
+
     fun isConverted(session: PlaybackSession): Boolean = session.stream.protocol == FMP4
 
     /**

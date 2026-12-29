@@ -1,0 +1,74 @@
+package io.github.pete_builds.vcrx.mobile.cast
+
+import io.github.pete_builds.vcrx.player.PlaybackReporter
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.launch
+
+/**
+ * Reports what a Cast device does as playback of the phone's own session, so the
+ * place in the film, the history and Activity are kept as for any playback. Every
+ * position is in the film: [startMs] plus the stream's own.
+ *
+ * The device is not trusted: whatever it says, a place is within the film, the
+ * length is the server's, and only this one session is reported on.
+ *
+ * Losing the device reports nothing. It may play on, and the server keeps the
+ * session open while it reads the stream; what it plays until the phone is back
+ * is not reported.
+ */
+class CastReports(private val reporter: PlaybackReporter, private val startMs: Long, private val fileMs: Long?) {
+    private var last = CastState()
+
+    fun on(state: CastState, nowMs: Long) {
+        val position = place(state.positionAt(nowMs))
+        when (state.phase) {
+            CastState.Phase.Playing -> reporter.onPlaying(position, fileMs)
+            CastState.Phase.Paused -> reporter.onPaused(position, fileMs)
+            CastState.Phase.Buffering -> reporter.onBuffering(position, fileMs)
+            CastState.Phase.Finished -> {
+                // A stream that was cut off ends too: only near the film's end is it watched.
+                val at = place(last.positionAt(nowMs))
+                reporter.stop(if (fileMs != null && at >= fileMs - NEAR_END_MS) fileMs else at, fileMs)
+            }
+            CastState.Phase.Stopped -> reporter.stop(place(last.positionAt(nowMs)), fileMs)
+            CastState.Phase.Failed -> {
+                val at = place(last.positionAt(nowMs))
+                reporter.onError(state.message ?: "The Cast device could not play it", at, fileMs)
+                reporter.stop(at, fileMs)
+            }
+            // Ready again after playing: stopped on the device, with the player left open.
+            CastState.Phase.Ready -> if (last.phase != CastState.Phase.Connecting) reporter.stop(place(last.positionAt(nowMs)), fileMs)
+            CastState.Phase.Lost -> Unit
+            // A new connection knows no place yet: the old one stays.
+            CastState.Phase.Connecting -> return
+        }
+        last = state
+    }
+
+    fun onSeek(fromMs: Long, toMs: Long) = reporter.onSeek(place(fromMs), place(toMs), fileMs)
+
+    /** Every heartbeat interval of the session. */
+    fun beat(nowMs: Long) = reporter.onHeartbeat(place(last.positionAt(nowMs)), fileMs, last.phase == CastState.Phase.Playing)
+
+    /** Reports on the device of [state] until it is gone, with a beat every [everyMs]. */
+    suspend fun follow(state: StateFlow<CastState>, everyMs: Long, clock: () -> Long) = coroutineScope {
+        val beats = launch {
+            while (true) {
+                delay(everyMs)
+                beat(clock())
+            }
+        }
+        state.onEach { on(it, clock()) }.first { it.phase.over }
+        beats.cancel()
+    }
+
+    private fun place(streamMs: Long): Long = (startMs + streamMs).coerceAtMost(fileMs ?: Long.MAX_VALUE).coerceAtLeast(0)
+
+    private companion object {
+        const val NEAR_END_MS = 15_000L
+    }
+}

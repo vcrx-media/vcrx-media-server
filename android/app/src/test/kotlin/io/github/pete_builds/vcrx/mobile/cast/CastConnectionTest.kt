@@ -1,0 +1,343 @@
+package io.github.pete_builds.vcrx.mobile.cast
+
+import io.github.pete_builds.vcrx.dlna.LanHosts
+import io.github.pete_builds.vcrx.mobile.cast.CastState.Phase
+import io.github.pete_builds.vcrx.mobile.cast.FakeCastDevice.Companion.text
+import io.github.pete_builds.vcrx.net.ApiJson
+import io.github.pete_builds.vcrx.net.ServerApi
+import io.github.pete_builds.vcrx.player.PlaybackReporter
+import java.io.File
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.security.KeyStore
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+import javax.net.ssl.KeyManagerFactory
+import javax.net.ssl.SSLContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.Buffer
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+
+class CastConnectionTest {
+    private val device = FakeCastDevice()
+    private var now = 1_000L
+    private val quick = CastConnection.Times(answerMs = 400, openMs = 400, pingMs = 50, silenceMs = 5_000)
+    private val open = mutableListOf<CastConnection>()
+
+    @After
+    fun tidy() {
+        open.forEach { it.close() }
+        device.close()
+    }
+
+    private suspend fun connect(session: String? = null, times: CastConnection.Times = quick) =
+        CastConnection.over({ now }, session, times) { device.connect() }.also { open += it }
+
+    private fun media(at: Long = 0) = CastMedia("http://192.168.1.20:3750/api/v1/cast/tk/file", "video/mp4", false, 0, at, 60_000, "Glass Harbour", null, "http://192.168.1.20:3750/p", emptyList())
+
+    private suspend fun CastConnection.await(phase: Phase) = withTimeout(5_000) { state.first { it.phase == phase } }
+
+    /** Returns once the phone has read everything sent so far: it answers in order. */
+    private fun allRead() {
+        device.say("""{"type":"PING"}""", "tp.heartbeat")
+        device.next("PONG")
+    }
+
+    private suspend fun refused(what: String, call: suspend () -> Unit): String {
+        try {
+            call()
+        } catch (e: CastException) {
+            return e.message!!
+        }
+        fail("$what went through")
+        error("")
+    }
+
+    @Test
+    fun itOpensThePlayerAndPlays() = runBlocking {
+        val c = connect()
+        assertEquals("s-1", c.session)
+        assertEquals("receiver-0", device.next("CONNECT").first.destination)
+        assertEquals("CC1AD845", device.next("LAUNCH").second.text("appId"))
+        assertEquals("the player's own address", "t-s-1", device.next("CONNECT").first.destination)
+
+        c.load(media(at = 12_500))
+        val (m, load) = device.next("LOAD")
+        assertEquals("t-s-1", m.destination)
+        assertEquals("12.5", load.text("currentTime"))
+        assertEquals("http://192.168.1.20:3750/api/v1/cast/tk/file", (load["media"] as JsonObject).text("contentId"))
+        val playing = c.await(Phase.Playing)
+        assertEquals(12_500, playing.positionMs)
+        assertEquals("it moves on by the clock", 15_500, playing.positionAt(now + 3_000))
+        assertEquals("but not past the end", 60_000, playing.positionAt(now + 90_000))
+
+        c.pause()
+        assertEquals("7", device.next("PAUSE").second.text("mediaSessionId"))
+        assertEquals("a pause holds still", c.state.value.positionMs, c.await(Phase.Paused).positionAt(now + 3_000))
+        c.play()
+        device.next("PLAY")
+        c.seek(30_000)
+        assertEquals("30.0", device.next("SEEK").second.text("currentTime"))
+        c.showSubtitle(2)
+        assertEquals("[2]", device.next("EDIT_TRACKS_INFO").second["activeTrackIds"].toString())
+        c.showSubtitle(null)
+        assertEquals(JsonArray(emptyList()), device.next("EDIT_TRACKS_INFO").second["activeTrackIds"])
+        c.setVolume(3.0)
+        assertEquals("""{"level":1.0}""", device.next("SET_VOLUME").second["volume"].toString())
+        assertEquals(0.5, c.state.value.volume!!, 0.0)
+        c.stop()
+        assertEquals("s-1", device.next("STOP").second.text("sessionId"))
+        assertEquals(Phase.Stopped, c.state.value.phase)
+    }
+
+    @Test
+    fun aPlayerThatOpensLateIsWaitedFor() = runBlocking {
+        device.instead = { it.text("type") == "LAUNCH" && true.also { _ -> device.status(it.text("requestId")!!); device.running = true; device.status() } }
+        assertEquals("s-1", connect().session)
+    }
+
+    @Test
+    fun whatGoesWrongSaysSo() = runBlocking {
+        fun insteadOf(type: String, answer: String, namespace: String = "media", from: String = "t-s-1") {
+            device.instead = { b -> (b.text("type") == type).also { if (it) device.say(answer.replace("#", b.text("requestId")!!), namespace, from) } }
+        }
+        insteadOf("LAUNCH", """{"responseType":"LAUNCH_ERROR","requestId":#,"reason":"NOT_FOUND"}""", "receiver", "receiver-0")
+        assertTrue(refused("a player that cannot open") { connect() }.contains("needs the internet"))
+        device.instead = { it.text("type") == "LAUNCH" }
+        assertEquals("The Cast device did not answer.", refused("no answer") { connect() })
+        device.instead = { false }
+
+        val c = connect()
+        assertEquals("The Cast device is not playing anything.", refused("a pause with nothing on") { c.pause() })
+        insteadOf("LOAD", """{"type":"LOAD_FAILED","requestId":#}""")
+        assertEquals("The Cast device could not play this.", refused("a film it cannot play") { c.load(media()) })
+        assertEquals(Phase.Failed, c.await(Phase.Failed).phase)
+        device.instead = { false }
+        c.load(media())
+        insteadOf("PAUSE", """{"type":"INVALID_REQUEST","requestId":#}""")
+        assertEquals("The Cast device refused that.", refused("a refusal") { c.pause() })
+        // A future device that answers in words of its own.
+        insteadOf("PAUSE", """{"type":"SOMETHING_NEW","requestId":#}""")
+        assertEquals("The Cast device did not answer.", refused("an unknown answer") { c.pause() })
+    }
+
+    @Test
+    fun howPlaybackEnds() = runBlocking {
+        val ends = mapOf<Phase, () -> Unit>(
+            Phase.Finished to { device.playing("IDLE", reason = "FINISHED") },
+            Phase.Failed to { device.playing("IDLE", reason = "ERROR") },
+            Phase.Ready to { device.playing("IDLE", reason = "CANCELLED") },
+            Phase.Stopped to { device.session = "s-2"; device.status() },
+            Phase.Lost to { device.hangUp() },
+        )
+        for ((phase, end) in ends) {
+            device.session = "s-1"
+            val c = connect()
+            c.load(media())
+            c.await(Phase.Playing)
+            // The end of an earlier film is not this one's.
+            device.playing("IDLE", media = 6, reason = "FINISHED")
+            allRead()
+            assertEquals(Phase.Playing, c.state.value.phase)
+            device.playing("BUFFERING")
+            c.await(Phase.Buffering)
+            end()
+            c.await(phase)
+            if (phase.over) refused("a command after $phase") { c.pause() }
+            c.close()
+        }
+    }
+
+    /** Closing takes a moment; a command in between must not wait for an answer that cannot come. */
+    @Test
+    fun aCommandAfterTheEndIsRefusedAtOnce() = runBlocking {
+        val slow = object : Socket(InetAddress.getLoopbackAddress(), device.port) {
+            override fun close() = Unit
+
+            fun closeNow() = super.close()
+        }
+        try {
+            val c = CastConnection.over({ now }, null, quick) { slow }
+            c.load(media())
+            c.stop()
+            assertEquals("The connection to the Cast device was lost.", refused("a pause") { c.pause() })
+        } finally {
+            slow.closeNow()
+        }
+    }
+
+    @Test
+    fun aRequestWaitingWhenTheConnectionGoesIsToldAtOnce() = runBlocking {
+        val c = connect(times = quick.copy(answerMs = 60_000))
+        c.load(media())
+        device.instead = { (it.text("type") == "PAUSE").also { hit -> if (hit) device.hangUp() } }
+        withTimeout(5_000) { assertEquals("The connection to the Cast device was lost.", refused("a pause") { c.pause() }) }
+    }
+
+    @Test
+    fun aDeviceThatFallsSilentIsGivenUp() = runBlocking {
+        val times = quick.copy(silenceMs = 300)
+        val c = connect(times = times)
+        // Control: its answers to the pings keep the connection.
+        Thread.sleep(700)
+        assertEquals(Phase.Ready, c.state.value.phase)
+        device.answersPings = false
+        assertEquals("The connection to the Cast device was lost.", c.await(Phase.Lost).message)
+    }
+
+    @Test
+    fun thePhoneAnswersPings() = runBlocking {
+        connect()
+        device.say("""{"type":"PING"}""", "tp.heartbeat")
+        assertEquals("receiver-0", device.next("PONG").first.destination)
+    }
+
+    @Test
+    fun aPlayerLeftRunningIsTakenUpAgain() = runBlocking {
+        val first = connect()
+        first.load(media())
+        first.close()
+        val again = connect(session = "s-1")
+        assertEquals(Phase.Playing, again.await(Phase.Playing).phase)
+        assertEquals(12_500, again.state.value.positionMs)
+        again.pause()
+        assertNotNull(device.next("PAUSE"))
+        again.close()
+        device.session = "s-2"
+        assertEquals("The Cast device has stopped playing.", refused("another player") { connect(session = "s-1") })
+        assertNull("nothing was opened over it", device.got.filter { it.text!!.contains("LAUNCH") }.drop(1).firstOrNull())
+    }
+
+    @Test
+    fun whatADeviceSendsCannotHarm() = runBlocking {
+        val c = connect()
+        c.load(media())
+        c.await(Phase.Playing)
+        for (junk in listOf("not json", "[]", "{}", """{"type":5}""", "[".repeat(200), """{"type":"RECEIVER_STATUS"}""",
+            """{"type":"RECEIVER_STATUS","status":[1]}""")) device.say(junk, "receiver")
+        for (junk in listOf("""{"type":"MEDIA_STATUS","status":{}}""", """{"type":"MEDIA_STATUS","status":[5]}""",
+            """{"type":"MEDIA_STATUS","status":[{"mediaSessionId":"x"}]}""", """{"type":"MEDIA_STATUS","status":[{"mediaSessionId":7,"playerState":"DANCING"}]}""")) device.say(junk, "media", "t-s-1")
+        // Not from the player, not to this phone.
+        device.say("""{"type":"MEDIA_STATUS","status":[{"mediaSessionId":7,"playerState":"PAUSED"}]}""", "media", "t-other")
+        device.say("""{"type":"MEDIA_STATUS","status":[{"mediaSessionId":7,"playerState":"PAUSED"}]}""", "media", "t-s-1", "sender-0")
+        device.say("""{"type":"CLOSE"}""", "tp.connection", "t-other")
+        allRead()
+        assertEquals(Phase.Playing, c.state.value.phase)
+        device.playing("BUFFERING", at = "1e300")
+        val s = c.await(Phase.Buffering)
+        assertEquals("a wild position is held to the film", 60_000, s.positionAt(now))
+        c.play()
+        c.await(Phase.Playing)
+        device.raw(byteArrayOf(0x7f, 0, 0, 0))
+        assertEquals("a message over the limit ends it", Phase.Lost, c.await(Phase.Lost).phase)
+    }
+
+    @Test
+    fun deeplyNestedJsonEndsNothingButItself() = runBlocking {
+        val c = connect()
+        device.say("""{"type":"X","a":""" + "[".repeat(60_000), "receiver")
+        device.playing("PLAYING")
+        assertEquals(Phase.Playing, c.await(Phase.Playing).phase)
+    }
+
+    @Test
+    fun onlyAHomeNetworkAddressIsConnectedTo() = runBlocking {
+        val before = LanHosts.ownAddresses
+        try {
+            LanHosts.ownAddresses = { setOf("192.168.1.30") }
+            for (host in listOf("127.0.0.1", "203.0.113.7", "cast.example", "192.168.1.30")) {
+                val found = FoundCastDevice("i", "TV", "", host, device.port, "s")
+                assertEquals("That Cast device is not on your home network.", refused(host) { open += CastConnection.open(found) { now } })
+            }
+        } finally {
+            LanHosts.ownAddresses = before
+        }
+    }
+
+    /** The worst a false device can do to the server: say untrue things about the one session it was given. */
+    @Test
+    fun whatADeviceSaysReachesOnlyItsOwnSession() = runBlocking {
+        val asked = LinkedBlockingQueue<Pair<String, JsonObject>>()
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val r = chain.request()
+            asked += "${r.method} ${r.url.encodedPath}" to ApiJson.parseToJsonElement(Buffer().also { r.body!!.writeTo(it) }.readUtf8()) as JsonObject
+            Response.Builder().request(r).protocol(Protocol.HTTP_1_1).code(200).message("x").body("""{"accepted":true}""".toResponseBody()).build()
+        }.build()
+        val api = ServerApi(client, { "http://192.168.1.20:3750" }, ApiJson, { null }) {}
+        val reports = CastReports(PlaybackReporter { e -> runBlocking { api.postEvent("p1", e) } }, startMs = 18_000, fileMs = 60_000)
+        val c = connect()
+        c.load(CastMedia("http://192.168.1.20:3750/x", "video/mp4", true, 18_000, 0, null, "Glass Harbour", null, "http://192.168.1.20:3750/p", emptyList()))
+        val following = async(Dispatchers.IO) { reports.follow(c.state, 40) { now } }
+        // Every kind of message, with the names of other things in it, and places far outside the film.
+        val others = """"session_id":"p2","sessionId":"p2","item_id":99,"url":"/api/v1/admin/users","position_ms":999999999,"duration_ms":999999999"""
+        for (type in listOf("LAUNCH", "LOAD", "STOP", "QUEUE_UPDATE", "PLAY", "SEEK", "RECEIVER_STATUS", "ERROR", "start", "stop")) {
+            for (ns in listOf("media", "receiver", "tp.connection")) device.say("""{"type":"$type",$others}""", ns, "t-s-1")
+        }
+        for (at in listOf("1e300", "-5e9", "99999999", "-1")) for (state in listOf("PLAYING", "PAUSED", "BUFFERING")) {
+            device.raw(CastWire.frame(CastMessage("t-s-1", "*", "urn:x-cast:com.google.cast.media",
+                """{"type":"MEDIA_STATUS",$others,"status":[{"mediaSessionId":7,"playerState":"$state","currentTime":$at,"media":{"contentId":"/api/v1/x","duration":1e9}}]}""")))
+            allRead()
+            assertTrue("a place no film has", c.state.value.positionMs in 0..1_000_000_000)
+            delay(60)
+        }
+        device.playing("IDLE", at = "1e300", reason = "FINISHED")
+        c.await(Phase.Finished)
+        withTimeout(5_000) { while (asked.none { it.second.text("type") == "stop" }) delay(10) }
+        // Nor does it start again once it has ended.
+        device.playing("PLAYING", at = "3")
+        c.await(Phase.Playing)
+        delay(200)
+        device.hangUp()
+        withTimeout(5_000) { following.await() }
+        assertTrue("progress was reported, or this proves nothing", asked.count { it.second.text("type") == "progress" } > 1)
+        for ((what, body) in asked) {
+            assertEquals("POST /api/v1/playback/sessions/p1/events", what)
+            assertTrue("$body", body.text("position_ms")!!.toLong() in 0..60_000 && body.text("duration_ms") == "60000")
+        }
+        assertEquals("stop", asked.last().second.text("type"))
+        assertEquals(1, asked.count { it.second.text("type") == "stop" })
+        assertEquals(1, asked.count { it.second.text("type") == "start" })
+    }
+
+    /** The one way to it that is private: TLS with a certificate nobody else signed. */
+    @Test
+    fun aDevicesOwnCertificateIsAccepted() = runBlocking {
+        val store = File.createTempFile("cast", ".p12").apply { delete() }
+        val made = ProcessBuilder(
+            File(System.getProperty("java.home"), "bin/keytool").path, "-genkeypair", "-alias", "tv", "-keyalg", "RSA", "-keysize", "2048",
+            "-dname", "CN=tv", "-validity", "2", "-storetype", "PKCS12", "-keystore", store.path, "-storepass", "test-only",
+        ).redirectErrorStream(true).start()
+        assertTrue(made.waitFor(60, TimeUnit.SECONDS) && made.exitValue() == 0)
+        val keys = KeyStore.getInstance("PKCS12").apply { store.inputStream().use { load(it, "test-only".toCharArray()) } }
+        store.delete()
+        val managers = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply { init(keys, "test-only".toCharArray()) }
+        val tls = SSLContext.getInstance("TLS").apply { init(managers.keyManagers, null, null) }
+        val socket: ServerSocket = tls.serverSocketFactory.createServerSocket(0, 5, InetAddress.getLoopbackAddress())
+        FakeCastDevice(socket).use { tv ->
+            val c = async { CastConnection.over({ now }) { CastConnection.secure("127.0.0.1", tv.port) } }.await().also { open += it }
+            assertEquals(Phase.Ready, c.state.value.phase)
+        }
+        // Control: the same call to a device without TLS fails with words, not a crash.
+        assertEquals("The Cast device could not be reached.", refused("no TLS") {
+            open += CastConnection.over({ now }) { CastConnection.secure("127.0.0.1", device.port) }
+        })
+    }
+}

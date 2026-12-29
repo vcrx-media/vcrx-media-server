@@ -2,7 +2,7 @@
 
 Sending a film or an episode from the phone app to a Chromecast or a TV with Google Cast. This page says what is built, what Google's pages say, and what is still open.
 
-**What works today:** the server's part only: a ticket that lets a Cast device play one title. The phone app has no Cast button yet.
+**What works today:** the server's part, a ticket that lets a Cast device play one title, and the phone's part that talks to a Cast device. The phone app has no Cast button yet, and no real Cast device has been used.
 
 **Cast is not offline.** The phone and the TV talk over your home network, but a Cast device loads its player page from Google, so casting needs the internet. Watching on the phone, the TV app or the web app does not.
 
@@ -61,9 +61,30 @@ Containers are MP4, WebM, MPEG-TS, MP3, OGG and WAV. MKV is not among them, so a
 
 **Finding devices** needs the same Wi-Fi network, multicast allowed and client isolation off ([discovery](https://developers.google.com/cast/docs/discovery)).
 
+## How the phone talks to the device
+
+The code is in `android/app/src/main/kotlin/io/github/pete_builds/vcrx/mobile/cast`. It opens Google's default player on the device, gives it the ticket's address, and then sends play, pause, seek, subtitles, volume and stop.
+
+**Limits it keeps.** It connects only to an address on the home network that is not the phone's own, and checks that again just before it connects. A message may be 64 KiB at most. An answer may take 10 seconds, opening the player 30, and a device that says nothing for 15 seconds is given up. It reads only the fields it uses.
+
+**What the device is asked to play.** H.264 up to 1080p at 30 pictures a second with stereo AAC, unless the device names a model that is known to do more. HDR is converted to normal colour and surround sound to stereo, for every model. The names that models give themselves were not found in Google's pages, so the list of names needs a check by hand; a name that is not in the list gets the safe form.
+
+**Progress.** The phone reports the place in the film while it is connected. When it loses the device or is closed, the device plays on, and what it plays until the phone is back is not reported. The place then stays where the phone last saw it.
+
+**Where the protocol comes from.** It was written from these pages, not from another project's code:
+
+- The message format: [cast_channel.proto](https://chromium.googlesource.com/openscreen/+/refs/heads/main/cast/common/channel/proto/cast_channel.proto) in Open Screen (BSD 3-clause).
+- Opening and stopping a player, connecting to it, and answering a PING: Open Screen's [streaming session protocol](https://chromium.googlesource.com/openscreen/+/refs/heads/main/cast/protocol/streaming_session_protocol.md). Finding devices: its [protocol flow](https://chromium.googlesource.com/openscreen/+/refs/heads/main/cast/docs/protocol_flow.md).
+- Playing: Google's [media messages](https://developers.google.com/cast/docs/media/messages).
+- The four length bytes before each message, and a PING about every 5 seconds: the README of [node-castv2](https://github.com/thibauts/node-castv2), which describes what its author saw. Google does not publish this. The 64 KiB limit too is known only from other projects.
+
+**Not done: checking that the device is a real Cast device.** Only the format of that check is published, not the method. Open Screen's document calls it needed before anything else, so a device might refuse a phone that skips it. That is for the check by hand. What a false device could do is in [SECURITY-AND-PRIVACY.md](SECURITY-AND-PRIVACY.md).
+
+**Known risk: Google can change this.** No promise from Google was found that the protocol stays as it is. If it changes, casting stops working until VCRX is updated. The phone then says what failed ("The Cast device did not answer", for example), and nothing else in the app depends on it: the code runs only when someone casts.
+
 ## Why VCRX speaks to the device itself
 
-The owner chose this on 2026-12-29: the phone app will speak the Cast protocol directly, with no Google library, no Play services and no registration. It is not built yet. What was compared:
+The owner chose this on 2026-12-29: the phone app speaks the Cast protocol directly, with no Google library, no Play services and no registration. What was compared:
 
 | | Google's SDK, through `media3-cast` | Speaking the protocol ourselves (chosen) |
 |---|---|---|
@@ -91,12 +112,14 @@ Not planned. Casting from a web page needs Google's sender script, loaded from G
 
 ## To check by hand
 
-No Cast device has played anything from VCRX yet. Once the phone part exists, check on a real device:
+No Cast device has played anything from VCRX yet. Once the phone app has a Cast button, check on a real device:
 
-1. Plain `http` from the server's IP address plays in the default receiver.
-2. A film that plays as it is, and one that is converted (HLS with fMP4 segments).
-3. Subtitles show, and still match after a seek in a converted film.
-4. Skipping forward and back, pausing for ten minutes, then playing on.
-5. The phone locked, out of Wi-Fi range, and with the app closed: the TV plays on.
-6. Signing out on the phone stops the TV once it has played what it had already loaded.
-7. An older Chromecast gets H.264 and stereo sound from a 4K HEVC film.
+1. The device accepts a phone that skips the identity check, and opens its player.
+2. Plain `http` from the server's IP address plays in the default receiver.
+3. A film that plays as it is, and one that is converted (HLS with fMP4 segments).
+4. Subtitles show, and still match after a seek in a converted film.
+5. Skipping forward and back, pausing for ten minutes, then playing on.
+6. The phone locked, out of Wi-Fi range, and with the app closed: the TV plays on.
+7. Signing out on the phone stops the TV once it has played what it had already loaded.
+8. An older Chromecast gets H.264 and stereo sound from a 4K HEVC film.
+9. The names that each model gives itself.

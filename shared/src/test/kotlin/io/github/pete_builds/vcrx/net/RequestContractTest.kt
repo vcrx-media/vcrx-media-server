@@ -62,6 +62,7 @@ class RequestContractTest {
      */
     private val answers = listOf(
         Answer("get", "/api/v1/me", "200", User.serializer()),
+        Answer("post", "/api/v1/playback/sessions/{session_id}/cast", "201", CastTicket.serializer()),
         Answer("get", "/api/v1/audiobooks/libraries/{library_id}/books", "200", AudiobookPage.serializer()),
         Answer("get", "/api/v1/audiobooks/continue", "200", AudiobookContinue.serializer()),
         // A book's page and its play queue share AudiobookFile; only the queue's files carry stream and refusal.

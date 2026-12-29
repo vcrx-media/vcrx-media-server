@@ -328,6 +328,13 @@ data class Capabilities(
     @SerialName("max_bitrate") val maxBitrate: Long? = null,
     /** This client plays a converted fragmented MP4 stream and seeks it through the seek endpoint. */
     @SerialName("fmp4_stream") val fmp4Stream: Boolean = false,
+    /**
+     * The client plays HLS made of fragmented MP4. Null is left out of the request:
+     * only a Cast device says it, and an older server refuses a field it does not know.
+     */
+    @SerialName("hls_stream") val hlsStream: Boolean? = null,
+    /** The client cannot choose another sound track of a file itself. Null is left out, as above. */
+    @SerialName("default_audio_only") val defaultAudioOnly: Boolean? = null,
 )
 
 @Serializable
@@ -404,6 +411,13 @@ data class PlaybackSession(
     @SerialName("subtitle_burn") val subtitleBurn: Boolean = false,
     /** The picture subtitle drawn into this stream. */
     @SerialName("burned_subtitle_id") val burnedSubtitleId: Long? = null,
+)
+
+/** Lets a Cast device read one playback session: its addresses start with [baseUrl], which is a secret. */
+@Serializable
+data class CastTicket(
+    @SerialName("base_url") val baseUrl: String,
+    @SerialName("expires_at") val expiresAt: Long,
 )
 
 @Serializable
