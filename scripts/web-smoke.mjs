@@ -2543,6 +2543,45 @@ async function updateSettings(s, evaluate) {
   if (r.before) fail("updates", "steps shown before anyone said how the server was installed");
   if (!r.steps.includes("9.9.9")) fail("updates", `Synology steps: ${r.steps}`);
   if (!r.off) fail("updates", "the release is still shown after turning checks off");
+
+  console.log("settings: Updates keeps what is open while a check runs, and knows a test release");
+  const c = await evaluate(`
+    const wait = async (fn, n = 100) => { for (let i = 0; i < n; i++) { const v = fn(); if (v) return v; await new Promise((r) => setTimeout(r, 100)); } return null; };
+    const $ = (sel) => document.querySelector(sel);
+    const real = window.fetch;
+    let asked = 0;
+    const st = { ...(await (await real("/api/v1/admin/updates")).json()), enabled: true, checking: true, server: "available", install: "docker", apps: [], problems: [],
+      latest: { version: "9.9.9-rc.1", prerelease: true, url: "https://example.com/", published_at: "2026-10-30T12:00:00Z", notes: "Invented." } };
+    window.fetch = (url, opts) => String(url).endsWith("/admin/updates")
+      ? (asked++, Promise.resolve(new Response(JSON.stringify(st), { headers: { "Content-Type": "application/json" } }))) : real(url, opts);
+    const open = async () => {
+      location.hash = "#/settings/home";
+      await wait(() => !$(".updates-form"));
+      location.hash = "#/settings/updates";
+      return wait(() => $(".updates-available"));
+    };
+    const pick = (how) => { const el = $(".updates-available select"); el.value = how; el.dispatchEvent(new Event("change", { bubbles: true })); return $(".updates-steps").textContent; };
+    try {
+      if (!(await open())) return { why: "no test release shown" };
+      const out = { test: Object.fromEntries(["docker", "clone", "homebrew"].map((how) => [how, pick(how)])) };
+      const notes = $(".updates-notes"), list = $(".updates-available select");
+      notes.open = true;
+      list.focus();
+      const from = asked;
+      await wait(() => asked >= from + 2);
+      await new Promise((r) => setTimeout(r, 200));
+      out.polls = asked - from;
+      out.kept = notes.isConnected && notes.open && document.activeElement === list;
+      st.latest = { ...st.latest, version: "9.9.9", prerelease: false };
+      out.newer = !!(await wait(() => / 9\\.9\\.9 is out/.test($(".updates-available h2").textContent)));
+      out.clone = pick("clone");
+      return out;
+    } finally { window.fetch = real; location.hash = "#/settings/home"; }`);
+  if (c.why) return fail("updates", c.why);
+  if (c.polls < 2 || !c.kept) fail("updates", `a running check closed the notes or took the focus: ${JSON.stringify(c)}`);
+  if (!c.newer) fail("updates", "a newer version found by the check was not shown");
+  if (!c.test.docker.includes("9.9.9-rc.1") || /deploy\.sh --release/.test(c.test.clone) || /brew upgrade/.test(c.test.homebrew)) fail("updates", `steps for a test release: ${JSON.stringify(c.test)}`);
+  if (!c.clone.includes("--release v9.9.9")) fail("updates", `steps for a clone: ${c.clone}`);
 }
 
 // "Who's watching?" on a phone: a kid's profile with a PIN refuses a wrong

@@ -58,7 +58,9 @@ The server offers them at once, with checks on or off, and needs no restart. It 
 | Linux download | [INSTALL-LINUX.md](INSTALL-LINUX.md#update) |
 | Homebrew | [INSTALL-MAC.md](INSTALL-MAC.md#update) |
 
-The server reports how it was installed only when its packaging says so, through `VCRX_INSTALL` (set in the image, the Linux service, the Homebrew formula and the Synology project). It never guesses. The image says `docker` on a Synology too, unless the project file has the `VCRX_INSTALL: synology` line.
+A test release works with Docker Compose, Synology and the Linux download, with its exact version in place of `latest`. `deploy.sh` and Homebrew take finished releases only.
+
+The server reports how it was installed only when its packaging says so, through `VCRX_INSTALL` (set in the image, the clone's compose file, the Linux service, the Homebrew formula and the Synology project). It never guesses. The image says `docker` on a Synology too, unless the project file has the `VCRX_INSTALL: synology` line.
 
 ## What the apps must check
 

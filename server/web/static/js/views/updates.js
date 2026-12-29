@@ -8,21 +8,25 @@ import { h, size, when, toast, errorBox } from "../dom.js";
 const docs = "https://github.com/vcrx-media/vcrx-media-server/blob/main/docs/";
 const link = (href, text) => h("a", { href, target: "_blank", rel: "noreferrer" }, text);
 
-// How to update, by how the server was installed. v is the new version.
+// How to update to release r, by how the server was installed. A test release
+// has no "latest" image, no formula, and deploy.sh refuses it.
+const waitForIt = (what) => [[`${what} installs finished releases only. Wait for the finished version.`]];
 const installs = {
-  docker: { name: "Docker Compose", guide: "INSTALL.md", steps: () => [
-    ["If the image line in your compose file names a version, change it to the new one."],
+  docker: { name: "Docker Compose", guide: "INSTALL.md", steps: (r) => [
+    [r.prerelease ? `On the image line in your compose file, put ${r.version} after the colon, in place of latest or the version there.`
+      : "If the image line in your compose file names a version, change it to the new one."],
     ["In the folder that holds the compose file, run:", "docker compose pull && docker compose up -d"]] },
-  clone: { name: "A clone with deploy.sh", guide: "INSTALL.md", steps: (v) => [["In the clone, run:", `deploy/deploy.sh --release v${v}`]] },
-  synology: { name: "Synology", guide: "SYNOLOGY.md#update", steps: (v) => [
+  clone: { name: "A clone with deploy.sh", guide: "INSTALL.md", steps: (r) => (r.prerelease ? waitForIt("deploy.sh")
+    : [["In the clone, run:", `deploy/deploy.sh --release v${r.version}`]]) },
+  synology: { name: "Synology", guide: "SYNOLOGY.md#update", steps: (r) => [
     ["In Container Manager, stop the vcrx project."],
     ["In File Station, copy docker/vcrx/config somewhere safe."],
-    [`Under YAML Configuration, change the version on the image line to ${v}, save, and build.`]] },
+    [`Under YAML Configuration, change the version on the image line to ${r.version}, save, and build.`]] },
   linux: { name: "Linux download", guide: "INSTALL-LINUX.md#update", steps: () => [
     ["Download the new version and SHA256SUMS.txt from the release page, then check and unpack it as the guide shows."],
     ["In the unpacked folder, run:", "sudo ./install.sh"]] },
-  homebrew: { name: "Homebrew on a Mac", guide: "INSTALL-MAC.md#update", steps: () => [
-    ["In Terminal, run:", "brew update\nbrew upgrade vcrx-media/vcrx/vcrx\nbrew services restart vcrx-media/vcrx/vcrx"]] },
+  homebrew: { name: "Homebrew on a Mac", guide: "INSTALL-MAC.md#update", steps: (r) => (r.prerelease ? waitForIt("Homebrew")
+    : [["In Terminal, run:", "brew update\nbrew upgrade vcrx-media/vcrx/vcrx\nbrew services restart vcrx-media/vcrx/vcrx"]]) },
 };
 
 const intervals = [[24, "every day"], [72, "every 3 days"], [168, "every week"], [720, "every 30 days"]];
@@ -40,7 +44,8 @@ export async function updatesTab(body) {
   let install = st.install;
 
   // While a check runs, ask how it went until it ends or the page is left.
-  // The part with the form is left alone, so nothing being typed is lost.
+  // Only the status is drawn again, so nothing being typed, opened or picked
+  // elsewhere on the page is lost.
   const follow = () => {
     clearTimeout(timer);
     if (!st.checking || gone) return;
@@ -54,9 +59,13 @@ export async function updatesTab(body) {
     }, 1000);
   };
 
-  const state = h("div", {});
+  const statusBox = h("div", {}), updateBox = h("div", {});
+  let shown = ""; // the version updateBox is about
   const drawState = () => {
-    state.replaceChildren(...[status(), st.server === "available" ? serverUpdate() : null].filter(Boolean));
+    statusBox.replaceChildren(status());
+    const version = st.server === "available" ? st.latest.version : "";
+    if (version !== shown) updateBox.replaceChildren(...(version ? [serverUpdate()] : []));
+    shown = version;
     follow();
   };
 
@@ -101,7 +110,7 @@ export async function updatesTab(body) {
       const how = installs[install];
       steps.replaceChildren(how
         ? h("div", {},
-          h("ol", { class: "updates-steps" }, how.steps(st.latest.version).map(([text, command]) => h("li", {}, text, command ? h("pre", {}, command) : null))),
+          h("ol", { class: "updates-steps" }, how.steps(st.latest).map(([text, command]) => h("li", {}, text, command ? h("pre", {}, command) : null))),
           h("p", { class: "muted" }, "Anything playing stops while the server restarts. It copies its database before it changes the format. ",
             link(docs + how.guide, "The whole guide"), "."))
         : h("p", { class: "muted" }, "Choose how you installed VCRX to see the steps."));
@@ -146,7 +155,7 @@ export async function updatesTab(body) {
       h("h2", {}, "Updates"),
       h("p", { class: "notice" }, "Off, this server never looks for updates. On, it reads the VCRX release page on GitHub and downloads the newest TV and phone apps, ",
         "so your apps can get them from this server. GitHub sees this server's internet address and that it runs VCRX, and nothing about your library or who uses it."),
-      form, state),
+      form, statusBox, updateBox),
     h("section", { class: "section updates-folder" },
       h("h2", {}, "Without the internet"),
       h("p", { class: "muted" }, "Put the app files from a release page and its SHA256SUMS.txt in this folder on the server. They are offered to your apps with checks on or off."),
