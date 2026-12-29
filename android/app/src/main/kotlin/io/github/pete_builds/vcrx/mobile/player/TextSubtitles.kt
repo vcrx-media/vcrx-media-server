@@ -9,6 +9,7 @@ import io.github.pete_builds.vcrx.net.SubtitleSource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
 /**
@@ -39,6 +40,8 @@ internal class TextSubtitles(
             } catch (_: ApiException) {
                 null
             }
+            // A cancelled request can still fail: the read of its body is not interrupted.
+            ensureActive()
             if (answer != null) {
                 cues = WebVtt.parse(String(answer.bytes, Charsets.UTF_8))
             } else {
