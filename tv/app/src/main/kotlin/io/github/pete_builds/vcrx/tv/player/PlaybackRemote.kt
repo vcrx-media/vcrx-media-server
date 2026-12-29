@@ -8,6 +8,11 @@ import io.github.pete_builds.vcrx.player.SkipAction
  * and what can be done to it. The TV remote's keys go through it too ([RemoteKeys]).
  * [io.github.pete_builds.vcrx.tv.AppGraph.playback] holds the one on screen.
  *
+ * What a command does depends on what is on screen ([RemoteRules]). Playing, pausing
+ * and moving the film do nothing once it is over, failed, or waits for the viewer to
+ * say where to start, so none of them runs a film behind another screen. After [stop]
+ * nothing does anything.
+ *
  * Main thread only. The values are Compose state, so a screen or a snapshotFlow
  * that reads them follows them.
  */
@@ -27,7 +32,7 @@ interface PlaybackRemote {
     /** 0 while the length is not known. */
     val durationMs: Long
 
-    /** What the Skip button does now; null when it is hidden. */
+    /** What the Skip button does now; null when it is hidden, as it is behind a track menu or on another screen. */
     val skipAction: SkipAction?
 
     /** The episode after this one; null for a movie, the last episode, or before the details arrive. */
@@ -36,29 +41,48 @@ interface PlaybackRemote {
     /** A subtitle track is showing. */
     val subtitlesOn: Boolean
 
+    /** Like [pause] and [togglePlayPause], also while the film is still opening. */
     fun play()
 
     fun pause()
 
     fun togglePlayPause()
 
-    /** Moves to [targetMs], kept inside the film. Does nothing unless the film is on screen. */
+    /** Moves to [targetMs], kept inside the film. */
     fun seekTo(targetMs: Long)
 
     /** Moves by [deltaMs] from where the film is now. */
     fun skip(deltaMs: Long)
 
-    /** Presses the Skip button: [action] is [skipAction]. */
+    /** Presses the Skip button: [action] is [skipAction]. One that no longer shows does nothing. */
     fun skipMarker(action: SkipAction)
 
-    /** Plays [nextEpisode] now. This one ends where it is, not as finished. Does nothing without one. */
+    /** Plays [nextEpisode] now. One still playing ends where it is, not as finished. Does nothing without one. */
     fun playNextEpisode()
 
-    /** The tracks to choose from as the menus list them; [TrackOption.apply] chooses one. */
+    /** The tracks to choose from as the menus list them, none while no film is on screen; [TrackOption.apply] chooses one. */
     fun trackOptions(kind: TrackKind): List<TrackOption>
 
     fun toggleSubtitles()
 
     /** Ends playback and closes the player. */
     fun stop()
+}
+
+/**
+ * When a command counts, by what is on screen. [closed]: the player has been left,
+ * and its last [Phase] says nothing any more. Pure, so it is unit tested.
+ */
+object RemoteRules {
+    /** The film is on screen: it can be moved, and its tracks chosen. */
+    fun onScreen(phase: Phase, closed: Boolean): Boolean = !closed && phase == Phase.Playing
+
+    /** The film runs, or is about to: it can be played and paused. */
+    fun runs(phase: Phase, closed: Boolean): Boolean = onScreen(phase, closed) || (!closed && phase == Phase.Starting)
+
+    /** The Skip button may show, for the screen and for [PlaybackRemote.skipAction] alike; [menu] is the open track menu. */
+    fun skipButton(phase: Phase, closed: Boolean, menu: TrackKind?): Boolean = onScreen(phase, closed) && menu == null
+
+    /** The episode [PlaybackRemote.playNextEpisode] opens: the one Up next shows, else [next]. */
+    fun nextToPlay(phase: Phase, closed: Boolean, next: Item?): Item? = if (closed) null else (phase as? Phase.UpNext)?.next ?: next
 }

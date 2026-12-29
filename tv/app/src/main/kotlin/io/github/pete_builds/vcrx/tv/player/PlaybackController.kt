@@ -97,8 +97,11 @@ class PlaybackController(
     override var nextEpisode by mutableStateOf<Item?>(null)
         private set
 
+    /** Whether the Skip button may show at all; [skipAction] says what it does. */
+    val showsSkipButton: Boolean get() = RemoteRules.skipButton(phase, released, controls.dialog)
+
     override val skipAction: SkipAction?
-        get() = SkipMarkers.actionAt(markers, positionMs, durationMs, nextEpisode != null, skipMode)
+        get() = if (showsSkipButton) SkipMarkers.actionAt(markers, positionMs, durationMs, nextEpisode != null, skipMode) else null
 
     /** For a converted stream, what kind ("Audio converted"); null for direct play. */
     var streamLabel by mutableStateOf<String?>(null)
@@ -153,7 +156,7 @@ class PlaybackController(
     override val subtitlesOn: Boolean get() = subtitles.on
 
     private val keys = RemoteKeys(this, controls)
-    private val upNext = UpNextCountdown(scope, PlaybackPolicy.countdownSeconds(prefs.playback), show = { phase = it }, play = ::playNext)
+    private val upNext = UpNextCountdown(scope, PlaybackPolicy.countdownSeconds(prefs.playback), show = { phase = it }, play = ::playNextEpisode)
 
     init {
         player.addListener(listener())
@@ -552,23 +555,11 @@ class PlaybackController(
         upNext.start(next)
     }
 
-    /** Plays the Up Next episode now, in a fresh player so its session starts clean. */
-    fun playNext() {
-        val next = (phase as? Phase.UpNext)?.next ?: return
-        upNext.cancel()
-        openNext(next)
-    }
-
+    /** In a fresh player, so its session starts clean. */
     override fun playNextEpisode() {
-        if (phase is Phase.UpNext) return playNext()
-        val next = nextEpisode ?: return
-        if (released) return
-        // Before the next one opens, so this one's place is saved and its decoder is free.
+        val next = RemoteRules.nextToPlay(phase, released, nextEpisode) ?: return
+        // Before the next one opens, so this one's place is saved, its decoder is free and a second press does nothing.
         finishPlayback()
-        openNext(next)
-    }
-
-    private fun openNext(next: Item) {
         activity.startActivity(PlayerActivity.intent(activity, nextPlay(next, friend)))
         activity.finish()
     }
@@ -580,6 +571,7 @@ class PlaybackController(
      * starts the Up Next countdown.
      */
     override fun skipMarker(action: SkipAction) {
+        if (skipAction?.kind != action.kind) return
         val next = nextEpisode
         if (action.playsNext && next != null) {
             player.playWhenReady = false
@@ -591,33 +583,40 @@ class PlaybackController(
     }
 
     override fun play() {
+        if (!RemoteRules.runs(phase, released)) return
         player.playWhenReady = true
         controls.showInfo()
     }
 
     override fun pause() {
+        if (!RemoteRules.runs(phase, released)) return
         player.playWhenReady = false
         controls.showInfo(persist = true)
     }
 
     override fun togglePlayPause() {
-        if (player.playbackState == Player.STATE_ENDED) seeker.seekTo(0)
+        if (!RemoteRules.runs(phase, released)) return
         player.playWhenReady = !player.playWhenReady
         controls.showInfo(persist = !player.playWhenReady)
     }
 
     override fun seekTo(targetMs: Long) {
-        if (phase != Phase.Playing) return
+        if (!RemoteRules.onScreen(phase, released)) return
         seeker.seekTo(SeekSteps.clamp(targetMs, seeker.duration()))
         controls.showInfo()
     }
 
     override fun skip(deltaMs: Long) = seekTo(seeker.shownPosition() + deltaMs)
 
-    override fun trackOptions(kind: TrackKind): List<TrackOption> =
-        if (kind == TrackKind.Subtitles) subtitles.options() else tracks.audioOptions()
+    override fun trackOptions(kind: TrackKind): List<TrackOption> = when {
+        !RemoteRules.onScreen(phase, released) -> emptyList()
+        kind == TrackKind.Subtitles -> subtitles.options()
+        else -> tracks.audioOptions()
+    }
 
-    override fun toggleSubtitles() = subtitles.toggle()
+    override fun toggleSubtitles() {
+        if (RemoteRules.onScreen(phase, released)) subtitles.toggle()
+    }
 
     override fun stop() {
         finishPlayback()

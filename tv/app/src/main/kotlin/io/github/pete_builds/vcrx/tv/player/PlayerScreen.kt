@@ -88,7 +88,7 @@ fun PlayerScreen(controller: PlaybackController, onExit: () -> Unit) {
                     secondary = "Back" to onExit,
                 )
             }
-            is Phase.UpNext -> BlackField { UpNext(phase, controller.friend, onPlay = controller::playNext, onExit = onExit) }
+            is Phase.UpNext -> BlackField { UpNext(phase, controller.friend, onPlay = controller::playNextEpisode, onExit = onExit) }
             is Phase.AskResume -> BlackField {
                 MessageView(
                     "Resume?",
@@ -105,7 +105,7 @@ fun PlayerScreen(controller: PlaybackController, onExit: () -> Unit) {
                 LoadingCursor(Modifier.align(Alignment.TopStart), description = "Loading")
             }
         }
-        if (controller.phase == Phase.Playing && controller.controls.dialog == null) SkipButton(controller)
+        if (controller.showsSkipButton) SkipButton(controller)
         // What a subtitle press did, or that subtitles are being prepared; above the controls.
         controller.notice.text?.let { Notice(it) }
         controller.controls.dialog?.let { TrackDialog(controller, it) }
