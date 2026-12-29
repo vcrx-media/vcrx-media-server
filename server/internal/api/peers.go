@@ -448,7 +448,7 @@ func (s *Server) peerItem(w http.ResponseWriter, r *http.Request) {
 	}
 	var watch *catalog.WatchState
 	if d.Kind == "movie" || d.Kind == "episode" {
-		at, length, err := s.peerPlace(r.Context(), info(r).Session.User.ID, p.ID, d)
+		at, _, length, err := s.peerPlace(r.Context(), info(r).Session.User.ID, p.ID, d)
 		if err != nil {
 			s.internal(w, r, err)
 			return
@@ -652,18 +652,19 @@ func (s *Server) peerStartPlayback(w http.ResponseWriter, r *http.Request) {
 	}
 	// An extra is not its title: it has no place, and does not move the title's.
 	keeps := known && req.ExtraID == nil
-	var place int64
+	var place, saved int64
 	if keeps {
-		if place, _, err = s.peerPlace(r.Context(), info(r).Session.User.ID, p.ID, d); err != nil {
+		if place, saved, _, err = s.peerPlace(r.Context(), info(r).Session.User.ID, p.ID, d); err != nil {
 			s.internal(w, r, err)
 			return
 		}
 	}
-	if req.StartPositionMs == nil {
-		// The peer's resume point is the whole server's: this person's is kept here.
+	// The peer's resume point is the whole server's: this person's is kept here. An
+	// app that asks "resume?" first sends the place itself, as its page had it: a
+	// longer copy may be gone since, and the place with it.
+	if req.StartPositionMs == nil || saved > 0 && *req.StartPositionMs == saved {
 		req.StartPositionMs = &place
 	}
-	// An app that asks "resume?" first sends the place itself.
 	resuming := place > 0 && *req.StartPositionMs == place
 	var out playback.Session
 	if err := s.PeerClient.GetJSON(r.Context(), s.peerRequest(p, http.MethodPost, "/api/v1/playback/sessions", nil, req), 256<<10, &out); err != nil {

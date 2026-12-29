@@ -573,6 +573,12 @@ var validEvents = map[string]string{
 	"buffering": "buffering", "stop": "stopped", "error": "error",
 }
 
+// KnownEvent says whether RecordEvent takes events of this type.
+func KnownEvent(typ string) bool {
+	_, ok := validEvents[typ]
+	return ok
+}
+
 // RecordEvent appends an event, advances the session, and updates watch state. A
 // repeated stop is accepted quietly so clients can retry it safely.
 //

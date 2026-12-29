@@ -258,6 +258,13 @@ func TestFriendPlaceIsOnlyForTheSameTitle(t *testing.T) {
 	}
 	p.exec(p.a, `UPDATE media_versions SET duration_ms = 420000`)
 	p.wants("the copy there now is over by then", tok, 0)
+	// The page was loaded while the longer copy was still there.
+	if _, at := p.opens(tok, "start_position_ms", 400_000); at != 0 {
+		t.Errorf("an old page's place, over in every copy there is now, starts at %d", at)
+	}
+	if _, at := p.opens(tok, "start_position_ms", 410_000); at != 410_000 {
+		t.Errorf("a place the viewer chose, with only short copies, starts at %d", at)
+	}
 	p.exec(p.a, `UPDATE media_versions SET duration_ms = ?`, filmMs)
 	p.wants("control: the longer copy is back", tok, 400_000)
 
@@ -290,6 +297,61 @@ func TestFriendPlaceWithoutTheFriendsLength(t *testing.T) {
 		p.says(tok, s, "start", 0, "stop", int64(1)<<50)
 		p.wants(fmt.Sprintf("a week at most, with a length of %d", length), tok, 7*24*3600*1000)
 	}
+}
+
+// The player may learn the length only at the end, when nothing moves any more.
+func TestFriendPlaceGoesWhenTheLengthComesLate(t *testing.T) {
+	t.Parallel()
+	for what, last := range map[string][]string{"with the stop": {"stop"}, "while it loads": {"buffering", "stop"}, "after a refused event": {"dancing", "stop"}} {
+		p := newPlacePair(t)
+		tok := p.b.adminTok
+		p.exec(p.a, `UPDATE media_versions SET duration_ms = NULL`)
+		p.lengthMs = 0
+		watch := func() string {
+			s, _ := p.opens(tok)
+			p.says(tok, s, "start", 0, "progress", 590_000)
+			if n := p.rows(); n != 1 {
+				t.Fatalf("%s: control: %d places before the length is known", what, n)
+			}
+			return s
+		}
+		end := func(s string, lengthMs int64) {
+			for _, typ := range last {
+				p.event(tok, s, map[string]any{"type": typ, "position_ms": 590_000, "duration_ms": lengthMs})
+			}
+		}
+		end(watch(), 2_000_000)
+		if n := p.rows(); n != 1 {
+			t.Errorf("%s: %d places, the film goes on for long", what, n)
+		}
+		end(watch(), filmMs)
+		if n := p.rows(); n != 0 {
+			t.Errorf("%s: a film that was over kept its place", what)
+		}
+		// Also when the film is shorter than where the player says it is.
+		for _, length := range []int64{filmMs, 500_000} {
+			paused := watch()
+			s, _ := p.opens(tok)
+			p.says(tok, s, "start", 590_000, "stop", 300_000)
+			end(paused, length)
+			p.wants(what+": a place saved elsewhere since", tok, 300_000)
+		}
+	}
+}
+
+// The friend refuses an event of an unknown kind, so nothing in it counts.
+func TestFriendPlaceIgnoresAnUnknownEvent(t *testing.T) {
+	t.Parallel()
+	p := newPlacePair(t)
+	tok := p.b.adminTok
+	p.lengthMs = 0
+	s, _ := p.opens(tok)
+	p.says(tok, s, "start", 0)
+	if r := p.event(tok, s, map[string]any{"type": "dancing", "position_ms": 0, "duration_ms": 210_000}); r.code != http.StatusBadRequest {
+		t.Fatalf("control: an unknown event answers %d", r.code)
+	}
+	p.says(tok, s, "stop", 200_000)
+	p.wants("its length is not the film's", tok, 200_000)
 }
 
 // A trailer is not its film: it neither starts at the film's place nor moves it.

@@ -41,6 +41,14 @@ func (s *Store) Place(ctx context.Context, of PlaceOf) (int64, error) {
 	return at, err
 }
 
+// FinishPlace forgets the place at, for a title that turns out to be over there.
+// Another place, saved from elsewhere since, stays.
+func (s *Store) FinishPlace(ctx context.Context, of PlaceOf, at int64) error {
+	_, err := s.DB.ExecContext(ctx, `DELETE FROM peer_places
+		WHERE user_id = ? AND peer_id = ? AND item_id = ? AND title_hash = ? AND position_ms = ?`, of.UserID, of.PeerID, of.ItemID, of.TitleHash, at)
+	return err
+}
+
 // SavePlace keeps where the person stopped. As for this server's own titles,
 // the first seconds and the end are no place: then nothing is kept. Nor is
 // anything after the link has ended.
