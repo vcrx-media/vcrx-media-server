@@ -1,5 +1,6 @@
 package io.github.pete_builds.vcrx.mobile.player
 
+import androidx.media3.common.Player
 import io.github.pete_builds.vcrx.net.PlaybackSession
 import io.github.pete_builds.vcrx.net.SubtitleSource
 import io.github.pete_builds.vcrx.player.SkipAction
@@ -55,8 +56,12 @@ object PhonePlaybackPolicy {
     fun skipAt(session: PlaybackSession?, positionMs: Long, durationMs: Long, failed: Boolean): SkipAction? =
         if (session == null || failed) null else SkipMarkers.actionAt(session.markers, positionMs, durationMs, hasNext = false, mode = session.skipMarkers)
 
-    /** Picture in picture only for video that is playing; never for music or a paused screen. */
-    fun enterPip(isPlaying: Boolean, isVideo: Boolean): Boolean = isPlaying && isVideo
+    /**
+     * Picture in picture for a film that is set to play, so while its stream still
+     * loads too; never for a paused one, nor when it is over or has [failed].
+     */
+    fun enterPip(player: Player, failed: Boolean): Boolean =
+        player.playWhenReady && player.playbackState != Player.STATE_ENDED && !failed
 
     private const val END_MS = 30_000L
 }
