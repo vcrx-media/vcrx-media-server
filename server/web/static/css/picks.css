@@ -61,6 +61,14 @@
   .pick-art { min-height: 0; aspect-ratio: 16 / 9; }
   .pick-body { padding: var(--s-4); }
   .pick-selects select { flex: 1 1 40%; min-width: 0; }
+  .pick-body .btn { flex: 1 1 40%; }
+  .pick-body .btn-primary { flex-basis: 100%; }
+  /* The answer is one press away wherever the choices are scrolled to. */
+  .pick-form .pick-go {
+    position: sticky; bottom: calc(var(--tabbar-h) + var(--safe-bottom)); z-index: 5; flex-wrap: nowrap;
+    margin: 0 calc(-1 * var(--pad)); padding: var(--s-3) var(--pad); background: linear-gradient(0deg, #000 75%, transparent);
+  }
+  .pick-form .pick-go .btn { flex: 1 1 0; padding: 0 var(--s-3); }
 }
 @media (pointer: coarse) {
   .pick-chip span, .pick-people .check { height: 44px; }

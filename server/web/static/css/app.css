@@ -333,7 +333,7 @@ a.card:hover .art { transform: scale(1.04); box-shadow: var(--lift), var(--ring-
 a.card:focus-visible { outline: none; }
 a.card:focus-visible .art { transform: scale(1.04); box-shadow: var(--lift), 0 0 0 3px var(--accent); }
 a.card:focus-visible .title { color: var(--text); }
-.card .placeholder {
+.card .placeholder, .pick-art .placeholder {
   position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 14px; text-align: center;
   font-family: Rajdhani, sans-serif; font-weight: 700; font-size: 19px; line-height: 1.15; color: #c9c9d1;
   background: radial-gradient(circle at 30% 18%, #2a2a31, #0e0e11 72%);

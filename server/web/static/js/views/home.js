@@ -50,7 +50,7 @@ async function continueListening(rowsEl) {
 // picksEntry is the way to "What should we watch?", above the rows.
 function picksEntry() {
   return h("a", { class: "picks-entry", href: "#/picks" }, icon("star"),
-    h("span", {}, h("b", {}, "What should we watch?"), h("span", {}, "A few picks from your library for right now")), icon("right"));
+    h("span", {}, h("b", {}, "What should we watch?"), h("span", {}, "A few picks from your own library")), icon("right"));
 }
 
 // afterContinueWatching puts a late row after Continue Watching, else first.
