@@ -18,6 +18,8 @@ To work on the web app or the API against a few generated test clips: `./scripts
 
 `VCRX_HOME_PERF=1 go test ./internal/catalog -run HomePerformance -v` times Home on a generated library of 5,000 films, 500 shows and 20,000 plays.
 
+The server starts in `server/cmd/vcrx/serve.go`, one setup step per line. A new feature adds a setup method in a `setup_<feature>.go` of its own and one line in `serve`; the command line tools are the `cmd_*.go` files beside it.
+
 On NixOS, run `nix-shell` at the repo root first: [shell.nix](../shell.nix) provides these tools, plus the Docker client and adb for the TV app. The API contract is [server/api/openapi.yaml](../server/api/openapi.yaml), served at `/api/v1/openapi.yaml`; a test fails when it and the registered routes disagree. Migrations are forward-only SQL files in `server/internal/db/migrations`.
 
 Design notes and the verified facts the build relies on: [REFERENCE.md](REFERENCE.md).
