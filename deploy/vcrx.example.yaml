@@ -153,6 +153,16 @@ server_name: VCRX
 #  # The interfaces it is advertised on. Left out, the same choice as DLNA.
 #  interfaces: [eth0]
 
+# Look for new VCRX releases on GitHub and offer the TV and phone apps their
+# new versions (docs/APP-UPDATES.md). Off unless turned on here (or
+# VCRX_UPDATES=true) or in Settings; an admin's choice in Settings holds over
+# this. It sends GitHub nothing about the server. Without the internet, put the
+# app files and SHA256SUMS.txt in the updates folder next to this file instead.
+#updates:
+#  enabled: true
+#  interval_hours: 24
+#  prerelease: false # true also offers test releases
+
 # Radarr and Sonarr webhooks find the folder by name in a library. If they see
 # the NAS at another path and folder names differ, map their prefix to VCRX's.
 #arr_path_map:

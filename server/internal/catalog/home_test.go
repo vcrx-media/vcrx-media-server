@@ -817,6 +817,7 @@ func TestHomePerformance(t *testing.T) {
 			t.Errorf("%s Home took %v", who.name, times[len(times)/2])
 		}
 	}
+	picksPerformance(t, f)
 	// Per row, to see where the time goes.
 	q := f.c.newHomeQuery(ctx, f.friend, f.friendID, HomeRowSize)
 	for _, s := range HomeSlots {

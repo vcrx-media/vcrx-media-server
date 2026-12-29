@@ -106,7 +106,11 @@ var noItemRoutes = map[string]string{
 	// Skip Intro: the caller's own choice of button, auto or off.
 	"GET /api/v1/me/playback-settings": "the caller's own playback settings",
 	"PUT /api/v1/me/playback-settings": "the caller's own playback settings",
+	"PUT /api/v1/me/shared-picks":      "the caller's own choice to be included in the household's picks; TestSharedPicks* cover who may",
 	"GET /api/v1/speedtest":            "random filler bytes for timing the connection; reads nothing from the library",
+	// App updates: VCRX's own app files. Linked servers are refused; TestAppUpdate covers both.
+	"GET /api/v1/app-update":      "the newest VCRX app the server can offer",
+	"GET /api/v1/app-update/file": "VCRX's own app file, named by its SHA-256",
 	// Before a movie: the admin's own bumper clips, by a name from preroll_dir.
 	"GET /api/v1/preroll":  "a clip from the admin's preroll_dir, not a library title; invited devices are refused",
 	"HEAD /api/v1/preroll": "a clip from the admin's preroll_dir, not a library title; invited devices are refused",
@@ -118,6 +122,20 @@ var noItemRoutes = map[string]string{
 	// Podcast categories: Apple's genre names and the caller's own picks of them.
 	"GET /api/v1/podcasts/categories": "the podcast categories and the caller's own picks, genre names only",
 	"PUT /api/v1/podcasts/categories": "saves the caller's own picked podcast categories, genre ids only",
+	// The phone remote, the TV's own side: TestRemote* cover it.
+	"POST /api/v1/remote/pair":       "spends a TV's pairing code; what the TV plays is in the same form as GET /remote/devices, which is probed",
+	"GET /api/v1/remote/tv/events":   "commands sent to the caller's own TV: a title in one was checked against both policies when it was sent",
+	"PUT /api/v1/remote/tv/state":    "the caller's own TV reports; answers nothing",
+	"POST /api/v1/remote/tv/results": "the caller's own TV answers a command; answers nothing",
+	"POST /api/v1/remote/tv/code":    "a pairing code for the caller's own TV",
+	"DELETE /api/v1/remote/tv/code":  "takes back the caller's own pairing code",
+	"DELETE /api/v1/remote/tv":       "ends remote control of the caller's own TV",
+}
+
+// streamRoutes never finish, so the walk's plain calls cannot probe them. Each
+// names the test that shows it stops naming hidden titles.
+var streamRoutes = map[string]string{
+	"GET /api/v1/remote/events": "TestRemoteHidesWhatTheControllerMayNotSee",
 }
 
 // externalRoutes take ids that name something outside this server's library
@@ -598,6 +616,7 @@ func (w *walkFixture) probes(sessions []string, adminSession, listen, bookListen
 	ps := append(append(w.musicProbes(listen), w.bookProbes(bookListen)...), w.liveProbes()...)
 	if !w.isToken() {
 		ps = append(ps, w.podcastProbes()...)
+		ps = append(ps, w.remoteProbes()...)
 	}
 	return append(ps, w.videoProbes(sessions, adminSession)...)
 }
@@ -691,6 +710,37 @@ func (w *walkFixture) finishedASeriesStart(t *testing.T) func() {
 			} else {
 				exec(`DELETE FROM watch_state WHERE user_id = ? AND item_id = ?`, w.friendID, id)
 			}
+		}
+	}
+}
+
+// finishedThePilot marks the visible show's one visible episode as finished by
+// the friend. What it returns puts their place back.
+func (w *walkFixture) finishedThePilot(t *testing.T) func() {
+	t.Helper()
+	exec := func(q string) {
+		t.Helper()
+		if _, err := w.db.Exec(q, w.friendID, w.episodeID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO watch_state (user_id, item_id, played, play_count, last_played_at, updated_at) VALUES (?, ?, 1, 1, 5, 5)
+		ON CONFLICT (user_id, item_id) DO UPDATE SET played = 1, play_count = 1, last_played_at = 5`)
+	return func() { exec(`DELETE FROM watch_state WHERE user_id = ? AND item_id = ?`) }
+}
+
+// dismissedHidden has the friend's dismissed list hold the titles about to be
+// hidden, which the restricted friend could no longer dismiss.
+func (w *walkFixture) dismissedHidden(t *testing.T) func() {
+	t.Helper()
+	for _, id := range []int64{w.vaultMovie, w.horrorMovie, w.ratedMovie} {
+		if _, err := w.db.Exec(`INSERT INTO picks_dismissed (user_id, item_id, dismissed_at) VALUES (?, ?, 1)`, w.friendID, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return func() {
+		if _, err := w.db.Exec(`DELETE FROM picks_dismissed WHERE user_id = ?`, w.friendID); err != nil {
+			t.Fatal(err)
 		}
 	}
 }
@@ -850,6 +900,9 @@ func (w *walkFixture) videoProbes(sessions []string, adminSession string) []prob
 			at("PUT /api/v1/items/{item_id}/watched", id).with(map[string]any{"played": true}),
 			at("DELETE /api/v1/items/{item_id}/progress", id))
 	}
+	for _, id := range []int64{w.vaultMovie, w.horrorMovie, w.ratedMovie, w.horrorShow} {
+		ps = append(ps, at("PUT /api/v1/picks/dismissed/{item_id}", id), at("DELETE /api/v1/picks/dismissed/{item_id}", id))
+	}
 	for _, id := range []int64{w.horrorShow, w.horrorSeason, w.strictSeason} {
 		ps = append(ps, at("GET /api/v1/items/{item_id}/children", id))
 	}
@@ -964,6 +1017,14 @@ func (w *walkFixture) videoProbes(sessions []string, adminSession string) []prob
 		at("GET /api/v1/rows/{row_id}", fmt.Sprintf("continue_watching:%d", w.vault)),
 		at("GET /api/v1/rows/{row_id}", fmt.Sprintf("continue_watching:%d", w.movies)).after(w.finishedASeriesStart).hides("Zebra Night"),
 		at("GET /api/v1/rows/{row_id}", fmt.Sprintf("continue_watching:%d", w.vault)).after(w.finishedASeriesStart),
+		// What should we watch: the picks, and the genres to choose from.
+		at("GET /api/v1/picks/options").hides("Slasher"),
+		at("POST /api/v1/picks").with(map[string]any{"genre": "Slasher", "kind": "movie", "limit": 12}).hides("Zebra Vault", "Zebra Night", "Zebra Rated"),
+		at("POST /api/v1/picks").with(map[string]any{"kind": "episode", "limit": 12}).hides("Zebra Street"),
+		// The friend started the visible show, so its next episode would be
+		// the hidden TV-MA one.
+		at("POST /api/v1/picks").with(map[string]any{"kind": "episode", "seen": "unwatched"}).after(w.finishedThePilot).hides("Zebra Special"),
+		at("GET /api/v1/picks/dismissed").after(w.dismissedHidden).hides("Zebra Vault", "Zebra Night", "Zebra Rated"),
 		// A collection's first members only, as the TV's collection rows ask.
 		at("GET /api/v1/collections/{collection_id}", w.mixedCollection).query("limit=20").hides("Zebra Night"),
 	)
@@ -1033,6 +1094,9 @@ func checkCoverage(t *testing.T, routes []route, ps []probe, kind string) {
 			if rt.access != accounts {
 				t.Errorf("%s reads from outside the library but answers more than accounts and profiles: make it accounts, or probe it", key)
 			}
+			continue
+		}
+		if _, ok := streamRoutes[key]; ok {
 			continue
 		}
 		if _, ok := noItemRoutes[key]; ok {
@@ -1348,6 +1412,57 @@ func TestContentRatingCeiling(t *testing.T) {
 	if !sees(w.horrorMovie) || !sees(w.horrorEpisode) || sees(w.ratedMovie) || sees(w.movieID) {
 		t.Errorf("allow labels: horror film %v, horror episode %v, rated film %v, the film %v",
 			sees(w.horrorMovie), sees(w.horrorEpisode), sees(w.ratedMovie), sees(w.movieID))
+	}
+}
+
+// A kid's profile never sees an episode marked NR or Unrated, whatever its show
+// is rated; one with no rating of its own still goes by its show's. An adult
+// with the same ceiling, and a kid with none, see it as before.
+func TestKidsDoNotSeeNotRatedEpisodes(t *testing.T) {
+	t.Parallel()
+	w := newWalkFixture(t)
+	w.open()
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := w.db.Exec(q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	get := func(path string) resp { return w.do("GET", path, w.friendTok, nil) }
+	sees := func(item int64) bool { return get(fmt.Sprintf("/api/v1/items/%d", item)).code == 200 }
+	play := func() int {
+		return w.do("POST", "/api/v1/playback/sessions", w.friendTok, map[string]any{"item_id": w.episodeID, "capabilities": tclCaps()}).code
+	}
+	for _, c := range []struct {
+		kid     bool
+		ceiling any
+		rating  any
+		want    bool
+	}{
+		{true, "PG-13", "NR", false}, {true, "PG-13", "Unrated", false}, {true, "PG-13", " nr ", false}, {true, "PG-13", "FSK 12", false},
+		{true, "PG-13", nil, true}, {true, "PG-13", "", true}, {true, "PG-13", "TV-PG", true}, {true, "PG-13", "TV-MA", false},
+		{false, "PG-13", "NR", true}, {true, nil, "NR", true},
+	} {
+		w.setAccess([]int64{w.movies, w.tv}, map[string]any{"max_content_rating": c.ceiling, "allow_transcode": true})
+		exec(`UPDATE users SET kid = ? WHERE id = ?`, c.kid, w.friendID)
+		// Every other episode is over the ceiling, so the show stands on this one.
+		exec(`UPDATE items SET content_rating = 'TV-MA' WHERE kind = 'episode' AND id <> ?
+			AND parent_id IN (SELECT id FROM items WHERE parent_id = ?)`, w.episodeID, w.showID)
+		exec(`UPDATE items SET content_rating = ? WHERE id = ?`, c.rating, w.episodeID)
+		if got := sees(w.episodeID); got != c.want {
+			t.Errorf("kid %v, ceiling %v, an episode rated %v: visible %v, want %v", c.kid, c.ceiling, c.rating, got, c.want)
+		}
+		code := http.StatusNotFound
+		if c.want {
+			code = http.StatusCreated
+		}
+		if got := play(); got != code {
+			t.Errorf("kid %v, ceiling %v, playing an episode rated %v: got %d, want %d", c.kid, c.ceiling, c.rating, got, code)
+		}
+		// With no ceiling the TV-MA episodes hold the show up by themselves.
+		if got := sees(w.showID); c.ceiling != nil && got != c.want {
+			t.Errorf("kid %v, its show with only an episode rated %v: visible %v, want %v", c.kid, c.rating, got, c.want)
+		}
 	}
 }
 
