@@ -1208,16 +1208,17 @@ async function main() {
       await sleep(300);
       holding = false;
       for (const requestId of held) await s("Fetch.continueRequest", { requestId }).catch(() => {});
-      await sleep(2500);
-      const [from, to] = c.hold ? [first, later] : [0, later];
-      // The bar moves once the released stream plays, which a busy machine can
-      // take longer than that to start.
-      const at = await evaluate(`
-        const at = () => Number(document.querySelector(".player .pc-bar").value);
-        ${wait(`at() >= ${from} && at() < ${to}`)}
-        return at();`);
+      // The bar is drawn as the stream plays, so it counts once a second of it
+      // has. How long that takes depends on how busy the machine is.
+      const { played, at } = await evaluate(`
+        const video = document.querySelector(".player video");
+        const from = video.currentTime, on = () => video.currentTime > from + 1;
+        for (let i = 0; i < 200 && !on(); i++) await new Promise((r) => setTimeout(r, 150));
+        return { played: on(), at: Number(document.querySelector(".player .pc-bar").value) };`);
       await net.stopIntercepting();
+      const [from, to] = c.hold ? [first, later] : [0, later];
       if (failed < Math.max(1, c.fail)) fail("picture subtitles", `${c.name}: nothing was made to fail`);
+      else if (!played) fail("picture subtitles", `${c.name}: the stream did not play on within 30 s`);
       else if (!(at >= from && at < to)) fail("picture subtitles", `${c.name}: the bar says ${at}, want ${from} or a little on`);
       else console.log(`  ${c.name}: the position is the stream's`);
     }
