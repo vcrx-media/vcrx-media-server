@@ -1,10 +1,17 @@
 package io.github.pete_builds.vcrx.music
 
 import io.github.pete_builds.vcrx.net.User
+import java.io.IOException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -19,7 +26,9 @@ class ListenSessionsTest {
         "$base/api/v1/music/tracks/13/stream?codec=aac&start_ms=0",
     )
 
-    private fun sessions(opened: MutableList<Long>) = ListenSessions(ListenSessions.TRACKS) { id ->
+    private val closed = mutableListOf<String>()
+
+    private fun sessions(opened: MutableList<Long>) = ListenSessions(ListenSessions.TRACKS, closed::add) { id ->
         opened += id
         OpenListen("listen-$id", 10_000)
     }
@@ -87,7 +96,7 @@ class ListenSessionsTest {
         val opened = mutableListOf<Long>()
         val s = sessions(opened).apply { enabled = true }
         s.resolve(queue[0])
-        assertEquals("listen-11", s.get(11).sessionId)
+        assertEquals("listen-11", s.get(11)?.sessionId)
         assertEquals(listOf(11L), opened)
         s.get(12)
         s.forget(11)
@@ -97,11 +106,42 @@ class ListenSessionsTest {
         assertEquals(emptyList<String>(), s.drain())
     }
 
+    /** The queue is replaced while the server still answers for track 11, which both queues hold. */
+    @Test
+    fun anAnswerForAReplacedQueueIsClosedAndNotKept() = runBlocking {
+        val answers = List(2) { CompletableDeferred<OpenListen>() }
+        var asked = 0
+        val s = ListenSessions(ListenSessions.TRACKS, closed::add) { answers[asked++].await() }
+        // The player and Media3 both ask for it in the old queue; the second waits for the first.
+        val old = List(2) { launch(start = CoroutineStart.UNDISPATCHED) { s.get(11) } }
+        assertEquals(emptyList<String>(), s.drain())
+        val new = async(start = CoroutineStart.UNDISPATCHED) { s.get(11) }
+        answers.forEachIndexed { i, a -> a.complete(OpenListen("answer-$i", 10_000)) }
+        old.joinAll()
+        assertEquals("answer-1", new.await()?.sessionId)
+        assertEquals("the second gives up without asking", 2, asked)
+        assertEquals(listOf("answer-0"), closed)
+        assertEquals("the new queue keeps its own", "answer-1", s.get(11)?.sessionId)
+        assertEquals(listOf("answer-1"), s.drain())
+    }
+
+    /** The server would refuse a stream inside a listen that is closed already. */
+    @Test
+    fun aReplacedQueuesAddressIsNotOpened() {
+        lateinit var s: ListenSessions
+        s = ListenSessions(ListenSessions.TRACKS, closed::add) { id ->
+            s.drain()
+            OpenListen("listen-$id", 10_000)
+        }.apply { enabled = true }
+        assertThrows(IOException::class.java) { s.resolve(queue[0]) }
+        assertEquals(listOf("listen-11"), closed)
+    }
+
     // An invited device plays a book only inside its own listen to each file (#156).
     @Test
     fun bookFilesGetTheirListenToo() {
         val opened = mutableListOf<Long>()
-        val s = ListenSessions(ListenSessions.BOOK_FILES) { id ->
+        val s = ListenSessions(ListenSessions.BOOK_FILES, closed::add) { id ->
             opened += id
             OpenListen("book-$id", 10_000)
         }.apply { enabled = true }
