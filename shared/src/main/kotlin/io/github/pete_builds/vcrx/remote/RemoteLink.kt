@@ -8,15 +8,31 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.SerializationException
 
-/** The server's clock, which expiry times and positions go by, from the time each event carries. */
+/**
+ * The server's clock, which expiry times and positions go by, from the time each
+ * event carries. An event that was held up on its way carries an old time, so
+ * within one connection the clock is only ever moved forward: moved back, it
+ * would make an old press held up with that event look new. [clock] must count
+ * through sleep and never jump, as the time of day does when a device corrects it.
+ */
 internal class ServerClock(private val clock: () -> Long) {
-    @Volatile
     private var offset = 0L
+    private var fresh = true
 
+    @Synchronized
     fun heard(serverNow: Long) {
-        offset = serverNow - clock()
+        val said = serverNow - clock()
+        offset = if (fresh) said else maxOf(offset, said)
+        fresh = false
     }
 
+    /** The connection is over. The next one may be to a server whose clock was set. */
+    @Synchronized
+    fun lost() {
+        fresh = true
+    }
+
+    @Synchronized
     fun now(): Long = clock() + offset
 }
 

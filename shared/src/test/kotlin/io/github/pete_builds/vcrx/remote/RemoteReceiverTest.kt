@@ -23,6 +23,9 @@ class RemoteReceiverTest {
     private var status = TvStatus(listOf("open", "key", "pause"), playback = TvPlayback("p1", "s1", positionMs = 5))
     private var starts = CompletableDeferred(true)
 
+    @Volatile
+    private var now = NOW
+
     private val target = object : RemoteTarget {
         override fun status() = status
         override val playbackId get() = status.playback?.id
@@ -40,7 +43,7 @@ class RemoteReceiverTest {
         }
     }
     private val scope = CoroutineScope(Dispatchers.Default)
-    private val receiver = RemoteReceiver(server.api, target) { NOW }
+    private val receiver = RemoteReceiver(server.api, target) { now }
 
     private fun FakeRemoteServer.Stream.hello(connection: String) = event(
         "hello",
@@ -106,6 +109,20 @@ class RemoteReceiverTest {
         stream.command("5", """"type":"key","key":"left"""")
         until("not all obeyed") { obeyed.any { it.id == "5" } }
         assertEquals(listOf("1", "4", "5"), obeyed.map { it.id })
+    }
+
+    /** The network stood still for eight seconds, then all it held came at once. */
+    @Test
+    fun anOldPingDoesNotMakeAnOldPressLookNew() = running {
+        val stream = server.stream()
+        stream.hello("c1")
+        until("no report") { sentTo("/state").size == 1 }
+        now += 8_000
+        stream.event("ping", """{"now":$NOW}""")
+        stream.command("1", """"type":"key","key":"select"""", expiresAt = NOW + 6_000)
+        stream.command("2", """"type":"key","key":"up"""", expiresAt = NOW + 13_000)
+        until("not obeyed") { obeyed.any { it.id == "2" } }
+        assertEquals(listOf("2"), obeyed.map { it.id })
     }
 
     @Test

@@ -3,7 +3,10 @@ package io.github.pete_builds.vcrx.remote
 import io.github.pete_builds.vcrx.net.ApiException
 import io.github.pete_builds.vcrx.net.ApiJson
 import io.github.pete_builds.vcrx.net.User
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -115,11 +118,29 @@ class RemoteControllerTest {
 
     @Test
     fun aPressThatWaitedTooLongIsDropped() = runBlocking {
+        val bothPressed = CountDownLatch(1)
         server.answer = {
+            check(bothPressed.await(10, TimeUnit.SECONDS))
             now += 6_000
             202 to ""
         }
-        List(2) { async { remote.send(4, RemoteCommand(RemoteType.KEY, key = "up")) } }.awaitAll()
+        // Undispatched: each is pressed, and stands in line, before the next line here runs.
+        val presses = List(2) { async(start = CoroutineStart.UNDISPATCHED) { remote.send(4, RemoteCommand(RemoteType.KEY, key = "up")) } }
+        bothPressed.countDown()
+        presses.awaitAll()
+        assertEquals(1, server.commands().size)
+    }
+
+    /** As a volume key does: the screen keeps the newest one until the one before it is answered. */
+    @Test
+    fun aPressTheScreenKeptWaitingIsAsOldAsThePress() = runBlocking {
+        val kept = remote.pressed(RemoteCommand(RemoteType.VOLUME, level = 30))
+        now += 4_000
+        remote.send(4, kept)
+        assertEquals(kept, server.commands().single())
+        val late = remote.pressed(RemoteCommand(RemoteType.VOLUME, level = 35))
+        now += 5_000
+        remote.send(4, late)
         assertEquals(1, server.commands().size)
     }
 
