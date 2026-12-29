@@ -47,16 +47,21 @@ class ListenSessions(
     var enabled = false
 
     /**
-     * The listen for track [id], opened when there is none. One answered after its queue was
-     * replaced is closed and not kept: the server ends an idle listen, and a later queue would be refused.
+     * The listen for track [id], opened when there is none. Null when its queue was replaced
+     * meanwhile. One the server still opened then is closed and not kept: the server ends an
+     * idle listen, and a later queue would be refused.
      */
-    suspend fun get(id: Long): OpenListen {
+    suspend fun get(id: Long): OpenListen? {
         // Before the lock, where a request of the old queue may wait past the new one's start.
         val mine = synchronized(open) { queue }
         return opening.withLock {
-            synchronized(open) { open[id] } ?: openListen(id).also { l ->
+            synchronized(open) {
+                if (mine != queue) return null
+                open[id]
+            } ?: openListen(id).let { l ->
                 val late = synchronized(open) { (mine != queue).also { if (!it) open[id] = l } }
                 if (late) closeLate(l.sessionId)
+                l.takeUnless { late }
             }
         }
     }
@@ -78,7 +83,7 @@ class ListenSessions(
     /**
      * The URL Media3 should open for [url]: unchanged for the household, and for an
      * invited device the same URL inside that track's own listen. Blocks while the
-     * listen opens; Media3 calls it on its loader thread.
+     * listen opens; Media3 calls it on its loader thread. Fails when the queue was replaced meanwhile.
      */
     fun resolve(url: String): String {
         val id = if (enabled && !hasSession(url)) fileId(url) else null
@@ -87,7 +92,7 @@ class ListenSessions(
             runBlocking { get(id) }
         } catch (e: ApiException) {
             throw IOException(e.message, e)
-        }
+        } ?: throw IOException("The queue was replaced")
         return withSession(url, listen.sessionId)
     }
 
