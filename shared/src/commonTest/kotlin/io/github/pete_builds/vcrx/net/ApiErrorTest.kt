@@ -42,7 +42,7 @@ class ApiErrorTest {
     fun aFullServerSaysSoPlainly() {
         val body = """{"error": "busy", "message": "The server is converting as many streams as it allows. Try again shortly."}""".encodeToByteArray()
         assertEquals(BUSY_MESSAGE, streamRefusal(503, body, ApiJson))
-        assertTrue(isBusy(httpError(503, body.toString(Charsets.UTF_8), ApiJson)))
+        assertTrue(isBusy(httpError(503, body.decodeToString(), ApiJson)))
         assertFalse(isBusy(httpError(503, """{"error": "not_ready", "message": "Starting."}""", ApiJson)))
     }
 }
