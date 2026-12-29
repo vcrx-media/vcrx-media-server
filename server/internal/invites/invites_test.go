@@ -43,7 +43,7 @@ func TestSecretsAreLongRandomAndHashed(t *testing.T) {
 
 func TestUserCodes(t *testing.T) {
 	for range 500 {
-		c, err := newUserCode()
+		c, err := NewUserCode()
 		if err != nil {
 			t.Fatal(err)
 		}
