@@ -120,18 +120,18 @@ Ignore events and fields you do not know. If nothing at all arrives for 30 secon
 
 **Commands.** Before acting, drop a command whose `expires_at` has passed, or whose `playback_id` is not what plays now. For `open`, answer `POST /api/v1/remote/tv/results` with `{"id":"…","ok":true}` once the picture is up, or `false` when it cannot play. Do not start a title after its command has expired, and stop trying at that moment: the server sets `expires_at` a second before it stops waiting for the answer, which can be earlier than the phone asked for. Stop trying too when the stream is lost: the server has then told the phone that it failed, and what plays there goes on. Begin an `open` before looking at the command after it, but do not make that one wait until the title plays.
 
-**Pairing screen.** `POST /api/v1/remote/tv/code` gives `code`, `url`, `qr_png` and `expires_in`. Ask for a new one shortly before it runs out, and after a reconnect, since a restarted server has forgotten it. `DELETE /api/v1/remote/tv/code` when the screen closes. `DELETE /api/v1/remote/tv/phones/{id}` removes a phone.
+**Pairing screen.** `POST /api/v1/remote/tv/code` gives `code`, `url`, `qr_png` and `expires_in`. Ask for a new one shortly before it runs out, and after a reconnect, since a restarted server has forgotten it. `DELETE /api/v1/remote/tv/code` when the screen closes or the app leaves the front. `DELETE /api/v1/remote/tv/phones/{id}` removes a phone.
 
 **Turning it off.** `DELETE /api/v1/remote/tv`, and do not open the stream again until it is turned on. Pairings are kept.
 
 #### In the VCRX TV app
 
-- **On by default,** for the TV and not per profile, in Settings, Phone remote. Nothing can control the TV before a phone is paired there. The page shows the code, a QR code and the paired phones, each with Remove.
+- **On by default,** for the TV and not per profile, in Settings, Phone remote. Nothing can control the TV before a phone is paired there. The page shows the code, a QR code and the paired phones, each with Remove. The code ends when the page is left, with the Home button too.
 - **In front only.** The stream is open while VCRX is on the screen and closes when it leaves it. A phone cannot start the app.
-- **Never past "Who's watching?".** On the sign-in and profile screens a TV shows at start, a phone has the direction buttons and nothing else: no titles, no search, no Home. A PIN is asked for as always.
+- **Never past "Who's watching?".** On the sign-in and profile screens a TV shows at start, a phone has the direction buttons and nothing else: no titles, no search, no Home, no volume. A PIN is asked for as always.
 - **Search** opens the TV's search page with the words typed in. It is not offered while a film is on, so a slip on the phone does not close it.
-- **A title sent from a phone** starts at once, without the resume question and without what plays before a movie. It replaces a film that is on, which stops first: if the new title then cannot play, the TV says why and the old one does not come back.
-- **Music, audiobooks, podcasts and live TV** show as nothing playing. The direction buttons still work there.
+- **A title sent from a phone** starts at once, without the resume question and without what plays before a movie. It replaces a film that is on, which stops first: if the new title then cannot play, the TV says why and the old one does not come back. A pause on the way holds: the title then opens paused.
+- **Music, audiobooks, podcasts and live TV** show as nothing playing. The direction buttons still work there. When the screen has gone black during music, the first press only brings the picture back; Home and a search bring it back and are carried out.
 - **Volume** is offered only when Android lets the app set it. Many TVs with a soundbar do not.
 
 ### The controller

@@ -44,6 +44,7 @@ class PlayerActivity : ComponentActivity() {
                 ?.let { Friend(it, intent.getStringExtra(EXTRA_PEER_NAME) ?: "The friend's server") },
         )
         graph.playback.value = controller
+        if (ticket != 0L) graph.phoneRemote.opened(ticket, controller)
         onBackPressedDispatcher.addCallback(this) { controller.stop() }
         setContent {
             BrandTheme {

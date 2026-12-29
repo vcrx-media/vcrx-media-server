@@ -227,8 +227,6 @@ Found while building or reviewing the items above. None loses data; most need an
 - ~~Automatic subtitles: two refused files in one pass pause it for a day even when a download between them worked. Count again from zero after one that works, and test that the second refusal pauses.~~ (fixed)
 - ~~Automatic subtitles: a used-up quota is logged on every pass, not once.~~ (fixed)
 - ~~A failed ffmpeg run keeps its size guess for ten minutes.~~ (fixed)
-- Starting a playback (films, extras, music and audiobooks) stores the number of the sign-in it read a moment earlier in `playback_sessions.auth_session_id`. The database gives the number of a sign-in that ended to the next one, so if this one ends in that moment, the playback could be stored under another sign-in. Go by the token's hash, as #367 does for sign-out.
-- The list of live TV viewers (`viewer()` in `server/internal/api/live.go`) is kept by that number too, so a new sign-in could be taken for one that has ended.
 
 **Code**
 

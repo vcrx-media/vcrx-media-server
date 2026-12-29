@@ -15,6 +15,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
@@ -38,8 +39,10 @@ import io.github.pete_builds.vcrx.tv.music.AudiobookPlayer
 import io.github.pete_builds.vcrx.tv.music.DarkScreen
 import io.github.pete_builds.vcrx.tv.music.MusicPlayer
 import io.github.pete_builds.vcrx.tv.remote.RemoteWant
+import io.github.pete_builds.vcrx.tv.remote.TvRemote
 import io.github.pete_builds.vcrx.tv.ui.browse.BrowseScreen
 import io.github.pete_builds.vcrx.tv.ui.components.LocalDarkScreen
+import io.github.pete_builds.vcrx.tv.ui.components.darkScreenHears
 import io.github.pete_builds.vcrx.tv.ui.connect.ConnectScreen
 import io.github.pete_builds.vcrx.tv.ui.connect.LoginScreen
 import io.github.pete_builds.vcrx.tv.ui.connect.NearbyDevicesGate
@@ -226,13 +229,15 @@ class MainActivity : ComponentActivity() {
 
 /** Tells the phone remote whether Browse is open, and takes the app back to it when a phone asks. */
 @Composable
-private fun PhoneRemoteReaches(nav: NavHostController) {
-    val remote = LocalContext.current.graph.phoneRemote
+internal fun PhoneRemoteReaches(nav: NavHostController, remote: TvRemote = LocalContext.current.graph.phoneRemote) {
+    val somebodyIsThere by rememberUpdatedState(darkScreenHears())
     val entry by nav.currentBackStackEntryAsState()
     LaunchedEffect(entry) { remote.inside = entry != null && runCatching { nav.getBackStackEntry<BrowseRoute>() }.isSuccess }
     DisposableEffect(nav) { onDispose { remote.inside = false } }
     LaunchedEffect(nav) {
         remote.want.filterNotNull().collect {
+            // What the phone asked for would open under the black.
+            somebodyIsThere()
             nav.popBackStack(BrowseRoute, false)
             // Browse has turned to its section by now (BrowseViewModel). The search page takes the words itself.
             if (it == RemoteWant.Home) remote.want.value = null

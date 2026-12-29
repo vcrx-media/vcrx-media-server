@@ -72,7 +72,12 @@ fun DarkScreenView(screen: DarkScreen, onKey: (KeyEvent) -> Boolean) {
             setContent { DarkPicture(music, books) }
         })
         window.show()
-        onDispose { window.dismiss() }
+        // A phone's keys come here too: with the black on top, the page has none.
+        val undo = window.window?.let { context.graph.phoneRemote.over(it.decorView) { screen.wake(SystemClock.elapsedRealtime()) } }
+        onDispose {
+            undo?.invoke()
+            window.dismiss()
+        }
     }
 }
 

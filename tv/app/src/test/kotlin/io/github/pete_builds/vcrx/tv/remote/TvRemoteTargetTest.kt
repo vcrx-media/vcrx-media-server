@@ -10,6 +10,7 @@ import io.github.pete_builds.vcrx.tv.player.Phase
 import io.github.pete_builds.vcrx.tv.player.PlaybackRemote
 import io.github.pete_builds.vcrx.tv.player.TrackKind
 import io.github.pete_builds.vcrx.tv.player.TrackOption
+import java.lang.ref.WeakReference
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -61,7 +62,10 @@ class TvRemoteTargetTest {
     @Test
     fun outsideBrowseOnlyKeysWork() = runTest {
         screen.inside = false
+        screen.volume = RemoteVolume(40)
         assertEquals(listOf("key"), target.status().can)
+        assertNull(target.status().volume)
+        send(RemoteType.VOLUME) { copy(level = 90, muted = true) }
         send(RemoteType.TEXT) { copy(text = "harbor") }
         send(RemoteType.KEY) { copy(key = "home") }
         assertFalse(target.open(7, null))
@@ -167,6 +171,71 @@ class TvRemoteTargetTest {
 
     private fun TestScope.opening(itemId: Long = 7, positionMs: Long? = 60_000) = async { target.open(itemId, positionMs) }.also { runCurrent() }
 
+    /** As PlayerActivity does for the title that was sent. */
+    private fun opens(film: PlaybackRemote) {
+        playing.value = film
+        target.opened(screen.ticket, film)
+    }
+
+    /** A film picked in the room, or one that follows its trailers, opens while the phone's is on its way. */
+    @Test
+    fun anotherFilmThatOpensMeanwhileIsNotTheOneSent() = runTest {
+        val opening = opening()
+        val local = FakeRemote()
+        playing.value = local
+        advanceTimeBy(500)
+        assertFalse("not the title sent", opening.isCompleted)
+        target.opened(screen.ticket + 1, local)
+        advanceTimeBy(500)
+        assertFalse(opening.isCompleted)
+        opening.cancel()
+        runCurrent()
+        assertEquals("not the phone's to stop", emptyList<String>(), local.calls)
+        val again = opening()
+        assertEquals("sending does stop what plays", listOf("stop"), local.calls)
+        val sent = FakeRemote()
+        opens(sent)
+        advanceTimeBy(500)
+        assertTrue(again.await())
+    }
+
+    @Test
+    fun aSentTitleThatThePhonePausesOnTheWayIsThere() = runTest {
+        val opening = opening()
+        val film = FakeRemote(Phase.Starting).apply { isPlaying = false; paused = true }
+        opens(film)
+        advanceTimeBy(500)
+        assertEquals("paused", target.status().playback?.state)
+        film.phase = Phase.Playing
+        film.buffering = true
+        advanceTimeBy(500)
+        assertFalse(opening.isCompleted)
+        film.buffering = false
+        advanceTimeBy(500)
+        assertTrue(opening.await())
+        assertEquals(emptyList<String>(), film.calls)
+    }
+
+    private fun playedAndClosed(): WeakReference<PlaybackRemote> {
+        val film = FakeRemote()
+        playing.value = film
+        assertEquals(film.playbackId, target.status().playback?.id)
+        playing.value = null
+        return WeakReference(film)
+    }
+
+    /** A player holds its activity, and in the background nobody asks for a status that would let it go. */
+    @Test
+    fun aClosedPlayerIsNotHeld() {
+        val film = playedAndClosed()
+        repeat(50) {
+            if (film.get() == null) return
+            System.gc()
+            Thread.sleep(20)
+        }
+        assertNull(film.get())
+    }
+
     @Test
     fun aSentTitleCountsOnceItsPictureMoves() = runTest {
         val before = FakeRemote()
@@ -176,7 +245,7 @@ class TvRemoteTargetTest {
         assertEquals(listOf("play Title 7 at 60000"), done)
         assertTrue(target.awaits(screen.ticket))
         val film = FakeRemote(Phase.Starting).apply { isPlaying = false }
-        playing.value = film
+        opens(film)
         advanceTimeBy(500)
         film.phase = Phase.Playing
         advanceTimeBy(500)
@@ -193,12 +262,12 @@ class TvRemoteTargetTest {
         assertEquals(emptyList<String>(), done)
         val refused = opening()
         val film = FakeRemote(Phase.Refused("Not on this TV"))
-        playing.value = film
+        opens(film)
         advanceTimeBy(500)
         assertFalse(refused.await())
         assertEquals("the reason stays on the TV", emptyList<String>(), film.calls)
         val closed = opening()
-        playing.value = FakeRemote(Phase.Starting)
+        opens(FakeRemote(Phase.Starting))
         advanceTimeBy(500)
         playing.value = null
         advanceTimeBy(500)
@@ -213,7 +282,7 @@ class TvRemoteTargetTest {
         assertFalse("a player still on its way must not open", target.awaits(screen.ticket))
         val opening = opening()
         val film = FakeRemote(Phase.Starting)
-        playing.value = film
+        opens(film)
         advanceTimeBy(500)
         opening.cancel()
         runCurrent()
