@@ -14,10 +14,12 @@ import (
 	osexec "os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/pete-builds/vcrx-media-server/server/internal/policy"
 	"github.com/pete-builds/vcrx-media-server/server/internal/remux"
 )
 
@@ -155,10 +157,7 @@ func TestCastTicketIsForOneSession(t *testing.T) {
 	other := f.open(f.friendTok, f.episodeID, f.episodeVerID)
 	base := f.ticket(f.session, f.friendTok)
 	secret := strings.TrimPrefix(base, castPrefix)
-	var sub int64
-	if err := f.db.QueryRow(`SELECT id FROM media_streams WHERE version_id = ? AND kind = 'subtitle'`, f.v1080).Scan(&sub); err != nil {
-		t.Fatal(err)
-	}
+	sub := f.subtitleOf(f.v1080)
 	if r := f.do("GET", fmt.Sprintf("%s/subtitles/%d", base, sub), "", nil); r.code != 200 {
 		t.Fatalf("its own subtitle: %d %s", r.code, r.body)
 	}
@@ -251,6 +250,7 @@ func TestCastCORS(t *testing.T) {
 	allowed := func(r resp) string { return r.hdr.Get("Access-Control-Allow-Origin") }
 	r := f.do("GET", base+"/file", "", nil, "Origin", castOrigin, "Range", "bytes=0-1")
 	if r.code != 206 || allowed(r) != castOrigin || !strings.Contains(r.hdr.Get("Access-Control-Expose-Headers"), "Content-Range") ||
+		!strings.Contains(r.hdr.Get("Access-Control-Expose-Headers"), "Retry-After") ||
 		r.hdr.Get("Access-Control-Allow-Credentials") != "" || r.hdr.Get("Referrer-Policy") != "no-referrer" || !strings.Contains(r.hdr.Get("Vary"), "Origin") {
 		t.Errorf("the stream: %d %v", r.code, r.hdr)
 	}
@@ -357,15 +357,66 @@ func (s *slowTV) Write(b []byte) (int, error) {
 	return len(b), nil
 }
 
+// stalledTV stops reading: a write waits until the server gives up on it.
+type stalledTV struct {
+	slowTV
+	cut  chan struct{}
+	once sync.Once
+}
+
+func (s *stalledTV) Write([]byte) (int, error) {
+	if s.got == 0 {
+		s.got = 1
+		s.first()
+	}
+	select {
+	case <-s.cut:
+	case <-time.After(20 * time.Second):
+		s.got = castBig
+	}
+	return 0, os.ErrDeadlineExceeded
+}
+
+func (s *stalledTV) SetWriteDeadline(time.Time) error {
+	s.once.Do(func() { close(s.cut) })
+	return nil
+}
+
+const castBig = 32 << 20
+
+// cut opens path on a TV, ends the ticket at the first bytes and fails if the
+// answer was sent to its end all the same.
+func (f *castFixture) cut(what, path string, end func(f *castFixture)) {
+	f.t.Helper()
+	slow := &slowTV{ResponseRecorder: httptest.NewRecorder(), first: func() { end(f) }}
+	f.watch(slow, path)
+	if slow.got == 0 || slow.got >= castBig {
+		f.t.Errorf("%s: a slow TV got %d of %d bytes", what, slow.got, castBig)
+	}
+}
+
+func (f *castFixture) watch(w http.ResponseWriter, path string) {
+	req := httptest.NewRequest("GET", path, nil)
+	req.RemoteAddr = "192.168.1.60:40000"
+	f.h.ServeHTTP(w, req)
+}
+
 // One answer can carry a whole film, so it is cut when the ticket ends under it.
 func TestCastCutsAnOpenStream(t *testing.T) {
 	t.Parallel()
-	const size = 32 << 20
 	for what, end := range map[string]func(f *castFixture){
 		"sign-out":         func(f *castFixture) { f.do("POST", "/api/v1/auth/logout", f.friendTok, nil) },
 		"a lost library":   func(f *castFixture) { f.set(`DELETE FROM library_grants`) },
 		"playback's end":   func(f *castFixture) { f.set(`UPDATE playback_sessions SET ended_at = 1`) },
 		"the ticket's end": func(f *castFixture) { f.later.Store(int64(castTicketLife)) },
+		"newer tickets": func(f *castFixture) {
+			for range castTicketsPerSession {
+				f.later.Add(int64(time.Second))
+				f.mint(f.session, f.friendTok)
+			}
+		},
+		// Nobody can say the ticket still holds.
+		"a database that fails": func(f *castFixture) { _ = f.db.Close() },
 	} {
 		t.Run(what, func(t *testing.T) {
 			t.Parallel()
@@ -373,17 +424,94 @@ func TestCastCutsAnOpenStream(t *testing.T) {
 			f.srv.casts.now = func() time.Time { return time.Now().Add(time.Duration(f.later.Load())) }
 			f.srv.casts.recheck = 5 * time.Millisecond
 			base := f.ticket(f.session, f.friendTok)
-			if err := os.Truncate(f.path(f.v1080), size); err != nil {
+			if err := os.Truncate(f.path(f.v1080), castBig); err != nil {
 				t.Fatal(err)
 			}
-			req := httptest.NewRequest("GET", base+"/file", nil)
-			req.RemoteAddr = "192.168.1.60:40000"
-			tv := &slowTV{ResponseRecorder: httptest.NewRecorder(), first: func() { end(f) }}
-			f.h.ServeHTTP(tv, req)
-			if tv.got == 0 || tv.got >= size {
-				t.Errorf("the TV got %d of %d bytes", tv.got, size)
-			}
+			f.cut(what, base+"/file", end)
 		})
+	}
+}
+
+// Every kind of answer is cut, for a TV that reads slowly and for one that has
+// stopped reading.
+func TestCastCutsEveryAnswer(t *testing.T) {
+	t.Parallel()
+	f, base, u := castConverted(t)
+	f.srv.casts.recheck = 5 * time.Millisecond
+	ctx := t.Context()
+	playlist := base + strings.TrimPrefix(u, "/api/v1/playback/sessions/"+f.session)
+	uris, _ := segmentsOf(t, string(f.do("GET", playlist, "", nil).body))
+	run := strings.TrimSuffix(playlist, "index.m3u8")
+	sub := f.subtitleOf(f.v1080)
+	poster := filepath.Join(filepath.Dir(f.path(f.v1080)), "cast-poster.jpg")
+	out, err := os.Create(poster)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := jpeg.Encode(out, image.NewRGBA(image.Rect(0, 0, 60, 90)), nil); err != nil {
+		t.Fatal(err)
+	}
+	_ = out.Close()
+	f.set(fmt.Sprintf(`INSERT INTO artwork (item_id, kind, source, source_path, updated_at) VALUES (%d, 'poster', 'local', '%s', 0)`, f.movieID, poster))
+	// Each is a file the server made, and is made large here.
+	var ext string
+	if err := f.db.QueryRow(`SELECT external_path FROM media_streams WHERE id = ?`, sub).Scan(&ext); err != nil {
+		t.Fatal(err)
+	}
+	vtt, err := f.srv.Subtitles.Sidecar(ctx, ext)
+	if err != nil {
+		t.Fatal(err)
+	}
+	art, err := f.srv.Artwork.Get(ctx, policy.Policy{IsAdmin: true}, f.movieID, "poster", 0, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seg, err := f.srv.HLS.Segment(f.session, filepath.Base(run), uris[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{vtt, art, seg} {
+		if err := os.Truncate(p, castBig); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for what, path := range map[string]string{
+		"a segment":        run + uris[1],
+		"subtitles":        fmt.Sprintf("%s/subtitles/%d", base, sub),
+		"moved subtitles":  fmt.Sprintf("%s/subtitles/%d?start_ms=500", base, sub),
+		"a picture":        base + "/artwork/poster",
+		"the playlist too": playlist,
+	} {
+		// The session is ended for each, and opened again for the next.
+		end := func(f *castFixture) { f.set(`UPDATE playback_sessions SET ended_at = 1`) }
+		if path != playlist { // one write, so slow is not a case
+			f.cut(what, path, end)
+			f.set(`UPDATE playback_sessions SET ended_at = NULL`)
+		}
+		still := &stalledTV{slowTV: slowTV{ResponseRecorder: httptest.NewRecorder(), first: func() { end(f) }}, cut: make(chan struct{})}
+		f.watch(still, path)
+		if still.got != 1 {
+			t.Errorf("%s: a TV that stopped reading held its answer open (%d)", what, still.got)
+		}
+		f.set(`UPDATE playback_sessions SET ended_at = NULL`)
+	}
+}
+
+// One failed look at the database does not stop a film.
+func TestCastOutlivesOneFailedCheck(t *testing.T) {
+	t.Parallel()
+	fails := 0
+	for _, step := range []struct {
+		err  error
+		ends bool
+	}{{os.ErrClosed, false}, {nil, false}, {os.ErrClosed, false}, {os.ErrClosed, true}} {
+		if got := castOver(step.err, &fails); got != step.ends {
+			t.Errorf("after %v, %d failures in a row: over = %v", step.err, fails, got)
+		}
+	}
+	fails = 0
+	if !castOver(errCastEnded, &fails) {
+		t.Error("an ended ticket goes on")
 	}
 }
 
@@ -408,15 +536,16 @@ func TestCastKeepsTheSessionOpen(t *testing.T) {
 	f.refuses("once swept", base)
 }
 
-// A converted stream, its segments and its subtitles, moved to where it starts.
-func TestCastHLS(t *testing.T) {
-	t.Parallel()
+// castConverted is the friend playing the 1080p film converted to HLS: its
+// ticket, and the playlist's own path.
+func castConverted(t *testing.T) (f *castFixture, base, playlist string) {
+	t.Helper()
 	ff, err1 := osexec.LookPath("ffmpeg")
 	fp, err2 := osexec.LookPath("ffprobe")
 	if err1 != nil || err2 != nil {
 		t.Skip("ffmpeg or ffprobe not on PATH")
 	}
-	f := newCastFixture(t)
+	f = newCastFixture(t)
 	withHLS(t, f.fixture, remux.New(ff, fp, 2, nil))
 	p := f.path(f.v1080)
 	if msg, err := osexec.Command(ff, "-nostdin", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=24:duration=20",
@@ -427,20 +556,49 @@ func TestCastHLS(t *testing.T) {
 	if err := os.Rename(p+".tmp.mkv", p); err != nil {
 		t.Fatal(err)
 	}
-	f.set(fmt.Sprintf(`UPDATE media_versions SET video_codec = 'h264', video_profile = 'high', bit_depth = 8, duration_ms = 20000 WHERE id = %d`, f.v1080))
-	f.set(fmt.Sprintf(`UPDATE media_streams SET codec = 'ac3' WHERE kind = 'audio' AND version_id = %d`, f.v1080))
-	var sess hlsSession
-	f.do("POST", "/api/v1/playback/sessions", f.friendTok, map[string]any{"item_id": f.movieID, "version_id": f.v1080, "capabilities": safariCaps()}).json(t, &sess)
+	f.convertible()
+	sess := f.start(safariCaps())
 	_, u, r := f.seekHLS(t, sess, f.friendTok, "position_ms=0")
 	if r.code != 200 || sess.Stream.Protocol != "hls" {
 		t.Fatalf("seek: %d %s %+v", r.code, r.body, sess)
 	}
-	base, r := f.mint(sess.SessionID, f.friendTok)
+	f.session = sess.SessionID
+	base, r = f.mint(sess.SessionID, f.friendTok)
 	if r.code != 201 {
 		t.Fatalf("ticket: %d %s", r.code, r.body)
 	}
+	return f, base, u
+}
+
+// convertible makes the 1080p film one whose sound a browser cannot play.
+func (f *castFixture) convertible() {
+	f.t.Helper()
+	f.set(fmt.Sprintf(`UPDATE media_versions SET video_codec = 'h264', video_profile = 'high', bit_depth = 8, duration_ms = 20000 WHERE id = %d`, f.v1080))
+	f.set(fmt.Sprintf(`UPDATE media_streams SET codec = 'ac3' WHERE kind = 'audio' AND version_id = %d`, f.v1080))
+}
+
+func (f *castFixture) start(caps map[string]any) hlsSession {
+	f.t.Helper()
+	var sess hlsSession
+	f.do("POST", "/api/v1/playback/sessions", f.friendTok, map[string]any{"item_id": f.movieID, "version_id": f.v1080, "capabilities": caps}).json(f.t, &sess)
+	return sess
+}
+
+// subtitleOf is the id of a version's subtitle.
+func (f *castFixture) subtitleOf(version int64) (id int64) {
+	f.t.Helper()
+	if err := f.db.QueryRow(`SELECT id FROM media_streams WHERE version_id = ? AND kind = 'subtitle'`, version).Scan(&id); err != nil {
+		f.t.Fatal(err)
+	}
+	return id
+}
+
+// A converted stream, its segments and its subtitles, moved to where it starts.
+func TestCastHLS(t *testing.T) {
+	t.Parallel()
+	f, base, u := castConverted(t)
 	// The phone swaps the session's own path for the ticket's.
-	cast := base + strings.TrimPrefix(u, "/api/v1/playback/sessions/"+sess.SessionID)
+	cast := base + strings.TrimPrefix(u, "/api/v1/playback/sessions/"+f.session)
 	pl := f.do("GET", cast, "", nil, "Origin", castOrigin)
 	if pl.code != 200 || pl.hdr.Get("Access-Control-Allow-Origin") != castOrigin || strings.Contains(string(pl.body), "/api/") {
 		t.Fatalf("playlist: %d %v %s", pl.code, pl.hdr, pl.body)
@@ -455,10 +613,7 @@ func TestCastHLS(t *testing.T) {
 	if r := f.do("GET", base+"/file", "", nil); r.code != 404 {
 		t.Errorf("the file of a converted session: %d", r.code)
 	}
-	var sub int64
-	if err := f.db.QueryRow(`SELECT id FROM media_streams WHERE version_id = ? AND kind = 'subtitle'`, f.v1080).Scan(&sub); err != nil {
-		t.Fatal(err)
-	}
+	sub := f.subtitleOf(f.v1080)
 	for start, want := range map[string]string{"0": "00:01.000 --> 00:02.000", "500": "00:00:00.500 --> 00:00:01.500"} {
 		r := f.do("GET", fmt.Sprintf("%s/subtitles/%d?start_ms=%s", base, sub, start), "", nil)
 		if r.code != 200 || !strings.HasPrefix(r.hdr.Get("Content-Type"), "text/vtt") || !strings.Contains(string(r.body), want) {
@@ -500,5 +655,73 @@ func TestCastArtworkOfATrailer(t *testing.T) {
 	}
 	if r := f.do("GET", trailer+"/artwork/poster", "", nil); r.code != 404 {
 		t.Errorf("a trailer that is gone: %d", r.code)
+	}
+}
+
+// The TV plays on when the phone reports nothing. deploy.sh asks for this count
+// before it restarts the server, so the session must be in it.
+func TestCastCountsAsPlaying(t *testing.T) {
+	t.Parallel()
+	f := newCastFixture(t)
+	base := f.ticket(f.session, f.friendTok)
+	older := func(ms int) {
+		f.set(fmt.Sprintf(`UPDATE playback_sessions SET started_at = started_at - %d, last_event_at = last_event_at - %d`, ms, ms))
+	}
+	older(3_600_000)
+	if n, _ := nowCount(t, f.fixture); n != 0 {
+		t.Fatalf("control: a session nobody plays counts as %d", n)
+	}
+	f.do("GET", base+"/file", "", nil)
+	if n, _ := nowCount(t, f.fixture); n != 1 {
+		t.Errorf("a TV reading the stream counts as %d", n)
+	}
+	older(120_000) // a TV reads ahead, so it can be quiet for a while
+	if n, _ := nowCount(t, f.fixture); n != 1 {
+		t.Errorf("two minutes after the TV last read: %d", n)
+	}
+	older(240_000)
+	if n, _ := nowCount(t, f.fixture); n != 0 {
+		t.Errorf("long after the TV last read: %d", n)
+	}
+	var state string
+	var played, watched int64
+	if err := f.db.QueryRow(`SELECT state, played_ms, (SELECT COUNT(*) FROM watch_state) FROM playback_sessions WHERE id = ?`, f.session).
+		Scan(&state, &played, &watched); err != nil || state != "created" || played != 0 || watched != 0 {
+		t.Errorf("reading credited watching: %s, %d ms, %d titles, %v", state, played, watched, err)
+	}
+}
+
+// A converted session that makes no HLS has nothing a ticket could open.
+func TestCastRefusesAStreamItCannotServe(t *testing.T) {
+	t.Parallel()
+	f := newCastFixture(t)
+	f.convertible()
+	caps := safariCaps()
+	delete(caps, "hls_stream")
+	caps["fmp4_stream"] = true
+	f.srv.Playback.CanRemux = true
+	sess := f.start(caps)
+	if sess.Stream.Protocol != "fmp4" {
+		t.Fatalf("not an fmp4 session: %+v", sess)
+	}
+	if _, r := f.mint(sess.SessionID, f.friendTok); r.code != 409 || !strings.Contains(string(r.body), "cast_needs_hls") {
+		t.Errorf("a ticket for it: %d %s", r.code, r.body)
+	}
+}
+
+// A scan can give a subtitle's id to another version's, so the id is looked up
+// together with the version it must belong to.
+func TestSubtitleOfAnotherVersion(t *testing.T) {
+	t.Parallel()
+	f := newCastFixture(t)
+	id := f.subtitleOf(f.v1080)
+	for version, want := range map[int64]int{f.v1080: 200, f.episodeVerID: 404} {
+		rec := httptest.NewRecorder()
+		r := httptest.NewRequest("GET", "/", nil)
+		r = r.WithContext(context.WithValue(r.Context(), reqKey, &reqInfo{Policy: policy.Policy{IsAdmin: true}}))
+		f.srv.serveSubtitle(rec, r, id, version, true, 0)
+		if rec.Code != want {
+			t.Errorf("asked for as version %d's: %d, want %d", version, rec.Code, want)
+		}
 	}
 }
