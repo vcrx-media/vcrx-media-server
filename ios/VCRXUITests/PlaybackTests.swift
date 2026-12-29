@@ -13,6 +13,7 @@ final class PlaybackTests: XCTestCase {
 
     override func setUp() async throws {
         continueAfterFailure = false
+        try await server.ask("slow?seconds=0")
         try await server.signIn()
     }
 
@@ -128,6 +129,18 @@ final class PlaybackTests: XCTestCase {
         try plays(from: before, within: 8) { self.decision == "transcode" }
         try choose(subtitle: "Off")
         try plays(from: before, within: 20) { self.decision != "transcode" }
+    }
+
+    /// The server needs eight seconds for the first piece of each converted stream.
+    /// AVPlayer left to wait for this film's list never asks for a piece.
+    func testSlowServer() async throws {
+        try await server.ask("slow?seconds=8")
+        try await open("Tin Kettle Road")
+        try plays(from: 0)
+        XCTAssertEqual(decision, "transcode")
+        app.buttons["forward"].tap()
+        try plays(from: 30, within: 12)
+        try showsPicture()
     }
 
     // MARK: 5: trouble in mid film

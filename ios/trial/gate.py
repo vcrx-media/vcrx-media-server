@@ -9,6 +9,8 @@ away or restart the server in mid film. Tests ask it over HTTP:
                            as when a phone loses its Wi-Fi
     POST /restart          stops the server and starts it again; answers once
                            it is up
+    POST /slow?seconds=8   ffmpeg starts each converted stream this much later,
+                           as on a slow server; 0 ends it
     GET  /ready            200 once the films are there
 
 Usage: gate.py WORK_DIR   (ports: server 3802, gate 3803, tests ask 3804)
@@ -38,10 +40,16 @@ class Gate:
         self.open = asyncio.Event()
         self.open.set()
         self.budget_at = 0.0
+        self.slow(0)
+
+    def slow(self, seconds):
+        with open(os.path.join(self.work, "slow"), "w") as f:
+            f.write(str(seconds))
 
     async def start_server(self):
         begin = os.path.getsize(self.log.name)
-        env = dict(os.environ, VCRX_PORT=str(SERVER), VCRX_DEV_DIR=os.path.join(self.work, "dev"))
+        env = dict(os.environ, VCRX_PORT=str(SERVER), VCRX_DEV_DIR=os.path.join(self.work, "dev"),
+                   VCRX_FFMPEG=os.path.join(HERE, "slow-ffmpeg.py"), TRIAL_SLOW=os.path.join(self.work, "slow"))
         self.process = await asyncio.create_subprocess_exec(
             os.path.join(HERE, "../../scripts/dev-server.sh"), stdout=self.log, stderr=self.log, env=env)
         while True:
@@ -123,6 +131,8 @@ class Gate:
                 status = "200 OK" if self.ready else "503 Not Ready"
             case ("POST", "/cut"):
                 self.gap = asyncio.create_task(self.cut(float(parse_qs(url.query)["seconds"][0])))
+            case ("POST", "/slow"):
+                self.slow(float(parse_qs(url.query)["seconds"][0]))
             case ("POST", "/restart"):
                 await self.restart()
             case _:
