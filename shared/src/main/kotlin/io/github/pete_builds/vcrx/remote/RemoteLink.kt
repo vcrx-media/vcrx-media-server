@@ -3,8 +3,11 @@ package io.github.pete_builds.vcrx.remote
 import io.github.pete_builds.vcrx.net.ApiException
 import io.github.pete_builds.vcrx.net.ServerEvent
 import kotlin.random.Random
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.SerializationException
 
@@ -19,11 +22,17 @@ internal class ServerClock(private val clock: () -> Long) {
     private var offset = 0L
     private var fresh = true
 
+    /** False until the server has told the time once. Before that [now] means nothing. */
+    @get:Synchronized
+    var known = false
+        private set
+
     @Synchronized
     fun heard(serverNow: Long) {
         val said = serverNow - clock()
         offset = if (fresh) said else maxOf(offset, said)
         fresh = false
+        known = true
     }
 
     /** The connection is over. The next one may be to a server whose clock was set. */
@@ -32,8 +41,11 @@ internal class ServerClock(private val clock: () -> Long) {
         fresh = true
     }
 
+    fun now(): Long = at(clock())
+
+    /** The server's time at [local] on this device's clock. */
     @Synchronized
-    fun now(): Long = clock() + offset
+    fun at(local: Long): Long = local + offset
 }
 
 /**
@@ -49,9 +61,17 @@ internal class RemoteLink(
 ) {
     private val hurry = Channel<Unit>(Channel.CONFLATED)
 
+    @Volatile
+    private var stream: Job? = null
+
     /** The network is back or the app is in front: try now rather than at the next turn. */
     fun retryNow() {
         hurry.trySend(Unit)
+    }
+
+    /** The server says this stream is over, though it looks open here: let go of it and open another. */
+    fun reopen() {
+        stream?.cancel()
     }
 
     /** Returns only when trying again is no use. However it ends, it is no longer live. */
@@ -66,13 +86,17 @@ internal class RemoteLink(
         while (true) {
             var full = false
             try {
-                open().collect {
-                    wait = FIRST_WAIT_MS
-                    onLive(true)
-                    try {
-                        onEvent(it)
-                    } catch (_: SerializationException) {
-                        // A newer server's event that this app cannot read is left out.
+                coroutineScope {
+                    stream = launch {
+                        open().collect {
+                            wait = FIRST_WAIT_MS
+                            onLive(true)
+                            try {
+                                onEvent(it)
+                            } catch (_: SerializationException) {
+                                // A newer server's event that this app cannot read is left out.
+                            }
+                        }
                     }
                 }
             } catch (e: ApiException) {

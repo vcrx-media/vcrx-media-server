@@ -35,6 +35,10 @@ internal data class RemoteTransferRequest(
     val to: Long,
 )
 
+/** Has no default: an answer without it is not the server's word that the title moved. */
+@Serializable
+internal data class RemoteTransferAnswer(@SerialName("source_stopped") val sourceStopped: Boolean)
+
 @Serializable
 internal data class TvReport(
     val connection: String,
@@ -55,11 +59,12 @@ suspend fun ServerApi.remoteDevices(): RemoteDevices = get("/api/v1/remote/devic
 
 suspend fun ServerApi.remoteUnpair(deviceId: Long) = remove("/api/v1/remote/devices/$deviceId")
 
-internal suspend fun ServerApi.remoteCommand(deviceId: Long, command: RemoteCommand) =
-    send<Unit>(post("/api/v1/remote/devices/$deviceId/commands", command, RemoteCommand.serializer()), null)
+/** [only] is the one status that counts as done; without it any 2xx does. */
+internal suspend fun ServerApi.remoteCommand(deviceId: Long, command: RemoteCommand, only: Int? = null) =
+    send<Unit>(post("/api/v1/remote/devices/$deviceId/commands", command, RemoteCommand.serializer()), null, only = only)
 
-internal suspend fun ServerApi.remoteTransfer(from: Long, id: String, expiresAt: Long, playbackId: String, to: Long) =
-    send<Unit>(post("/api/v1/remote/devices/$from/transfer", RemoteTransferRequest(id, expiresAt, playbackId, to), RemoteTransferRequest.serializer()), null)
+internal suspend fun ServerApi.remoteTransfer(from: Long, request: RemoteTransferRequest): RemoteTransferAnswer =
+    send(post("/api/v1/remote/devices/$from/transfer", request, RemoteTransferRequest.serializer()), RemoteTransferAnswer.serializer())
 
 internal suspend fun ServerApi.tvReport(connection: String, seq: Long, status: TvStatus) = send<Unit>(
     put("/api/v1/remote/tv/state", TvReport(connection, seq, status.can, status.volume, status.playback), TvReport.serializer()),
