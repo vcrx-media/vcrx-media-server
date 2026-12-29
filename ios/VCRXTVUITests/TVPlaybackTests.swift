@@ -108,9 +108,11 @@ final class TVPlaybackTests: PlaybackTestCase {
             remote.press(.select)
             pause(1)
             shot("Apple's player, \(title), bar")
-            remote.press(.down)
+            remote.press(.up)
+            pause(1)
+            remote.press(.select)
             pause(2)
-            shot("Apple's player, \(title), panel")
+            shot("Apple's player, \(title), its choices")
             print("APPLE PLAYER", title, app.buttons.allElementsBoundByIndex.map(\.label))
             app.terminate()
         }

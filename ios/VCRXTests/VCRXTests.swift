@@ -95,7 +95,7 @@ final class CueTests: XCTestCase {
     }
 
     func testABrokenFileHasNoCues() {
-        XCTAssertEqual(Cue.parse("not a subtitle --> at all"), [])
+        XCTAssertEqual(Cue.parse("not a time --> at all\nText"), [])
         XCTAssertEqual(Cue.parse(""), [])
     }
 }

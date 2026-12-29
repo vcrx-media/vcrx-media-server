@@ -10,8 +10,10 @@ struct PlayerScreen: View {
     /// The place the viewer has clicked to but the film has not gone to yet.
     @State private var aim: Int?
     @State private var going: Task<Void, Never>?
-    @FocusState private var onPicture: Bool
+    @FocusState private var focus: Focus?
     @Environment(\.dismiss) private var dismiss
+
+    private enum Focus: Hashable { case picture, choice(String) }
 
     init(film: Film, api: ServerAPI, events: EventSender) {
         self.film = film
@@ -22,7 +24,7 @@ struct PlayerScreen: View {
         ZStack {
             FilmPicture(player: model.player).ignoresSafeArea()
                 .focusable(!choosing && !hasFailed)
-                .focused($onPicture)
+                .focused($focus, equals: .picture)
                 .onMoveCommand(perform: move)
                 .onTapGesture { model.togglePlay() }
             VStack(spacing: 20) {
@@ -35,16 +37,33 @@ struct PlayerScreen: View {
                 SubtitleLine(model: model, font: .title2)
                 if choosing { choices } else { bar }
             }
+            // Words stay readable over a bright picture.
+            .background {
+                VStack(spacing: 0) {
+                    LinearGradient(colors: [.black.opacity(0.7), .clear], startPoint: .top, endPoint: .bottom).frame(height: 220)
+                    Spacer()
+                    LinearGradient(colors: [.clear, .black.opacity(0.8)], startPoint: .top, endPoint: .bottom).frame(height: 320)
+                }
+                .ignoresSafeArea()
+            }
             middle
         }
         .background(.black)
+        .onChange(of: choosing) {
+            // tvOS leaves the focus nowhere when the picture stops taking it, and
+            // the new buttons can take it only once they are on the screen.
+            Task {
+                try? await Task.sleep(for: .milliseconds(50))
+                focus = choosing ? .choice(Self.off) : .picture
+            }
+        }
         .onPlayPauseCommand { model.togglePlay() }
         .onExitCommand {
-            if choosing { closeChoices() } else { dismiss() }
+            if choosing { choosing = false } else { dismiss() }
         }
         .onAppear {
             UIApplication.shared.isIdleTimerDisabled = true
-            onPicture = true
+            focus = .picture
             model.start()
         }
         .onDisappear {
@@ -108,7 +127,7 @@ struct PlayerScreen: View {
     private var choices: some View {
         ScrollView(.horizontal) {
             HStack(spacing: 24) {
-                choice("Subtitles off", chosen: model.subtitle == nil) { model.choose(nil) }
+                choice(Self.off, chosen: model.subtitle == nil) { model.choose(nil) }
                 ForEach(model.subtitles) { one in
                     choice(one.name, chosen: one.id == model.subtitle) { model.choose(one.id) }
                 }
@@ -125,13 +144,12 @@ struct PlayerScreen: View {
     }
 
     private func choice(_ name: String, chosen: Bool, pick: @escaping () -> Void) -> some View {
-        Button { pick(); closeChoices() } label: {
+        Button { pick(); choosing = false } label: {
             if chosen { Label(name, systemImage: "checkmark") } else { Text(name) }
         }
+        .tint(.white)
+        .focused($focus, equals: .choice(name))
     }
 
-    private func closeChoices() {
-        choosing = false
-        onPicture = true
-    }
+    private static let off = "Subtitles off"
 }
