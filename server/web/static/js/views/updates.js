@@ -8,16 +8,15 @@ import { h, size, when, toast, errorBox } from "../dom.js";
 const docs = "https://github.com/vcrx-media/vcrx-media-server/blob/main/docs/";
 const link = (href, text) => h("a", { href, target: "_blank", rel: "noreferrer" }, text);
 
-// How to update to release r, by how the server was installed. A test release
-// has no "latest" image, no formula, and deploy.sh refuses it.
-const waitForIt = (what) => [[`${what} installs finished releases only. Wait for the finished version.`]];
+// How to update to the finished release r, by how the server was installed.
+// either: the steps are two ways, not one after the other.
 const installs = {
-  docker: { name: "Docker Compose", guide: "INSTALL.md", steps: (r) => [
-    [r.prerelease ? `On the image line in your compose file, put ${r.version} after the colon, in place of latest or the version there.`
-      : "If the image line in your compose file names a version, change it to the new one."],
+  docker: { name: "Docker Compose", guide: "INSTALL.md", steps: () => [
+    ["If the image line in your compose file names a version, change it to the new one."],
     ["In the folder that holds the compose file, run:", "docker compose pull && docker compose up -d"]] },
-  clone: { name: "A clone with deploy.sh", guide: "INSTALL.md", steps: (r) => (r.prerelease ? waitForIt("deploy.sh")
-    : [["In the clone, run:", `deploy/deploy.sh --release v${r.version}`]]) },
+  clone: { name: "A clone with deploy.sh", guide: "INSTALL.md", either: "Use the one for how this server runs now. The other one changes that, and going back may need a backup of the database.", steps: (r) => [
+    ["It runs a released image (deploy/.env has a VCRX_IMAGE line). In the clone, run this to get the new release's image:", `deploy/deploy.sh --release v${r.version}`],
+    ["It is built from source (no VCRX_IMAGE line). In the clone, run this to build the newest code, which can be newer than this release:", "deploy/deploy.sh"]] },
   synology: { name: "Synology", guide: "SYNOLOGY.md#update", steps: (r) => [
     ["In Container Manager, stop the vcrx project."],
     ["In File Station, copy docker/vcrx/config somewhere safe."],
@@ -25,8 +24,8 @@ const installs = {
   linux: { name: "Linux download", guide: "INSTALL-LINUX.md#update", steps: () => [
     ["Download the new version and SHA256SUMS.txt from the release page, then check and unpack it as the guide shows."],
     ["In the unpacked folder, run:", "sudo ./install.sh"]] },
-  homebrew: { name: "Homebrew on a Mac", guide: "INSTALL-MAC.md#update", steps: (r) => (r.prerelease ? waitForIt("Homebrew")
-    : [["In Terminal, run:", "brew update\nbrew upgrade vcrx-media/vcrx/vcrx\nbrew services restart vcrx-media/vcrx/vcrx"]]) },
+  homebrew: { name: "Homebrew on a Mac", guide: "INSTALL-MAC.md#update", steps: () => [
+    ["In Terminal, run:", "brew update\nbrew upgrade vcrx-media/vcrx/vcrx\nbrew services restart vcrx-media/vcrx/vcrx"]] },
 };
 
 const intervals = [[24, "every day"], [72, "every 3 days"], [168, "every week"], [720, "every 30 days"]];
@@ -48,24 +47,45 @@ export async function updatesTab(body) {
   // elsewhere on the page is lost.
   const follow = () => {
     clearTimeout(timer);
-    if (!st.checking || gone) return;
+    if (!st.checking || gone || writing) return;
     timer = setTimeout(async () => {
+      const asked = writes;
+      let got = st;
       try {
-        st = await api("/admin/updates");
+        got = await api("/admin/updates");
       } catch {
         // The next try may work; what is shown stays.
       }
-      if (!gone) drawState();
+      // A change made since then is newer than this answer, and draws its own.
+      if (gone || asked !== writes) return;
+      st = got;
+      drawState();
     }, 1000);
   };
 
-  const statusBox = h("div", {}), updateBox = h("div", {});
-  let shown = ""; // the version updateBox is about
+  // Changes go one at a time, so the last answer is the last change.
+  let writes = 0, writing = 0, line = Promise.resolve();
+  const write = (path, opts) => {
+    writes++;
+    writing++;
+    const done = line.then(() => api(path, opts)).then((got) => { st = got; }).finally(() => { writing--; });
+    line = done.catch(() => {});
+    return done;
+  };
+
+  const statusBox = h("div", {}), updateBox = h("div", {}), problemsBox = h("div", {});
+  // Draws box again only when what it is about has changed.
+  const drawn = new Map();
+  const redraw = (box, about, draw) => {
+    const key = JSON.stringify(about);
+    if (drawn.get(box) !== key) box.replaceChildren(...(about ? [draw()] : []));
+    drawn.set(box, key);
+  };
   const drawState = () => {
     statusBox.replaceChildren(status());
-    const version = st.server === "available" ? st.latest.version : "";
-    if (version !== shown) updateBox.replaceChildren(...(version ? [serverUpdate()] : []));
-    shown = version;
+    redraw(updateBox, st.server === "available" ? st.latest : null, serverUpdate);
+    redraw(problemsBox, st.problems.length ? st.problems : null, () =>
+      h("ul", { class: "notice updates-problems", role: "alert" }, st.problems.map((p) => h("li", {}, p))));
     follow();
   };
 
@@ -74,7 +94,7 @@ export async function updatesTab(body) {
     check.addEventListener("click", async () => {
       check.disabled = true;
       try {
-        st = await api("/admin/updates/check", { method: "POST" });
+        await write("/admin/updates/check", { method: "POST" });
       } catch (e) {
         toast(e.message);
       }
@@ -110,7 +130,8 @@ export async function updatesTab(body) {
       const how = installs[install];
       steps.replaceChildren(how
         ? h("div", {},
-          h("ol", { class: "updates-steps" }, how.steps(st.latest).map(([text, command]) => h("li", {}, text, command ? h("pre", {}, command) : null))),
+          how.either ? h("p", {}, how.either) : null,
+          h(how.either ? "ul" : "ol", { class: "updates-steps" }, how.steps(st.latest).map(([text, command]) => h("li", {}, text, command ? h("pre", {}, command) : null))),
           h("p", { class: "muted" }, "Anything playing stops while the server restarts. It copies its database before it changes the format. ",
             link(docs + how.guide, "The whole guide"), "."))
         : h("p", { class: "muted" }, "Choose how you installed VCRX to see the steps."));
@@ -121,10 +142,11 @@ export async function updatesTab(body) {
       h("h2", {}, `VCRX ${st.latest.version} is out`),
       h("p", { class: "muted" }, "Released ", when(st.latest.published_at), ". ", link(st.latest.url, "Release page"), "."),
       // The notes are someone's text from the internet: shown as it is, never as markup.
-      st.latest.notes ? h("details", { class: "updates-notes" }, h("summary", {}, "What is new"), h("pre", {}, st.latest.notes)) : null,
+      st.latest.notes ? h("details", { class: "updates-notes", open: !!updateBox.querySelector(".updates-notes")?.open }, h("summary", {}, "What is new"), h("pre", {}, st.latest.notes)) : null,
       h("h3", {}, "Update this server"),
-      h("label", { class: "updates-how" }, "Installed with ", pick),
-      steps);
+      // Only finished releases have an image, a download or a formula.
+      st.latest.prerelease ? h("p", { class: "updates-wait" }, "This is a test release, for the apps only. There is no server version of it to install: wait for the finished release.")
+        : [h("label", { class: "updates-how" }, "Installed with ", pick), steps]);
   };
 
   const enabled = h("input", { type: "checkbox", name: "enabled", checked: st.enabled });
@@ -140,7 +162,7 @@ export async function updatesTab(body) {
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     try {
-      st = await api("/admin/updates", { method: "PUT",
+      await write("/admin/updates", { method: "PUT",
         body: { enabled: enabled.checked, prerelease: prerelease.checked, interval_hours: Number(interval.value) } });
       toast(st.enabled ? "Update checks on" : "Update checks off");
     } catch (err) {
@@ -160,6 +182,6 @@ export async function updatesTab(body) {
       h("h2", {}, "Without the internet"),
       h("p", { class: "muted" }, "Put the app files from a release page and its SHA256SUMS.txt in this folder on the server. They are offered to your apps with checks on or off."),
       h("p", {}, h("code", {}, st.folder)),
-      st.problems.length ? h("ul", { class: "notice updates-problems", role: "alert" }, st.problems.map((p) => h("li", {}, p))) : null)));
+      problemsBox)));
   return () => { gone = true; clearTimeout(timer); };
 }

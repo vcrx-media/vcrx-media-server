@@ -4,8 +4,37 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"testing"
+
+	"go.yaml.in/yaml/v3"
+
+	"github.com/pete-builds/vcrx-media-server/server/api"
 )
+
+// The API document names every install the server can report, "" (not known)
+// included, and no other. TestOpenAPIMatchesRoutes compares routes only.
+func TestOpenAPIListsEveryInstall(t *testing.T) {
+	var spec struct {
+		Components struct {
+			Schemas map[string]struct {
+				Properties map[string]struct {
+					Enum []string `yaml:"enum"`
+				} `yaml:"properties"`
+			} `yaml:"schemas"`
+		} `yaml:"components"`
+	}
+	if err := yaml.Unmarshal(apispec.Spec, &spec); err != nil {
+		t.Fatal(err)
+	}
+	got := spec.Components.Schemas["UpdatesStatus"].Properties["install"].Enum
+	want := append([]string{""}, installs...)
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Errorf("openapi.yaml UpdatesStatus.install is %q, the server reports %q", got, want)
+	}
+}
 
 // Each way to install VCRX says which it is, in a word installedBy knows. A
 // clone runs the image, which says docker, so its compose file must say more.

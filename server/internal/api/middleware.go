@@ -325,14 +325,15 @@ func (w *statusWriter) ReadFrom(r io.Reader) (int64, error) {
 func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 // logRequests writes one structured line per request. Query strings are left out
-// so tokens or search terms never land in logs; health checks log at debug.
+// so tokens or search terms never land in logs; health checks, pictures and a
+// TV's regular remote control reports log at debug.
 func (s *Server) logRequests(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		sw := &statusWriter{ResponseWriter: w}
 		next.ServeHTTP(sw, r)
 		level := s.Log.Info
-		if r.URL.Path == "/healthz" || r.URL.Path == "/readyz" || strings.Contains(r.URL.Path, "/artwork/") {
+		if r.URL.Path == "/healthz" || r.URL.Path == "/readyz" || strings.Contains(r.URL.Path, "/artwork/") || r.URL.Path == tvStatePath {
 			level = s.Log.Debug
 		}
 		level("http", "method", r.Method, "path", r.URL.Path, "status", sw.status, "bytes", sw.bytes,
