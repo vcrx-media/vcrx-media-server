@@ -52,17 +52,18 @@ data class User(
     val username: String,
     @SerialName("display_name") val displayName: String? = null,
     @SerialName("is_admin") val isAdmin: Boolean = false,
-    /** From GET /me: the user may watch IPTV and there are channels. */
+    /** From GET /me: the user may watch IPTV (the live_tv grant) and there are channels. */
     @SerialName("live_tv") val liveTv: Boolean = false,
-    /** From GET /me: podcasts are on and this user may use them. Absent (an older server): false. */
+    /** From GET /me: podcasts are on and this session may use them (never an invited device). Absent (an older server): false. */
     val podcasts: Boolean = false,
+    /** From GET /me: the server searches a podcast directory, so Add podcast offers search as well as a feed URL. */
     @SerialName("podcast_search") val podcastSearch: Boolean = false,
     /** From GET /me: the Live Music Archive is on and this is an account or profile (never an invited device). */
     @SerialName("live_music_archive") val liveMusicArchive: Boolean = false,
     /** From GET /me: a rating cap or a label allow list limits what this session sees, so Home network is hidden. */
     @SerialName("content_limited") val contentLimited: Boolean = false,
-    /** From GET /me: user, profile, or token for an invited device, which is stream only. */
-    val kind: String = "user",
+    /** From GET /me: "user", "profile" or "token". A token is an invited device, which streams but never downloads. */
+    val kind: String = "",
 )
 
 @Serializable

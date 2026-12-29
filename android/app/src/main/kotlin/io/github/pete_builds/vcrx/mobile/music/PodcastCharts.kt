@@ -2,7 +2,7 @@ package io.github.pete_builds.vcrx.mobile.music
 
 import io.github.pete_builds.vcrx.net.PodcastCategories
 import io.github.pete_builds.vcrx.net.PodcastCategory
-import io.github.pete_builds.vcrx.net.PodcastChartShow
+import io.github.pete_builds.vcrx.net.PodcastDirectoryShow
 import io.github.pete_builds.vcrx.net.User
 
 /**
@@ -38,7 +38,7 @@ object PodcastCharts {
     fun serverId(subscribed: Boolean?, podcastId: Long?): Long? = podcastId?.takeIf { subscribed == true && it > 0 }
 
     /** The line under a show's title: its author, and Explicit when Apple marks it. */
-    fun note(show: PodcastChartShow): String = listOfNotNull(show.author.takeIf { it.isNotBlank() }, "Explicit".takeIf { show.explicit }).joinToString(" · ")
+    fun note(show: PodcastDirectoryShow): String = listOfNotNull(show.author.takeIf { it.isNotBlank() }, "Explicit".takeIf { show.explicit }).joinToString(" · ")
 
     /**
      * Each feed once, first kept, blank feeds dropped: the server dedupes, but a list

@@ -76,9 +76,8 @@ import io.github.pete_builds.vcrx.mobile.music.PodcastSubscribing
 import io.github.pete_builds.vcrx.net.ApiException
 import io.github.pete_builds.vcrx.net.PodcastCategories
 import io.github.pete_builds.vcrx.net.PodcastCategory
-import io.github.pete_builds.vcrx.net.PodcastChartShow
+import io.github.pete_builds.vcrx.net.PodcastDirectoryShow
 import io.github.pete_builds.vcrx.net.PodcastEpisode
-import io.github.pete_builds.vcrx.net.PodcastSearchResult
 import io.github.pete_builds.vcrx.net.episodeArtworkUrl
 import io.github.pete_builds.vcrx.net.podcastArtworkUrl
 import io.github.pete_builds.vcrx.net.podcastCategories
@@ -439,7 +438,7 @@ private fun ChartRow(category: PodcastCategory, subs: Subscribing, onShow: (Long
  * Subscribed and opens the show. [loadedAt] is the revision its row was loaded at.
  */
 @Composable
-private fun ChartCard(show: PodcastChartShow, loadedAt: Int, subs: Subscribing, onShow: (Long) -> Unit) {
+private fun ChartCard(show: PodcastDirectoryShow, loadedAt: Int, subs: Subscribing, onShow: (Long) -> Unit) {
     val id = subs.state.subscribedId(show.feedUrl, PodcastCharts.serverId(show.subscribed, show.podcastId), loadedAt)
     val busy = subs.state.busy(show.feedUrl)
     Column(Modifier.width(140.dp).clickable(enabled = id != null) { id?.let(onShow) }) {
@@ -518,7 +517,7 @@ private fun CategoryPicker(categories: PodcastCategories, onSaved: (PodcastCateg
  * Subscribed, which opens it. [loadedAt] is the revision the results were loaded at.
  */
 @Composable
-private fun SearchResultRow(r: PodcastSearchResult, loadedAt: Int, subs: Subscribing, onShow: (Long) -> Unit) {
+private fun SearchResultRow(r: PodcastDirectoryShow, loadedAt: Int, subs: Subscribing, onShow: (Long) -> Unit) {
     // An older server sends no subscribed flag: it cannot say, so a show subscribed here stays Subscribed.
     val id = subs.state.subscribedId(r.feedUrl, PodcastCharts.serverId(r.subscribed, r.podcastId), loadedAt, serverKnows = r.subscribed != null)
     val busy = subs.state.busy(r.feedUrl)
@@ -770,7 +769,7 @@ fun AddPodcastScreen(onAdded: (Long) -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    var results by remember { mutableStateOf<List<PodcastSearchResult>?>(null) }
+    var results by remember { mutableStateOf<List<PodcastDirectoryShow>?>(null) }
     fun subscribe(feed: String) {
         if (busy || feed.isBlank()) return
         busy = true

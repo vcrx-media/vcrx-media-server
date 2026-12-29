@@ -21,12 +21,16 @@ import okhttp3.Response
 import okio.Buffer
 import java.util.concurrent.ConcurrentHashMap
 
-/** The /api/v1 routes this client uses. Every call throws [ApiException] on failure. */
+/**
+ * The /api/v1 routes the apps use, some of them only one app. Every call throws
+ * [ApiException] on failure. [clientName] is the app's name in the client header.
+ */
 class ServerApi(
     private val client: OkHttpClient,
     private val baseUrl: () -> String?,
     private val json: Json,
     private val currentToken: () -> String?,
+    private val clientName: String = "app",
     private val onUnauthorized: (ApiException.Unauthorized) -> Unit,
 ) {
     /** Checks that [baseUrl] is a VCRX server, before it is saved. Sends no token. */
@@ -53,7 +57,7 @@ class ServerApi(
      * requests without a token, as the CSRF rule for the picker.
      */
     suspend fun switchProfile(request: SwitchRequest): LoginResponse {
-        val call = post("/api/v1/auth/switch", request, SwitchRequest.serializer()).newBuilder().header("X-VCRX-Client", "tv").build()
+        val call = post("/api/v1/auth/switch", request, SwitchRequest.serializer()).newBuilder().header("X-VCRX-Client", clientName).build()
         return send(call, LoginResponse.serializer(), authRoute = false)
     }
 
@@ -293,8 +297,10 @@ class ServerApi(
         }
     }
 
-    /** Absolute artwork URL; the server answers 404 when there is none and the card draws a placeholder. */
-    /** [peerId]: the title is on that friend's server. */
+    /**
+     * Absolute artwork URL; the server answers 404 when there is none and the card draws
+     * a placeholder. [peerId]: the title is on that friend's server.
+     */
     fun artworkUrl(itemId: Long, kind: String, width: Int, peerId: Long? = null): String? =
         baseUrl()?.let { ServerAddress.resolve(it, "${apiBase(peerId)}/items/$itemId/artwork/$kind?width=$width")?.toString() }
 
@@ -319,6 +325,17 @@ class ServerApi(
 
     internal fun <B> put(path: String, body: B, serializer: KSerializer<B>): Request =
         Request.Builder().url(url(path)).put(json.encodeToString(serializer, body).toRequestBody(JSON)).build()
+
+    /** Runs [request] and returns the answer's raw bytes, for the routes that are not JSON (an OPML export). */
+    internal suspend fun bytes(request: Request): ByteArray {
+        val answer = exchange(request)
+        if (answer.status !in 200..299) {
+            val error = httpError(answer.status, answer.body.toString(Charsets.UTF_8), json)
+            if (error is ApiException.Unauthorized) unauthorized(error, answer.authorization)
+            throw error
+        }
+        return answer.body
+    }
 
     private class Exchange(val status: Int, val body: ByteArray, val retryAfter: Int?, val authorization: String?)
 
