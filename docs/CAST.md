@@ -73,7 +73,7 @@ The code is in `android/app/src/main/kotlin/io/github/pete_builds/vcrx/mobile/ca
 
 **Progress.** The phone reports the place in the film while it is connected. When it loses the device or is closed, the device plays on, and what it plays until the phone is back is not reported. The place then stays where the phone last saw it.
 
-**When the connection is lost.** The phone tries four times, after 1, 3, 10 and 30 seconds, and then waits until the person asks. It takes up only the player it opened itself. When another player runs in its place, casting ends here and the saved place stays where the phone last knew it. While the connection is lost the phone cannot stop the device; ending the session ends its ticket.
+**When the connection is lost.** The phone tries four times, after 1, 3, 10 and 30 seconds, and then waits until the person asks. It takes up only the player it opened itself. When another player runs in its place, casting ends here and the saved place stays where the phone last knew it. While the connection is lost a move is refused, and a move that was cut off is made when the connection is back. The phone cannot stop the device then; ending the session ends its ticket.
 
 **The next episode.** The phone decides, never the device. When the device says that an episode is finished, that is only a hint.
 
@@ -82,7 +82,7 @@ The code is in `android/app/src/main/kotlin/io/github/pete_builds/vcrx/mobile/ca
 - When it cannot be sure, it asks: the count is short, the phone slept, the connection was lost at any time in this episode, or the length the device gives differs from the server's.
 - It opens only the episode that the server names as the next one, and once for each ending, however often the device says "finished".
 
-**Audio and subtitles.** For a title that the server converts, another audio track can be chosen: the stream starts again from the same place with that track. When the device plays the file itself only its default track plays, because Google's player offers no choice. An embedded subtitle that is not ready when the title starts is not offered for that start.
+**Audio and subtitles.** For a title that the server converts, another audio track can be chosen: the stream starts again from the same place with that track. When the device plays the file itself only its default track plays, because Google's player offers no choice. When the subtitles cannot be turned on again after a move, the film plays on without them and the phone says so. An embedded subtitle that is not ready when the title starts is not offered for that start.
 
 **Where the protocol comes from.** It was written from these pages, not from another project's code:
 
