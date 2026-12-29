@@ -2,6 +2,7 @@ package io.github.pete_builds.vcrx.mobile.cast
 
 import io.github.pete_builds.vcrx.dlna.LanHosts
 import io.github.pete_builds.vcrx.net.ApiException
+import io.github.pete_builds.vcrx.net.ConvertedStart
 import io.github.pete_builds.vcrx.net.Item
 import io.github.pete_builds.vcrx.net.PlaybackEvent
 import io.github.pete_builds.vcrx.net.PlaybackRequest
@@ -19,7 +20,15 @@ import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /** A title made ready for a Cast device: the phone's own open session, and what the device is given of it. */
-class CastStart(val session: PlaybackSession, val media: CastMedia) {
+class CastStart(
+    val session: PlaybackSession,
+    val media: CastMedia,
+    /**
+     * The same title from another place, for a stream that cannot be moved in, with the audio
+     * track of stream index [audio], or the default one. Null: the device plays the file itself.
+     */
+    val from: (suspend (positionMs: Long, audio: Int?) -> CastMedia)?,
+) {
     companion object {
         /**
          * Opens a session for [item] that a device of this [model] can play, from [fromMs] or
@@ -36,15 +45,21 @@ class CastStart(val session: PlaybackSession, val media: CastMedia) {
                     if (e.status == 404) throw CastException("Your server is too old for Cast. Ask the person who runs it to update it.", e)
                     throw e
                 }
-                val start = if (session.stream.protocol == StreamKinds.HLS) api.convertedStart(StreamKinds.seekPath(session), at) else null
-                val media = CastMedia.of(
-                    session, ticket, server, start, at,
+                val subtitles = session.webVttSubtitles.filter { ready(api, it) }
+                fun media(start: ConvertedStart?, positionMs: Long) = CastMedia.of(
+                    session, ticket, server, start, positionMs,
                     title = item.showTitle ?: item.title,
                     line = if (item.showTitle != null) item.title else item.year?.toString(),
-                    subtitles = session.webVttSubtitles.filter { ready(api, it) },
+                    subtitles = subtitles,
                 )
+                val converted: (suspend (Long, Int?) -> CastMedia)? = if (session.stream.protocol != StreamKinds.HLS) {
+                    null
+                } else {
+                    { to, audio -> media(api.convertedStart(StreamKinds.withAudio(StreamKinds.seekPath(session), audio), to), to) }
+                }
+                val media = converted?.invoke(at, null) ?: media(null, at)
                 done = true
-                return CastStart(session, media)
+                return CastStart(session, media, converted)
             } finally {
                 if (!done) withContext(NonCancellable) { end(api, session) }
             }

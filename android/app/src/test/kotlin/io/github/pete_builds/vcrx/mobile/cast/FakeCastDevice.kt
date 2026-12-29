@@ -5,6 +5,7 @@ import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 import kotlinx.serialization.json.JsonObject
@@ -26,6 +27,11 @@ class FakeCastDevice(private val server: ServerSocket = ServerSocket(0, 5, InetA
     @Volatile var session = "s-1"
 
     @Volatile var running = false
+
+    /** Where the last load or move put it. */
+    @Volatile private var place = "0"
+
+    private val pongs = Semaphore(0)
 
     @Volatile private var phone = "*"
 
@@ -54,6 +60,7 @@ class FakeCastDevice(private val server: ServerSocket = ServerSocket(0, 5, InetA
             return
         }
         got += m
+        if (type == "PONG") pongs.release()
         if (instead(body)) return
         val id = body["requestId"]?.toString() ?: return
         when (type) {
@@ -62,7 +69,10 @@ class FakeCastDevice(private val server: ServerSocket = ServerSocket(0, 5, InetA
             "GET_STATUS" -> if (m.destination == "receiver-0") status(id) else playing("PLAYING", id)
             "SET_VOLUME" -> status(id)
             "PAUSE" -> playing("PAUSED", id)
-            else -> playing("PLAYING", id, at = body["currentTime"]?.toString() ?: "0")
+            else -> {
+                body["currentTime"]?.let { place = it.toString() }
+                playing("PLAYING", id, at = place)
+            }
         }
     }
 
@@ -83,6 +93,12 @@ class FakeCastDevice(private val server: ServerSocket = ServerSocket(0, 5, InetA
     fun raw(bytes: ByteArray) = socket!!.getOutputStream().run {
         write(bytes)
         flush()
+    }
+
+    /** Returns once the phone has read everything said so far: it answers in order. */
+    fun allRead() {
+        say("""{"type":"PING"}""", "tp.heartbeat")
+        if (!pongs.tryAcquire(20, TimeUnit.SECONDS)) throw AssertionError("the phone does not answer")
     }
 
     fun hangUp() = socket!!.close()

@@ -8,6 +8,9 @@ import kotlinx.coroutines.flow.StateFlow
 interface CastDevice {
     val state: StateFlow<CastState>
 
+    /** The player opened on the device, for taking it up again after the connection is lost. */
+    val session: String?
+
     /** Starts [media], in place of whatever the device plays. */
     suspend fun load(media: CastMedia)
 
@@ -32,7 +35,12 @@ interface CastDevice {
 }
 
 /** Something a person can act on: [message] is shown as it is. */
-class CastException(message: String, cause: Throwable? = null) : Exception(message, cause)
+class CastException(
+    message: String,
+    cause: Throwable? = null,
+    /** The player this was for has gone from the device, so asking again cannot help. */
+    val gone: Boolean = false,
+) : Exception(message, cause)
 
 data class CastState(
     val phase: Phase = Phase.Connecting,
@@ -40,6 +48,8 @@ data class CastState(
     val positionMs: Long = 0,
     val atMs: Long = 0,
     val durationMs: Long? = null,
+    /** The length the device itself gives the stream. Only ever compared with the server's. */
+    val saidDurationMs: Long? = null,
     /** 0 to 1; null until the device has said. */
     val volume: Double? = null,
     /** For [Phase.Lost] and [Phase.Failed]. */

@@ -15,6 +15,7 @@ import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.SSLContext
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
@@ -56,12 +57,6 @@ class CastConnectionTest {
     private fun media(at: Long = 0) = CastMedia("http://192.168.1.20:3750/api/v1/cast/tk/file", "video/mp4", false, 0, at, 60_000, "Glass Harbour", null, "http://192.168.1.20:3750/p", emptyList())
 
     private suspend fun CastConnection.await(phase: Phase) = withTimeout(20_000) { state.first { it.phase == phase } }
-
-    /** Returns once the phone has read everything sent so far: it answers in order. */
-    private fun allRead() {
-        device.say("""{"type":"PING"}""", "tp.heartbeat")
-        device.next("PONG")
-    }
 
     private suspend fun refused(what: String, call: suspend () -> Unit): String {
         try {
@@ -116,6 +111,32 @@ class CastConnectionTest {
         assertEquals("s-1", connect().session)
     }
 
+    /** The film before is still on while the next one loads, and its end is not the end of the next. */
+    @Test
+    fun whatIsSaidOfTheFilmBeforeIsNotOfThisOne() = runBlocking {
+        val c = connect()
+        c.load(media())
+        val asked = CompletableDeferred<String>()
+        device.instead = { b ->
+            (b.text("type") == "LOAD").also {
+                if (it) {
+                    device.playing("PLAYING", at = "55")
+                    device.playing("IDLE", reason = "FINISHED")
+                    asked.complete(b.text("requestId")!!)
+                }
+            }
+        }
+        val loading = async { c.load(media(at = 3_000)) }
+        // Lets the load go first, on this one thread.
+        val id = asked.await()
+        device.allRead()
+        assertEquals(Phase.Buffering, c.state.value.phase)
+        assertEquals(3_000L, c.state.value.positionMs)
+        device.playing("PLAYING", id, at = "3", media = 8)
+        loading.await()
+        assertEquals(3_000L, c.await(Phase.Playing).positionMs)
+    }
+
     @Test
     fun whatGoesWrongSaysSo() = runBlocking {
         fun insteadOf(type: String, answer: String, namespace: String = "media", from: String = "t-s-1") {
@@ -161,7 +182,7 @@ class CastConnectionTest {
             c.await(Phase.Playing)
             // The end of an earlier film is not this one's.
             device.playing("IDLE", media = 6, reason = "FINISHED")
-            allRead()
+            device.allRead()
             assertEquals(Phase.Playing, c.state.value.phase)
             device.playing("BUFFERING")
             c.await(Phase.Buffering)
@@ -190,7 +211,7 @@ class CastConnectionTest {
         val c = CastConnection.over({ now }, null, quick, { s, w -> synchronized(told) { told += "$s $w" } }) { device.connect() }.also { open += it }
         c.load(media())
         device.say("""{"type":"X http://192.168.1.20/SECRET","reason":"<b>${"y".repeat(99)}"}""", "media", "t-s-1")
-        allRead()
+        device.allRead()
         val all = synchronized(told) { told.toList() }
         assertTrue("$all", "Open sent LAUNCH on receiver" in all && "Play sent LOAD on media" in all)
         assertTrue("$all", all.all { l -> l.length < 120 && l.all { it.isLetterOrDigit() || it in " _" } && "Glass" !in l && "castt" !in l })
@@ -269,7 +290,7 @@ class CastConnectionTest {
         device.say("""{"type":"MEDIA_STATUS","status":[{"mediaSessionId":7,"playerState":"PAUSED"}]}""", "media", "t-other")
         device.say("""{"type":"MEDIA_STATUS","status":[{"mediaSessionId":7,"playerState":"PAUSED"}]}""", "media", "t-s-1", "sender-0")
         device.say("""{"type":"CLOSE"}""", "tp.connection", "t-other")
-        allRead()
+        device.allRead()
         assertEquals(Phase.Playing, c.state.value.phase)
         device.playing("BUFFERING", at = "1e300")
         val s = c.await(Phase.Buffering)
@@ -328,7 +349,7 @@ class CastConnectionTest {
         for (at in listOf("1e300", "-5e9", "99999999", "-1")) for (state in listOf("PLAYING", "PAUSED", "BUFFERING")) {
             device.raw(CastWire.frame(CastMessage("t-s-1", "*", "urn:x-cast:com.google.cast.media",
                 """{"type":"MEDIA_STATUS",$others,"status":[{"mediaSessionId":7,"playerState":"$state","currentTime":$at,"media":{"contentId":"/api/v1/x","duration":1e9}}]}""")))
-            allRead()
+            device.allRead()
             assertTrue("a place no film has", c.state.value.positionMs in 0..1_000_000_000)
             val before = count("progress")
             if (state == "PLAYING") until { count("progress") > before }

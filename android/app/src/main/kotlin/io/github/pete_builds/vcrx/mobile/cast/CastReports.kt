@@ -54,15 +54,18 @@ class CastReports(private val reporter: PlaybackReporter, private val startMs: L
     /** Every heartbeat interval of the session. */
     fun beat(nowMs: Long) = reporter.onHeartbeat(place(last.positionAt(nowMs)), fileMs, last.phase == CastState.Phase.Playing)
 
-    /** Reports on the device of [state] until it is gone, with a beat every [everyMs]. */
-    suspend fun follow(state: StateFlow<CastState>, everyMs: Long, clock: () -> Long) = coroutineScope {
+    /** Reports on the device of [state] until it is gone, with a beat every [everyMs]. [then] is told each state after that. */
+    suspend fun follow(state: StateFlow<CastState>, everyMs: Long, then: (CastState) -> Unit = {}, clock: () -> Long) = coroutineScope {
         val beats = launch {
             while (true) {
                 delay(everyMs)
                 beat(clock())
             }
         }
-        state.onEach { on(it, clock()) }.first { it.phase.over }
+        state.onEach {
+            on(it, clock())
+            then(it)
+        }.first { it.phase.over }
         beats.cancel()
     }
 

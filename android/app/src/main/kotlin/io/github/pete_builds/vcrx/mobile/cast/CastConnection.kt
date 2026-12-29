@@ -101,6 +101,9 @@ class CastConnection private constructor(
 
     @Volatile private var media: Int? = null
 
+    /** Until the device answers a load, what it says is still about the film before. */
+    @Volatile private var loading = false
+
     @Volatile private var step = CastStep.Ask
 
     /** Identifies this phone to the player among other senders. */
@@ -121,7 +124,7 @@ class CastConnection private constructor(
         send(DEVICE, CONNECTION) { put("type", "CONNECT") }
         val status = ask(DEVICE, RECEIVER) { put("type", "GET_STATUS") }
         if (session != null) {
-            val left = players(status).firstOrNull { it.session == session } ?: throw CastException("The Cast device has stopped playing.")
+            val left = players(status).firstOrNull { it.session == session } ?: throw CastException("The Cast device has stopped playing.", gone = true)
             follow(left)
             ask(left.transport, MEDIA) { put("type", "GET_STATUS") }
             return
@@ -145,16 +148,20 @@ class CastConnection private constructor(
         send(ready.transport, CONNECTION) { put("type", "CONNECT") }
     }
 
-    /** To take this player up again after losing the connection ([rejoin]). */
-    val session: String? get() = player?.session
+    override val session: String? get() = player?.session
 
     override suspend fun load(media: CastMedia) {
         this.media = null
-        current.update { CastState(CastState.Phase.Buffering, media.positionMs, clock(), media.durationMs, it.volume) }
-        command("LOAD", needsMedia = false) {
-            put("media", media.information())
-            put("autoplay", true)
-            put("currentTime", media.positionMs / 1000.0)
+        loading = true
+        current.update { CastState(CastState.Phase.Buffering, media.positionMs, clock(), media.durationMs, volume = it.volume) }
+        try {
+            command("LOAD", needsMedia = false) {
+                put("media", media.information())
+                put("autoplay", true)
+                put("currentTime", media.positionMs / 1000.0)
+            }
+        } finally {
+            loading = false
         }
     }
 
@@ -305,6 +312,7 @@ class CastConnection private constructor(
     private fun media(type: String, body: JsonObject) {
         if (type == "LOAD_FAILED") current.update { it.copy(phase = CastState.Phase.Failed, message = CANNOT_PLAY) }
         if (type != "MEDIA_STATUS") return
+        if (loading && (body["requestId"] as? JsonPrimitive)?.intOrNull?.let(waiting::containsKey) != true) return
         val status = (body["status"] as? JsonArray)?.firstOrNull() as? JsonObject ?: return
         val id = (status["mediaSessionId"] as? JsonPrimitive)?.intOrNull ?: return
         val idle = status.text("playerState") == "IDLE"
@@ -329,6 +337,7 @@ class CastConnection private constructor(
                 phase = phase,
                 positionMs = status.number("currentTime")?.let(::milliseconds) ?: it.positionAt(clock()),
                 atMs = clock(),
+                saidDurationMs = (status["media"] as? JsonObject)?.number("duration")?.let(::milliseconds) ?: it.saidDurationMs,
                 message = if (phase == CastState.Phase.Failed) CANNOT_PLAY else null,
             )
         }
