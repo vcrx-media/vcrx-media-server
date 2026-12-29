@@ -418,6 +418,11 @@ live_music_archive:
   base_url: "$feed_base"
   allow_hosts: ["127.0.0.1:$feed_port"]
   featured: [HarborBand]
+# Update checks (off until turned on in Settings, Updates) ask "vcrx dev-feeds"
+# in place of GitHub: one invented release. A real server leaves both out.
+updates:
+  base_url: "$feed_base"
+  allow_hosts: ["127.0.0.1:$feed_port"]
 YAML
 
 export VCRX_CONFIG_DIR="$dir/config" VCRX_CACHE_DIR="$dir/cache" VCRX_MEDIA_ROOTS="$media"
@@ -432,7 +437,8 @@ export VCRX_OPENSUBTITLES_STUB="${VCRX_OPENSUBTITLES_STUB:-1}"
 # Serve the web app from the source tree, so an edit shows on reload.
 export VCRX_WEB_DIR="$repo/server/web/static"
 cd "$repo/server"
-go build -tags vcrxdev -o "$dir/vcrx" ./cmd/vcrx
+# A version older than the invented release, so Settings, Updates has news.
+go build -tags vcrxdev -ldflags "-X main.version=v0.0.0-dev" -o "$dir/vcrx" ./cmd/vcrx
 # Capture first: under pipefail, grep -q exiting at its first match would
 # SIGPIPE the lister and fail the check once there is more than one user.
 "$dir/vcrx" migrate > /dev/null

@@ -2,11 +2,15 @@
 
 How a VCRX server learns about new releases and offers the TV and phone apps their new versions. All of it is optional and off by default.
 
-**What works today:** the server side, described here, through `vcrx.yaml` and the API. The Settings page and the update screens in the apps come next. Until then, install a new app as before: [tv/README.md](../tv/README.md) and [android/README.md](../android/README.md).
+**What works today:** the server side and its page, **Settings > Updates** in the web app. The update screens in the apps come next. Until then, install a new app as before: [tv/README.md](../tv/README.md) and [android/README.md](../android/README.md).
 
 ## Turn on update checks
 
-In `vcrx.yaml`, then restart the server:
+In the web app, open **Settings > Updates**, tick **Look for new versions on GitHub** and save. The page shows this server's version, the newest release with its notes, when it last checked, and which app versions it has ready. **Check now** asks at once.
+
+When a newer server is out, the page also shows the steps for how you installed it. It picks Docker, Linux, Homebrew or Synology by itself when the package says so, and otherwise asks. It only shows the steps: nothing in the web app can update the server or run a command on its computer.
+
+Or in `vcrx.yaml`, then restart the server:
 
 ```yaml
 updates:
@@ -15,7 +19,7 @@ updates:
   prerelease: false  # true also offers test releases
 ```
 
-`VCRX_UPDATES=true`, `VCRX_UPDATES_INTERVAL_HOURS` and `VCRX_UPDATES_PRERELEASE` do the same. Once an admin saves a choice through `PUT /api/v1/admin/updates`, it holds over the file and applies at once.
+`VCRX_UPDATES=true`, `VCRX_UPDATES_INTERVAL_HOURS` and `VCRX_UPDATES_PRERELEASE` do the same. Once an admin saves a choice in Settings, it holds over the file and applies at once.
 
 While checks are on, the server:
 
@@ -54,7 +58,9 @@ The server offers them at once, with checks on or off, and needs no restart. It 
 | Linux download | [INSTALL-LINUX.md](INSTALL-LINUX.md#update) |
 | Homebrew | [INSTALL-MAC.md](INSTALL-MAC.md#update) |
 
-The server reports how it was installed only when its packaging says so, through `VCRX_INSTALL` (set in the image, the Linux service, the Homebrew formula and the Synology project). It never guesses. The image says `docker` on a Synology too, unless the project file has the `VCRX_INSTALL: synology` line.
+For a clone, the page shows two commands, because the server cannot tell a released image from a source build: use the one for how the server runs now. A test release has no server image or download, so the page offers the newest finished one, and when there is none says to wait for it.
+
+The server reports how it was installed only when its packaging says so, through `VCRX_INSTALL` (set in the image, the clone's compose file, the Linux service, the Homebrew formula and the Synology project). It never guesses. The image says `docker` on a Synology too, unless the project file has the `VCRX_INSTALL: synology` line.
 
 ## What the apps must check
 
