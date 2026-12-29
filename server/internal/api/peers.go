@@ -650,17 +650,21 @@ func (s *Server) peerStartPlayback(w http.ResponseWriter, r *http.Request) {
 		s.peerError(w, r, p, err)
 		return
 	}
+	// An extra is not its title: it has no place, and does not move the title's.
+	keeps := known && req.ExtraID == nil
 	var place int64
+	if keeps {
+		if place, _, err = s.peerPlace(r.Context(), info(r).Session.User.ID, p.ID, d); err != nil {
+			s.internal(w, r, err)
+			return
+		}
+	}
 	if req.StartPositionMs == nil {
 		// The peer's resume point is the whole server's: this person's is kept here.
-		if known {
-			if place, _, err = s.peerPlace(r.Context(), info(r).Session.User.ID, p.ID, d); err != nil {
-				s.internal(w, r, err)
-				return
-			}
-		}
 		req.StartPositionMs = &place
 	}
+	// An app that asks "resume?" first sends the place itself.
+	resuming := place > 0 && *req.StartPositionMs == place
 	var out playback.Session
 	if err := s.PeerClient.GetJSON(r.Context(), s.peerRequest(p, http.MethodPost, "/api/v1/playback/sessions", nil, req), 256<<10, &out); err != nil {
 		s.peerError(w, r, p, err)
@@ -716,12 +720,12 @@ func (s *Server) peerStartPlayback(w http.ResponseWriter, r *http.Request) {
 	}
 	version.Valid()
 	at := withinFilm(out.ResumePositionMs, version.DurationMs)
-	if place > 0 && federation.Over(at, version.DurationMs) {
+	if resuming && federation.Over(at, version.DurationMs) {
 		// The copy the peer chose is shorter than the one watched before.
 		at = 0
 	}
 	ps.place = placeWatch{durationMs: version.DurationMs, at: at}
-	if known {
+	if keeps {
 		ps.place.titleHash = d.Hash()
 	}
 	reason, _ := federation.Clean(out.Reason, 300)

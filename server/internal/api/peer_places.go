@@ -19,6 +19,7 @@ type placeWatch struct {
 	durationMs *int64
 	at         int64
 	playing    bool // something was watched, or opening and closing it is no place
+	over       bool // it said stop or error: what comes later is no place
 }
 
 // peerPlace is where the caller goes on in a title they have been allowed to
@@ -38,34 +39,40 @@ func (s *Server) peerPlace(ctx context.Context, userID, peerID int64, d federati
 	return at, longest, err
 }
 
-// watched takes one event of ps, and answers the place to keep if there is a
-// new one. A session that has not moved has watched nothing new: a paused
+// watched takes one event of ps, and answers the place to keep, and the film's
+// length, if there is a new one. As for this server's own titles, the player's
+// length goes before the listed one, and the first stop or error is the last word. A session that has not moved has watched nothing new: a paused
 // device closed later does not bring back a place since passed elsewhere.
-func (t *peerSessionTable) watched(ps *peerSession, ev playback.Event) (int64, bool) {
+func (t *peerSessionTable) watched(ps *peerSession, ev playback.Event) (at int64, durationMs *int64, ok bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	w := &ps.place
-	if w.titleHash == "" {
-		return 0, false
+	if w.titleHash == "" || w.over {
+		return 0, nil, false
+	}
+	w.over = ev.Type == "stop" || ev.Type == "error"
+	if ev.DurationMs != nil && *ev.DurationMs > 0 {
+		length := withinFilm(*ev.DurationMs, nil)
+		w.durationMs = &length
 	}
 	switch ev.Type {
 	case "start", "resume", "progress", "pause":
 		w.playing = true
 	case "seek", "stop":
 	default:
-		return 0, false
+		return 0, nil, false
 	}
-	at := withinFilm(ev.PositionMs, w.durationMs)
+	at = withinFilm(ev.PositionMs, w.durationMs)
 	if !w.playing || max(at-w.at, w.at-at) < playback.SamePositionMs {
-		return 0, false
+		return 0, nil, false
 	}
 	w.at = at
-	return at, true
+	return at, w.durationMs, true
 }
 
 // keepPeerPlace saves the caller's place from an event. A film goes on without it.
 func (s *Server) keepPeerPlace(r *http.Request, ps *peerSession, ev playback.Event) {
-	at, ok := s.peerSessions.watched(ps, ev)
+	at, durationMs, ok := s.peerSessions.watched(ps, ev)
 	if !ok {
 		return
 	}
@@ -73,7 +80,7 @@ func (s *Server) keepPeerPlace(r *http.Request, ps *peerSession, ev playback.Eve
 	// A stop is often the last thing an app says before it is gone.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
 	defer cancel()
-	if err := s.Peers.SavePlace(ctx, of, at, ps.place.durationMs); err != nil {
+	if err := s.Peers.SavePlace(ctx, of, at, durationMs); err != nil {
 		s.Log.Warn("keep the place in a friend's title", "peer", ps.PeerID, "item", ps.ItemID, "err", err)
 	}
 }

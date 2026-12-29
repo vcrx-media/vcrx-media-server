@@ -1235,7 +1235,8 @@ paths:
         The answer has the shape of a local session's, with every URL this server's own: the stream is relayed
         through here, in memory, never stored. The caller's own resolution ceiling picks the version.
         Without start_position_ms it goes on from the caller's own place, which this server keeps: the friend's
-        resume point is this whole server's.
+        resume point is this whole server's. That place, sent as start_position_ms or left out, becomes 0 when it
+        falls at the end of the copy that plays. An extra (extra_id) has no place.
       parameters:
         - { name: peer_id, in: path, required: true, schema: { type: integer } }
       requestBody:

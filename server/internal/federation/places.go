@@ -42,14 +42,16 @@ func (s *Store) Place(ctx context.Context, of PlaceOf) (int64, error) {
 }
 
 // SavePlace keeps where the person stopped. As for this server's own titles,
-// the first seconds and the end are no place: then nothing is kept.
+// the first seconds and the end are no place: then nothing is kept. Nor is
+// anything after the link has ended.
 func (s *Store) SavePlace(ctx context.Context, of PlaceOf, at int64, durationMs *int64) error {
 	if at < playback.MinResumeMs || Over(at, durationMs) {
 		_, err := s.DB.ExecContext(ctx, `DELETE FROM peer_places WHERE user_id = ? AND peer_id = ? AND item_id = ?`, of.UserID, of.PeerID, of.ItemID)
 		return err
 	}
-	_, err := s.DB.ExecContext(ctx, `INSERT INTO peer_places (user_id, peer_id, item_id, title_hash, position_ms) VALUES (?, ?, ?, ?, ?)
+	_, err := s.DB.ExecContext(ctx, `INSERT INTO peer_places (user_id, peer_id, item_id, title_hash, position_ms)
+		SELECT ?, id, ?, ?, ? FROM peers WHERE id = ? AND state <> ?
 		ON CONFLICT (user_id, peer_id, item_id) DO UPDATE SET title_hash = excluded.title_hash, position_ms = excluded.position_ms`,
-		of.UserID, of.PeerID, of.ItemID, of.TitleHash, at)
+		of.UserID, of.ItemID, of.TitleHash, at, of.PeerID, StateUnlinked)
 	return err
 }

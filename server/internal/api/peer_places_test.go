@@ -1,12 +1,14 @@
 package api
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/pete-builds/vcrx-media-server/server/internal/federation"
 	"github.com/pete-builds/vcrx-media-server/server/internal/household"
 )
 
@@ -16,13 +18,15 @@ import (
 type placePair struct {
 	*peerPair
 	t *testing.T
+	// lengthMs is the film's length as the player says it, 0 for none.
+	lengthMs int64
 }
 
 const filmMs = 600_000
 
 func newPlacePair(t *testing.T) placePair {
 	t.Helper()
-	p := placePair{newPeerPair(t, nil), t}
+	p := placePair{newPeerPair(t, nil), t, filmMs}
 	p.exec(p.a, `UPDATE media_versions SET duration_ms = ?`, filmMs)
 	p.b.srv.Household = &household.Store{DB: p.b.db, AvatarDir: filepath.Join(t.TempDir(), "avatars")}
 	p.b.srv.PINs = household.NewLimiter(household.PINWindow)
@@ -70,12 +74,18 @@ func (p placePair) opens(tok string, more ...any) (string, int64) {
 	return s.SessionID, s.At
 }
 
+func (p placePair) event(tok, session string, ev map[string]any) resp {
+	return p.b.do("POST", fmt.Sprintf("/api/v1/peers/%d/playback/sessions/%s/events", p.peerID, session), tok, ev)
+}
+
 func (p placePair) says(tok, session string, events ...any) {
 	p.t.Helper()
 	for i := 0; i < len(events); i += 2 {
-		r := p.b.do("POST", fmt.Sprintf("/api/v1/peers/%d/playback/sessions/%s/events", p.peerID, session), tok,
-			map[string]any{"type": events[i], "position_ms": events[i+1], "duration_ms": filmMs})
-		if r.code != 204 {
+		ev := map[string]any{"type": events[i], "position_ms": events[i+1]}
+		if p.lengthMs != 0 {
+			ev["duration_ms"] = p.lengthMs
+		}
+		if r := p.event(tok, session, ev); r.code != 204 {
 			p.t.Fatalf("%v: %d %s", events[i], r.code, r.body)
 		}
 	}
@@ -184,29 +194,44 @@ func TestFriendPlaceKeepsNoTitle(t *testing.T) {
 	}
 }
 
-// A stop that a device sends again, because the friend did not answer, must not
-// undo what was watched since.
-func TestFriendPlaceIsNotSetBackByARepeatedStop(t *testing.T) {
+// The first stop or error ends what a session has to say about the place, also
+// when the friend did not take it and the device says it again: a player that is
+// closing can still finish a seek and report from there.
+func TestFriendPlaceEndsWithTheFirstStop(t *testing.T) {
+	t.Parallel()
+	for _, last := range []string{"stop", "error"} {
+		p := newPlacePair(t)
+		tok := p.b.adminTok
+		old, _ := p.opens(tok)
+		p.says(tok, old, "start", 0, "progress", 100_000)
+		// The friend has ended the session, so it takes no more of it.
+		p.exec(p.a, `UPDATE playback_sessions SET state = 'refused' WHERE id = ?`, old)
+		tell := func(what string, at int64) {
+			t.Helper()
+			if r := p.event(tok, old, map[string]any{"type": what, "position_ms": at}); r.code == 204 {
+				t.Fatalf("control: the friend took a %s for an ended session", what)
+			}
+		}
+		tell(last, 100_000)
+		tell("stop", 180_000)
+		p.wants("a stop from elsewhere after the "+last, tok, 100_000)
+		s, _ := p.opens(tok)
+		p.says(tok, s, "start", 100_000, "stop", 300_000)
+		tell("stop", 2_000)
+		p.wants("a late stop at the start after the "+last, tok, 300_000)
+	}
+}
+
+func TestFriendPlaceIsKeptWhenTheFriendDoesNotTakeTheStop(t *testing.T) {
 	t.Parallel()
 	p := newPlacePair(t)
-	tok := p.b.adminTok
-	old, _ := p.opens(tok)
-	p.says(tok, old, "start", 0, "progress", 50_000)
-	p.exec(p.a, `UPDATE device_tokens SET revoked_at = 1 WHERE id = ?`, p.aDevice)
-	stop := func() int {
-		return p.b.do("POST", fmt.Sprintf("/api/v1/peers/%d/playback/sessions/%s/events", p.peerID, old), tok,
-			map[string]any{"type": "stop", "position_ms": 100_000}).code
+	s, _ := p.opens(p.b.adminTok)
+	p.says(p.b.adminTok, s, "start", 0)
+	p.exec(p.a, `UPDATE playback_sessions SET state = 'refused' WHERE id = ?`, s)
+	if r := p.event(p.b.adminTok, s, map[string]any{"type": "stop", "position_ms": 100_000}); r.code == 204 {
+		t.Fatal("control: the friend took the stop")
 	}
-	if code := stop(); code == 204 {
-		t.Fatal("control: the friend took a stop from a revoked server")
-	}
-	p.exec(p.a, `UPDATE device_tokens SET revoked_at = NULL WHERE id = ?`, p.aDevice)
-	p.exec(p.b, `UPDATE peers SET state = 'online'`)
-	p.wants("kept although the friend did not take it", tok, 100_000)
-	s, _ := p.opens(tok)
-	p.says(tok, s, "start", 100_000, "stop", 300_000)
-	stop()
-	p.wants("the stop came again", tok, 300_000)
+	p.wants("kept here", p.b.adminTok, 100_000)
 }
 
 func TestFriendPlaceIsOnlyForTheSameTitle(t *testing.T) {
@@ -224,6 +249,13 @@ func TestFriendPlaceIsOnlyForTheSameTitle(t *testing.T) {
 	if _, at := p.opens(tok, "version_id", p.a.v4k); at != 400_000 {
 		t.Errorf("control: the long copy starts at %d", at)
 	}
+	// The TV asks "resume?" with the page's place, and sends that place itself.
+	if _, at := p.opens(tok, "version_id", p.a.v1080, "start_position_ms", 400_000); at != 0 {
+		t.Errorf("the page's place in a shorter copy starts at %d", at)
+	}
+	if _, at := p.opens(tok, "version_id", p.a.v1080, "start_position_ms", 410_000); at != 410_000 {
+		t.Errorf("a place the viewer chose near the end starts at %d", at)
+	}
 	p.exec(p.a, `UPDATE media_versions SET duration_ms = 420000`)
 	p.wants("the copy there now is over by then", tok, 0)
 	p.exec(p.a, `UPDATE media_versions SET duration_ms = ?`, filmMs)
@@ -236,14 +268,127 @@ func TestFriendPlaceIsOnlyForTheSameTitle(t *testing.T) {
 	p.wants("a place in the new film", tok, 50_000)
 }
 
-// A friend that names no length lets no app keep a place without end.
-func TestFriendPlaceIsBoundedWithoutALength(t *testing.T) {
+// A friend may name no length. The player's own then says where the end is, and
+// without either no app keeps a place without end.
+func TestFriendPlaceWithoutTheFriendsLength(t *testing.T) {
 	t.Parallel()
 	p := newPlacePair(t)
+	tok := p.b.adminTok
 	p.exec(p.a, `UPDATE media_versions SET duration_ms = NULL`)
-	s, _ := p.opens(p.b.adminTok)
-	p.says(p.b.adminTok, s, "start", 0, "stop", int64(1)<<50)
-	p.wants("a week at most", p.b.adminTok, 7*24*3600*1000)
+	s, _ := p.opens(tok)
+	p.says(tok, s, "start", 0, "stop", 300_000)
+	p.wants("halfway", tok, 300_000)
+	s, _ = p.opens(tok)
+	p.says(tok, s, "start", 300_000, "stop", 590_000)
+	p.wants("watched to the end the player knows", tok, 0)
+	if n := p.rows(); n != 0 {
+		t.Errorf("%d rows kept of a film watched to its end", n)
+	}
+	for _, length := range []int64{0, -5} {
+		p.lengthMs = length
+		s, _ = p.opens(tok)
+		p.says(tok, s, "start", 0, "stop", int64(1)<<50)
+		p.wants(fmt.Sprintf("a week at most, with a length of %d", length), tok, 7*24*3600*1000)
+	}
+}
+
+// A trailer is not its film: it neither starts at the film's place nor moves it.
+func TestFriendPlaceIsNotATrailers(t *testing.T) {
+	t.Parallel()
+	b := newFixture(t)
+	fp := newFakePeer(t)
+	id := linkFake(t, b, fp)
+	fp.on("GET /api/v1/items/1", jsonAnswer(map[string]any{"id": 1, "kind": "movie", "title": "The Paper Kite", "genres": []string{},
+		"versions": []any{map[string]any{"id": 7, "duration_ms": filmMs}}}))
+	var asked map[string]any
+	session := 0
+	fp.on("POST /api/v1/playback/sessions", func(w http.ResponseWriter, r *http.Request) {
+		asked = nil
+		_ = json.NewDecoder(r.Body).Decode(&asked)
+		session++
+		jsonAnswer(map[string]any{"session_id": fmt.Sprintf("%032x", session), "decision": "direct_play", "item_id": 1,
+			"version": map[string]any{"id": 7, "duration_ms": filmMs}, "stream": map[string]any{"url": "/x", "protocol": "progressive"},
+			"resume_position_ms": asked["start_position_ms"]})(w, r)
+	})
+	play := func(extra any, at int64) (start any) {
+		t.Helper()
+		body := map[string]any{"item_id": 1, "capabilities": tclCaps()}
+		if extra != nil {
+			body["extra_id"] = extra
+		}
+		if r := b.do("POST", fmt.Sprintf("/api/v1/peers/%d/playback/sessions", id), b.adminTok, body); r.code != 201 {
+			t.Fatalf("start: %d %s", r.code, r.body)
+		}
+		fp.on(fmt.Sprintf("POST /api/v1/playback/sessions/%032x/events", session), func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) })
+		for _, ev := range []map[string]any{{"type": "start", "position_ms": 0}, {"type": "stop", "position_ms": at}} {
+			if r := b.do("POST", fmt.Sprintf("/api/v1/peers/%d/playback/sessions/%032x/events", id, session), b.adminTok, ev); r.code != 204 {
+				t.Fatalf("event: %d %s", r.code, r.body)
+			}
+		}
+		return asked["start_position_ms"]
+	}
+	place := func() (at int64) {
+		_ = b.db.QueryRow(`SELECT position_ms FROM peer_places`).Scan(&at)
+		return at
+	}
+	play(nil, 200_000)
+	if at := place(); at != 200_000 {
+		t.Fatalf("control: the film's place is %d", at)
+	}
+	if start := play(5, 60_000); start != 0.0 {
+		t.Errorf("the trailer starts at %v", start)
+	}
+	if at := place(); at != 200_000 {
+		t.Errorf("after a trailer the film's place is %d", at)
+	}
+	play(5, 3_000)
+	if at := place(); at != 200_000 {
+		t.Errorf("after a trailer left at its start the film's place is %d", at)
+	}
+}
+
+// A link that the friend ends, or that runs out, is over for good, and the
+// places go when this server learns of it. A friend who does not answer comes back.
+func TestFriendPlacesGoWhenTheFriendEndsTheLink(t *testing.T) {
+	t.Parallel()
+	for what, tc := range map[string]struct {
+		end  func(p placePair)
+		code string
+		left int
+	}{
+		"revoked":     {func(p placePair) { p.exec(p.a, `UPDATE device_tokens SET revoked_at = 1 WHERE id = ?`, p.aDevice) }, "peer_unlinked", 0},
+		"expired":     {func(p placePair) { p.exec(p.a, `UPDATE device_tokens SET expires_at = 1 WHERE id = ?`, p.aDevice) }, "peer_unlinked", 0},
+		"not running": {func(p placePair) { p.aSrv.Close() }, "peer_offline", 2},
+	} {
+		t.Run(what, func(t *testing.T) {
+			t.Parallel()
+			p := newPlacePair(t)
+			_, tok := p.profile("Robin", map[string]any{"allow_transcode": true})
+			for _, who := range []string{tok, p.b.adminTok} {
+				s, _ := p.opens(who)
+				p.says(who, s, "start", 0, "stop", 200_000)
+			}
+			still, _ := p.opens(tok)
+			p.says(tok, still, "start", 200_000)
+			if n := p.rows(); n != 2 {
+				t.Fatalf("control: %d places", n)
+			}
+			tc.end(p)
+			// A film that was playing says where it stopped, and so learns of it.
+			wantError(t, what, p.event(tok, still, map[string]any{"type": "progress", "position_ms": 250_000}), 502, tc.code)
+			if n := p.rows(); n != tc.left {
+				t.Errorf("%d places left, want %d", n, tc.left)
+			}
+			// What was already on its way does not bring one back.
+			of := federation.PlaceOf{UserID: 1, PeerID: p.peerID, ItemID: 99, TitleHash: "x"}
+			if err := p.b.srv.Peers.SavePlace(t.Context(), of, 100_000, nil); err != nil {
+				t.Fatal(err)
+			}
+			if n := p.rows(); (n > tc.left) != (tc.left > 0) {
+				t.Errorf("a late save: %d places", n)
+			}
+		})
+	}
 }
 
 func TestFriendPlaceIsHiddenWithItsTitle(t *testing.T) {
