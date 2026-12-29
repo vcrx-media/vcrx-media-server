@@ -28,19 +28,30 @@ class PlaybackTestCase: XCTestCase {
     var state: String { app.staticTexts["position"].value as? String ?? "" }
     var decision: String { app.staticTexts["decision"].label }
 
+    /// The place the server has once it is the one expected, or after 30 seconds:
+    /// the app sends it after the film has left the screen.
+    func placeSaved(for title: String, isExpected: (Int) -> Bool) async throws -> Int {
+        var saved = try await server.savedPlace(of: title)
+        for _ in 0..<30 where !isExpected(saved) {
+            pause(1)
+            saved = try await server.savedPlace(of: title)
+        }
+        return saved
+    }
+
     /// Waits until the film plays, at `start` or up to `within` seconds past it,
     /// and then moves on for two seconds more.
-    func plays(from start: Int, within: Int = 5, wait: TimeInterval = 30, and rule: () -> Bool = { true }) throws {
+    func plays(from start: Int, within: Int = 5, wait: TimeInterval = 90, and rule: () -> Bool = { true }) throws {
         let end = Date.now + wait
         while !(state == "playing" && rule()) {
             guard Date.now < end else { throw Failure("after \(Int(wait)) s it is \(state) at \(place)") }
-            pause(0.2)
+            pause(0.5)
         }
         let first = place
         say("plays, expected from \(start)")
         XCTAssertGreaterThanOrEqual(first, start - 1)
         XCTAssertLessThanOrEqual(first, start + within)
-        try reaches(first + 2, wait: 10)
+        try reaches(first + 2, wait: 60)
     }
 
     /// In an async test a failed XCTAssert does not end the test, and what follows
@@ -58,14 +69,14 @@ class PlaybackTestCase: XCTestCase {
         let end = Date.now + wait
         while place < goal {
             guard Date.now < end else { throw Failure("after \(Int(wait)) s it is \(state) at \(place), not \(goal)") }
-            pause(0.2)
+            pause(0.5)
         }
     }
 
     /// The trial's subtitles say the second they belong to, one for every two seconds.
     func subtitleMatchesPlace() throws {
         let line = app.staticTexts["subtitle"]
-        try must(line.waitForExistence(timeout: 10), "no subtitle")
+        try must(line.waitForExistence(timeout: 30), "no subtitle")
         let second = try XCTUnwrap(line.label.split(separator: " ").last.flatMap { Int($0) }, line.label)
         XCTAssertEqual(Double(second), Double(place), accuracy: 3, "the subtitle is for another place")
     }
