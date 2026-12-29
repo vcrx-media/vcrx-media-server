@@ -102,7 +102,7 @@ Ignore events and fields you do not know. If nothing at all arrives for 30 secon
 |---|---|---|
 | `hello` | `connection`, `now`, `report_every_ms`, `phones` | Report at once, with this `connection` and `seq` 1 |
 | `command` | a command, see below | Carry it out, in order |
-| `phones` | `phones`: `id`, `name`, `user`, `paired_at` | Update the paired list. It also comes, within ten seconds, when a phone signed out, expired or changed profile. If a code is on screen and the list grew, pairing worked |
+| `phones` | `phones`: `id`, `name`, `user`, `paired_at` | Update the paired list. It also comes, within ten seconds, when a phone signed out, expired or changed profile. If a code is on screen, an `id` that is new or has a new `paired_at` means pairing worked and the code is spent: get a new one. A phone that pairs again keeps its `id` |
 | `ping` | `now` | Nothing |
 
 **Reports.** `PUT /api/v1/remote/tv/state` with everything each time: after `hello`, on every change (at most about four a second, the latest wins), and at least every `report_every_ms` (15 s) even when idle, counted from when the last one was sent. Send one at a time, with a rising `seq`. A report the server does not hear for 40 seconds makes the TV offline; its stream is closed within ten seconds more, so **a TV that lost power is gone after 50 seconds at most**. On 409 `not_connected`, close the stream and reconnect, even if it still looks open.

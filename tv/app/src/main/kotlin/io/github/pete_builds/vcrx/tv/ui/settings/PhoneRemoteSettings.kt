@@ -38,6 +38,7 @@ import io.github.pete_builds.vcrx.tv.ui.theme.Gray
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -77,9 +78,9 @@ class PhoneRemoteViewModel(private val graph: AppGraph) : ViewModel() {
             try {
                 val fresh = graph.api.tvCode()
                 code = fresh
-                val known = remote.phones.value.map { it.id }.toSet()
+                val before = remote.phones.value
                 val paired = withTimeoutOrNull((fresh.expiresIn - RENEW_S).coerceAtLeast(RENEW_S) * 1_000L) {
-                    remote.phones.first { list -> list.any { it.id !in known } }.first { it.id !in known }
+                    remote.phones.mapNotNull { newlyPaired(before, it) }.first()
                 }
                 if (paired != null) {
                     newest = paired.id
@@ -115,6 +116,10 @@ class PhoneRemoteViewModel(private val graph: AppGraph) : ViewModel() {
         const val RETRY_MS = 30_000L
     }
 }
+
+/** The phone paired between two lists. One that pairs again keeps its id, and has spent the code too. */
+internal fun newlyPaired(before: List<RemotePhone>, now: List<RemotePhone>): RemotePhone? =
+    now.firstOrNull { phone -> before.none { it.id == phone.id && it.pairedAt == phone.pairedAt } }
 
 @Composable
 internal fun PhoneRemoteSettings() {
