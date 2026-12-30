@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<component name="HomeScreen" extends="Screen">
+    <script type="text/brightscript" uri="pkg:/source/lib/cards.brs" />
+    <script type="text/brightscript" uri="HomeScreen.brs" />
+    <children>
+        <RowList id="rows" translation="[72, 170]" visible="false" />
+        <Rectangle color="0x000000FF" width="1920" height="150" />
+        <Poster uri="pkg:/images/brand_wordmark.png" translation="[72, 52]" width="236" height="48" />
+        <ButtonRow id="menu" look="menu" translation="[360, 40]" />
+        <Label id="message" width="1200" translation="[360, 480]" horizAlign="center" wrap="true" color="0xA3A3A3FF" />
+    </children>
+</component>

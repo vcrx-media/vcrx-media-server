@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- What every page has. active is true while it is the one on top: it then takes the focus. -->
+<component name="Screen" extends="Group">
+    <interface>
+        <field id="args" type="assocarray" />
+        <field id="active" type="boolean" value="false" alwaysNotify="true" />
+        <field id="go" type="assocarray" alwaysNotify="true" />
+    </interface>
+    <script type="text/brightscript" uri="pkg:/source/lib/text.brs" />
+    <script type="text/brightscript" uri="pkg:/source/lib/api.brs" />
+    <script type="text/brightscript" uri="pkg:/source/lib/look.brs" />
+</component>

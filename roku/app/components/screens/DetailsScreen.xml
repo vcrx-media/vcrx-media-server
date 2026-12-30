@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<component name="DetailsScreen" extends="Screen">
+    <script type="text/brightscript" uri="pkg:/source/lib/cards.brs" />
+    <script type="text/brightscript" uri="DetailsScreen.brs" />
+    <children>
+        <Poster id="backdrop" width="1920" height="1080" loadWidth="1920" loadHeight="1080" loadDisplayMode="scaleToZoom" opacity="0.28" />
+        <Label id="above" translation="[72, 90]" width="1400" />
+        <Label id="title" translation="[72, 124]" width="1500" />
+        <Label id="facts" translation="[72, 216]" width="1500" color="0xA3A3A3FF" />
+        <Label id="overview" translation="[72, 270]" width="1200" height="200" wrap="true" lineSpacing="8" />
+        <ButtonRow id="buttons" translation="[72, 500]" />
+        <RowList id="rows" translation="[72, 610]" visible="false" />
+        <Label id="message" width="1200" translation="[360, 480]" horizAlign="center" wrap="true" color="0xA3A3A3FF" />
+    </children>
+</component>

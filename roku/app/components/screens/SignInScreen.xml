@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<component name="SignInScreen" extends="Screen">
+    <script type="text/brightscript" uri="dialogs.brs" />
+    <script type="text/brightscript" uri="pkg:/source/lib/store.brs" />
+    <script type="text/brightscript" uri="SignInScreen.brs" />
+    <children>
+        <Poster uri="pkg:/images/brand_wordmark.png" translation="[810, 90]" width="300" height="61" />
+        <Label id="title" width="1920" translation="[0, 220]" horizAlign="center" />
+        <Label id="message" width="1200" translation="[360, 310]" horizAlign="center" wrap="true" color="0xA3A3A3FF" />
+        <Group id="pairing" visible="false">
+            <Poster id="qr" translation="[790, 430]" width="340" height="340" />
+            <Label id="code" width="1920" translation="[0, 790]" horizAlign="center" />
+        </Group>
+        <MarkupGrid id="people" translation="[160, 420]" itemComponentName="Person" itemSize="[240, 300]" itemSpacing="[40, 30]" numRows="1" drawFocusFeedback="false" visible="false" />
+        <ButtonRow id="buttons" translation="[160, 900]" />
+    </children>
+</component>
