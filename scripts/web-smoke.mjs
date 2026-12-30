@@ -254,7 +254,8 @@ async function main() {
   // Each page: what it must show.
   const pages = [
     ["/", ".row .card"],
-    ...ids.libs.map((id) => [`/library/${id}`, ".grid .card"]),
+    ...ids.libs.map((id) => [`/library/${id}`, ".library-rows .row .card"]),
+    ...ids.libs.map((id) => [`/library/${id}?view=all`, ".grid .card"]),
     ...ids.libs.map((id) => [`/library/${id}/collections`, ".toolbar h1"]),
     [`/item/${ids.movie}`, ".versions-admin"], // the admin version tools render too
     // Its NFO names an invented cast.
@@ -340,14 +341,43 @@ async function main() {
 
   await homeCost(s, evaluate);
 
+  // A library opens on the TV app's rows, in its order, narrowed to its own
+  // titles; a TV library's are shows, never episodes. See all and All movies
+  // open the grid, and an address with a sort still does.
+  console.log("library rows");
+  for (const kind of ["movie", "show"]) {
+    const lib = await evaluate(`return (await (await fetch("/api/v1/libraries")).json()).libraries.find((l) => l.kind === "${kind}").id;`);
+    await open(`/library/${lib}`);
+    const got = await evaluate(`${wait(`document.querySelector("#view .library-rows .row")`)}
+      const rows = [...document.querySelectorAll("#view .library-rows .row")];
+      const all = [...document.querySelectorAll("#view .library-rows .card")].map((c) => c.getAttribute("href").split("/").pop());
+      const kinds = await Promise.all([...new Set(all)].map(async (id) => { const i = await (await fetch("/api/v1/items/" + id)).json(); return i.kind + i.library_id; }));
+      return { titles: rows.map((r) => r.querySelector("h2").textContent), kinds: [...new Set(kinds)],
+        added: rows.find((r) => r.dataset.row.startsWith("recently_added"))?.querySelector(".row-head a")?.getAttribute("href"),
+        tabs: [...document.querySelectorAll("#view .library-tabs a")].map((a) => a.textContent + (a.getAttribute("aria-current") ? "*" : "")) };`);
+    const want = kind === "movie" ? ["Continue Watching", "Recently Added", "Halloween Picks", "Recently Released"] : ["Continue Watching", "Recently Added", "Top Rated Shows"];
+    if (want.some((t, i) => got.titles[i] !== t)) fail("library rows", `${kind}: ${got.titles.join(", ")} (want ${want.join(", ")} first)`);
+    if (kind === "movie" && !got.titles.includes("Drama")) fail("library rows", `no Drama row: ${got.titles.join(", ")}`);
+    if (got.kinds.join() !== kind + lib) fail("library rows", `${kind}: cards of ${got.kinds.join(", ")}`);
+    if (got.added !== `#/library/${lib}?sort=added`) fail("library rows", `See all goes to ${got.added}`);
+    if (got.tabs[0] !== "Recommended*" || got.tabs[1] !== (kind === "movie" ? "All movies" : "All shows")) fail("library rows", `tabs: ${got.tabs.join(", ")}`);
+    const grid = await evaluate(`document.querySelectorAll("#view .library-tabs a")[1].click();
+      ${wait(`document.querySelector("#view .grid .card")`)}
+      return { cards: document.querySelectorAll("#view .grid .card").length, on: document.querySelector("#view .library-tabs [aria-current]")?.textContent };`);
+    if (!grid.cards || !/^All /.test(grid.on || "")) fail("library rows", `All titles opened ${JSON.stringify(grid)}`);
+  }
+
   // The details panel: writers, country, release date and the votes behind
   // the rating, from Harbor Lights' NFO.
   if (ids.cast) {
     console.log("details panel facts");
     await s("Page.navigate", { url: `${base}/#/item/${ids.cast}` });
-    const facts = await evaluate(`${wait(`document.querySelector(".facts")`)}
+    const { before, facts } = await evaluate(`${wait(`document.querySelector("#view button.file-facts-toggle")`)}
       const f = document.querySelector(".facts");
-      return f ? f.innerText : "";`);
+      const before = document.getElementById("view").innerText.includes("Rafe Lindqvist");
+      document.querySelector("#view button.file-facts-toggle")?.click();
+      return { before, facts: f ? f.innerText : "" };`);
+    if (before) fail("details panel", "the writers are on the page before Technical details is pressed");
     for (const want of ["Written by", "Rafe Lindqvist", "Country", "Canada", "Released", "2001", "IMDb 8.4", "310K votes"]) {
       if (!facts.includes(want)) fail("details panel", `no "${want}" in: ${facts.slice(0, 300).replace(/\n/g, " | ")}`);
     }
@@ -1787,7 +1817,7 @@ async function music(s, evaluate, press, ids, ex) {
   if (!started.bar) fail("music", "no player bar while music plays");
 
   // A page change: the router replaces #view, never the bar or the audio.
-  await s("Page.navigate", { url: `${base}/#/library/${ids.libs[0]}` });
+  await s("Page.navigate", { url: `${base}/#/library/${ids.libs[0]}?view=all` });
   const across = await evaluate(`${wait(`document.querySelector("#view .grid .card")`)}
     const before = ${playing};
     await new Promise((r) => setTimeout(r, 1200));

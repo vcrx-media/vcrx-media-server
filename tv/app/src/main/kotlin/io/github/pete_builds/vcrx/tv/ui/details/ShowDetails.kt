@@ -140,10 +140,9 @@ internal fun ShowDetails(item: Item, vm: DetailsViewModel, rowScroll: BringIntoV
                     })
                 }
             }
-            val facts = episode?.let { webFacts(it) } ?: DetailFacts()
-            if (facts.about.isNotEmpty()) item(key = "facts") { FactsList(facts.about) }
-            if (facts.file.isNotEmpty()) item(key = TECHNICAL) {
-                TechnicalDetails(facts.file, technical, technicalButton)
+            val facts = episode?.let { webFacts(it) }.orEmpty()
+            if (facts.isNotEmpty()) item(key = TECHNICAL) {
+                TechnicalDetails(facts, technical, technicalButton)
             }
         }
     }

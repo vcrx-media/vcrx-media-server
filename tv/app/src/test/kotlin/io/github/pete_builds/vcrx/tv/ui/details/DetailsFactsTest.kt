@@ -51,11 +51,12 @@ class DetailsFactsTest {
 
     @Test
     fun aFilmsDetailsReadLikeTheWebPage() {
-        val facts = webFacts(movie)
-        assertEquals(listOf("Directed by", "Written by", "Studio", "Country", "Released", "Ratings"), facts.about.map { it.label })
-        // The file's own facts are apart, behind the Technical details button.
-        assertEquals(listOf("File", "Video", "Audio", "Subtitles", "Size"), facts.file.map { it.label })
-        val f = facts.about + facts.file
+        val f = webFacts(movie)
+        // All of it is behind the Technical details button, credits first.
+        assertEquals(
+            listOf("Directed by", "Written by", "Studio", "Country", "Released", "Ratings", "File", "Video", "Audio", "Subtitles", "Size"),
+            f.map { it.label },
+        )
         assertEquals("A Writer, Another Writer", f.value("Written by"))
         assertEquals("April 10, 1957", f.value("Released"))
         // One line per rating; TMDb has no count, so no "votes" after it.
@@ -102,24 +103,24 @@ class DetailsFactsTest {
 
     @Test
     fun anEpisodeAirsOnANetwork() {
-        val f = webFacts(movie.copy(kind = "episode")).about
+        val f = webFacts(movie.copy(kind = "episode"))
         assertEquals("April 10, 1957", f.value("Aired"))
         assertEquals("A Studio", f.value("Network"))
     }
 
     @Test
     fun nothingToPlayMeansNoDetails() {
-        // As on the web: a show or a title with no file has no Details section.
-        assertEquals(DetailFacts(), webFacts(Item(id = 1, kind = "movie", title = "Bare")))
-        assertEquals(DetailFacts(), webFacts(movie.copy(versions = emptyList())))
+        // As on the web: a show or a title with no file has no Technical details.
+        assertEquals(emptyList<Fact>(), webFacts(Item(id = 1, kind = "movie", title = "Bare")))
+        assertEquals(emptyList<Fact>(), webFacts(movie.copy(versions = emptyList())))
     }
 
     @Test
     fun everyVersionsFactsStayBehindTheButton() {
         val two = movie.copy(versions = movie.versions + movie.versions.first().copy(id = 2, fileName = "y.mkv"))
         val facts = webFacts(two)
-        assertEquals("y.mkv", facts.file.value("Version 2 File"))
-        assertTrue(facts.about.none { it.label.startsWith("Version") })
+        assertEquals("x.mkv", facts.value("Version 1 File"))
+        assertEquals("y.mkv", facts.value("Version 2 File"))
     }
 
     @Test

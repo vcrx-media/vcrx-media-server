@@ -173,7 +173,7 @@ private fun Details(item: Item, children: List<Item>, alone: Boolean, onItem: (L
     }
 }
 
-/** The file's own facts behind a button, closed to begin with. */
+/** The file's own facts behind a small button, closed to begin with. */
 @Composable
 private fun TechnicalDetails(itemId: Long, facts: List<Fact>) {
     var open by rememberSaveable(itemId) { mutableStateOf(false) }
@@ -181,6 +181,7 @@ private fun TechnicalDetails(itemId: Long, facts: List<Fact>) {
         BrandButton(
             "Technical details",
             onClick = { open = !open },
+            small = true,
             modifier = Modifier.semantics { stateDescription = if (open) "Expanded" else "Collapsed" },
         )
         if (open) {
