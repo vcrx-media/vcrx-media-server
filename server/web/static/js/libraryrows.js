@@ -18,7 +18,7 @@ function asShow(item) {
 
 // cards are a row's titles that belong to the library, each once: films for a
 // movie library, shows for a TV one, so a binge is one poster.
-function cards(items, lib) {
+export function cards(items, lib) {
   const seen = new Set();
   return items.filter((i) => i.library_id === lib.id)
     .map((i) => (lib.kind === "show" ? asShow(i) : i.kind === "movie" ? i : null))
@@ -47,7 +47,7 @@ export function buildRows(lib, home, collections, shelf, genres) {
   }
   for (const row of home) {
     if (row.id === CONTINUE || row.id.startsWith("recently_added")) continue;
-    if (films && row.id.startsWith("collection:") && !shelf.has(Number(row.id.slice(11)))) continue;
+    if (row.id.startsWith("collection:") && !shelf.has(Number(row.id.slice(11)))) continue;
     add(row);
   }
   collections.forEach((r) => add(r));
@@ -77,9 +77,11 @@ export async function loadRows(api, lib) {
     const q = new URLSearchParams({ sort: "added", order: "desc", limit: String(ROW_ITEMS), genre: name });
     return { id: `genre:${name}`, kind: "genre", title: name, items: (await api(`/libraries/${lib.id}/items?${q}`)).items };
   }))).catch(() => []);
-  const shelf = lib.kind !== "movie" ? { ids: new Set(), rows: [] } : api(`/libraries/${lib.id}/collections`).then(async ({ collections }) => ({
+  // A TV library adds no collection rows of its own, but its list still says
+  // which of Home's it may show.
+  const shelf = api(`/libraries/${lib.id}/collections`).then(async ({ collections }) => ({
     ids: new Set(collections.map((c) => c.id)),
-    rows: await Promise.all(topCollections(collections).map(async (c) =>
+    rows: await Promise.all((lib.kind === "movie" ? topCollections(collections) : []).map(async (c) =>
       ({ id: `collection:${c.id}`, kind: "collection", title: c.name, items: (await api(`/collections/${c.id}?limit=${ROW_ITEMS}`)).items }))),
   })).catch(() => ({ ids: new Set(), rows: [] }));
   const [home, mine, g, c] = await Promise.all([api("/home"), own, genres, shelf]);

@@ -347,6 +347,13 @@ async function main() {
   console.log("library rows");
   for (const kind of ["movie", "show"]) {
     const lib = await evaluate(`return (await (await fetch("/api/v1/libraries")).json()).libraries.find((l) => l.kind === "${kind}").id;`);
+    // A watched first episode puts its show in the TV library's Continue Watching; taken back below.
+    const watched = (played) => evaluate(`
+      const j = async (p) => (await fetch("/api/v1" + p)).json();
+      const season = (await j("/items/${ids.show}/children")).items[0];
+      const first = (await j("/items/" + season.id + "/children")).items[0].id;
+      return (await fetch("/api/v1/items/" + first + "/watched", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ played: ${played} }) })).status;`);
+    if (kind === "show") await watched(true);
     await open(`/library/${lib}`);
     const got = await evaluate(`${wait(`document.querySelector("#view .library-rows .row")`)}
       const rows = [...document.querySelectorAll("#view .library-rows .row")];
@@ -365,6 +372,26 @@ async function main() {
       ${wait(`document.querySelector("#view .grid .card")`)}
       return { cards: document.querySelectorAll("#view .grid .card").length, on: document.querySelector("#view .library-tabs [aria-current]")?.textContent };`);
     if (!grid.cards || !/^All /.test(grid.on || "")) fail("library rows", `All titles opened ${JSON.stringify(grid)}`);
+    // See all of a row Home shares keeps to this library: Unwatched Gems mixes films and shows.
+    await open(`/row/unwatched_gems?library=${lib}`);
+    const gems = await evaluate(`${wait(`document.querySelector("#view .grid .card")`)}
+      const ids = [...document.querySelectorAll("#view .grid .card")].map((c) => c.getAttribute("href").split("/").pop());
+      return [...new Set(await Promise.all(ids.map(async (id) => (await (await fetch("/api/v1/items/" + id)).json()).library_id)))];`);
+    if (gems.join() !== String(lib)) fail("library rows", `See all of Unwatched Gems shows libraries ${gems.join(", ")}, not only ${lib}`);
+    // With Home failing, the library still lists its titles.
+    await open("/settings");
+    const alone = await evaluate(`${wait(`document.querySelector("#view .settings h1")`)}
+      const real = window.fetch;
+      window.fetch = (u, o) => (String(u).endsWith("/api/v1/home") ? Promise.reject(new TypeError("down")) : real(u, o));
+      try {
+        location.hash = "#/library/${lib}";
+        ${wait(`document.querySelector("#view .grid .card")`)}
+        return document.querySelectorAll("#view .grid .card").length;
+      } finally {
+        window.fetch = real;
+      }`);
+    if (!alone) fail("library rows", "with Home failing, the library shows no titles");
+    if (kind === "show") await watched(false);
   }
 
   // The details panel: writers, country, release date and the votes behind

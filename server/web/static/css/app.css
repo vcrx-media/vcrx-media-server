@@ -272,7 +272,7 @@ main:focus-visible { outline: none; }
 }
 /* With only a poster, it becomes a blurred wash of its colours. */
 .from-poster img { filter: blur(48px) saturate(1.4); transform: scale(1.4); opacity: .65; }
-.feature-body { position: relative; z-index: 1; width: 100%; max-width: 820px; padding: calc(var(--topbar-h) + 12px) var(--pad) 72px; }
+.feature-body { position: relative; z-index: 1; width: 100%; max-width: 820px; padding: calc(var(--topbar-h) + var(--safe-top) + 12px) var(--pad) 72px; }
 .eyebrow { margin: 0 0 8px; font-size: var(--fs-caption); font-weight: 600; line-height: 1.2; letter-spacing: .14em; text-transform: uppercase; color: var(--accent); }
 .feature-title { font-size: clamp(32px, 4vw, 52px); line-height: .98; text-shadow: 0 2px 30px rgba(0,0,0,.5); }
 .feature-overview {

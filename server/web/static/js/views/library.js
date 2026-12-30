@@ -28,13 +28,13 @@ async function recommended(lib) {
 }
 
 // rowLink is where a row's See all goes: the library's own grid where it can
-// show the same titles, so another library's do not appear.
+// show the same titles, else the row's page kept to this library.
 function rowLink(lib, row) {
   if (row.id === "continue_watching") return null;
   if (row.kind.startsWith("recently_added")) return `#/library/${lib.id}?sort=added`;
   if (row.kind === "genre") return `#/library/${lib.id}?${new URLSearchParams({ genre: row.id.slice(6), sort: "added" })}`;
   if (row.kind === "collection") return `#/collection/${row.id.slice(11)}`;
-  return row.see_all ? `#/row/${encodeURIComponent(row.id)}` : null;
+  return row.see_all ? `#/row/${encodeURIComponent(row.id)}?library=${lib.id}` : null;
 }
 
 // A library grid with sort, filters and "show more" paging. The choices live in
@@ -47,7 +47,8 @@ export async function libraryView({ match, params }) {
   // A sort or a filter in the address means the grid; the bare address, the rows.
   const rowed = !!lib && (lib.kind === "movie" || lib.kind === "show");
   if (rowed && ![...params.keys()].length) {
-    const page = await recommended(lib);
+    // The rows need Home; without it, the titles are still here.
+    const page = await recommended(lib).catch(() => null);
     if (page) return page;
   }
   const sort = params.get("sort") || "title";
