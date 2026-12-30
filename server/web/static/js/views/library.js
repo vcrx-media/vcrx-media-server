@@ -27,14 +27,16 @@ async function recommended(lib) {
   return { el, title: lib.name };
 }
 
-// rowLink is where a row's See all goes: the library's own grid where it can
-// show the same titles, else the row's page kept to this library.
+// rowLink is where a row's See all goes: a page of this library that lists the
+// same titles. A row without one (Trending, Unwatched Gems) has no See all: its
+// own page holds every library's titles.
 function rowLink(lib, row) {
   if (row.id === "continue_watching") return null;
   if (row.kind.startsWith("recently_added")) return `#/library/${lib.id}?sort=added`;
   if (row.kind === "genre") return `#/library/${lib.id}?${new URLSearchParams({ genre: row.id.slice(6), sort: "added" })}`;
   if (row.kind === "collection") return `#/collection/${row.id.slice(11)}`;
-  return row.see_all ? `#/row/${encodeURIComponent(row.id)}?library=${lib.id}` : null;
+  if (row.kind === "recently_released") return `#/library/${lib.id}?sort=year`;
+  return null;
 }
 
 // A library grid with sort, filters and "show more" paging. The choices live in

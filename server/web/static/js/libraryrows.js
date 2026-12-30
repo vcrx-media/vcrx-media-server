@@ -18,7 +18,7 @@ function asShow(item) {
 
 // cards are a row's titles that belong to the library, each once: films for a
 // movie library, shows for a TV one, so a binge is one poster.
-export function cards(items, lib) {
+function cards(items, lib) {
   const seen = new Set();
   return items.filter((i) => i.library_id === lib.id)
     .map((i) => (lib.kind === "show" ? asShow(i) : i.kind === "movie" ? i : null))

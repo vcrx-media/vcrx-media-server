@@ -352,14 +352,15 @@ async function main() {
       const j = async (p) => (await fetch("/api/v1" + p)).json();
       const season = (await j("/items/${ids.show}/children")).items[0];
       const first = (await j("/items/" + season.id + "/children")).items[0].id;
-      return (await fetch("/api/v1/items/" + first + "/watched", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ played: ${played} }) })).status;`);
-    if (kind === "show") await watched(true);
+      return (await fetch("/api/v1/items/" + first + "/watched", { method: "PUT", headers: { "Content-Type": "application/json", "X-VCRX-Client": "web" }, body: JSON.stringify({ played: ${played} }) })).status;`);
+    if (kind === "show" && (await watched(true)) !== 204) fail("library rows", "could not mark an episode watched");
     await open(`/library/${lib}`);
     const got = await evaluate(`${wait(`document.querySelector("#view .library-rows .row")`)}
       const rows = [...document.querySelectorAll("#view .library-rows .row")];
       const all = [...document.querySelectorAll("#view .library-rows .card")].map((c) => c.getAttribute("href").split("/").pop());
       const kinds = await Promise.all([...new Set(all)].map(async (id) => { const i = await (await fetch("/api/v1/items/" + id)).json(); return i.kind + i.library_id; }));
       return { titles: rows.map((r) => r.querySelector("h2").textContent), kinds: [...new Set(kinds)],
+        links: rows.map((r) => r.querySelector(".row-head a")?.getAttribute("href")).filter(Boolean),
         added: rows.find((r) => r.dataset.row.startsWith("recently_added"))?.querySelector(".row-head a")?.getAttribute("href"),
         tabs: [...document.querySelectorAll("#view .library-tabs a")].map((a) => a.textContent + (a.getAttribute("aria-current") ? "*" : "")) };`);
     const want = kind === "movie" ? ["Continue Watching", "Recently Added", "Halloween Picks", "Recently Released"] : ["Continue Watching", "Recently Added", "Top Rated Shows"];
@@ -367,17 +368,13 @@ async function main() {
     if (kind === "movie" && !got.titles.includes("Drama")) fail("library rows", `no Drama row: ${got.titles.join(", ")}`);
     if (got.kinds.join() !== kind + lib) fail("library rows", `${kind}: cards of ${got.kinds.join(", ")}`);
     if (got.added !== `#/library/${lib}?sort=added`) fail("library rows", `See all goes to ${got.added}`);
+    // A row's page of its own would mix in the other libraries.
+    if (!got.links.every((l) => l.startsWith(`#/library/${lib}?`) || l.startsWith("#/collection/"))) fail("library rows", `See all leaves the library: ${got.links.join(", ")}`);
     if (got.tabs[0] !== "Recommended*" || got.tabs[1] !== (kind === "movie" ? "All movies" : "All shows")) fail("library rows", `tabs: ${got.tabs.join(", ")}`);
     const grid = await evaluate(`document.querySelectorAll("#view .library-tabs a")[1].click();
       ${wait(`document.querySelector("#view .grid .card")`)}
       return { cards: document.querySelectorAll("#view .grid .card").length, on: document.querySelector("#view .library-tabs [aria-current]")?.textContent };`);
     if (!grid.cards || !/^All /.test(grid.on || "")) fail("library rows", `All titles opened ${JSON.stringify(grid)}`);
-    // See all of a row Home shares keeps to this library: Unwatched Gems mixes films and shows.
-    await open(`/row/unwatched_gems?library=${lib}`);
-    const gems = await evaluate(`${wait(`document.querySelector("#view .grid .card")`)}
-      const ids = [...document.querySelectorAll("#view .grid .card")].map((c) => c.getAttribute("href").split("/").pop());
-      return [...new Set(await Promise.all(ids.map(async (id) => (await (await fetch("/api/v1/items/" + id)).json()).library_id)))];`);
-    if (gems.join() !== String(lib)) fail("library rows", `See all of Unwatched Gems shows libraries ${gems.join(", ")}, not only ${lib}`);
     // With Home failing, the library still lists its titles.
     await open("/settings");
     const alone = await evaluate(`${wait(`document.querySelector("#view .settings h1")`)}
@@ -391,7 +388,7 @@ async function main() {
         window.fetch = real;
       }`);
     if (!alone) fail("library rows", "with Home failing, the library shows no titles");
-    if (kind === "show") await watched(false);
+    if (kind === "show" && (await watched(false)) !== 204) fail("library rows", "could not mark the episode unwatched again");
   }
 
   // The details panel: writers, country, release date and the votes behind
