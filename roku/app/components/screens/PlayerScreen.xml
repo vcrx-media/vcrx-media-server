@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<component name="PlayerScreen" extends="Screen">
+    <script type="text/brightscript" uri="pkg:/source/lib/store.brs" />
+    <script type="text/brightscript" uri="pkg:/source/lib/caps.brs" />
+    <script type="text/brightscript" uri="pkg:/source/lib/play.brs" />
+    <script type="text/brightscript" uri="pkg:/source/lib/vtt.brs" />
+    <script type="text/brightscript" uri="PlayerScreen.brs" />
+    <children>
+        <Rectangle color="0x000000FF" width="1920" height="1080" />
+        <Video id="video" width="1920" height="1080" enableUI="false" notificationInterval="0.25" />
+        <Label id="words" translation="[160, 0]" width="1600" horizAlign="center" vertAlign="bottom" wrap="true" />
+        <Group id="bars" visible="false">
+            <Rectangle color="0x000000E6" width="1920" height="130" />
+            <Label id="title" translation="[72, 40]" width="1400" />
+            <Label id="how" translation="[1348, 50]" width="500" horizAlign="right" color="0x008F11FF" />
+            <Rectangle color="0x000000E6" width="1920" height="250" translation="[0, 830]" />
+            <Rectangle color="0x1A1A1AFF" width="1776" height="12" translation="[72, 874]" />
+            <Rectangle id="done" color="0x008F11FF" height="12" translation="[72, 874]" />
+            <Poster id="knob" uri="pkg:/images/knob.png" width="36" height="36" translation="[54, 862]" />
+            <Label id="at" translation="[72, 906]" width="400" />
+            <Label id="status" translation="[560, 906]" width="800" horizAlign="center" />
+            <Label id="total" translation="[1448, 906]" width="400" horizAlign="right" />
+            <ButtonRow id="buttons" translation="[72, 966]" />
+        </Group>
+        <ButtonRow id="skip" hold="false" translation="[1500, 730]" visible="false" />
+        <Label id="loading" width="1920" height="1080" horizAlign="center" vertAlign="center" text="Loading" />
+        <Group id="menu" visible="false">
+            <Rectangle color="0x1A1A1AFF" width="760" height="1080" translation="[1160, 0]" />
+            <Label id="menuTitle" translation="[1210, 70]" width="660" />
+            <RadioButtonList id="choices" translation="[1200, 170]" itemSize="[680, 72]" numRows="11" vertFocusAnimationStyle="floatingFocus" focusBitmapUri="pkg:/images/focus.9.png" />
+        </Group>
+        <Group id="after" visible="false">
+            <Rectangle color="0x000000FF" width="1920" height="1080" />
+            <Label id="afterTitle" width="1920" translation="[0, 380]" horizAlign="center" />
+            <Label id="afterWords" width="1400" translation="[260, 470]" horizAlign="center" wrap="true" color="0xA3A3A3FF" />
+            <ButtonRow id="afterButtons" translation="[760, 640]" />
+        </Group>
+    </children>
+</component>

@@ -1,0 +1,9 @@
+{
+  "rootDir": "build/app",
+  "files": ["manifest", "source/**/*", "components/**/*", "images/**/*", "fonts/**/*"],
+  "createPackage": false,
+  "copyToStaging": false,
+  "noEmit": true,
+  "autoImportComponentScript": false,
+  "diagnosticFilters": []
+}

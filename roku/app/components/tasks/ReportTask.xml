@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- Playback events go out one after another, so a stop never overtakes the progress before it. -->
+<component name="ReportTask" extends="Task">
+    <interface>
+        <!-- { session, event }: the event as the server reads it. -->
+        <field id="report" type="assocarray" alwaysNotify="true" />
+        <!-- { session, message }: the server ended this playback. -->
+        <field id="ended" type="assocarray" alwaysNotify="true" />
+        <!-- Counts the stops the server has answered: watch places on screen are old from then on. -->
+        <field id="saved" type="integer" value="0" alwaysNotify="true" />
+    </interface>
+    <script type="text/brightscript" uri="pkg:/source/lib/text.brs" />
+    <script type="text/brightscript" uri="pkg:/source/lib/http.brs" />
+    <script type="text/brightscript" uri="ReportTask.brs" />
+</component>

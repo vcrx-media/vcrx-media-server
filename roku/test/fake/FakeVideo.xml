@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- Stands in for Roku's Video node in the simulator, which plays no film: it keeps time and
+     says what it was asked. test/walk.py puts it in; it is never in the app that is built. -->
+<component name="FakeVideo" extends="Group">
+    <interface>
+        <field id="width" type="float" />
+        <field id="height" type="float" />
+        <field id="content" type="node" onChange="onContent" />
+        <field id="control" type="string" alwaysNotify="true" onChange="onControl" />
+        <field id="seek" type="float" alwaysNotify="true" onChange="onSeek" />
+        <field id="state" type="string" value="none" />
+        <field id="position" type="float" />
+        <field id="duration" type="float" />
+        <field id="errorMsg" type="string" />
+        <field id="enableUI" type="boolean" />
+        <field id="suppressCaptions" type="boolean" />
+        <field id="notificationInterval" type="float" />
+        <field id="availableAudioTracks" type="array" />
+        <field id="audioTrack" type="string" onChange="onAudio" />
+    </interface>
+    <script type="text/brightscript" uri="FakeVideo.brs" />
+</component>

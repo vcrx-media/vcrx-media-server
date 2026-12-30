@@ -235,7 +235,7 @@ Pete shares Plex with friends and uses hidden labels and content-rating ceilings
 5. **Collections and overlays** (section 9), with optional TMDb enrichment.
 6. **Access policies** (section 10) and VA-API hardware transcoding (section 6).
 7. **Ecosystem hooks** (section 11).
-8. **Later:** PWA web client, Android phone, Apple TV (native: WKWebView does not list tvOS), Roku (BrightScript and SceneGraph; Roku decodes HEVC only on 4K models), remote access through a reverse proxy, intro and credits detection from local audio fingerprints, a Concerts library type with local-only metadata.
+8. **Later:** PWA web client, Android phone, Apple TV (native: WKWebView does not list tvOS), more of the [Roku app](../roku/README.md) (music, audiobooks, podcasts), remote access through a reverse proxy, intro and credits detection from local audio fingerprints, a Concerts library type with local-only metadata.
 
 **Acceptance test (Pete's):** on Ubuntu, `docker compose up`, configure a read-only NAS mount, scan a real media folder, build and sideload the APK on Google TV, connect over LAN, browse movies and shows, play a supported file, seek, stop, and resume from the saved position. Plex keeps running untouched the whole time.
 

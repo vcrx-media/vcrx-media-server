@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- Buttons side by side. The one the remote is on has a dark green fill, a green ring and white text, never a solid green fill (brand/README.md). -->
+<component name="ButtonRow" extends="Group">
+    <interface>
+        <!-- [{ id, label, primary, on }] -->
+        <field id="buttons" type="array" onChange="onButtons" />
+        <field id="selected" type="string" alwaysNotify="true" />
+        <field id="focusedId" type="string" onChange="onWanted" />
+        <!-- False lets a sideways press at either end go on to the page. -->
+        <field id="hold" type="boolean" value="true" />
+        <!-- The width there is. Longer rows move sideways, so that the focused button is always whole. -->
+        <field id="room" type="float" value="1776" />
+        <!-- "row" or "menu": a menu has no fill at rest, and marks its [on] button with a line under it. -->
+        <field id="look" type="string" value="row" />
+    </interface>
+    <script type="text/brightscript" uri="pkg:/source/lib/text.brs" />
+    <script type="text/brightscript" uri="pkg:/source/lib/look.brs" />
+    <script type="text/brightscript" uri="ButtonRow.brs" />
+    <children>
+        <Group id="strip" />
+    </children>
+</component>

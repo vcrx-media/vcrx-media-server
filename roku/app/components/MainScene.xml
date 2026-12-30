@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- Holds the pages, one on top of another, and the sign-in they share. -->
+<component name="MainScene" extends="Scene">
+    <interface>
+        <field id="exitApp" type="boolean" alwaysNotify="true" />
+    </interface>
+    <script type="text/brightscript" uri="pkg:/source/lib/text.brs" />
+    <script type="text/brightscript" uri="pkg:/source/lib/store.brs" />
+    <script type="text/brightscript" uri="MainScene.brs" />
+    <children>
+        <Rectangle color="0x000000FF" width="1920" height="1080" />
+        <Group id="pages" />
+    </children>
+</component>
