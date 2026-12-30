@@ -102,6 +102,7 @@ end function
 
 ' What Play starts: the title itself, or for a show or season the episode the viewer is at.
 function playable() as dynamic
+    if m.item = invalid then return invalid
     if m.item.kind = "show" or m.item.kind = "season" then return m.item.next_episode
     return m.item
 end function

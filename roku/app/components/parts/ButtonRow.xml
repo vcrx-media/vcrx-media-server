@@ -6,12 +6,17 @@
         <field id="buttons" type="array" onChange="onButtons" />
         <field id="selected" type="string" alwaysNotify="true" />
         <field id="focusedId" type="string" onChange="onWanted" />
-        <!-- "row" or "menu": a menu has no fill at rest, and marks its [on] button with a line under it. -->
         <!-- False lets a sideways press at either end go on to the page. -->
         <field id="hold" type="boolean" value="true" />
+        <!-- The width there is. Longer rows move sideways, so that the focused button is always whole. -->
+        <field id="room" type="float" value="1776" />
+        <!-- "row" or "menu": a menu has no fill at rest, and marks its [on] button with a line under it. -->
         <field id="look" type="string" value="row" />
     </interface>
     <script type="text/brightscript" uri="pkg:/source/lib/text.brs" />
     <script type="text/brightscript" uri="pkg:/source/lib/look.brs" />
     <script type="text/brightscript" uri="ButtonRow.brs" />
+    <children>
+        <Group id="strip" />
+    </children>
 </component>

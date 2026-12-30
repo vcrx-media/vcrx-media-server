@@ -14,6 +14,7 @@ sub init()
     m.poll.observeField("fire", "onPoll")
     m.busy = false
     m.auto = false
+    m.wantsCode = false
     m.profiles = []
     m.device = thisDevice()
 end sub
@@ -25,6 +26,12 @@ sub onActive()
     end if
     m.title.text = "Sign in"
     say("")
+    if m.top.args.switching = true
+        m.buttons.visible = false
+        m.top.setFocus(true)
+        ask("GET", "/api/v1/profiles", invalid, "onProfiles")
+        return
+    end if
     if has(m.top.args.message) then say(m.top.args.message)
     showButtons()
     m.buttons.setFocus(true)
@@ -60,9 +67,8 @@ sub onServer(event as object)
         ' Without a question on a first visit, but not straight after signing out.
         if has(m.top.args.message)
             m.auto = true
-            showButtons()
-            m.buttons.setFocus(true)
-        else
+            if not m.wantsCode then showButtons()
+        else if not m.wantsCode
             signIn("/api/v1/auth/auto", { device: m.device })
         end if
     end if
@@ -70,7 +76,11 @@ end sub
 
 sub onProfiles(event as object)
     answer = event.getData()
-    if not succeeded(answer) or answer.json.profiles.count() = 0 or m.pairing.visible then return
+    if not succeeded(answer)
+        if m.top.args.switching = true then say(answer.message)
+        return
+    end if
+    if answer.json.profiles.count() = 0 then return
     m.profiles = answer.json.profiles
     root = CreateObject("roSGNode", "ContentNode")
     first = 0
@@ -84,15 +94,17 @@ sub onProfiles(event as object)
     end for
     shown = m.profiles.count()
     if shown > 6 then shown = 6
-    m.title.text = "Who's watching?"
     m.people.numColumns = shown
     m.people.translation = [(1920 - (shown * 280 - 40)) / 2, 420]
     m.people.numRows = 1
     if m.profiles.count() > shown then m.people.numRows = 2
     m.people.content = root
-    m.people.visible = true
     m.people.jumpToItem = first
-    m.people.setFocus(true)
+    ' The answer can come while the page shows a phone code, or a keyboard: the people wait for it to go.
+    if m.wantsCode then return
+    m.title.text = "Who's watching?"
+    m.people.visible = true
+    if m.dialog = invalid then m.people.setFocus(true)
 end sub
 
 sub onPerson()
@@ -149,6 +161,7 @@ end sub
 sub onButton()
     pressed = m.buttons.selected
     if pressed = "pair"
+        m.wantsCode = true
         m.buttons.buttons = [{ id: "stopPairing", label: "Back" }]
         m.buttons.translation = [(1920 - m.buttons.boundingRect().width) / 2, 900]
         m.people.visible = false
@@ -185,7 +198,7 @@ sub onDialogClosed()
     if m.askPassword = true
         m.askPassword = false
         askWords("StandardKeyboardDialog", "Password", "For " + m.name, "onPassword", true)
-    else if m.people.visible and m.person <> invalid
+    else if m.people.visible
         m.people.setFocus(true)
     else
         m.buttons.setFocus(true)
@@ -194,7 +207,7 @@ end sub
 
 sub onPair(event as object)
     answer = event.getData()
-    if m.buttons.buttons[0].id <> "stopPairing" then return
+    if not m.wantsCode then return
     if not succeeded(answer)
         stopPairing(answer.message)
         return
@@ -235,6 +248,7 @@ end sub
 
 sub stopPairing(words as string)
     m.poll.control = "stop"
+    m.wantsCode = false
     m.pair = invalid
     m.pairing.visible = false
     m.title.text = "Sign in"
@@ -249,13 +263,13 @@ end sub
 
 function onKeyEvent(key as string, press as boolean) as boolean
     if not press then return false
-    if key = "down" and m.people.isInFocusChain()
+    if key = "down" and m.people.isInFocusChain() and m.buttons.visible
         m.buttons.setFocus(true)
         return true
     else if key = "up" and m.people.visible and m.buttons.isInFocusChain()
         m.people.setFocus(true)
         return true
-    else if key = "back" and m.buttons.buttons[0].id = "stopPairing"
+    else if key = "back" and m.wantsCode
         stopPairing("")
         return true
     end if

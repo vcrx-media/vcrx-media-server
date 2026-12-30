@@ -59,6 +59,7 @@ end function
 sub onActive()
     if m.top.active
         m.id = m.top.args.id
+        m.audio = invalid
         begin(m.top.args.from, invalid)
     else
         finish()
@@ -70,8 +71,9 @@ end sub
 
 ' --- Starting ---
 
-' [from] is a place in milliseconds, or invalid for where the viewer stopped.
-sub begin(from as dynamic, picture as dynamic)
+' [from] is a place in milliseconds, or invalid for where the viewer stopped. [text] is the
+' subtitle track to show, when one was picked by hand. The audio picked stays: a new title clears it.
+sub begin(from as dynamic, picture as dynamic, text = invalid as dynamic)
     finish()
     m.turn = m.turn + 1
     m.stream = m.stream + 1
@@ -85,7 +87,9 @@ sub begin(from as dynamic, picture as dynamic)
     m.moving = false
     m.held = invalid
     m.pressed = invalid
-    m.audio = invalid
+    m.asking = false
+    m.later = invalid
+    m.text = text
     m.cues = []
     m.chosen = invalid
     m.skipped = {}
@@ -161,9 +165,16 @@ sub startAt(ms as dynamic)
     m.loading.visible = true
     m.skip.visible = false
     if isConverted(m.session)
-        m.stream = m.stream + 1
         m.moving = true
         m.video.control = "stop"
+        ' One at a time: a new stream ends the one before it on the server, whichever was asked for last.
+        if m.asking
+            m.later = ms
+            return
+        end if
+        m.asking = true
+        m.sought = ms
+        m.stream = m.stream + 1
         path = withQuery(m.session.stream.seek_url, "position_ms=" + ms.toStr())
         if m.audio <> invalid then path = path + "&audio=" + m.audio.toStr()
         ask("GET", path, invalid, "onStream", m.stream)
@@ -178,12 +189,20 @@ end sub
 sub onStream(event as object)
     answer = event.getData()
     if answer.tag <> m.stream or m.session = invalid then return
+    m.asking = false
+    if m.later <> invalid
+        ms = m.later
+        m.later = invalid
+        startAt(ms)
+        return
+    end if
     m.moving = false
     if not succeeded(answer)
         fail("Playback stopped", answer.message)
         return
     end if
-    load(answer.json.url, answer.json.start_ms, answer.json.start_ms)
+    ' A copied stream starts at a whole picture, up to some seconds before the place asked for.
+    load(answer.json.url, answer.json.start_ms, m.sought)
 end sub
 
 sub load(url as string, base as dynamic, ms as dynamic)
@@ -196,7 +215,8 @@ sub load(url as string, base as dynamic, ms as dynamic)
     content.httpHeaders = ["Authorization: Bearer " + m.global.token]
     ' Always said, also for 0: a converted stream still grows, and a player left to itself
     ' would join it at its end, as it does with live television.
-    content.playStart = (ms - base) / 1000
+    content.playStart = 0
+    if ms > base then content.playStart = (ms - base) / 1000
     m.video.content = content
     m.video.control = "play"
 end sub
@@ -211,6 +231,7 @@ sub onState()
         if not m.began
             m.began = true
             tell("start")
+            if m.audio <> invalid and not isConverted(m.session) then playAudio()
         else if m.paused = true
             tell("resume")
         end if
@@ -220,6 +241,7 @@ sub onState()
         showButtons()
     else if state = "paused"
         m.paused = true
+        m.pausedAt = CreateObject("roTimespan")
         tell("pause")
         m.status.text = "Paused"
         showBars(0)
@@ -303,6 +325,10 @@ sub onLand()
 end sub
 
 sub moveTo(ms as dynamic)
+    if pausedFor() > 540
+        begin(ms, m.picture, m.chosen)
+        return
+    end if
     from = m.ms
     m.target = invalid
     m.ms = ms
@@ -323,7 +349,7 @@ sub watchMarkers()
     end if
     if marker.auto_skip = true and not m.skipped.doesExist(marker.kind)
         m.skipped[marker.kind] = true
-        moveTo(marker.end_ms)
+        skipPast(marker)
         return
     end if
     if m.skip.visible then return
@@ -345,7 +371,10 @@ sub onSkip()
     if m.session = invalid then return
     marker = markerAt(m.session, m.ms)
     hideSkip()
-    if marker = invalid then return
+    if marker <> invalid then skipPast(marker)
+end sub
+
+sub skipPast(marker as object)
     if endsFile(marker, m.duration)
         m.ms = m.duration
         over()
@@ -425,11 +454,24 @@ end sub
 sub playPause()
     if m.session = invalid or not m.began or m.moving = true then return
     if m.video.state = "paused"
-        m.video.control = "resume"
+        ' The server closes a session it hears nothing from for ten minutes, and a converted
+        ' stream nobody reads for two: after such a pause the film is opened again at its place.
+        if pausedFor() > 540
+            begin(m.ms, m.picture, m.chosen)
+        else if pausedFor() > 90 and isConverted(m.session)
+            startAt(m.ms)
+        else
+            m.video.control = "resume"
+        end if
     else
         m.video.control = "pause"
     end if
 end sub
+
+function pausedFor() as integer
+    if m.paused <> true then return 0
+    return m.pausedAt.TotalSeconds()
+end function
 
 ' --- Subtitles and audio ---
 
@@ -489,7 +531,8 @@ sub onChoice()
     end if
     store("subtitles", m.language)
     if m.picture <> invalid
-        begin(m.ms, invalid)
+        if choice.kind <> "text" then choice = invalid
+        begin(m.ms, invalid, choice)
         return
     end if
     m.words.text = ""
@@ -504,6 +547,13 @@ end sub
 ' As a session opens: the language that was on last time, forced tracks last.
 sub pickWords()
     m.chosen = invalid
+    if m.text <> invalid
+        for each choice in subtitleChoices(m.session)
+            if choice.kind = "text" and choice.id = m.text.id then m.chosen = choice
+        end for
+        readWords()
+        if m.chosen <> invalid then return
+    end if
     if m.language = "" or m.picture <> invalid then return
     forced = invalid
     for each choice in subtitleChoices(m.session)
@@ -544,18 +594,26 @@ sub onWords(event as object)
 end sub
 
 sub chooseAudio(choice as object)
+    m.audio = choice.index
     if isConverted(m.session)
-        m.audio = choice.index
         startAt(m.ms)
-        return
+    else
+        playAudio()
     end if
+end sub
+
+sub playAudio()
     ' The file itself is playing: the player's own list is in the file's order, as the server's is.
     tracks = m.video.availableAudioTracks
-    at = m.choices.itemSelected
-    if tracks <> invalid and at < tracks.count()
+    at = -1
+    offered = audioChoices(m.session)
+    for i = 0 to offered.count() - 1
+        if offered[i].index = m.audio then at = i
+    end for
+    if tracks <> invalid and at >= 0 and at < tracks.count()
         m.video.audioTrack = tracks[at].Track
-        m.audio = choice.index
     else
+        m.audio = invalid
         m.status.text = "This Roku does not offer that track"
         showBars(4)
     end if
@@ -592,6 +650,7 @@ end sub
 sub playNext()
     m.count.control = "stop"
     m.id = m.nextEpisode.id
+    m.audio = invalid
     begin(invalid, invalid)
 end sub
 
@@ -621,9 +680,10 @@ sub onAfter()
     if pressed = "next"
         playNext()
     else if pressed = "retry"
-        from = invalid
+        ' Where it stopped, or before it began the place that was asked for.
+        from = m.wanted
         if m.ms > 0 then from = m.ms
-        begin(from, m.picture)
+        begin(from, m.picture, m.chosen)
     else
         m.top.go = { action: "back" }
     end if

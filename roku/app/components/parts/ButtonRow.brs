@@ -1,4 +1,5 @@
 sub init()
+    m.strip = m.top.findNode("strip")
     m.at = 0
     m.nodes = []
     m.font = inter(28, true)
@@ -8,11 +9,11 @@ end sub
 
 sub onButtons()
     kept = m.top.focusedId
-    m.top.removeChildrenIndex(m.top.getChildCount(), 0)
+    m.strip.removeChildrenIndex(m.strip.getChildCount(), 0)
     m.nodes = []
     x = 0
     for each button in m.top.buttons
-        node = m.top.createChild("Group")
+        node = m.strip.createChild("Group")
         node.translation = [x, 0]
         fill = node.createChild("Poster")
         fill.uri = "pkg:/images/button.9.png"
@@ -34,7 +35,7 @@ sub onButtons()
         under.width = width - 64
         under.height = 4
         under.color = "0x008F11FF"
-        m.nodes.push({ fill: fill, ring: ring, label: label, under: under })
+        m.nodes.push({ fill: fill, ring: ring, label: label, under: under, x: x, width: width })
         x = x + width + 20
     end for
     m.at = 0
@@ -54,7 +55,25 @@ sub focusOn(id as string)
     end for
 end sub
 
+' Moves the strip as little as it takes to have the focused button whole.
+sub roll()
+    if m.nodes.count() = 0 then return
+    last = m.nodes[m.nodes.count() - 1]
+    if last.x + last.width <= m.top.room
+        m.strip.translation = [0, 0]
+        m.top.clippingRect = [0, 0, 0, 0]
+        return
+    end if
+    m.top.clippingRect = [0, 0, m.top.room, 72]
+    shift = -m.strip.translation[0]
+    here = m.nodes[m.at]
+    if here.x < shift then shift = here.x
+    if here.x + here.width > shift + m.top.room then shift = here.x + here.width - m.top.room
+    m.strip.translation = [-shift, 0]
+end sub
+
 sub draw()
+    roll()
     focused = m.top.isInFocusChain()
     for i = 0 to m.nodes.count() - 1
         button = m.top.buttons[i]

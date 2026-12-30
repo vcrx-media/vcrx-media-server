@@ -6,17 +6,47 @@ sub init()
     if m.global.userName <> "" then lines.unshift("Signed in as " + m.global.userName)
     facts.text = lines.join(Chr(10))
     m.buttons = m.top.findNode("buttons")
-    m.buttons.buttons = [{ id: "signOut", label: "Switch profile or sign out", primary: true }, { id: "server", label: "Another server" }]
+    m.note = m.top.findNode("note")
+    m.note.font = inter(26)
+    showButtons(false)
     m.buttons.observeField("selected", "onButton")
     m.top.observeField("active", "onActive")
 end sub
 
+sub showButtons(household as boolean)
+    buttons = [{ id: "signOut", label: "Sign out", primary: not household }, { id: "server", label: "Another server" }]
+    if household then buttons.unshift({ id: "profile", label: "Switch profile", primary: true })
+    m.buttons.buttons = buttons
+end sub
+
 sub onActive()
-    if m.top.active then m.buttons.setFocus(true)
+    if not m.top.active then return
+    m.buttons.setFocus(true)
+    ask("GET", "/api/v1/me", invalid, "onMe")
+end sub
+
+sub onMe(event as object)
+    answer = event.getData()
+    if not succeeded(answer) then return
+    if answer.json.kind = "token"
+        m.note.text = "This Roku was let in by an admin. If it signs out, or goes to another server, an admin has to approve it again."
+    else
+        ask("GET", "/api/v1/profiles", invalid, "onProfiles")
+    end if
+end sub
+
+sub onProfiles(event as object)
+    answer = event.getData()
+    if succeeded(answer) and answer.json.profiles.count() > 1 then showButtons(true)
 end sub
 
 sub onButton()
     m.next = m.buttons.selected
+    if m.next = "profile"
+        ' Still signed in: the server swaps this sign-in for the other profile's.
+        m.top.go = { page: "SignInScreen", args: { switching: true } }
+        return
+    end if
     ' The server forgets this sign-in too. No answer needed: the app forgets it either way.
     ask("POST", "/api/v1/auth/logout", invalid, "onSignedOut")
 end sub

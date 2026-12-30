@@ -10,6 +10,8 @@ sub init()
     m.grid.observeField("itemSelected", "onCard")
     m.grid.observeField("itemFocused", "onFocused")
     m.top.observeField("active", "onActive")
+    m.global.reports.observeField("saved", "onSaved")
+    m.old = false
     m.count = 0
     m.all = 0
     m.asking = false
@@ -21,11 +23,48 @@ end sub
 sub onActive()
     if not m.top.active then return
     if m.grid.visible then m.grid.setFocus(true) else m.top.setFocus(true)
+    if m.old then refresh()
     if m.started then return
     m.started = true
     m.title.text = m.top.args.title
     if m.top.args.search = true then askSearch() else more()
 end sub
+
+' Something was watched, or marked: the bars and badges here are read again.
+sub onSaved()
+    m.old = true
+    if m.top.active then refresh()
+end sub
+
+sub refresh()
+    m.old = false
+    if m.count = 0 then return
+    for offset = 0 to m.count - 1 step 200
+        path = listAddress(offset)
+        ask("GET", path, invalid, "onRefreshed", { offset: offset, words: m.words })
+        if m.top.args.library = invalid then return
+    end for
+end sub
+
+' Only cards that still stand where they stood: a list that changed is read whole when it is opened again.
+sub onRefreshed(event as object)
+    answer = event.getData()
+    if not succeeded(answer) or answer.tag.words <> m.words then return
+    items = answer.json.items
+    for i = 0 to items.count() - 1
+        card = m.grid.content.getChild(answer.tag.offset + i)
+        if card <> invalid and card.item.id = items[i].id and FormatJson(card.item.watch) <> FormatJson(items[i].watch)
+            m.grid.content.replaceChild(cardNode(items[i], false), answer.tag.offset + i)
+        end if
+    end for
+end sub
+
+' Where the titles from [offset] on are.
+function listAddress(offset as integer) as string
+    if m.top.args.search = true then return "/api/v1/search?limit=100&q=" + m.words.EncodeUriComponent()
+    if m.top.args.library <> invalid then return "/api/v1/libraries/" + m.top.args.library.toStr() + "/items?limit=200&offset=" + offset.toStr()
+    return "/api/v1/rows/" + m.top.args.row.EncodeUriComponent()
+end function
 
 sub askSearch()
     askWords("StandardKeyboardDialog", "Search", "A film, a show or an episode", "onSearch", false, m.words)
@@ -41,7 +80,7 @@ sub onSearch(event as object)
         m.count = 0
         m.grid.visible = false
         m.message.text = "Searching"
-        ask("GET", "/api/v1/search?limit=100&q=" + words.EncodeUriComponent(), invalid, "onItems", words)
+        ask("GET", listAddress(0), invalid, "onItems", words)
     end if
     closeDialog()
 end sub
@@ -56,11 +95,7 @@ sub more()
     if m.asking then return
     m.asking = true
     if m.count = 0 then m.message.text = "Loading"
-    if m.top.args.library <> invalid
-        ask("GET", "/api/v1/libraries/" + m.top.args.library.toStr() + "/items?limit=200&offset=" + m.count.toStr(), invalid, "onItems")
-    else
-        ask("GET", "/api/v1/rows/" + m.top.args.row.EncodeUriComponent(), invalid, "onItems")
-    end if
+    ask("GET", listAddress(m.count), invalid, "onItems")
 end sub
 
 sub onItems(event as object)
