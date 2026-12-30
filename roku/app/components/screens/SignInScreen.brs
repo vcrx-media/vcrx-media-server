@@ -65,10 +65,12 @@ sub onServer(event as object)
         ask("GET", "/api/v1/profiles", invalid, "onProfiles")
     else if answer.json.auto_sign_in = true
         ' Without a question on a first visit, but not straight after signing out.
+        ' While a phone code is up the button for it only waits for the way back.
+        m.auto = true
+        if m.wantsCode then return
         if has(m.top.args.message)
-            m.auto = true
-            if not m.wantsCode then showButtons()
-        else if not m.wantsCode
+            showButtons()
+        else
             signIn("/api/v1/auth/auto", { device: m.device })
         end if
     end if

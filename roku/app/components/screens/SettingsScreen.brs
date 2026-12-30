@@ -8,7 +8,8 @@ sub init()
     m.buttons = m.top.findNode("buttons")
     m.note = m.top.findNode("note")
     m.note.font = inter(26)
-    showButtons(false)
+    m.known = false
+    m.top.focusable = true
     m.buttons.observeField("selected", "onButton")
     m.top.observeField("active", "onActive")
 end sub
@@ -21,16 +22,25 @@ end sub
 
 sub onActive()
     if not m.top.active then return
-    m.buttons.setFocus(true)
+    if m.known then m.buttons.setFocus(true) else m.top.setFocus(true)
     ask("GET", "/api/v1/me", invalid, "onMe")
 end sub
 
 sub onMe(event as object)
     answer = event.getData()
-    if not succeeded(answer) then return
-    if answer.json.kind = "token"
-        m.note.text = "This Roku was let in by an admin. If it signs out, or goes to another server, an admin has to approve it again."
+    ' The buttons come with what they cost: before this answer that is not known.
+    if not m.known
+        m.known = true
+        showButtons(false)
+        if m.top.active then m.buttons.setFocus(true)
+    end if
+    warning = "If it signs out, or goes to another server, an admin has to approve it again."
+    if not succeeded(answer)
+        m.note.text = "Was this Roku let in by an admin? " + warning
+    else if answer.json.kind = "token"
+        m.note.text = "This Roku was let in by an admin. " + warning
     else
+        m.note.text = ""
         ask("GET", "/api/v1/profiles", invalid, "onProfiles")
     end if
 end sub

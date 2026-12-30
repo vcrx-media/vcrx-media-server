@@ -11,7 +11,7 @@ sub init()
     m.grid.observeField("itemFocused", "onFocused")
     m.top.observeField("active", "onActive")
     m.global.reports.observeField("saved", "onSaved")
-    m.old = false
+    m.stale = {}
     m.count = 0
     m.all = 0
     m.asking = false
@@ -23,7 +23,7 @@ end sub
 sub onActive()
     if not m.top.active then return
     if m.grid.visible then m.grid.setFocus(true) else m.top.setFocus(true)
-    if m.old then refresh()
+    refresh()
     if m.started then return
     m.started = true
     m.title.text = m.top.args.title
@@ -32,17 +32,26 @@ end sub
 
 ' Something was watched, or marked: the bars and badges here are read again.
 sub onSaved()
-    m.old = true
+    for offset = 0 to m.count step 200
+        m.stale[offset.toStr()] = true
+    end for
     if m.top.active then refresh()
 end sub
 
+' Only the parts of the list that are on the screen; the rest as the remote comes to them.
 sub refresh()
-    m.old = false
     if m.count = 0 then return
-    for offset = 0 to m.count - 1 step 200
-        path = listAddress(offset)
-        ask("GET", path, invalid, "onRefreshed", { offset: offset, words: m.words })
-        if m.top.args.library = invalid then return
+    at = m.grid.itemFocused
+    if at < 0 then at = 0
+    for each near in [at, at + 18, at - 6]
+        if near >= 0 and near < m.count
+            offset = 0
+            if m.top.args.library <> invalid then offset = Int(near / 200) * 200
+            if m.stale.doesExist(offset.toStr())
+                m.stale.delete(offset.toStr())
+                ask("GET", listAddress(offset), invalid, "onRefreshed", { offset: offset, words: m.words })
+            end if
+        end if
     end for
 end sub
 
@@ -134,6 +143,7 @@ sub onItems(event as object)
 end sub
 
 sub onFocused()
+    refresh()
     if m.count < m.all and m.grid.itemFocused > m.count - 40 then more()
 end sub
 

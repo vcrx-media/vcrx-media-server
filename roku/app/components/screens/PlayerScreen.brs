@@ -146,6 +146,14 @@ sub onSession(event as object)
     end if
     m.session = answer.json
     m.began = false
+    ' The server may have picked another file this time, with other audio in it.
+    if m.audio <> invalid
+        there = false
+        for each choice in audioChoices(m.session)
+            if choice.index = m.audio then there = true
+        end for
+        if not there then m.audio = invalid
+    end if
     m.duration = num(m.session.version.duration_ms)
     m.ms = num(m.session.resume_position_ms)
     if m.wanted <> invalid then m.ms = m.wanted
@@ -551,6 +559,7 @@ sub pickWords()
         for each choice in subtitleChoices(m.session)
             if choice.kind = "text" and choice.id = m.text.id then m.chosen = choice
         end for
+        m.text = invalid
         readWords()
         if m.chosen <> invalid then return
     end if
@@ -683,7 +692,10 @@ sub onAfter()
         ' Where it stopped, or before it began the place that was asked for.
         from = m.wanted
         if m.ms > 0 then from = m.ms
-        begin(from, m.picture, m.chosen)
+        ' m.text is a track that was asked for and has had no session yet.
+        text = m.chosen
+        if m.text <> invalid then text = m.text
+        begin(from, m.picture, text)
     else
         m.top.go = { action: "back" }
     end if

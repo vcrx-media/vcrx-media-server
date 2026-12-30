@@ -12,6 +12,8 @@ sub askWords(kind as string, title as string, message as string, handler as stri
         dialog.textEditBox.cursorPosition = Len(words)
     end if
     if secret then dialog.textEditBox.secureMode = true
+    ' A PIN has 4 to 8 digits; Roku's pad offers 4 unless told otherwise.
+    if kind = "StandardPinPadDialog" then dialog.textEditBox.maxTextLength = 8
     showDialog(dialog, handler)
 end sub
 
