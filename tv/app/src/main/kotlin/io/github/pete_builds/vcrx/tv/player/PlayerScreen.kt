@@ -273,40 +273,30 @@ private fun Chrome(controller: PlaybackController) {
         }
         Spacer(Modifier.weight(1f))
         Column(
-            Modifier.fillMaxWidth().background(Black).padding(horizontal = 48.dp, vertical = 20.dp),
+            Modifier.fillMaxWidth().background(Black).padding(vertical = 20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             val target = controller.controls.scrubTargetMs
             val shown = target ?: controller.positionMs
-            Progress(controller.positionMs, target, controller.durationMs)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Progress(controller.positionMs, target, controller.durationMs, Modifier.padding(horizontal = CONTROLS_EDGE))
+            Row(Modifier.fillMaxWidth().padding(horizontal = CONTROLS_EDGE), horizontalArrangement = Arrangement.SpaceBetween) {
                 Label(formatTime(shown), style = MaterialTheme.typography.labelLarge)
                 Label(status(controller, target), style = MaterialTheme.typography.labelLarge)
                 Label(if (controller.durationMs > 0) formatTime(controller.durationMs) else "", style = MaterialTheme.typography.labelLarge)
             }
             if (controls) {
-                // Scrolls sideways if the buttons outgrow the screen; focus brings each into view.
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    BrandButton(
-                        if (controller.isPlaying) "Pause" else "Play",
-                        onClick = controller::togglePlayPause,
-                        icon = if (controller.isPlaying) AppIcons.Pause else Icons.Filled.PlayArrow,
-                        primary = true,
-                        modifier = Modifier.focusRequester(playFocus),
-                    )
-                    // Beside Play, where Down lands: one press turns subtitles on or
-                    // off; the next button picks the track.
-                    BrandButton(
-                        if (controller.subtitlesOn) "Subtitles on" else "Subtitles off",
-                        onClick = controller::toggleSubtitles,
-                        icon = AppIcons.Subtitles,
-                        modifier = Modifier.focusRequester(subtitlesFocus),
-                    )
-                    BrandButton("Subtitle track", onClick = { controller.controls.dialog = TrackKind.Subtitles })
-                    BrandButton("Back ${seconds(controller.skipBackMs)}", onClick = { controller.skip(-controller.skipBackMs) }, icon = AppIcons.Rewind)
-                    BrandButton("Forward ${seconds(controller.skipForwardMs)}", onClick = { controller.skip(controller.skipForwardMs) }, icon = AppIcons.Forward)
-                    BrandButton("Audio", onClick = { controller.controls.dialog = TrackKind.Audio }, icon = AppIcons.Audio)
-                }
+                ControlButtons(
+                    playing = controller.isPlaying,
+                    subtitlesOn = controller.subtitlesOn,
+                    skipBackMs = controller.skipBackMs,
+                    skipForwardMs = controller.skipForwardMs,
+                    playFocus = playFocus,
+                    subtitlesFocus = subtitlesFocus,
+                    onPlayPause = controller::togglePlayPause,
+                    onSubtitles = controller::toggleSubtitles,
+                    onSkip = controller::skip,
+                    onTracks = { controller.controls.dialog = it },
+                )
             }
         }
     }
@@ -314,6 +304,54 @@ private fun Chrome(controller: PlaybackController) {
         LaunchedEffect(Unit) {
             runCatching { (if (controller.controls.focus == ControlsFocus.Subtitles) subtitlesFocus else playFocus).requestFocus() }
         }
+    }
+}
+
+/** From the side of the screen to the progress bar and the first button. */
+private val CONTROLS_EDGE = 48.dp
+
+/**
+ * The buttons under the progress bar. The row scrolls sideways if they outgrow the
+ * screen, and what scrolls is cut at the row's own edge, so the row is as wide as the
+ * screen and the margin is inside it: a focused button grows and has a ring, and the
+ * first and the last one need that room.
+ */
+@Composable
+internal fun ControlButtons(
+    playing: Boolean,
+    subtitlesOn: Boolean,
+    skipBackMs: Long,
+    skipForwardMs: Long,
+    playFocus: FocusRequester,
+    subtitlesFocus: FocusRequester,
+    onPlayPause: () -> Unit,
+    onSubtitles: () -> Unit,
+    onSkip: (Long) -> Unit,
+    onTracks: (TrackKind) -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = CONTROLS_EDGE),
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        BrandButton(
+            if (playing) "Pause" else "Play",
+            onClick = onPlayPause,
+            icon = if (playing) AppIcons.Pause else Icons.Filled.PlayArrow,
+            primary = true,
+            modifier = Modifier.focusRequester(playFocus),
+        )
+        // Beside Play, where Down lands: one press turns subtitles on or
+        // off; the next button picks the track.
+        BrandButton(
+            if (subtitlesOn) "Subtitles on" else "Subtitles off",
+            onClick = onSubtitles,
+            icon = AppIcons.Subtitles,
+            modifier = Modifier.focusRequester(subtitlesFocus),
+        )
+        BrandButton("Subtitle track", onClick = { onTracks(TrackKind.Subtitles) })
+        BrandButton("Back ${seconds(skipBackMs)}", onClick = { onSkip(-skipBackMs) }, icon = AppIcons.Rewind)
+        BrandButton("Forward ${seconds(skipForwardMs)}", onClick = { onSkip(skipForwardMs) }, icon = AppIcons.Forward)
+        BrandButton("Audio", onClick = { onTracks(TrackKind.Audio) }, icon = AppIcons.Audio)
     }
 }
 
@@ -332,8 +370,8 @@ private fun status(controller: PlaybackController, target: Long?): String = when
 
 /** Accent fill on a graphite track, and a green scrubber at the playhead or seek target. */
 @Composable
-private fun Progress(positionMs: Long, targetMs: Long?, durationMs: Long) {
-    BoxWithConstraints(Modifier.fillMaxWidth().height(22.dp)) {
+private fun Progress(positionMs: Long, targetMs: Long?, durationMs: Long, modifier: Modifier = Modifier) {
+    BoxWithConstraints(modifier.fillMaxWidth().height(22.dp)) {
         val fraction = if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
         val head = if (durationMs > 0) ((targetMs ?: positionMs).toFloat() / durationMs).coerceIn(0f, 1f) else 0f
         Box(
