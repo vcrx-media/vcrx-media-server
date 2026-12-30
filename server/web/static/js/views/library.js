@@ -28,14 +28,13 @@ async function recommended(lib) {
 }
 
 // rowLink is where a row's See all goes: a page of this library that lists the
-// same titles. A row without one (Trending, Unwatched Gems) has no See all: its
+// same titles. A row without one (Trending, Recently Released) has no See all: its
 // own page holds every library's titles.
 function rowLink(lib, row) {
   if (row.id === "continue_watching") return null;
   if (row.kind.startsWith("recently_added")) return `#/library/${lib.id}?sort=added`;
   if (row.kind === "genre") return `#/library/${lib.id}?${new URLSearchParams({ genre: row.id.slice(6), sort: "added" })}`;
   if (row.kind === "collection") return `#/collection/${row.id.slice(11)}`;
-  if (row.kind === "recently_released") return `#/library/${lib.id}?sort=year`;
   return null;
 }
 
