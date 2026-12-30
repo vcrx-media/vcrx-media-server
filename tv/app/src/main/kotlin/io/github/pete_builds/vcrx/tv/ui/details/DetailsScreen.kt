@@ -369,7 +369,7 @@ private fun Details(item: Item, vm: DetailsViewModel, rowScroll: BringIntoViewSp
                     }
                 }
             }
-            // The rest in the web page's order: extras, cast, Related, then Details.
+            // The rest in the web page's order: extras, cast, Related, then the Technical details button.
             if (item.extras.isNotEmpty()) {
                 item(key = "extras") { keepRowScroll { ExtrasRow(item, PAGE_EDGE) } }
             }
@@ -387,9 +387,8 @@ private fun Details(item: Item, vm: DetailsViewModel, rowScroll: BringIntoViewSp
                 }
             }
             val facts = webFacts(item)
-            if (facts.about.isNotEmpty()) item(key = "facts") { FactsList(facts.about) }
-            if (facts.file.isNotEmpty()) item(key = TECHNICAL) {
-                TechnicalDetails(facts.file, technical, technicalButton)
+            if (facts.isNotEmpty()) item(key = TECHNICAL) {
+                TechnicalDetails(facts, technical, technicalButton)
             }
         }
     }
@@ -488,23 +487,6 @@ private fun ResumeBarView(bar: ResumeBar) {
     }
 }
 
-/**
- * Details, row for row as the web's: a label and its value, one per line. It
- * takes focus, quietly, so the D-pad can reach it below the cast; text alone
- * cannot stop focus, and it would stay below the screen.
- */
-@Composable
-internal fun FactsList(facts: List<Fact>) {
-    Column(Modifier.padding(horizontal = PAGE_EDGE - 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        SectionTitle("Details", modifier = Modifier.padding(start = 12.dp))
-        FrameCard(onClick = {}, quiet = true, modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                facts.forEach { FactRow(it) }
-            }
-        }
-    }
-}
-
 @Composable
 private fun FactRow(fact: Fact) {
     Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
@@ -526,8 +508,8 @@ internal class TechnicalPanel {
 }
 
 /**
- * The file's own facts behind a button at the foot of the page, opening in
- * place. Each fact takes focus, so the D-pad steps through a long list, and
+ * The credits, ratings and the file's own facts behind a small button at the
+ * foot of the page, opening in place. Each fact takes focus, so the D-pad steps through a long list, and
  * opening puts focus on the first.
  */
 @Composable
@@ -544,6 +526,7 @@ internal fun TechnicalDetails(facts: List<Fact>, panel: TechnicalPanel, button: 
                 panel.open = !panel.open
                 opening = panel.open
             },
+            small = true,
             modifier = Modifier.padding(start = 12.dp, bottom = 8.dp).focusRequester(button)
                 .semantics { stateDescription = if (panel.open) "Expanded" else "Collapsed" },
         )

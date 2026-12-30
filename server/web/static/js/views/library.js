@@ -1,10 +1,42 @@
 import { api } from "../api.js";
 import { h, card } from "../dom.js";
 import { state, go } from "../app.js";
+import { loadRows } from "../libraryrows.js";
+import { rowSection } from "./home.js";
 import { musicLibraryView } from "./music.js";
 import { audiobookLibraryView } from "./audiobooks.js";
 
 const PAGE = 120;
+
+// tabs switch a movie or TV library between its rows and every title, as on the TV app.
+function tabs(lib, all) {
+  const tab = (label, href, on) => h("a", { class: "toggle-chip", href, "aria-current": on ? "true" : null }, label);
+  return h("nav", { class: "library-tabs", "aria-label": `${lib.name} pages` },
+    tab("Recommended", `#/library/${lib.id}`, !all),
+    tab(lib.kind === "movie" ? "All movies" : "All shows", `#/library/${lib.id}?view=all`, all));
+}
+
+// recommended is the page a movie or TV library opens on: rows of posters, the
+// same ones as the TV app. Null when the library is too small for any.
+async function recommended(lib) {
+  const rows = await loadRows(api, lib);
+  if (!rows.length) return null;
+  const el = h("div", {},
+    h("div", { class: "toolbar" }, h("h1", {}, lib.name), tabs(lib, false)),
+    h("div", { class: "rows library-rows" }, rows.map((row) => rowSection(row, rowLink(lib, row)))));
+  return { el, title: lib.name };
+}
+
+// rowLink is where a row's See all goes: a page of this library that lists the
+// same titles. A row without one (Trending, Recently Released) has no See all: its
+// own page holds every library's titles.
+function rowLink(lib, row) {
+  if (row.id === "continue_watching") return null;
+  if (row.kind.startsWith("recently_added")) return `#/library/${lib.id}?sort=added`;
+  if (row.kind === "genre") return `#/library/${lib.id}?${new URLSearchParams({ genre: row.id.slice(6), sort: "added" })}`;
+  if (row.kind === "collection") return `#/collection/${row.id.slice(11)}`;
+  return null;
+}
 
 // A library grid with sort, filters and "show more" paging. The choices live in
 // the address, so back and reload keep them.
@@ -13,6 +45,13 @@ export async function libraryView({ match, params }) {
   const lib = state.libraries.find((l) => l.id === id);
   if (lib && lib.kind === "music") return musicLibraryView({ match, params });
   if (lib && lib.kind === "audiobook") return audiobookLibraryView({ match, params });
+  // A sort or a filter in the address means the grid; the bare address, the rows.
+  const rowed = !!lib && (lib.kind === "movie" || lib.kind === "show");
+  if (rowed && ![...params.keys()].length) {
+    // The rows need Home; without it, the titles are still here.
+    const page = await recommended(lib).catch(() => null);
+    if (page) return page;
+  }
   const sort = params.get("sort") || "title";
   const order = params.get("order") || (sort === "title" ? "asc" : "desc");
   const unwatched = params.get("unwatched") === "1";
@@ -85,7 +124,7 @@ export async function libraryView({ match, params }) {
   // The filters sit in the toolbar's line on a wide screen and scroll in one
   // row of their own on a phone, so the posters start near the top.
   const el = h("div", {},
-    h("div", { class: "toolbar" }, h("h1", {}, lib ? lib.name : "Library"), count, colLink,
+    h("div", { class: "toolbar" }, h("h1", {}, lib ? lib.name : "Library"), rowed ? tabs(lib, true) : null, count, colLink,
       h("div", { class: "filters" }, sortSel, genreSel, decadeSel, resSel, unwatchedBox)),
     first.total ? grid : h("div", { class: "empty" }, "No titles match these filters."),
     more);

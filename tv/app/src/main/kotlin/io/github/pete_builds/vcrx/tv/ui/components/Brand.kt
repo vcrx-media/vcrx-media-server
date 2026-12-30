@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -23,12 +24,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Border
 import androidx.tv.material3.Button
 import androidx.tv.material3.ButtonDefaults
@@ -108,7 +111,8 @@ private val noGlow = Glow.None
  * softly rounded, and every button the remote is on takes a dark green tint,
  * a green ring and white text and grows a little, so focus reads at a glance
  * from the couch without a solid green fill. At rest
- * they are a translucent wash; the main action's label rests green.
+ * they are a translucent wash; the main action's label rests green. [small]
+ * is for an extra at the foot of a page.
  */
 @Composable
 fun BrandButton(
@@ -118,11 +122,13 @@ fun BrandButton(
     primary: Boolean = false,
     icon: ImageVector? = null,
     enabled: Boolean = true,
+    small: Boolean = false,
 ) {
     val shape = if (primary) Shapes.Pill else Shapes.Control
     Button(
         onClick = onClick,
-        modifier = modifier,
+        // The library makes a button at least 40 dp high; only a limit from outside beats that. In sp, so larger text fits.
+        modifier = if (small) modifier.heightIn(max = with(LocalDensity.current) { 30.sp.toDp() }) else modifier,
         enabled = enabled,
         shape = ButtonDefaults.shape(shape, shape, shape, shape, shape),
         colors = brandButtonColors(primary),
@@ -136,13 +142,13 @@ fun BrandButton(
         glow = ButtonDefaults.glow(noGlow, noGlow, noGlow),
         scale = ButtonDefaults.scale(focusedScale = Focus.ButtonScale),
         tonalElevation = 0.dp,
-        contentPadding = PaddingValues(start = if (icon != null) 18.dp else 22.dp, end = 22.dp, top = 10.dp, bottom = 10.dp),
+        contentPadding = if (small) PaddingValues(horizontal = 14.dp, vertical = 5.dp) else PaddingValues(start = if (icon != null) 18.dp else 22.dp, end = 22.dp, top = 10.dp, bottom = 10.dp),
     ) {
         if (icon != null) {
             Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp))
             Spacer(Modifier.width(8.dp))
         }
-        Label(text, style = MaterialTheme.typography.labelLarge)
+        Label(text, style = if (small) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge)
     }
 }
 

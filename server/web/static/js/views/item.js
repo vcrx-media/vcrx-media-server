@@ -280,8 +280,9 @@ function ratingLines(item) {
     .map(([k, name]) => [`${name} ${r[k].toFixed(1)}`, votes(v[k])].filter(Boolean).join(" · ")).join("\n");
 }
 
-// techFacts is the Details section: who made the title and how it is rated, on
-// the page, then each file's own facts behind a button, closed to begin with.
+// techFacts is the small Technical details button at the foot of the page and
+// what it opens: who made the title and how it is rated, most of which the top
+// of the page says already, then each file's own facts. Closed to begin with.
 function techFacts(item) {
   const versions = item.versions || [];
   if (!versions.length) return null;
@@ -303,16 +304,15 @@ function techFacts(item) {
     if (v.subtitle_tracks.length) files.push([prefix + "Subtitles", v.subtitle_tracks.map(trackName).join("\n")]);
     files.push([prefix + "Size", [size(v.size), bitrate(v.bitrate), v.container].filter(Boolean).join(" · ")]);
   });
-  const list = (facts, attrs) => h("dl", { class: "facts", ...attrs },
-    facts.flatMap(([k, v]) => [h("dt", {}, k), h("dd", { style: { whiteSpace: "pre-line" } }, v)]));
-  const panel = list(files, { id: "file-facts", hidden: true });
-  const toggle = h("button", { class: "btn btn-glass file-facts-toggle", type: "button", "aria-expanded": "false", "aria-controls": "file-facts" },
+  const panel = h("dl", { class: "facts", id: "file-facts", hidden: true },
+    [...rows, ...files].flatMap(([k, v]) => [h("dt", {}, k), h("dd", { style: { whiteSpace: "pre-line" } }, v)]));
+  const toggle = h("button", { class: "btn btn-glass btn-small file-facts-toggle", type: "button", "aria-expanded": "false", "aria-controls": "file-facts" },
     "Technical details");
   toggle.addEventListener("click", () => {
     panel.hidden = !panel.hidden;
     toggle.setAttribute("aria-expanded", String(!panel.hidden));
   });
-  return h("section", { class: "section" }, h("h2", {}, "Details"), rows.length ? list(rows) : null, toggle, panel);
+  return h("section", { class: "section" }, toggle, panel);
 }
 
 // relatedRow is a movie's or a show's "Related" row. The page does not wait

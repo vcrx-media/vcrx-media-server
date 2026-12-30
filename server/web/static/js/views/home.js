@@ -95,6 +95,14 @@ async function friendsRow(rowsEl, onShown) {
   if (onShown) onShown();
 }
 
+// rowSection is one row of posters under its heading, with See all when there
+// is a page of them (href).
+export function rowSection(row, href) {
+  return h("section", { class: "row", "data-row": row.id, "aria-label": row.title },
+    h("div", { class: "row-head" }, h("h2", {}, row.title), href ? h("a", { href, "aria-label": `See all ${row.title}` }, "See all") : null),
+    scroller(h("div", { class: "strip" }, row.items.map((i) => card(i))), row.title));
+}
+
 // seeAll links a row to its full list: a library's own page for Recently
 // Added (it pages and filters), the row's grid for the rest.
 function seeAll(row) {
