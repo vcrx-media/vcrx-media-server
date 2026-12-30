@@ -32,7 +32,7 @@ end sub
 
 ' Something was watched, or marked: the bars and badges here are read again.
 sub onSaved()
-    for offset = 0 to m.count step 200
+    for offset = 0 to m.count - 1 step 200
         m.stale[offset.toStr()] = true
     end for
     if m.top.active then refresh()
@@ -43,8 +43,10 @@ sub refresh()
     if m.count = 0 then return
     at = m.grid.itemFocused
     if at < 0 then at = 0
-    for each near in [at, at + 18, at - 6]
-        if near >= 0 and near < m.count
+    last = at + 18
+    if last > m.count - 1 then last = m.count - 1
+    for each near in [at, last, at - 6]
+        if near >= 0
             offset = 0
             if m.top.args.library <> invalid then offset = Int(near / 200) * 200
             if m.stale.doesExist(offset.toStr())
