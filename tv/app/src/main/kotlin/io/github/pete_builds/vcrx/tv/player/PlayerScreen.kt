@@ -373,7 +373,8 @@ private fun seekStatus(byMs: Long): String = (if (byMs >= 0) "Forward " else "Ba
 
 private fun status(controller: PlaybackController): String = when {
     controller.reloading -> "Loading"
-    !controller.isPlaying && !controller.player.playWhenReady -> "Paused"
+    // Not the player's own value: a pause while the film waits for data changes nothing else here.
+    controller.paused -> "Paused"
     // A converted stream says so whenever the bar is up; direct play shows nothing here.
     else -> controller.streamLabel.orEmpty()
 }

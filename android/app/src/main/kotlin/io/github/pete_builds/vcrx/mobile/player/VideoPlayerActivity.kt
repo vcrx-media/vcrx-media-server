@@ -119,7 +119,9 @@ class VideoPlayerActivity : ComponentActivity() {
     private lateinit var player: ExoPlayer
 
     private var mode = MODE_ITEM
-    private var session: PlaybackSession? = null
+
+    /** State, as the controls show buttons by it and are not drawn again until something they read changes. */
+    private var session by mutableStateOf<PlaybackSession?>(null)
     private var timeline: StreamTimeline? = null
 
     /** Where a stream that is opening or seeking is headed: the place until it is there. */

@@ -5,8 +5,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.focus.FocusRequester
 import io.github.pete_builds.vcrx.compose.CompositionCounter
+import java.io.File
 import kotlinx.coroutines.test.TestScope
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** While a film plays its clock moves twice a second: only the progress line and its times are drawn again. */
@@ -54,5 +57,17 @@ class PlayerRecompositionTest {
         CompositionCounter.of({ TrackRows(film, bars, TrackKind.Subtitles, focus, { false }) }) {
             assertEquals(emptyMap<String, Int>(), during { film.positionMs += 500 })
         }
+    }
+
+    /**
+     * A pause while the film waits for data moves neither the clock nor [PlaybackRemote.isPlaying].
+     * Read from the source, as the status needs the real controller.
+     */
+    @Test
+    fun theStatusReadsNothingFromThePlayerItself() {
+        val body = File("src/main/kotlin/io/github/pete_builds/vcrx/tv/player/PlayerScreen.kt").readText()
+            .substringAfter("private fun status(", "").substringBefore("\n}\n")
+        assertTrue("the status is not in the player", "controller.paused" in body)
+        assertFalse("the player's own values are not state", "controller.player" in body)
     }
 }
