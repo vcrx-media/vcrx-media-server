@@ -1,6 +1,7 @@
 package io.github.pete_builds.vcrx.tv.player
 
 import androidx.media3.common.Player
+import io.github.pete_builds.vcrx.net.Item
 import io.github.pete_builds.vcrx.net.Track
 import io.github.pete_builds.vcrx.tv.settings.AudioPrefs
 import io.github.pete_builds.vcrx.tv.settings.Languages
@@ -35,6 +36,13 @@ object PlaybackPolicy {
         mode == ResumeMode.StartOver -> Start.Beginning
         else -> Start.Ask
     }
+
+    /**
+     * The episode that may follow this one: on Up next, or by Next Episode. None after a
+     * title that plays [alone] (see [io.github.pete_builds.vcrx.tv.ui.AppActions.alone]):
+     * at its end the player closes.
+     */
+    fun following(details: Item?, alone: Boolean): Item? = details?.takeIf { it.kind == "episode" && !alone }?.nextEpisode
 
     /** Seconds of Up Next countdown, or null for no countdown (the next episode waits for Play). */
     fun countdownSeconds(prefs: PlaybackPrefs): Int? =

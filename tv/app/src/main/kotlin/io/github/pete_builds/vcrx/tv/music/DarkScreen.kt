@@ -7,7 +7,8 @@ import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * When audio plays and nobody has pressed a key for a while, the page gives way
- * to black so it does not mark the panel. Pure, so it is unit tested.
+ * to black so it does not mark the panel. A dialog or the keyboard over the page
+ * does too: their keys come by [key] as well. Pure, so it is unit tested.
  */
 class DarkScreen {
     private val state = MutableStateFlow(false)
@@ -37,16 +38,21 @@ class DarkScreen {
     }
 
     /**
+     * A key that the black window gets. That window stays a moment after the key
+     * that ended the black, and a key in that moment is for nobody: the viewer
+     * has not seen what it would act on. While it is dark, [through] has the key.
+     */
+    fun keyOnBlack(code: Int, down: Boolean, repeat: Int, now: Long, through: () -> Boolean): Boolean {
+        if (state.value) return through()
+        key(code, down, repeat, now)
+        return true
+    }
+
+    /**
      * Asked every second. A pause shorter than [GRACE_MS] is the gap between two
      * tracks; a longer one brings the page back and lets the TV sleep.
-     * [covered] is a dialog or the keyboard over the page: its keys do not get
-     * here, so the five minutes do not run and the page does not go dark.
      */
-    fun tick(playing: Boolean, covered: Boolean, now: Long) {
-        if (covered) {
-            wake(now)
-            return
-        }
+    fun tick(playing: Boolean, now: Long) {
         val since = lastKeyAt ?: now.also { lastKeyAt = it }
         if (!playing) {
             val silent = silentSince ?: now.also { silentSince = it }

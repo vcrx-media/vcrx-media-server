@@ -1,10 +1,10 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"net/http"
-	"slices"
 
 	"github.com/pete-builds/vcrx-media-server/server/internal/auth"
 	"github.com/pete-builds/vcrx-media-server/server/internal/catalog"
@@ -124,7 +124,7 @@ func (s *Server) carryRemotes(ctx context.Context, old auth.SessionKey, to auth.
 	for _, p := range ps {
 		ok, err := s.covers(ctx, p.Controller.UserID, to.User)
 		if err == nil && ok {
-			err = s.Remotes.Move(ctx, p.ID, to.ID)
+			err = s.Remotes.Move(ctx, p.ID, remote.TVIdentity{Session: to.Key, UserID: to.User.ID})
 		}
 		if err != nil {
 			s.Log.Warn("profile switch: a paired phone was not carried over", "pairing", p.ID, "err", err)
@@ -157,8 +157,20 @@ type remoteTV struct {
 	reach reach
 }
 
-// remotesOf lists the TVs a controller may control now, ending any pairing
-// that is no longer allowed.
+// asRemote is a pairing with how far it reaches now. One that is no longer
+// allowed is ended, and answers ErrNotPaired.
+func (s *Server) asRemote(ctx context.Context, p remote.Pairing) (remoteTV, error) {
+	can, err := s.reachOf(ctx, p.Controller.UserID, p.TV.UserID)
+	if err != nil {
+		return remoteTV{}, err
+	}
+	if can == noReach {
+		return remoteTV{}, cmp.Or(s.endPairing(ctx, p, "no longer allowed"), remote.ErrNotPaired)
+	}
+	return remoteTV{p, can}, nil
+}
+
+// remotesOf lists the TVs a controller may control now.
 func (s *Server) remotesOf(ctx context.Context, session auth.SessionKey) ([]remoteTV, error) {
 	ps, err := s.Remotes.ForController(ctx, session)
 	if err != nil {
@@ -166,45 +178,66 @@ func (s *Server) remotesOf(ctx context.Context, session auth.SessionKey) ([]remo
 	}
 	out := make([]remoteTV, 0, len(ps))
 	for _, p := range ps {
-		can, err := s.reachOf(ctx, p.Controller.UserID, p.TV.UserID)
+		tv, err := s.asRemote(ctx, p)
+		if errors.Is(err, remote.ErrNotPaired) {
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}
-		if can != noReach {
-			out = append(out, remoteTV{p, can})
-		} else if err := s.endPairing(ctx, p, "no longer allowed"); err != nil {
-			return nil, err
-		}
+		out = append(out, tv)
 	}
 	return out, nil
+}
+
+// remoteOf is one of a controller's own TVs, without a look at the others: it
+// is asked on every key press.
+func (s *Server) remoteOf(ctx context.Context, session auth.SessionKey, id int64) (remoteTV, error) {
+	p, err := s.Remotes.Get(ctx, id)
+	if err != nil {
+		return remoteTV{}, err
+	}
+	if p.Controller.Session != session {
+		return remoteTV{}, remote.ErrNotPaired
+	}
+	return s.asRemote(ctx, p)
 }
 
 // pairingOf is the caller's own pairing with a TV. Anyone else's answers as if
 // it did not exist.
 func (s *Server) pairingOf(w http.ResponseWriter, r *http.Request, id int64) (remoteTV, bool) {
-	ps, err := s.remotesOf(r.Context(), info(r).Session.Key)
-	if err != nil {
+	tv, err := s.remoteOf(r.Context(), info(r).Session.Key, id)
+	switch {
+	case errors.Is(err, remote.ErrNotPaired):
+		writeError(w, http.StatusNotFound, "not_paired", "This device is not paired with that TV.")
+	case err != nil:
 		s.internal(w, r, err)
-		return remoteTV{}, false
+	default:
+		return tv, true
 	}
-	for _, p := range ps {
-		if p.ID == id {
-			return p, true
-		}
-	}
-	writeError(w, http.StatusNotFound, "not_paired", "This device is not paired with that TV.")
 	return remoteTV{}, false
 }
 
 // stillPaired asks again, after a wait, what let a request at a TV in: that
 // its sign-in still counts, and that it may still control that same TV.
 func (s *Server) stillPaired(r *http.Request, p remoteTV) bool {
-	ri, ok := s.refreshStream(r)
-	if !ok {
+	ri, err := s.refreshStream(r)
+	if err != nil {
 		return false
 	}
-	ps, err := s.remotesOf(r.Context(), ri.Session.Key)
-	return err == nil && slices.ContainsFunc(ps, func(x remoteTV) bool { return x.ID == p.ID && x.TV.Session == p.TV.Session })
+	now, err := s.remoteOf(r.Context(), ri.Session.Key, p.ID)
+	return err == nil && now.TV.Session == p.TV.Session
+}
+
+// mayObey asks the same of a command that waited for a slow TV, just before it
+// is written to it. When in doubt it is dropped.
+func (s *Server) mayObey(ctx context.Context, tv auth.SessionKey, c remote.Command) bool {
+	p, err := s.Remotes.Get(ctx, c.Pairing)
+	if err != nil || p.TV.Session != tv {
+		return false
+	}
+	now, err := s.asRemote(ctx, p)
+	return err == nil && (now.reach == fullReach || !remote.Browses(c.Type))
 }
 
 // visibleItem is an item as the caller may see it, nil when it may not.

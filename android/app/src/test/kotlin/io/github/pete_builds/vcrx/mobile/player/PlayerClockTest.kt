@@ -17,7 +17,8 @@ class PlayerClockTest {
     private fun readsTheClock(function: String): Boolean {
         val body = source.substringAfter("    private fun $function(", "").substringBefore("\n    }\n")
         assertTrue("$function is not in the player", body.isNotEmpty())
-        return Regex("""\b(positionMs|durationMs)\b""").containsMatchIn(body)
+        // Not the name of an argument, as in PlayOnTv(positionMs = ::pos).
+        return Regex("""\b(positionMs|durationMs)\b(?! = )""").containsMatchIn(body)
     }
 
     @Test

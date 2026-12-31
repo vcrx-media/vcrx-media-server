@@ -368,19 +368,30 @@ func (s *Server) cutStreams(sessions []string) int {
 }
 
 // CutExpiredDevices stops the open streams of devices whose token has expired:
-// the next request is refused anyway, and this ends a film already playing.
+// the next request is refused anyway, and this ends a film already playing. It
+// also cuts what a command (`vcrx user passwd`) ended without this server.
 // The server runs it every minute.
 func (s *Server) CutExpiredDevices(ctx context.Context) int {
 	// Lent tapes first, so a borrower's film ends with "Be kind, rewind."
 	// rather than the plain expired-invite message.
 	n := 0
+	playing := s.streams.sessions()
+	if s.HLS != nil {
+		playing = append(playing, s.HLS.Sessions()...)
+	}
+	for _, id := range playing {
+		if _, ended := s.Playback.Terminated(ctx, id); ended {
+			n += s.cutStreams([]string{id})
+		}
+	}
 	if s.Loans != nil {
 		due, err := s.Loans.SweepExpired(ctx)
 		if err != nil {
 			s.Log.Warn("end expired loans", "err", err)
 		} else if len(due) > 0 {
-			n = s.cutStreams(due)
-			s.Log.Info("expired loans' streams stopped", "sessions", len(due), "open_streams", n)
+			cut := s.cutStreams(due)
+			n += cut
+			s.Log.Info("expired loans' streams stopped", "sessions", len(due), "open_streams", cut)
 		}
 	}
 	open, err := s.Invites.EndExpired(ctx)
@@ -388,12 +399,29 @@ func (s *Server) CutExpiredDevices(ctx context.Context) int {
 		s.Log.Warn("end expired devices' streams", "err", err)
 		return n
 	}
-	if len(open) == 0 {
-		return n
+	if len(open) > 0 {
+		cut := s.cutStreams(open)
+		n += cut
+		s.Log.Info("expired devices' streams stopped", "sessions", len(open), "open_streams", cut)
 	}
-	cut := s.cutStreams(open)
-	s.Log.Info("expired devices' streams stopped", "sessions", len(open), "open_streams", cut)
-	return n + cut
+	return n + s.cutEndedSignIns(ctx)
+}
+
+// cutEndedSignIns stops what is still being sent to a sign-in that is gone
+// before its time, so ended on purpose. One that ran out by its age is left to
+// play to its end.
+func (s *Server) cutEndedSignIns(ctx context.Context) int {
+	n := 0
+	for key, expires := range s.streams.senders() {
+		sess, err := s.Auth.ByKey(ctx, key)
+		switch {
+		case err == nil:
+			s.streams.seen(sess)
+		case errors.Is(err, auth.ErrInvalidToken) && expires > time.Now().UnixMilli():
+			n += s.streams.cancelSignIn(key)
+		}
+	}
+	return n
 }
 
 // streamOnly keeps invited devices to streaming (milestone 9's no-copy line):

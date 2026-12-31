@@ -1,6 +1,8 @@
 package io.github.pete_builds.vcrx.net
 
 import java.io.IOException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.json.Json
 
 /** Every failure the UI distinguishes. Screens map these to their error states. */
@@ -33,6 +35,7 @@ fun httpError(status: Int, body: String?, json: Json): ApiException {
 }
 
 private fun defaultMessage(status: Int): String = when (status) {
+    in 300..399 -> "The server pointed to another address, which this app does not follow. Check the server's address."
     401 -> "Please sign in again."
     403 -> "You do not have access to this."
     404 -> "Not found on the server."
@@ -62,6 +65,16 @@ fun streamRefusal(status: Int, body: ByteArray?, json: Json): String {
 /** True for the server's 503 busy answer: it is converting as many streams as it allows. */
 fun isBusy(error: ApiException): Boolean = error is ApiException.Http && error.status == 503 && error.code == BUSY
 
+/**
+ * True when the server says that what was asked for is gone or no longer this viewer's,
+ * which it answers alike. Then a screen may not go on showing it, as it may when the
+ * server only failed to answer.
+ */
+val ApiException.gone: Boolean get() = this is ApiException.Http && (status == 404 || status == 403)
+
+/** Shown in place of a library that is [gone]. */
+const val LIBRARY_GONE = "This library is no longer available."
+
 /** The 401 code for a lent tape's device once the loan is over: "Be kind, rewind." */
 const val LOAN_ENDED = "loan_ended"
 
@@ -71,3 +84,14 @@ const val BUSY = "busy"
 /** Shown for [BUSY], on the app's own terms: nothing is wrong, the server is full. */
 const val BUSY_MESSAGE =
     "The server is converting as many streams as it allows right now. Try again in a minute, or stop playback on another screen."
+
+/**
+ * What a request that broke off throws. A cancelled one ends as cancelled instead:
+ * the cancel closes the call, and the failure that follows is not news to whoever
+ * has asked for something else since. Every catch of an IOException in the
+ * API client goes through here.
+ */
+internal suspend fun unreachable(cause: IOException): ApiException.Unreachable {
+    currentCoroutineContext().ensureActive()
+    return ApiException.Unreachable(cause)
+}

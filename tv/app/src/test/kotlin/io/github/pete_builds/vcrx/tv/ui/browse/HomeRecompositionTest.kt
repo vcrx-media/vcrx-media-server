@@ -109,6 +109,11 @@ class HomeRecompositionTest {
         countInBrowse({ HomeContent(rows, null, focus, { hero }, { false }, { null }, {}, {}) }) {
             assertEquals(5 to 0, fivePresses())
         }
+        // The same with the way in to the picks among them.
+        hero = tapes[0]
+        countInBrowse({ HomeContent(rows, null, focus, { hero }, { false }, { null }, {}, {}, picks = true) }) {
+            assertEquals(5 to 0, fivePresses())
+        }
     }
 
     @Test

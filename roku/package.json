@@ -1,0 +1,18 @@
+{
+  "name": "vcrx-roku",
+  "private": true,
+  "description": "Checks for the Roku app. Nothing here goes into the app itself.",
+  "scripts": {
+    "lint": "bash build.sh && bslint --project bsconfig.json",
+    "test": "bash test/run.sh",
+    "start-up": "python3 test/walk.py build/walk shot:connect"
+  },
+  "devDependencies": {
+    "@rokucommunity/bslint": "0.8.50",
+    "brighterscript": "0.73.10",
+    "brs-node": "2.7.3"
+  },
+  "overrides": {
+    "decode-uri-component": "0.5.1"
+  }
+}

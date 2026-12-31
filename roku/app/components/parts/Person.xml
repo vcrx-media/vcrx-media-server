@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- A profile in "Who's watching?": its picture, or its first letter on its colour. -->
+<component name="Person" extends="Group">
+    <interface>
+        <field id="itemContent" type="node" onChange="onContent" />
+        <field id="width" type="float" />
+        <field id="height" type="float" />
+        <field id="itemHasFocus" type="boolean" onChange="onFocus" />
+        <field id="gridHasFocus" type="boolean" onChange="onFocus" />
+    </interface>
+    <script type="text/brightscript" uri="pkg:/source/lib/look.brs" />
+    <script type="text/brightscript" uri="Person.brs" />
+    <children>
+        <Rectangle id="ground" translation="[20, 8]" width="200" height="200" />
+        <Label id="letter" translation="[20, 8]" width="200" height="200" horizAlign="center" vertAlign="center" />
+        <Poster id="picture" translation="[20, 8]" width="200" height="200" loadDisplayMode="scaleToZoom" />
+        <Poster id="ring" uri="pkg:/images/frame.9.png" translation="[12, 0]" width="216" height="216" visible="false" />
+        <Label id="name" translation="[0, 226]" width="240" horizAlign="center" />
+        <Label id="lock" translation="[0, 262]" width="240" horizAlign="center" color="0xA3A3A3FF" />
+    </children>
+</component>

@@ -45,6 +45,8 @@ type Playback struct {
 	Subtitles  []Track `json:"subtitles"`
 	// Skip is "intro" or "credits" while the TV offers to skip it.
 	Skip string `json:"skip"`
+	// JustThis is what the open command said, so that a move keeps it.
+	JustThis bool `json:"just_this"`
 }
 
 type Track struct {

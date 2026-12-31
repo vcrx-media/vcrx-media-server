@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<component name="ConnectScreen" extends="Screen">
+    <script type="text/brightscript" uri="dialogs.brs" />
+    <script type="text/brightscript" uri="ConnectScreen.brs" />
+    <children>
+        <Poster uri="pkg:/images/brand_wordmark.png" translation="[660, 250]" width="600" height="122" />
+        <Label id="title" text="Connect to your server" width="1920" translation="[0, 450]" horizAlign="center" />
+        <Label id="message" width="1200" translation="[360, 530]" horizAlign="center" wrap="true" color="0xA3A3A3FF" />
+        <ButtonRow id="buttons" translation="[790, 680]" />
+    </children>
+</component>

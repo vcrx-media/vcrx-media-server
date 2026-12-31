@@ -680,7 +680,7 @@ func TestExpiredDeviceStreamIsCut(t *testing.T) {
 	r.json(t, &s)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	f.srv.streams.add(s.SessionID, &cancel)
+	f.srv.streams.add(s.SessionID, &cancel, auth.Session{})
 	if n := f.srv.CutExpiredDevices(context.Background()); n != 0 {
 		t.Fatalf("cut %d streams before expiry", n)
 	}

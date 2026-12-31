@@ -81,6 +81,8 @@ docker buildx build --target check --build-context openapi=server/api --build-co
 
 ## Install on the TV with ADB
 
+This is for the first install. After that the app can update itself from your server: [APP-UPDATES.md](../docs/APP-UPDATES.md#update-an-app).
+
 ADB runs from any machine on the same LAN. On this NixOS box, `nix-shell -p android-tools` provides it.
 
 1. On the TV: Settings, System, About, then select **Android TV OS build** seven times to unlock Developer options.
@@ -134,6 +136,10 @@ Settings is the last entry in the left rail. Each page lists its rows with the c
 Subtitles during playback: the captions or menu key, or the Subtitles button in the controls, turns them on or off in one press; Subtitle track picks one. A choice made while watching sticks to that title, and to the rest of a show's episodes (a title's own choice outranks its show's). Changing the switch, mode or languages in Settings forgets those choices, so the setting always means what it says; Subtitles, Forget choices made while watching does it by hand.
 
 The settings for trailers and skip intro are stored already (`Preferences.trailers`, `Preferences.skipIntro`); their rows appear once `FeatureHooks.TRAILERS` and `FeatureHooks.SKIP_INTRO` are on.
+
+## What should we watch?
+
+The button on Home, below Continue Watching, opens it with focus on **Find something**, so one more press gives a few titles. The choices are below that button. Back leaves from anywhere on the page and lands on the button again; Back from a title's details lands on the pick it was opened from. The button is not there when the server is too old to have the feature. How titles are chosen: [RECOMMENDATIONS.md](../docs/RECOMMENDATIONS.md).
 
 ## Remote control
 
@@ -225,6 +231,7 @@ shared/src/               Kotlin this app and the phone app both compile (packag
   caps/                   the device probe, the MIME and profile to FFprobe name mapping, and the capabilities sent
   player/                 playback events, converted streams, skip markers, drawn-in subtitles
   music/                  the play queue, listens, and the rules of podcasts and books
+  picks/                  What should we watch?: the choices, the answer and what happens to it
   discovery/              finds servers on the local network (mDNS)
   dlna/                   DLNA client for Home network: SSDP, descriptions, Browse and DIDL-Lite, address rules
 ```

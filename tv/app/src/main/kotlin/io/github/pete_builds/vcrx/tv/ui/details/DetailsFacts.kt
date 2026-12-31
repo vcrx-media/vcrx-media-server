@@ -11,9 +11,6 @@ import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeParseException
 import java.util.Locale
 
-/** The Details section: [about] is on the page, [file] behind the Technical details button. */
-data class DetailFacts(val about: List<Fact> = emptyList(), val file: List<Fact> = emptyList())
-
 /** How a hero chip is drawn: plain text, text in a thin box, or a star score with its source. */
 enum class ChipStyle { Plain, Boxed, Score }
 
@@ -69,22 +66,23 @@ fun resumeBar(item: Item): ResumeBar? {
 }
 
 /**
- * The Details section, row for row as the web's: credits, release and ratings,
- * and apart from them each version's file, video, audio, subtitles and size.
+ * What the Technical details button opens, row for row as the web's: credits,
+ * release and ratings, most of which the top of the page says already, then
+ * each version's file, video, audio, subtitles and size.
  * Empty for a title with nothing to play (a show or season), as on the web.
  */
-fun webFacts(item: Item): DetailFacts {
-    if (item.versions.isEmpty()) return DetailFacts()
+fun webFacts(item: Item): List<Fact> {
+    if (item.versions.isEmpty()) return emptyList()
     val episode = item.kind == "episode"
-    val about = buildList {
+    return buildList {
         if (item.directors.isNotEmpty()) add(Fact("Directed by", item.directors.joinToString(", ")))
         if (item.writers.isNotEmpty()) add(Fact("Written by", item.writers.joinToString(", ")))
         if (item.studios.isNotEmpty()) add(Fact(if (episode) "Network" else "Studio", item.studios.joinToString(", ")))
         if (item.countries.isNotEmpty()) add(Fact("Country", item.countries.joinToString(", ")))
         releaseDate(item.premiereDate)?.let { add(Fact(if (episode) "Aired" else "Released", it)) }
         ratingLines(item).takeIf { it.isNotEmpty() }?.let { add(Fact("Ratings", it)) }
+        addAll(fileFacts(item))
     }
-    return DetailFacts(about, fileFacts(item))
 }
 
 /** One line per rating, with the votes behind it when known: "IMDb 9.0 · 1M votes". */

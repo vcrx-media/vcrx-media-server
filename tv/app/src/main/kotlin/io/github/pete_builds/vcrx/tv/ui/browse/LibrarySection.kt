@@ -20,10 +20,14 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.tv.material3.MaterialTheme
-import io.github.pete_builds.vcrx.tv.AppGraph
 import io.github.pete_builds.vcrx.net.ApiException
 import io.github.pete_builds.vcrx.net.Item
+import io.github.pete_builds.vcrx.net.LIBRARY_GONE
 import io.github.pete_builds.vcrx.net.Library
+import io.github.pete_builds.vcrx.net.PagedList
+import io.github.pete_builds.vcrx.net.ServerApi
+import io.github.pete_builds.vcrx.net.gone
+import io.github.pete_builds.vcrx.net.keeping
 import io.github.pete_builds.vcrx.tv.ui.components.EmptyView
 import io.github.pete_builds.vcrx.tv.ui.components.BrandButton
 import io.github.pete_builds.vcrx.tv.ui.components.Label
@@ -42,17 +46,16 @@ enum class SortField(val api: String, val label: String, val defaultOrder: Strin
     Year("year", "Year", "desc"),
 }
 
-class LibraryViewModel(private val graph: AppGraph, private val libraryId: Long) : ViewModel() {
+class LibraryViewModel(private val api: ServerApi, private val libraryId: Long) : ViewModel() {
     var sort by mutableStateOf(SortField.Title)
         private set
     var order by mutableStateOf(SortField.Title.defaultOrder)
         private set
     var items by mutableStateOf<List<Item>>(emptyList())
         private set
-    var total by mutableStateOf(0)
-        private set
     var state by mutableStateOf<LoadState<Unit>>(LoadState.Loading)
         private set
+    private var pages = pages()
     private var job: Job? = null
 
     init {
@@ -73,11 +76,11 @@ class LibraryViewModel(private val graph: AppGraph, private val libraryId: Long)
         job?.cancel()
         state = LoadState.Loading
         items = emptyList()
+        pages = pages()
         job = viewModelScope.launch {
             state = try {
-                val page = graph.api.libraryItems(libraryId, sort.api, order, PAGE, 0)
-                items = page.items
-                total = page.total
+                pages.loadMore()
+                items = pages.items
                 LoadState.Ready(Unit)
             } catch (e: ApiException) {
                 LoadState.Failed(e)
@@ -86,16 +89,24 @@ class LibraryViewModel(private val graph: AppGraph, private val libraryId: Long)
     }
 
     fun loadMore() {
-        if (job?.isActive == true || state !is LoadState.Ready || items.size >= total) return
+        if (job?.isActive == true || state !is LoadState.Ready || pages.complete) return
         job = viewModelScope.launch {
             try {
-                val page = graph.api.libraryItems(libraryId, sort.api, order, PAGE, items.size)
-                items = items + page.items
-                total = page.total
-            } catch (_: ApiException) {
-                // The next scroll retries; the items already shown stay usable.
+                pages.loadMore()
+                items = pages.items.keeping(items)
+            } catch (e: ApiException) {
+                if (e.gone) {
+                    items = emptyList()
+                    state = LoadState.Failed(Exception(LIBRARY_GONE, e))
+                }
+                // After any other failure the next scroll retries; the items already shown stay usable.
             }
         }
+    }
+
+    private fun pages(): PagedList<Item> {
+        val (by, direction) = sort.api to order
+        return PagedList({ it.id }) { offset -> api.libraryItems(libraryId, by, direction, PAGE, offset).let { it.items to it.total } }
     }
 
     private companion object {
@@ -111,7 +122,7 @@ private fun orderLabel(field: SortField, order: String): String = when (field) {
 /** The library's grid model, one per library, so sort and scroll survive a trip to Details. */
 @Composable
 fun libraryGridModel(library: Library): LibraryViewModel =
-    graphViewModel(key = librarySection(library.id)) { LibraryViewModel(it, library.id) }
+    graphViewModel(key = librarySection(library.id)) { LibraryViewModel(it.api, library.id) }
 
 @Composable
 fun LibrarySection(library: Library, focus: BrowseFocus) {
@@ -150,6 +161,7 @@ fun SortButtons(vm: LibraryViewModel) {
 @Composable
 fun LibraryGrid(vm: LibraryViewModel, focus: BrowseFocus) {
     val grid = rememberLazyGridState()
+    StartsOver(grid, focus)
     Column {
         LoadStateContent(vm.state, onRetry = vm::reload) {
             if (vm.items.isEmpty()) {

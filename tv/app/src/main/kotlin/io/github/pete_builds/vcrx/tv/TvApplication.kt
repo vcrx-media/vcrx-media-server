@@ -18,6 +18,7 @@ class TvApplication : Application(), SingletonImageLoader.Factory {
         graph = AppGraph(this)
         if (graph.tokens.token() != null) graph.playbackEvents.flushPending()
         LanHosts.watch(this)
+        graph.phoneRemote.start()
         graph.updateHomeScreen()
     }
 

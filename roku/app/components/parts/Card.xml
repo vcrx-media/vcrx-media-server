@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- A title's picture with its name under it, for RowList and MarkupGrid. -->
+<component name="Card" extends="Group">
+    <interface>
+        <field id="itemContent" type="node" onChange="onContent" />
+        <field id="width" type="float" onChange="onSize" />
+        <field id="height" type="float" onChange="onSize" />
+        <field id="itemHasFocus" type="boolean" onChange="onFocus" />
+        <field id="rowListHasFocus" type="boolean" onChange="onFocus" />
+        <field id="gridHasFocus" type="boolean" onChange="onFocus" />
+    </interface>
+    <script type="text/brightscript" uri="pkg:/source/lib/text.brs" />
+    <script type="text/brightscript" uri="pkg:/source/lib/look.brs" />
+    <script type="text/brightscript" uri="Card.brs" />
+    <children>
+        <Rectangle id="ground" color="0x1A1A1AFF" />
+        <Label id="missing" horizAlign="center" vertAlign="center" wrap="true" color="0xA3A3A3FF" />
+        <Poster id="art" loadDisplayMode="scaleToZoom" />
+        <Rectangle id="track" color="0x000000B3" height="8" />
+        <Rectangle id="seen" color="0x008F11FF" height="8" />
+        <Rectangle id="badge" color="0x000000CC" width="112" height="36" />
+        <Label id="badgeText" text="Watched" width="112" height="36" horizAlign="center" vertAlign="center" />
+        <Poster id="ring" uri="pkg:/images/frame.9.png" visible="false" />
+        <Label id="first" />
+        <Label id="second" color="0xA3A3A3FF" />
+    </children>
+</component>

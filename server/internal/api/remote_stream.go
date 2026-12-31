@@ -16,17 +16,15 @@ import (
 // Server-sent events for the phone remote: one long response per TV and per
 // controller, with ordinary POSTs the other way.
 
-// streamWriteTimeout is how long one event may take to leave. A reader that
-// has stopped reading is cut off after it and connects again.
-const streamWriteTimeout = 10 * time.Second
-
 type eventStream struct {
 	w  http.ResponseWriter
 	rc *http.ResponseController
+	// deadline is when an event sent now must have left.
+	deadline func() time.Time
 }
 
-func newEventStream(w http.ResponseWriter) *eventStream {
-	e := &eventStream{w: w, rc: http.NewResponseController(w)}
+func (s *Server) newEventStream(w http.ResponseWriter) *eventStream {
+	e := &eventStream{w: w, rc: http.NewResponseController(w), deadline: s.RemoteHub.WriteDeadline}
 	h := w.Header()
 	h.Set("Content-Type", "text/event-stream")
 	// no-transform and X-Accel-Buffering stop a proxy from compressing or
@@ -46,7 +44,7 @@ func (e *eventStream) send(event string, v any) error {
 	b.WriteString("event: " + event + "\ndata: ")
 	b.Write(data)
 	b.WriteString("\n\n")
-	_ = e.rc.SetWriteDeadline(time.Now().Add(streamWriteTimeout))
+	_ = e.rc.SetWriteDeadline(e.deadline())
 	if _, err := e.w.Write(b.Bytes()); err != nil {
 		return err
 	}
@@ -65,19 +63,23 @@ func (e *eventStream) ping() error {
 }
 
 // refreshStream checks an open stream's sign-in again, as every new request
-// would be, and reads its policy afresh. False ends the stream.
-func (s *Server) refreshStream(r *http.Request) (*reqInfo, bool) {
+// would be, and reads its policy afresh. An error ends the stream:
+// auth.ErrInvalidToken when the sign-in has ended.
+func (s *Server) refreshStream(r *http.Request) (*reqInfo, error) {
 	old := info(r)
 	tok, _ := sessionToken(r)
 	sess, err := s.Auth.Authenticate(r.Context(), tok, old.IP)
-	if err != nil || sess.Key != old.Session.Key {
-		return nil, false
+	if err != nil {
+		return nil, err
+	}
+	if sess.Key != old.Session.Key {
+		return nil, auth.ErrInvalidToken
 	}
 	pol, err := policy.Load(r.Context(), s.DB, sess.User.ID, sess.User.IsAdmin)
 	if err != nil {
-		return nil, false
+		return nil, err
 	}
-	return &reqInfo{IP: old.IP, Session: sess, Policy: pol, Authed: true}, true
+	return &reqInfo{IP: old.IP, Session: sess, Policy: pol, Authed: true}, nil
 }
 
 func streamRefused(w http.ResponseWriter) {
@@ -95,15 +97,15 @@ func (s *Server) remoteEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer s.RemoteHub.Unwatch(watch)
-	e := newEventStream(w)
+	e := s.newEventStream(w)
 	t := s.RemoteHub.Ticker()
 	defer t.Stop()
 	var sent []byte
 	for {
 		// Signed out while the stream was open, a controller learns nothing
 		// more: checked before every look, not only on the tick.
-		ri, ok := s.refreshStream(r)
-		if !ok {
+		ri, err := s.refreshStream(r)
+		if err != nil {
 			return
 		}
 		ps, err := s.remotesOf(r.Context(), ri.Session.Key)
@@ -159,7 +161,7 @@ func (s *Server) tvEvents(w http.ResponseWriter, r *http.Request) {
 		s.internal(w, r, err)
 		return
 	}
-	e := newEventStream(w)
+	e := s.newEventStream(w)
 	if err := e.send("hello", map[string]any{"connection": tv.Connection, "now": time.Now().UnixMilli(),
 		"report_every_ms": remote.ReportEvery.Milliseconds(), "phones": phones}); err != nil {
 		return
@@ -182,6 +184,11 @@ func (s *Server) tvEvents(w http.ResponseWriter, r *http.Request) {
 		case <-tv.Done():
 			return
 		case c := <-tv.Commands():
+			if !s.mayObey(r.Context(), ri.Session.Key, c) {
+				// Whoever waits for its answer need not wait on.
+				s.RemoteHub.Answered(ri.Session.Key, c.ID, remote.Answer{})
+				continue
+			}
 			if !s.RemoteHub.Due(tv, c) {
 				continue
 			}
@@ -193,7 +200,7 @@ func (s *Server) tvEvents(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		case <-t.C:
-			if _, ok := s.refreshStream(r); !ok || !s.RemoteHub.Fresh(tv) {
+			if _, err := s.refreshStream(r); err != nil || !s.RemoteHub.Fresh(tv) {
 				return
 			}
 			// A phone that signed out, expired or changed profile went

@@ -45,6 +45,10 @@ func (s *Server) notFoundOr(w http.ResponseWriter, r *http.Request, err error) {
 		writeError(w, http.StatusNotFound, "not_found", "Not found.")
 		return
 	}
+	if errors.Is(err, auth.ErrInvalidToken) { // the sign-in ended while this request ran
+		writeSignInAgain(w)
+		return
+	}
 	s.internal(w, r, err)
 }
 
@@ -290,7 +294,7 @@ func loginKeys(ip, username string) []string {
 	return []string{auth.IPKey(ip), auth.UserKey(username)}
 }
 
-// limiterLAN is IsLAN without Tailscale, for sign-in limits only. A tailnet
+// limiterLAN is IsLAN without Tailscale, for sign-in limits and Cast tickets. A tailnet
 // peer may be anywhere, so its failures count with the internet's. Admin and
 // webhook gating keep IsLAN, which admits Tailscale IPv6 (a unique local
 // address), so Pete keeps reaching admin over Tailscale.
@@ -305,6 +309,20 @@ func clip(s string, n int) string {
 	return s
 }
 
+// endSignIn ends a sign-in on purpose, and with it what that device plays and
+// its part in remote control.
+func (s *Server) endSignIn(ctx context.Context, session auth.SessionKey) error {
+	open, err := s.Auth.Logout(ctx, session)
+	if err != nil {
+		return err
+	}
+	s.cutStreams(open)
+	// And what the server had closed as quiet, but is still sending.
+	s.streams.cancelSignIn(session)
+	s.dropRemote(session)
+	return nil
+}
+
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 	if sess := info(r).Session; sess.TokenID != 0 {
 		// An invited device has no password to sign back in with: signing
@@ -314,11 +332,10 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if err := s.Auth.Logout(r.Context(), info(r).Session.ID); err != nil {
+	if err := s.endSignIn(r.Context(), info(r).Session.Key); err != nil {
 		s.internal(w, r, err)
 		return
 	}
-	s.dropRemote(info(r).Session.Key)
 	s.clearSessionCookie(w, r)
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -592,7 +609,7 @@ func (s *Server) startPlayback(w http.ResponseWriter, r *http.Request) {
 	}
 	ri := info(r)
 	sess := ri.Session
-	client := playback.Client{UserID: sess.User.ID, Username: sess.Name(), IsAdmin: sess.User.IsAdmin, AuthSessionID: sess.ID,
+	client := playback.Client{UserID: sess.User.ID, Username: sess.Name(), IsAdmin: sess.User.IsAdmin, SignIn: sess.Key,
 		DeviceID: sess.Device.ID, DeviceName: sess.Device.Name, DeviceModel: sess.Device.Model, Platform: sess.Device.Platform,
 		ClientName: sess.Device.Client, ClientVersion: sess.Device.ClientVersion, IP: ri.IP,
 		PrincipalKind: sess.Kind(), TokenID: sess.TokenID}

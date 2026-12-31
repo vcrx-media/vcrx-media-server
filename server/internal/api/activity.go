@@ -5,13 +5,17 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
+	"math"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/pete-builds/vcrx-media-server/server/internal/activity"
+	"github.com/pete-builds/vcrx-media-server/server/internal/auth"
 	"github.com/pete-builds/vcrx-media-server/server/internal/notify"
 	"github.com/pete-builds/vcrx-media-server/server/internal/remux"
 )
@@ -31,7 +35,7 @@ func (s *Server) sessionFile(w http.ResponseWriter, r *http.Request, session, na
 	if beforeStreamRegister != nil {
 		beforeStreamRegister(session)
 	}
-	s.streams.add(session, &cancel)
+	s.streams.add(session, &cancel, info(r).Session)
 	defer s.streams.remove(session, &cancel)
 	if s.terminatedSinceCheck(w, r, session) {
 		return
@@ -63,17 +67,33 @@ func (s *Server) terminatedSinceCheck(w http.ResponseWriter, r *http.Request, se
 // session from Activity also cuts off the bytes already flowing to the device.
 type streamRegistry struct {
 	mu   sync.Mutex
-	open map[string]map[*context.CancelFunc]bool
+	open map[string]map[*context.CancelFunc]sender
 	// converted is each session's one converted (fMP4) stream. Direct play
 	// may have several responses open at once (a browser's range requests);
 	// a converted stream holds a conversion slot, so a session gets one.
 	converted map[string]*context.CancelFunc
 }
 
+// sender is the sign-in an open response is sent to, and when that runs out as
+// far as is known. The playback's row cannot tell: one whose player reports
+// nothing for ten minutes is closed while its file may still be read.
+type sender struct {
+	key     auth.SessionKey
+	expires int64
+}
+
+func senderOf(by auth.Session) sender {
+	if by.TokenID != 0 {
+		// An invite's end cuts what it plays, whether revoked or run out.
+		by.ExpiresAt = math.MaxInt64
+	}
+	return sender{by.Key, by.ExpiresAt}
+}
+
 // addConverted registers a session's converted stream, stopping the one it
 // replaces, and reports whether there was one. A seek, a retry or a second
 // tab then never needs a second slot.
-func (g *streamRegistry) addConverted(session string, cancel *context.CancelFunc) bool {
+func (g *streamRegistry) addConverted(session string, cancel *context.CancelFunc, by auth.Session) bool {
 	g.mu.Lock()
 	if g.converted == nil {
 		g.converted = map[string]*context.CancelFunc{}
@@ -84,20 +104,20 @@ func (g *streamRegistry) addConverted(session string, cancel *context.CancelFunc
 	if prev != nil {
 		(*prev)()
 	}
-	g.add(session, cancel)
+	g.add(session, cancel, by)
 	return prev != nil
 }
 
-func (g *streamRegistry) add(session string, cancel *context.CancelFunc) {
+func (g *streamRegistry) add(session string, cancel *context.CancelFunc, by auth.Session) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.open == nil {
-		g.open = map[string]map[*context.CancelFunc]bool{}
+		g.open = map[string]map[*context.CancelFunc]sender{}
 	}
 	if g.open[session] == nil {
-		g.open[session] = map[*context.CancelFunc]bool{}
+		g.open[session] = map[*context.CancelFunc]sender{}
 	}
-	g.open[session][cancel] = true
+	g.open[session][cancel] = senderOf(by)
 }
 
 func (g *streamRegistry) remove(session string, cancel *context.CancelFunc) {
@@ -112,6 +132,60 @@ func (g *streamRegistry) remove(session string, cancel *context.CancelFunc) {
 	}
 }
 
+// sessions lists the playback sessions with an open response.
+func (g *streamRegistry) sessions() []string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return slices.Collect(maps.Keys(g.open))
+}
+
+// senders lists the sign-ins with an open response, and when each runs out as
+// far as is known.
+func (g *streamRegistry) senders() map[auth.SessionKey]int64 {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	out := map[auth.SessionKey]int64{}
+	for _, open := range g.open {
+		for _, to := range open {
+			if to.key != (auth.SessionKey{}) {
+				out[to.key] = max(out[to.key], to.expires)
+			}
+		}
+	}
+	return out
+}
+
+// seen notes when a sign-in that is still there runs out now.
+func (g *streamRegistry) seen(by auth.Session) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for _, open := range g.open {
+		for c, to := range open {
+			if to.key == by.Key {
+				open[c] = senderOf(by)
+			}
+		}
+	}
+}
+
+// cancelSignIn stops every open response to a sign-in and reports how many
+// there were.
+func (g *streamRegistry) cancelSignIn(key auth.SessionKey) int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	cut := map[*context.CancelFunc]bool{}
+	for _, open := range g.open {
+		for c, to := range open {
+			if to.key == key {
+				(*c)()
+				cut[c] = true
+				open[c] = sender{} // cut, and counted once
+			}
+		}
+	}
+	return len(cut)
+}
+
 // cancel stops every open response for a session and reports how many there were.
 func (g *streamRegistry) cancel(session string) int {
 	g.mu.Lock()
@@ -119,6 +193,7 @@ func (g *streamRegistry) cancel(session string) int {
 	n := 0
 	for c := range g.open[session] {
 		(*c)()
+		g.open[session][c] = sender{}
 		n++
 	}
 	return n
@@ -141,7 +216,7 @@ func (c ctxReader) Read(p []byte) (int, error) {
 func (c ctxReader) Seek(off int64, whence int) (int64, error) { return c.rs.Seek(off, whence) }
 
 func (s *Server) activityNow(w http.ResponseWriter, r *http.Request) {
-	out, err := s.Activity.NowPlaying(r.Context())
+	out, err := s.Activity.NowPlaying(r.Context(), s.casts.playing())
 	if err != nil {
 		s.internal(w, r, err)
 		return

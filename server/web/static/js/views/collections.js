@@ -11,7 +11,7 @@ export async function libraryCollectionsView({ match }) {
     h("div", { class: "toolbar" },
       h("h1", {}, `${lib ? lib.name : "Library"} collections`),
       h("span", { class: "count" }, `${data.collections.length}`),
-      h("a", { class: "btn btn-small", href: `#/library/${id}` }, "All titles")),
+      h("a", { class: "btn btn-small", href: `#/library/${id}?view=all` }, "All titles")),
     data.collections.length ? h("div", { class: "grid" }, data.collections.map(collectionCard))
       : h("div", { class: "empty" }, "No collections yet. Film series appear here once two or more of their films are in the library."));
   return { el, title: `${lib ? lib.name : "Library"} collections` };

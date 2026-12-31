@@ -7,12 +7,18 @@ import { extraActions, extrasSection } from "./extras.js";
 import { downloadedSubtitles } from "./subtitle-admin.js";
 import { dueDate, returnButton } from "./lend.js";
 import { applyWash } from "../wash.js";
+import { playOnTV } from "../remote.js";
 import { scroller } from "./home.js";
+import { playPath, justThis } from "./player.js";
 
 // The details page for a movie, show, season or episode.
 export async function itemView({ match, params }) {
   const id = Number(match[1]);
   const item = await api(`/items/${id}`);
+  // From a pick for several people: Play starts the episode picked for them all, or
+  // nothing when it is gone, never the next one by the caller's rules alone.
+  const picked = item.kind === "show" && Number(params.get("episode"));
+  if (picked) item.next_episode = await api(`/items/${picked}`).catch(() => null);
   const playable = item.kind === "movie" || item.kind === "episode";
   const isAdmin = !!(state.me && state.me.is_admin);
   const [children, history] = await Promise.all([
@@ -151,11 +157,7 @@ function actions(item) {
         h("option", { value: v.id }, versionLabel(v) || `Version ${i + 1}`)));
     }
     const playUrl = (start) => {
-      const q = new URLSearchParams();
-      if (versionSel) q.set("version", versionSel.value);
-      if (start !== undefined) q.set("start", String(start));
-      const qs = q.toString();
-      return `/play/${item.id}${qs ? "?" + qs : ""}`;
+      return playPath(item.id, { ...(versionSel ? { version: versionSel.value } : {}), ...(start !== undefined ? { start } : {}) });
     };
     if (w.position_ms > 0 && !w.played) {
       row.append(
@@ -165,13 +167,22 @@ function actions(item) {
       row.append(h("button", { class: "btn btn-primary btn-large", type: "button", onclick: () => go(playUrl(0)) }, icon("play"), "Play"));
     }
     if (versionSel) row.append(versionSel);
+    if (state.me && state.me.remote) {
+      const send = h("button", { class: "btn btn-glass btn-icon", type: "button", title: "Play on TV" }, icon("tv"), h("span", { class: "sr-only" }, "Play on TV"));
+      send.addEventListener("click", async () => {
+        send.disabled = true;
+        await playOnTV(item, justThis());
+        send.disabled = false;
+      });
+      row.append(send);
+    }
     if (item.loan) row.append(loanNote(item));
     if (isAdmin && item.kind === "movie" && !item.loan) {
       row.append(h("a", { class: "btn btn-glass", href: `#/lend/${item.id}` }, icon("tape"), "Lend this tape"));
     }
   } else if (item.next_episode) {
     const n = item.next_episode;
-    row.append(h("button", { class: "btn btn-primary btn-large", type: "button", onclick: () => go(`/play/${n.id}`) }, icon("play"),
+    row.append(h("button", { class: "btn btn-primary btn-large", type: "button", onclick: () => go(playPath(n.id)) }, icon("play"),
       `${n.watch && n.watch.position_ms > 0 ? "Resume" : "Play"} ${episodeCode(n)}`));
   }
   row.append(...extraActions(item));
@@ -269,8 +280,9 @@ function ratingLines(item) {
     .map(([k, name]) => [`${name} ${r[k].toFixed(1)}`, votes(v[k])].filter(Boolean).join(" · ")).join("\n");
 }
 
-// techFacts is the Details section: who made the title and how it is rated, on
-// the page, then each file's own facts behind a button, closed to begin with.
+// techFacts is the small Technical details button at the foot of the page and
+// what it opens: who made the title and how it is rated, most of which the top
+// of the page says already, then each file's own facts. Closed to begin with.
 function techFacts(item) {
   const versions = item.versions || [];
   if (!versions.length) return null;
@@ -292,16 +304,15 @@ function techFacts(item) {
     if (v.subtitle_tracks.length) files.push([prefix + "Subtitles", v.subtitle_tracks.map(trackName).join("\n")]);
     files.push([prefix + "Size", [size(v.size), bitrate(v.bitrate), v.container].filter(Boolean).join(" · ")]);
   });
-  const list = (facts, attrs) => h("dl", { class: "facts", ...attrs },
-    facts.flatMap(([k, v]) => [h("dt", {}, k), h("dd", { style: { whiteSpace: "pre-line" } }, v)]));
-  const panel = list(files, { id: "file-facts", hidden: true });
-  const toggle = h("button", { class: "btn btn-glass file-facts-toggle", type: "button", "aria-expanded": "false", "aria-controls": "file-facts" },
+  const panel = h("dl", { class: "facts", id: "file-facts", hidden: true },
+    [...rows, ...files].flatMap(([k, v]) => [h("dt", {}, k), h("dd", { style: { whiteSpace: "pre-line" } }, v)]));
+  const toggle = h("button", { class: "btn btn-glass btn-small file-facts-toggle", type: "button", "aria-expanded": "false", "aria-controls": "file-facts" },
     "Technical details");
   toggle.addEventListener("click", () => {
     panel.hidden = !panel.hidden;
     toggle.setAttribute("aria-expanded", String(!panel.hidden));
   });
-  return h("section", { class: "section" }, h("h2", {}, "Details"), rows.length ? list(rows) : null, toggle, panel);
+  return h("section", { class: "section" }, toggle, panel);
 }
 
 // relatedRow is a movie's or a show's "Related" row. The page does not wait
@@ -389,7 +400,7 @@ function episodeCard(ep) {
   const where = w.played ? "Watched" : w.position_ms > 0 && w.duration_ms ? `${clock(Math.max(0, w.duration_ms - w.position_ms))} left` : runtime(ep.runtime_ms);
   const link = h("a", { class: "card landscape ep-link", href: `#/item/${ep.id}` }, cardArt(ep, { landscape: true }),
     h("div", { class: "title" }, name), h("div", { class: "sub" }, [code, where].filter(Boolean).join(" · ")));
-  const play = h("button", { class: "ep-play", type: "button", "aria-label": `Play ${code} ${ep.title}`.trim(), onclick: () => go(`/play/${ep.id}`) },
+  const play = h("button", { class: "ep-play", type: "button", "aria-label": `Play ${code} ${ep.title}`.trim(), onclick: () => go(playPath(ep.id)) },
     h("span", {}, icon("play")));
   return h("div", { class: "ep-card" + (w.played ? " watched" : "") }, link, play);
 }

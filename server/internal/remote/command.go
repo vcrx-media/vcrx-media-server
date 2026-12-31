@@ -11,7 +11,7 @@ import (
 // State.Can, and the server refuses the rest, so a new command never reaches
 // an app that does not know it.
 const (
-	Open     = "open"     // item_id, position_ms: start a title
+	Open     = "open"     // item_id, position_ms, just_this: start a title
 	Play     = "play"     // resume
 	Pause    = "pause"    //
 	Stop     = "stop"     //
@@ -77,30 +77,36 @@ const (
 // (server time, Unix milliseconds); the TV sees the same command with an ID of
 // the server's own.
 type Command struct {
-	ID         string  `json:"id"`
-	Type       string  `json:"type"`
-	ExpiresAt  int64   `json:"expires_at"`
-	PlaybackID string  `json:"playback_id,omitempty"`
-	ItemID     int64   `json:"item_id,omitempty"`
-	PositionMs *int64  `json:"position_ms,omitempty"`
-	OffsetMs   int64   `json:"offset_ms,omitempty"`
-	TrackID    *string `json:"track_id,omitempty"`
-	Key        string  `json:"key,omitempty"`
-	Text       string  `json:"text,omitempty"`
-	Level      *int    `json:"level,omitempty"`
-	Muted      *bool   `json:"muted,omitempty"`
+	ID         string `json:"id"`
+	Type       string `json:"type"`
+	ExpiresAt  int64  `json:"expires_at"`
+	PlaybackID string `json:"playback_id,omitempty"`
+	ItemID     int64  `json:"item_id,omitempty"`
+	PositionMs *int64 `json:"position_ms,omitempty"`
+	// JustThis: nothing starts by itself before or after the title, because it was
+	// picked for more people than the TV's profile.
+	JustThis bool    `json:"just_this,omitempty"`
+	OffsetMs int64   `json:"offset_ms,omitempty"`
+	TrackID  *string `json:"track_id,omitempty"`
+	Key      string  `json:"key,omitempty"`
+	Text     string  `json:"text,omitempty"`
+	Level    *int    `json:"level,omitempty"`
+	Muted    *bool   `json:"muted,omitempty"`
+	// Pairing is what it was sent through, for the server only: a command that
+	// waited is dropped when its pairing has ended meanwhile.
+	Pairing int64 `json:"-"`
 }
 
 // only is the command with nothing in it but what its type uses, so that what
 // Validate checked is all that is kept and sent.
 func (c Command) only() Command {
-	out := Command{ID: c.ID, Type: c.Type, ExpiresAt: c.ExpiresAt}
+	out := Command{ID: c.ID, Type: c.Type, ExpiresAt: c.ExpiresAt, Pairing: c.Pairing}
 	if OnPlayback(c.Type) {
 		out.PlaybackID = c.PlaybackID
 	}
 	switch c.Type {
 	case Open:
-		out.ItemID, out.PositionMs = c.ItemID, c.PositionMs
+		out.ItemID, out.PositionMs, out.JustThis = c.ItemID, c.PositionMs, c.JustThis
 	case Seek:
 		out.PositionMs = c.PositionMs
 	case SeekBy:

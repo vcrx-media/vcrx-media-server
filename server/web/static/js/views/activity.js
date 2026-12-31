@@ -154,7 +154,7 @@ async function historyTab(body, params) {
     h("td", {}, who(x, () => historyTab(body, params))),
     h("td", {}, x.item_id ? h("a", { href: `#/item/${x.item_id}` }, x.item_title || "") : x.item_title || ""),
     h("td", {}, x.device_name || x.client || ""),
-    h("td", {}, x.terminated_message ? h("span", { title: x.terminated_message }, "stopped by admin")
+    h("td", {}, x.terminated_message ? h("span", { title: x.terminated_message }, "stopped")
       : h("span", { class: `decision ${x.decision}`, title: x.decision_reason }, x.decision.replace(/_/g, " "))),
     h("td", { class: "num" }, hours(x.played_ms)),
     h("td", { class: "num" }, x.progress != null ? `${Math.round(x.progress * 100)}%` : ""),

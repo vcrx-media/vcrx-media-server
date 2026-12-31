@@ -18,6 +18,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -26,11 +27,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
+import io.github.pete_builds.vcrx.net.AudiobookQueue
 import io.github.pete_builds.vcrx.tv.graph
 import io.github.pete_builds.vcrx.tv.music.AudiobookPlayer
+import io.github.pete_builds.vcrx.tv.music.AudiobookState
 import io.github.pete_builds.vcrx.net.audiobookCoverUrl
 import io.github.pete_builds.vcrx.tv.ui.components.AppIcons
 import io.github.pete_builds.vcrx.tv.ui.components.BrandButton
+import io.github.pete_builds.vcrx.tv.ui.components.BrandIconButton
 import io.github.pete_builds.vcrx.tv.ui.components.EmptyView
 import io.github.pete_builds.vcrx.tv.ui.music.MusicIcons
 import io.github.pete_builds.vcrx.tv.ui.music.SquareArt
@@ -50,16 +54,22 @@ fun AudiobookPlayingScreen() {
     val graph = context.graph
     val player = remember { AudiobookPlayer.get(graph, context) }
     val s by player.state.collectAsState()
-    val playPause = remember { FocusRequester() }
     val book = s.book
 
     if (book == null) {
         EmptyView(s.message ?: "No book is playing", "Choose a book to play.")
         return
     }
+    AudiobookPlayingContent(s, book, if (book.hasCover) graph.api.audiobookCoverUrl(book.bookId, 640) else null) { it(player) }
+}
+
+/** The page itself, apart from the player, so a test can measure it. [press] hands a button's action the player. */
+@Composable
+internal fun AudiobookPlayingContent(s: AudiobookState, book: AudiobookQueue, cover: String?, press: (AudiobookPlayer.() -> Unit) -> Unit) {
+    val playPause = remember { FocusRequester() }
     val chapter = book.chapters.getOrNull(s.chapter)
     Row(Modifier.fillMaxSize().padding(start = 48.dp, top = 40.dp, end = 32.dp, bottom = 32.dp), horizontalArrangement = Arrangement.spacedBy(40.dp)) {
-        SquareArt(if (book.hasCover) graph.api.audiobookCoverUrl(book.bookId, 640) else null, book.title, Modifier.width(320.dp))
+        SquareArt(cover, book.title, Modifier.width(320.dp))
         Column(Modifier.width(560.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(s.chapterTitle ?: book.title, style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(book.title, style = MaterialTheme.typography.titleMedium, color = Gray, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -80,22 +90,22 @@ fun AudiobookPlayingScreen() {
                 color = Gray,
             )
             s.message?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Accent, maxLines = 2) }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                BrandButton("Chapter", onClick = player::previousChapter, icon = MusicIcons.Previous)
-                BrandButton("15 s", onClick = { player.skip(-15.0) }, icon = AppIcons.Rewind)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                BrandIconButton(MusicIcons.Previous, "Previous chapter", onClick = { press { previousChapter() } })
+                BrandButton("15 s", onClick = { press { skip(-15.0) } }, icon = AppIcons.Rewind)
                 BrandButton(
                     if (s.playing) "Pause" else "Play",
-                    onClick = player::toggle,
+                    onClick = { press { toggle() } },
                     primary = true,
                     icon = if (s.playing) AppIcons.Pause else Icons.Filled.PlayArrow,
                     modifier = Modifier.focusRequester(playPause),
                 )
-                BrandButton("30 s", onClick = { player.skip(30.0) }, icon = AppIcons.Forward)
-                BrandButton("Chapter", onClick = player::nextChapter, icon = MusicIcons.Next, enabled = s.chapter + 1 < book.chapters.size)
+                BrandButton("30 s", onClick = { press { skip(30.0) } }, icon = AppIcons.Forward)
+                BrandIconButton(MusicIcons.Next, "Next chapter", onClick = { press { nextChapter() } }, enabled = s.chapter + 1 < book.chapters.size)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                BrandButton("Speed ${speedLabel(s.speed)}", onClick = player::cycleSpeed, primary = s.speed != 1f)
-                BrandButton("Stop", onClick = player::stop)
+                BrandButton("Speed ${speedLabel(s.speed)}", onClick = { press { cycleSpeed() } }, primary = s.speed != 1f)
+                BrandButton("Stop", onClick = { press { stop() } })
             }
         }
     }

@@ -1051,11 +1051,16 @@ private fun EpisodeRow(e: PodcastEpisode, withShow: Boolean = false, date: (Long
 @Composable
 fun PodcastNowPlaying(s: MusicState, player: MusicPlayer) {
     val e = s.episode ?: return
-    val api = LocalContext.current.graph.api
+    PodcastPlayingContent(s, e, LocalContext.current.graph.api.episodeArtworkUrl(e.id)) { it(player) }
+}
+
+/** The page itself, apart from the player, so a test can measure it. [press] hands a button's action the player. */
+@Composable
+internal fun PodcastPlayingContent(s: MusicState, e: PodcastEpisode, artwork: String?, press: (MusicPlayer.() -> Unit) -> Unit) {
     val playPause = remember { FocusRequester() }
     Column(Modifier.fillMaxSize().padding(start = 48.dp, top = 40.dp, end = 48.dp, bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(40.dp)) {
-            SquareArt(api.episodeArtworkUrl(e.id), e.podcastTitle, Modifier.width(300.dp))
+            SquareArt(artwork, e.podcastTitle, Modifier.width(300.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Label(e.podcastTitle, color = Accent)
                 Text(e.title, style = MaterialTheme.typography.headlineSmall, maxLines = 3, overflow = TextOverflow.Ellipsis)
@@ -1074,17 +1079,17 @@ fun PodcastNowPlaying(s: MusicState, player: MusicPlayer) {
         }
         s.message?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Accent, maxLines = 2) }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            BrandButton("15 s", onClick = { player.seekBy(-PodcastPlayback.SKIP_BACK_MS) }, icon = AppIcons.Rewind)
+            BrandButton("15 s", onClick = { press { seekBy(-PodcastPlayback.SKIP_BACK_MS) } }, icon = AppIcons.Rewind)
             BrandButton(
                 if (s.playing) "Pause" else "Play",
-                onClick = player::toggle,
+                onClick = { press { toggle() } },
                 primary = true,
                 icon = if (s.playing) AppIcons.Pause else Icons.Filled.PlayArrow,
                 modifier = Modifier.focusRequester(playPause),
             )
-            BrandButton("30 s", onClick = { player.seekBy(PodcastPlayback.SKIP_FORWARD_MS) }, icon = AppIcons.Forward)
-            BrandButton("Speed ${PodcastPlayback.speedLabel(s.speed)}", onClick = player::cycleSpeed)
-            BrandButton("Stop", onClick = player::stop)
+            BrandButton("30 s", onClick = { press { seekBy(PodcastPlayback.SKIP_FORWARD_MS) } }, icon = AppIcons.Forward)
+            BrandButton("Speed ${PodcastPlayback.speedLabel(s.speed)}", onClick = { press { cycleSpeed() } })
+            BrandButton("Stop", onClick = { press { stop() } })
         }
     }
     LaunchedEffect(e.id) { runCatching { playPause.requestFocus() } }

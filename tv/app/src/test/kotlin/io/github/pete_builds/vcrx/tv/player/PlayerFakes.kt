@@ -7,20 +7,25 @@ import io.github.pete_builds.vcrx.net.ApiJson
 import io.github.pete_builds.vcrx.net.Item
 import io.github.pete_builds.vcrx.net.PlaybackSession
 import io.github.pete_builds.vcrx.player.SkipAction
+import java.util.UUID
 
 /** A film on screen that writes down what it is told, for tests of what controls one. */
 class FakeRemote(override var phase: Phase = Phase.Playing) : PlaybackRemote {
     val calls = mutableListOf<String>()
 
-    override val itemId = 7L
+    override var itemId = 7L
     override val friend: Friend? = null
     override val title = "The Long Road"
+    override var sessionId: String? = "s1"
     override var isPlaying by mutableStateOf(true)
-    override val buffering = false
+    override var buffering = false
+    override var ready = true
+    override var paused = false
+    override val playbackId = UUID.randomUUID().toString()
     override var positionMs = 0L
     override val durationMs = 600_000L
     override var skipAction: SkipAction? = null
-    override val nextEpisode: Item? = null
+    override var nextEpisode: Item? = null
     override val subtitlesOn = false
 
     override fun play() { calls += "play" }
@@ -30,7 +35,8 @@ class FakeRemote(override var phase: Phase = Phase.Playing) : PlaybackRemote {
     override fun skip(deltaMs: Long) { calls += "skip $deltaMs" }
     override fun skipMarker(action: SkipAction) { calls += "marker ${action.label}" }
     override fun playNextEpisode() { calls += "next" }
-    override fun trackOptions(kind: TrackKind): List<TrackOption> = emptyList()
+    val options = mutableMapOf<TrackKind, List<TrackOption>>()
+    override fun trackOptions(kind: TrackKind): List<TrackOption> = options[kind].orEmpty()
     override fun toggleSubtitles() { calls += "subtitles" }
     override fun stop() { calls += "stop" }
 }

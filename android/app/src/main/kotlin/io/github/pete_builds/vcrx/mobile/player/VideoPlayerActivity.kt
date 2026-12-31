@@ -41,11 +41,13 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -73,11 +75,14 @@ import io.github.pete_builds.vcrx.mobile.R
 import io.github.pete_builds.vcrx.dlna.DlnaMediaSourceFactory
 import io.github.pete_builds.vcrx.dlna.DlnaUri
 import io.github.pete_builds.vcrx.mobile.graph
+import io.github.pete_builds.vcrx.mobile.ui.PlayOnTv
+import io.github.pete_builds.vcrx.mobile.ui.SendToTv
+import io.github.pete_builds.vcrx.mobile.ui.say
 import io.github.pete_builds.vcrx.net.ApiException
+import io.github.pete_builds.vcrx.net.Item
 import io.github.pete_builds.vcrx.net.PlaybackEvent
 import io.github.pete_builds.vcrx.net.PlaybackRequest
 import io.github.pete_builds.vcrx.net.PlaybackSession
-import io.github.pete_builds.vcrx.net.SubtitleAnswer
 import io.github.pete_builds.vcrx.net.SubtitleSource
 import io.github.pete_builds.vcrx.net.Track
 import io.github.pete_builds.vcrx.player.BurnSwitch
@@ -93,9 +98,9 @@ import io.github.pete_builds.vcrx.mobile.ui.formatTime
 import io.github.pete_builds.vcrx.player.PlaybackReporter
 import io.github.pete_builds.vcrx.player.SeekSteps
 import io.github.pete_builds.vcrx.player.SkipAction
-import io.github.pete_builds.vcrx.player.SkipMarkers
 import io.github.pete_builds.vcrx.player.StreamKinds
 import io.github.pete_builds.vcrx.player.StreamTimeline
+import io.github.pete_builds.vcrx.remote.RemoteController
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -123,6 +128,12 @@ class VideoPlayerActivity : ComponentActivity() {
     /** Changes of the picture subtitle drawn in by the server, for the title on screen. */
     private var burn: BurnSwitch<PlaybackSession>? = null
 
+    /** Not the controls': they are taken away while a TV is still starting, and the film here must then stop all the same. */
+    private val sendToTv by lazy { SendToTv(RemoteController(app.api), lifecycleScope) { say(applicationContext, it) } }
+
+    /** Set while a title is moving here from a TV. */
+    private var handOver: HandOver? = null
+
     /** The text track to show (null: none) once a session without a drawn subtitle arrives. */
     private var textAfterSwitch: SubtitleSource? = null
     private var reporter: PlaybackReporter? = null
@@ -145,8 +156,9 @@ class VideoPlayerActivity : ComponentActivity() {
     private var skip by mutableStateOf<SkipAction?>(null)
     private var label by mutableStateOf<String?>(null)
     private var cue by mutableStateOf<String?>(null)
-    private var cues: List<Cue> = emptyList()
-    private var subtitleChoice by mutableStateOf<SubtitleSource?>(null)
+    private val subtitles by lazy {
+        TextSubtitles(lifecycleScope, ask = { app.api.subtitle(it) }) { toast("Those subtitles could not be loaded.") }
+    }
     private var pickingSubtitles by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -172,8 +184,16 @@ class VideoPlayerActivity : ComponentActivity() {
         mode = intent.getStringExtra(EXTRA_MODE) ?: MODE_ITEM
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, mode != MODE_DLNA).build()
         player.addListener(listener)
+        handOver = intent.getStringExtra(EXTRA_TV_PLAYBACK)?.let { app.moveFromTv.phoneOpens(intent.getLongExtra(EXTRA_TV, 0), it) }
         title = intent.getStringExtra(EXTRA_TITLE).orEmpty()
         setContent { VcrxTheme { Screen() } }
+        // An error ends the film without a word from the player when its stream never opened.
+        lifecycleScope.launch {
+            snapshotFlow { error }.collect {
+                updatePipParams()
+                if (it != null) handOver?.left()
+            }
+        }
         start()
     }
 
@@ -188,6 +208,7 @@ class VideoPlayerActivity : ComponentActivity() {
                         intent.getLongExtra(EXTRA_ITEM, 0),
                         intent.getLongExtra(EXTRA_VERSION, 0).takeIf { it > 0 },
                         intent.getBooleanExtra(EXTRA_FROM_START, false),
+                        intent.getLongExtra(EXTRA_POSITION, -1).takeIf { it >= 0 },
                     )
                 }
             } catch (e: ApiException) {
@@ -217,14 +238,14 @@ class VideoPlayerActivity : ComponentActivity() {
         }
     }
 
-    private suspend fun startItem(itemId: Long, versionId: Long?, fromStart: Boolean) {
+    private suspend fun startItem(itemId: Long, versionId: Long?, fromStart: Boolean, atMs: Long?) {
         // A downloaded copy wins: it starts at once and costs no bandwidth.
         val key = versionId?.let { DownloadKeys.version(it) }
         if (key != null && PhonePlaybackPolicy.source(app.downloads.isDownloaded(key), app.online.value) == PlaySource.Local) {
             return startDownload(key, fromStart)
         }
         val s = app.api.startPlayback(
-            PlaybackRequest(itemId = itemId, versionId = versionId, startPositionMs = if (fromStart) 0 else null, capabilities = app.capabilities),
+            PlaybackRequest(itemId = itemId, versionId = versionId, startPositionMs = if (fromStart) 0 else atMs, capabilities = app.capabilities),
         )
         if (!StreamKinds.isPlayable(s)) {
             error = "This server sent a stream this app cannot play."
@@ -233,18 +254,17 @@ class VideoPlayerActivity : ComponentActivity() {
         burn = burnSwitch(itemId)
         // Set before anything is asked: the title starts playing, and a pick made meanwhile reads this.
         player.playWhenReady = true
-        val kept = present(s, PhonePlaybackPolicy.startMs(fromStart, s.resumePositionMs, s.version.durationMs))
-        // A default or forced subtitle in the viewer's language starts on, as on the TV,
-        // unless another session took this one's place.
-        if (kept) s.webVttSubtitles.firstOrNull { it.isForced }?.let { chooseSubtitle(it) }
+        PhonePlaybackPolicy.openWithSubtitle(s.webVttSubtitles, choose = subtitles::choose) {
+            present(s, atMs ?: PhonePlaybackPolicy.startMs(fromStart, s.resumePositionMs, s.version.durationMs))
+        }
     }
 
     /**
      * Puts [s] on screen at [startAt]. Whether it plays is the player's own value
-     * when the stream is set, so Play or Pause tapped meanwhile counts. False when
-     * another session replaced it while its stream was asked for.
+     * when the stream is set, so Play or Pause tapped meanwhile counts. Nothing
+     * happens when another session replaced it while its stream was asked for.
      */
-    private suspend fun present(s: PlaybackSession, startAt: Long): Boolean {
+    private suspend fun present(s: PlaybackSession, startAt: Long) {
         session = s
         label = StreamKinds.label(s)
         val converted = StreamKinds.isConverted(s)
@@ -259,17 +279,16 @@ class VideoPlayerActivity : ComponentActivity() {
             } catch (e: ApiException) {
                 // The failure of a load that was replaced says nothing about what took over.
                 if (timeline === t && t.isCurrent(seek)) throw e
-                return timeline === t
+                return
             }
             // A seek or another session made while this was asked for has taken over.
-            if (timeline !== t || !t.land(seek, answer.startMs)) return timeline === t
+            if (timeline !== t || !t.land(seek, answer.startMs)) return
             pendingMs = null
-            setStream(answer.url, 0, player.playWhenReady)
+            setStream(answer.url, 0)
         } else {
             pendingMs = null
-            setStream(s.stream.url, startAt, player.playWhenReady)
+            setStream(s.stream.url, startAt)
         }
-        return true
     }
 
     private fun burnSwitch(itemId: Long) = BurnSwitch<PlaybackSession>(
@@ -327,7 +346,7 @@ class VideoPlayerActivity : ComponentActivity() {
         player.stop()
         player.clearMediaItems()
         val text = textAfterSwitch?.let { picked -> next.webVttSubtitles.firstOrNull { it.trackId == picked.trackId } }
-        chooseSubtitle(if (next.burnedSubtitleId == null) text else null)
+        subtitles.choose(if (next.burnedSubtitleId == null) text else null)
         lifecycleScope.launch {
             try {
                 present(next, at)
@@ -356,25 +375,16 @@ class VideoPlayerActivity : ComponentActivity() {
      * to playing without it, and returns true; anything else is shown.
      */
     private fun streamFailed(message: String, stopped: Boolean = false): Boolean {
-        if (stopped) burn?.close()
-        if (burn?.failed() == true) {
-            player.stop()
-            toast(PICTURE_SUBTITLES_REFUSED)
-            return true
-        }
-        // A pick still waiting must not bring a failed playback back.
-        burn?.close()
-        error = message
-        return false
+        val covered = player.streamGone(burn, stopped)
+        if (covered) toast(PICTURE_SUBTITLES_REFUSED) else error = message
+        return covered
     }
 
     private fun toast(message: String) = Toast.makeText(this, message, Toast.LENGTH_LONG).show()
 
-    private fun setStream(path: String, startMs: Long, play: Boolean = true) {
+    private fun setStream(path: String, startMs: Long) {
         val url = app.api.absoluteUrl(path) ?: throw ApiException.BadResponse("No server is configured.")
-        player.setMediaItem(MediaItem.fromUri(url), startMs)
-        player.prepare()
-        player.playWhenReady = play
+        player.show(url, startMs)
     }
 
     private suspend fun startDownload(key: String, fromStart: Boolean = false) {
@@ -450,9 +460,8 @@ class VideoPlayerActivity : ComponentActivity() {
         positionMs = pos()
         durationMs = dur() ?: 0
         playing = player.isPlaying
-        cue = if (cues.isEmpty()) null else WebVtt.at(cues, positionMs)
-        val s = session
-        skip = if (s == null) null else SkipMarkers.actionAt(s.markers, positionMs, durationMs, hasNext = false, mode = s.skipMarkers)
+        cue = subtitles.at(positionMs)
+        skip = PhonePlaybackPolicy.skipAt(session, positionMs, durationMs, failed = error != null)
         skip?.let { a -> if (a.auto && autoSkipped.add(a.kind)) seekTo(a.targetMs) }
     }
 
@@ -495,7 +504,7 @@ class VideoPlayerActivity : ComponentActivity() {
             // With a subtitle drawn in, the text track waits for the session without it.
             if (drawn) return
         }
-        chooseSubtitle(source)
+        subtitles.choose(source)
     }
 
     /** Asks for the picture track [trackId] to be drawn in. */
@@ -507,39 +516,20 @@ class VideoPlayerActivity : ComponentActivity() {
         switch.pick(trackId)
     }
 
-    private fun chooseSubtitle(source: SubtitleSource?) {
-        subtitleChoice = source
-        cues = emptyList()
-        source ?: return
-        lifecycleScope.launch {
-            val started = System.currentTimeMillis()
-            while (isActive && subtitleChoice == source) {
-                val answer = try {
-                    app.api.subtitle(source.url)
-                } catch (e: ApiException) {
-                    error = "Subtitles: ${e.message}"
-                    return@launch
-                }
-                when (answer) {
-                    is SubtitleAnswer.Ready -> {
-                        cues = WebVtt.parse(String(answer.bytes, Charsets.UTF_8))
-                        return@launch
-                    }
-                    is SubtitleAnswer.Preparing -> {
-                        if (System.currentTimeMillis() - started > SUBTITLE_GIVE_UP_MS) return@launch
-                        delay((answer.retryAfterSeconds ?: 5).coerceIn(2, 15) * 1000L)
-                    }
-                }
-            }
-        }
-    }
-
     private val listener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             playing = isPlaying
+            if (isPlaying) {
+                handOver?.plays()
+                // An activity made again from this intent has no TV left to stop.
+                intent.removeExtra(EXTRA_TV_PLAYBACK)
+            }
             if (isPlaying) reporter?.onPlaying(pos(), dur()) else if (!player.playWhenReady) reporter?.onPaused(pos(), dur())
             if (!isPlaying && mode == MODE_DOWNLOAD) recordOffline(ended = false)
-            updatePipParams()
+        }
+
+        override fun onEvents(player: Player, events: Player.Events) {
+            if (events.containsAny(Player.EVENT_PLAY_WHEN_READY_CHANGED, Player.EVENT_PLAYBACK_STATE_CHANGED)) updatePipParams()
         }
 
         override fun onPlaybackStateChanged(state: Int) {
@@ -566,6 +556,11 @@ class VideoPlayerActivity : ComponentActivity() {
         }
     }
 
+    override fun finish() {
+        handOver?.left()
+        super.finish()
+    }
+
     private fun recordOffline(ended: Boolean) {
         val key = offlineKey ?: return
         val meta = app.downloads.find(key)?.meta ?: return
@@ -583,9 +578,11 @@ class VideoPlayerActivity : ComponentActivity() {
         )
     }
 
+    private fun mayEnterPip(): Boolean = PhonePlaybackPolicy.enterPip(player, failed = error != null)
+
     private fun pipParams(): PictureInPictureParams = PictureInPictureParams.Builder()
         .setAspectRatio(Rational(16, 9))
-        .apply { if (Build.VERSION.SDK_INT >= 31) setAutoEnterEnabled(PhonePlaybackPolicy.enterPip(player.isPlaying, isVideo = true)) }
+        .apply { if (Build.VERSION.SDK_INT >= 31) setAutoEnterEnabled(mayEnterPip()) }
         .build()
 
     private fun updatePipParams() {
@@ -593,7 +590,7 @@ class VideoPlayerActivity : ComponentActivity() {
     }
 
     private fun enterPip() {
-        if (PhonePlaybackPolicy.enterPip(player.isPlaying, isVideo = true)) runCatching { enterPictureInPictureMode(pipParams()) }
+        if (mayEnterPip()) runCatching { enterPictureInPictureMode(pipParams()) }
     }
 
     override fun onUserLeaveHint() {
@@ -613,6 +610,7 @@ class VideoPlayerActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        handOver?.left() // Android closed it
         ticker?.cancel()
         if (mode == MODE_DOWNLOAD) {
             recordOffline(ended = false)
@@ -686,11 +684,17 @@ class VideoPlayerActivity : ComponentActivity() {
             Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { finish() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Color.White) }
                 Column(Modifier.weight(1f)) {
-                    Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1)
+                    Text(title, color = Color.White, style = MaterialTheme.typography.titleMedium, maxLines = 1)
                     label?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Brand.Muted) }
                 }
                 if (session?.webVttSubtitles?.isNotEmpty() == true || pictureTracks().isNotEmpty()) {
                     IconButton(onClick = { pickingSubtitles = true }) { Icon(painterResource(R.drawable.ic_subtitles), "Subtitles", tint = Color.White) }
+                }
+                val me by app.me.collectAsState()
+                if (mode == MODE_ITEM && session != null && me?.remote == true) {
+                    PlayOnTv(sendToTv, intent.getLongExtra(EXTRA_ITEM, 0), intent.getBooleanExtra(EXTRA_ALONE, false), positionMs = ::pos, onPlaying = ::finish) { press ->
+                        IconButton(onClick = { press?.invoke() }, enabled = press != null) { Icon(painterResource(R.drawable.ic_tv), "Play on TV", tint = Color.White) }
+                    }
                 }
                 IconButton(onClick = { enterPip() }) { Icon(painterResource(R.drawable.ic_pip), "Picture in picture", tint = Color.White) }
             }
@@ -740,7 +744,7 @@ class VideoPlayerActivity : ComponentActivity() {
         val options = session?.webVttSubtitles.orEmpty()
         val drawn = burn?.selected
         // While a drawn-in subtitle is leaving, the list marks what will replace it.
-        val text = if (drawn == null && burn?.shown != null) textAfterSwitch else subtitleChoice
+        val text = if (drawn == null && burn?.shown != null) textAfterSwitch else subtitles.choice
         AlertDialog(
             onDismissRequest = { pickingSubtitles = false },
             title = { Text("Subtitles") },
@@ -767,6 +771,10 @@ class VideoPlayerActivity : ComponentActivity() {
         private const val EXTRA_VERSION = "version_id"
         private const val EXTRA_FROM_START = "from_start"
         private const val EXTRA_TITLE = "title"
+        private const val EXTRA_POSITION = "position_ms"
+        private const val EXTRA_TV = "tv"
+        private const val EXTRA_TV_PLAYBACK = "tv_playback"
+        private const val EXTRA_ALONE = "alone"
         private const val EXTRA_CHANNEL = "channel_id"
         private const val EXTRA_KEY = "download_key"
         private const val EXTRA_URL = "dlna_url"
@@ -776,17 +784,32 @@ class VideoPlayerActivity : ComponentActivity() {
         private const val MODE_LIVE = "live"
         private const val MODE_DLNA = "dlna"
         private const val TICK_MS = 500L
-        private const val SUBTITLE_GIVE_UP_MS = 20 * 60 * 1000L
         private const val PICTURE_SUBTITLES_REFUSED = "Those subtitles could not be turned on."
 
-        fun playItem(context: Context, itemId: Long, versionId: Long?, fromStart: Boolean, title: String) {
+        /** Here nothing ever starts by itself after a title. [alone] is for a TV it goes on to: see [SendToTv.send]. */
+        fun playItem(context: Context, itemId: Long, versionId: Long?, fromStart: Boolean, title: String, alone: Boolean) {
             context.startActivity(
                 Intent(context, VideoPlayerActivity::class.java)
                     .putExtra(EXTRA_MODE, MODE_ITEM)
                     .putExtra(EXTRA_ITEM, itemId)
                     .putExtra(EXTRA_VERSION, versionId ?: 0L)
                     .putExtra(EXTRA_FROM_START, fromStart)
+                    .putExtra(EXTRA_ALONE, alone)
                     .putExtra(EXTRA_TITLE, title),
+            )
+        }
+
+        /** Carries on here what a TV plays, from [positionMs]; the TV stops once it plays here. */
+        fun playFromTv(context: Context, item: Item, positionMs: Long, tv: Long, playbackId: String, alone: Boolean) {
+            context.startActivity(
+                Intent(context, VideoPlayerActivity::class.java)
+                    .putExtra(EXTRA_MODE, MODE_ITEM)
+                    .putExtra(EXTRA_ITEM, item.id)
+                    .putExtra(EXTRA_TITLE, item.title)
+                    .putExtra(EXTRA_POSITION, positionMs)
+                    .putExtra(EXTRA_TV, tv)
+                    .putExtra(EXTRA_TV_PLAYBACK, playbackId)
+                    .putExtra(EXTRA_ALONE, alone),
             )
         }
 

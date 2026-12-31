@@ -15,6 +15,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
@@ -23,6 +24,7 @@ import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import io.github.pete_builds.vcrx.net.ApiException
@@ -36,7 +38,11 @@ import io.github.pete_builds.vcrx.tv.music.AudioKey
 import io.github.pete_builds.vcrx.tv.music.AudiobookPlayer
 import io.github.pete_builds.vcrx.tv.music.DarkScreen
 import io.github.pete_builds.vcrx.tv.music.MusicPlayer
+import io.github.pete_builds.vcrx.tv.remote.RemoteWant
+import io.github.pete_builds.vcrx.tv.remote.TvRemote
 import io.github.pete_builds.vcrx.tv.ui.browse.BrowseScreen
+import io.github.pete_builds.vcrx.tv.ui.components.LocalDarkScreen
+import io.github.pete_builds.vcrx.tv.ui.components.darkScreenHears
 import io.github.pete_builds.vcrx.tv.ui.connect.ConnectScreen
 import io.github.pete_builds.vcrx.tv.ui.connect.LoginScreen
 import io.github.pete_builds.vcrx.tv.ui.connect.NearbyDevicesGate
@@ -53,6 +59,7 @@ import io.github.pete_builds.vcrx.tv.ui.music.LocalMusicNav
 import io.github.pete_builds.vcrx.tv.ui.music.MusicNav
 import io.github.pete_builds.vcrx.tv.ui.music.musicScreens
 import io.github.pete_builds.vcrx.tv.ui.pair.PairScreen
+import io.github.pete_builds.vcrx.tv.ui.picks.PicksScreen
 import io.github.pete_builds.vcrx.tv.ui.profiles.ProfilePickerScreen
 import io.github.pete_builds.vcrx.tv.ui.rewind.RewindScreen
 import kotlinx.coroutines.flow.collectLatest
@@ -68,7 +75,7 @@ import io.github.pete_builds.vcrx.tv.ui.theme.BrandTheme
 class MainActivity : ComponentActivity() {
     private lateinit var splash: ColdStartSplash
 
-    /** Black over the page while audio plays and the remote rests. */
+    /** Black over the page and its dialogs while audio plays and the remote rests. */
     private val darkScreen = DarkScreen()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -86,8 +93,8 @@ class MainActivity : ComponentActivity() {
         }
         setContent {
             BrandTheme {
-                NearbyDevicesGate { App(start) }
-                DarkScreenView(darkScreen)
+                CompositionLocalProvider(LocalDarkScreen provides darkScreen) { NearbyDevicesGate { App(start) } }
+                DarkScreenView(darkScreen, ::dispatchKeyEvent)
                 splash.Cover(painterResource(R.drawable.brand_wordmark), stringResource(R.string.app_name), Accent)
             }
         }
@@ -172,6 +179,7 @@ class MainActivity : ComponentActivity() {
             // The latest press wins: one still waiting for the server is given up.
             graph.cardInbox.ready.filterNotNull().collectLatest { graph.cardInbox.take()?.let { press -> open(press, nav, actions) } }
         }
+        PhoneRemoteReaches(nav)
         KeepScreenOnWhileMusicPlays()
         val musicNav = remember(nav) { MusicNav(nav) }
         val bookNav = remember(nav) { AudiobookNav(nav) }
@@ -182,7 +190,9 @@ class MainActivity : ComponentActivity() {
                 composable<BrowseRoute> { BrowseScreen() }
                 composable<DetailsRoute> { entry ->
                     val route = entry.toRoute<DetailsRoute>()
-                    DetailsScreen(route.itemId, route.fromContinue)
+                    CompositionLocalProvider(LocalAppActions provides if (route.alone) actions.alone() else actions) {
+                        DetailsScreen(route.itemId, route.fromContinue, route.episodeId.takeIf { it >= 0 })
+                    }
                 }
                 composable<CollectionRoute> { entry ->
                     val route = entry.toRoute<CollectionRoute>()
@@ -193,6 +203,7 @@ class MainActivity : ComponentActivity() {
                     FriendScreen(route.peerId, route.itemId, route.peerName)
                 }
                 composable<GuideRoute> { entry -> GuideScreen(entry.toRoute<GuideRoute>().channelId) }
+                composable<PicksRoute> { PicksScreen() }
                 composable<ProfilesRoute> { ProfilePickerScreen() }
                 composable<PairRoute> { PairScreen() }
                 composable<SettingsRoute> { entry -> SettingsScreen(entry.toRoute<SettingsRoute>().page) }
@@ -216,6 +227,24 @@ class MainActivity : ComponentActivity() {
             graph.updateHomeScreen()
             MusicPlayer.stopIfRunning()
             AudiobookPlayer.stopIfRunning()
+        }
+    }
+}
+
+/** Tells the phone remote whether Browse is open, and takes the app back to it when a phone asks. */
+@Composable
+internal fun PhoneRemoteReaches(nav: NavHostController, remote: TvRemote = LocalContext.current.graph.phoneRemote) {
+    val somebodyIsThere by rememberUpdatedState(darkScreenHears())
+    val entry by nav.currentBackStackEntryAsState()
+    LaunchedEffect(entry) { remote.inside = entry != null && runCatching { nav.getBackStackEntry<BrowseRoute>() }.isSuccess }
+    DisposableEffect(nav) { onDispose { remote.inside = false } }
+    LaunchedEffect(nav) {
+        remote.want.filterNotNull().collect {
+            // What the phone asked for would open under the black.
+            somebodyIsThere()
+            nav.popBackStack(BrowseRoute, false)
+            // Browse has turned to its section by now (BrowseViewModel). The search page takes the words itself.
+            if (it == RemoteWant.Home) remote.want.value = null
         }
     }
 }

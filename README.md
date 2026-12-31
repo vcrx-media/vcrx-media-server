@@ -119,6 +119,8 @@ Adding users, backups, updates, building from source and the optional services (
 | [Phone remote](docs/REMOTE-CONTROL.md) | Controlling a TV from a phone or browser: pairing, who may control what, and the protocol |
 | [TV app](tv/README.md) | Building, installing and using the Google TV app |
 | [Android app](android/README.md) | Building and sideloading the phone and tablet app, downloads, Android Auto |
+| [Roku app](roku/README.md) | A first version for Roku: building, sideloading, what it does and what is not tested yet |
+| [Google Cast](docs/CAST.md) | How a Cast device is let in, what Google requires, and what is not built yet |
 | [Updates](docs/APP-UPDATES.md) | New releases, and app updates with or without the internet |
 | [Development](docs/DEVELOPMENT.md) | Building and testing the server and the web app |
 

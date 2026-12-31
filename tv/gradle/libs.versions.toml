@@ -17,6 +17,9 @@ androidx-annotation = "1.11.0"
 junit = "4.13.2"
 # Tests only: RequestContractTest reads server/api/openapi.yaml.
 snakeyaml = "2.7"
+# Tests only: ButtonRoomTest lays out real screens. The second is the Android it runs on, as Robolectric 4.18.1 names it.
+robolectric = "4.18.1"
+robolectric-android = "15-robolectric-14663667-2-i7"
 
 [libraries]
 compose-bom = { module = "androidx.compose:compose-bom", version.ref = "compose-bom" }
@@ -44,6 +47,8 @@ checker-qual = { module = "org.checkerframework:checker-qual", version.ref = "ch
 androidx-annotation = { module = "androidx.annotation:annotation", version.ref = "androidx-annotation" }
 junit = { module = "junit:junit", version.ref = "junit" }
 snakeyaml = { module = "org.yaml:snakeyaml", version.ref = "snakeyaml" }
+robolectric = { module = "org.robolectric:robolectric", version.ref = "robolectric" }
+robolectric-android = { module = "org.robolectric:android-all-instrumented", version.ref = "robolectric-android" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

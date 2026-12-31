@@ -8,9 +8,9 @@ object BeforeMovie {
     /**
      * Only a playback that starts from the beginning asks: resuming, and a
      * trailer or extra played on its own, go straight to the player. The server
-     * answers with nothing for anything but a movie.
+     * answers with nothing for anything but a movie. One that plays [alone] has none.
      */
-    fun asks(start: StartRequest, extraId: Long?): Boolean = start == StartRequest.Beginning && extraId == null
+    fun asks(start: StartRequest, extraId: Long?, alone: Boolean = false): Boolean = start == StartRequest.Beginning && extraId == null && !alone
 
     /** The line at the top while [clip] plays. */
     fun label(clip: BeforeClip): String = if (clip.kind == "trailer") "Trailer  ·  ${clip.title}" else "Your movie is next"

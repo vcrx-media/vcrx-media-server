@@ -10,6 +10,8 @@ exactly VCRX Green #008F11 (brand/colors.json), and renders:
                        the in-app wordmark and mark, and the brand colours
                        (copy them to tv/app/src/main/res/)
   server/web/static/img/  the web app's icons, favicon and wordmark
+  roku/app/images/     the Roku app's channel icons, splash, wordmark and the shapes
+                       its buttons and focus rings stretch (9-patch)
   brand/generated/     a wordmark on a black field for the README
 
 Run from the repo root after changing the kit:
@@ -92,6 +94,36 @@ def write(text, *parts):
         f.write(text)
 
 
+def nine_patch(size, radius, fill=None, line=None, width=0):
+    """A rounded shape Roku stretches from its middle: one black pixel per side of the
+    1px border marks the part that stretches. Drawn at 4x and scaled down, for smooth corners."""
+    big = Image.new("RGBA", (size * 4, size * 4), (0, 0, 0, 0))
+    ImageDraw.Draw(big).rounded_rectangle((0, 0, size * 4 - 1, size * 4 - 1), radius=radius * 4, fill=fill, outline=line, width=width * 4)
+    out = Image.new("RGBA", (size + 2, size + 2), (0, 0, 0, 0))
+    out.paste(big.resize((size, size), Image.LANCZOS), (1, 1))
+    for i in range(radius + 1, size + 1 - radius):
+        for at in ((i, 0), (0, i), (i, size + 1), (size + 1, i)):
+            out.putpixel(at, BLACK + (255,))
+    return out
+
+
+def roku(word):
+    """Roku asks for exact sizes: channel icons 540x405 and 290x218, splash screens the size of the picture."""
+    out = ("..", "roku", "app", "images")
+    for name, w, h, share in (("icon_fhd", 540, 405, 0.74), ("icon_hd", 290, 218, 0.74), ("splash_fhd", 1920, 1080, 0.36), ("splash_hd", 1280, 720, 0.36)):
+        canvas = Image.new("RGBA", (w, h), BLACK + (255,))
+        save(centered(canvas, fit(word, w * share, h * 0.5)).convert("RGB"), *out, name + ".png")
+    save(fit(word, 600, 600), *out, "brand_wordmark.png")
+    white, green, tint = (255, 255, 255, 255), GREEN + (255,), (0x00, 0x2B, 0x05, 255)
+    save(nine_patch(48, 14, fill=white), *out, "button.9.png")
+    save(nine_patch(48, 14, line=green, width=4), *out, "ring.9.png")
+    save(nine_patch(48, 6, line=green, width=5), *out, "frame.9.png")
+    save(nine_patch(48, 14, fill=tint, line=green, width=4), *out, "focus.9.png")
+    knob = Image.new("RGBA", (144, 144), (0, 0, 0, 0))
+    ImageDraw.Draw(knob).ellipse((0, 0, 143, 143), fill=green)
+    save(knob.resize((36, 36), Image.LANCZOS), *out, "knob.png")
+
+
 def main():
     v = clean(os.path.join(ROOT, "logos", "VCRX-standalone-V-split-1160.png"))
     word = clean(os.path.join(ROOT, "logos", "VCRX-primary-wordmark-original.png"))
@@ -165,6 +197,8 @@ def main():
     # The wordmark in the top bar, sign-in and picker (shown up to 220px wide),
     # at three times that for sharp phone screens.
     save(fit(word, 660, 660), *web, "wordmark.png")
+
+    roku(word)
 
     readme = Image.new("RGBA", (1400, 400), BLACK + (255,))
     save(centered(readme, fit(word, 1100, 240)).convert("RGB"), "generated", "vcrx-wordmark-on-black.png")

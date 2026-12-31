@@ -297,6 +297,9 @@ func TestCodesWorkOnceAndExpire(t *testing.T) {
 		t.Fatal(err)
 	}
 	b, _ := codes.New(TVIdentity{Session: tvB, UserID: 2})
+	if tv, err := codes.Look(a); err != nil || tv.Session != tvA {
+		t.Errorf("looking at a code: %+v %v", tv, err)
+	}
 	if tv, err := codes.Use(" " + a[:4] + "-" + a[4:] + " "); err != nil || tv.Session != tvA {
 		t.Errorf("typed with a dash: %+v %v", tv, err)
 	}
@@ -445,11 +448,11 @@ func TestHubPassesOnOnlyWhatTheTypeUses(t *testing.T) {
 	pos, level, muted, track := int64(5), 7, true, "t1"
 	stuffed := func(id, kind string) Command {
 		x := c.cmd(id, kind, "p1")
-		x.ItemID, x.PositionMs, x.OffsetMs, x.TrackID, x.Key, x.Text, x.Level, x.Muted = 3, &pos, 9, &track, "up", strings.Repeat("x", 1<<20), &level, &muted
+		x.ItemID, x.PositionMs, x.OffsetMs, x.TrackID, x.Key, x.Text, x.Level, x.Muted, x.JustThis = 3, &pos, 9, &track, "up", strings.Repeat("x", 1<<20), &level, &muted, true
 		return x
 	}
 	for kind, uses := range map[string]string{
-		Open: "item_id position_ms", Play: "playback_id", Pause: "playback_id", Stop: "playback_id", Next: "playback_id", Skip: "playback_id",
+		Open: "item_id just_this position_ms", Play: "playback_id", Pause: "playback_id", Stop: "playback_id", Next: "playback_id", Skip: "playback_id",
 		Seek: "playback_id position_ms", SeekBy: "offset_ms playback_id", Audio: "playback_id track_id", Subtitle: "playback_id track_id",
 		Key: "key", Text: "text", Volume: "level muted",
 	} {

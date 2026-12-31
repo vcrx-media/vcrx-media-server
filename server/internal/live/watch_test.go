@@ -32,11 +32,35 @@ func testStream(t *testing.T) (ffmpeg, url string) {
 		t.Fatalf("make the test stream: %v %s", err, b)
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/live.ts" {
+		switch r.URL.Path {
+		case "/live.ts":
+			// Like a channel, it does not end while somebody listens.
+			b, err := os.ReadFile(ts)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			// All of it at once, then again and again at twice its speed.
+			flush, part := http.NewResponseController(w), len(b)
+			for {
+				for rest := b; len(rest) > 0; rest = rest[min(part, len(rest)):] {
+					if _, err := w.Write(rest[:min(part, len(rest))]); err != nil {
+						return
+					}
+					_ = flush.Flush()
+					select {
+					case <-r.Context().Done():
+						return
+					case <-time.After(100 * time.Millisecond):
+					}
+				}
+				part = len(b)/100 + 1
+			}
+		case "/ends.ts":
+			http.ServeFile(w, r, ts)
+		default:
 			http.NotFound(w, r)
-			return
 		}
-		http.ServeFile(w, r, ts)
 	}))
 	t.Cleanup(srv.Close)
 	return ff, srv.URL + "/live.ts"
@@ -105,13 +129,13 @@ func TestFollowWritesOneFragmentedMP4(t *testing.T) {
 	s := newStreams(t, ff)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	run, err := s.Watch(ctx, WatchRequest{Channel: 7, Source: 1, URL: url, Playlist: "/config/a.m3u"})
+	run, err := s.Watch(ctx, WatchRequest{Channel: 7, Source: 1, URL: strings.Replace(url, "live.ts", "ends.ts", 1), Playlist: "/config/a.m3u"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
 	flushes := 0
-	// The test stream is a file, so the pull ends after it; Follow ends with it.
+	// This stream ends, so the pull does too; Follow ends with it.
 	err = s.Follow(ctx, 7, run, "", &out, func() { flushes++ }, func() bool { return true })
 	if !errors.Is(err, ErrNoStream) {
 		t.Fatalf("Follow ended with %v, want ErrNoStream when the pull ended", err)
@@ -126,8 +150,9 @@ func TestFollowWritesOneFragmentedMP4(t *testing.T) {
 		t.Fatal(err)
 	}
 	out.Reset()
-	if err := s.Follow(ctx, 8, run, "", &out, func() {}, func() bool { return false }); !errors.Is(err, ErrNoStream) {
-		t.Errorf("revoked: %v", err)
+	asked := 0
+	if err := s.Follow(ctx, 8, run, "", &out, func() {}, func() bool { asked++; return false }); !errors.Is(err, ErrNoStream) || asked != 1 {
+		t.Errorf("revoked: %v, permission asked %d times, want once", err, asked)
 	}
 }
 
@@ -324,9 +349,7 @@ func TestSmallIsAPullOfItsOwn(t *testing.T) {
 	if pl, err := s.Playlist(ctx, 7, small, "tv"); err != nil || !strings.Contains(string(pl), "seg") {
 		t.Fatalf("small playlist: %v %.200s", err, pl)
 	}
-	// Registration, not Running: the full pull copies the 20 s test file
-	// faster than real time, so its ffmpeg may already have ended while the
-	// small one was converting (a CI flake on 12-13 and 12-21).
+	// Registration, not Running: it says which of the two went.
 	if err := s.Leave(7, small, "tv"); err != nil {
 		t.Errorf("leaving the small pull: %v", err)
 	}

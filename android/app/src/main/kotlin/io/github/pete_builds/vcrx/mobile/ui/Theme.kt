@@ -3,6 +3,7 @@ package io.github.pete_builds.vcrx.mobile.ui
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -13,7 +14,9 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -89,26 +92,29 @@ fun BrandButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    maxLines: Int = Int.MAX_VALUE,
+    small: Boolean = false,
     leading: (@Composable RowScope.() -> Unit)? = null,
 ) {
     OutlinedButton(
         onClick = onClick,
-        modifier = modifier,
+        // The library makes a button at least 40 dp high; only a limit from outside beats that. In sp, so larger text fits.
+        modifier = if (small) modifier.heightIn(max = with(LocalDensity.current) { 32.sp.toDp() }) else modifier,
         enabled = enabled,
         border = BorderStroke(1.dp, if (enabled) Brand.Green else Brand.SurfaceHigh),
         colors = ButtonDefaults.outlinedButtonColors(containerColor = Brand.Tint, contentColor = Color.White),
-        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
+        contentPadding = if (small) PaddingValues(horizontal = 12.dp, vertical = 4.dp) else PaddingValues(horizontal = 18.dp, vertical = 10.dp),
     ) {
         leading?.invoke(this)
-        Text(text, style = MaterialTheme.typography.labelLarge)
+        Text(text, maxLines = maxLines, overflow = TextOverflow.Ellipsis, style = if (small) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge)
     }
 }
 
 /** A quieter action: no fill, white text. */
 @Composable
-fun QuietButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
+fun QuietButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, maxLines: Int = Int.MAX_VALUE) {
     TextButton(onClick = onClick, modifier = modifier, enabled = enabled, colors = ButtonDefaults.textButtonColors(contentColor = Color.White)) {
-        Text(text, style = MaterialTheme.typography.labelLarge)
+        Text(text, maxLines = maxLines, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
     }
 }
 

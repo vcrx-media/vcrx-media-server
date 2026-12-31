@@ -8,6 +8,7 @@ import { homeView } from "./views/home.js";
 import { libraryView } from "./views/library.js";
 import { libraryCollectionsView, collectionView } from "./views/collections.js";
 import { rowView } from "./views/rows.js";
+import { picksView } from "./views/picks.js";
 import { itemView } from "./views/item.js";
 import { searchView } from "./views/search.js";
 import { playerView } from "./views/player.js";
@@ -26,7 +27,9 @@ import { pickerView, drawProfileButton } from "./views/profiles.js";
 import { pairView, inviteView } from "./views/devices.js";
 import { lendView, rewindView } from "./views/lend.js";
 import { peerItemView } from "./views/peer.js";
+import { remoteView, remotePairView } from "./views/remote.js";
 import { liveView, livePlayerView } from "./views/live.js";
+import { guideView } from "./views/guide.js";
 
 // rewind is set once a lent tape's loan is over: {title, message}.
 export const state = { me: null, server: null, libraries: [], rewind: null };
@@ -37,13 +40,14 @@ const routes = [
   [/^\/library\/(\d+)\/collections$/, () => libraryCollectionsView],
   [/^\/collection\/(\d+)$/, () => collectionView],
   [/^\/row\/([^/]+)$/, () => rowView],
+  [/^\/picks$/, () => picksView],
   [/^\/item\/(\d+)$/, () => itemView],
   [/^\/search$/, () => searchView],
   [/^\/play\/(\d+)$/, () => playerView],
   [/^\/peer\/(\d+)\/item\/(\d+)$/, () => peerItemView],
   [/^\/peer\/(\d+)\/play\/(\d+)$/, () => playerView],
   [/^\/activity(?:\/(now|history|stats|users|loans))?$/, () => activityView],
-  [/^\/settings(?:\/(account|home|libraries|users|devices|friends|newsletter|dlna|discovery|iptv|markers))?$/, () => settingsView],
+  [/^\/settings(?:\/(account|home|libraries|users|devices|friends|newsletter|dlna|discovery|iptv|markers|updates))?$/, () => settingsView],
   [/^\/login$/, () => loginView],
   [/^\/setup$/, () => setupView],
   [/^\/music\/(\d+)$/, () => musicLibraryView],
@@ -62,7 +66,10 @@ const routes = [
   [/^\/invite\/([A-Za-z2-7-]{16,64})$/, () => inviteView],
   [/^\/lend\/(\d+)$/, () => lendView],
   [/^\/rewind$/, () => rewindView],
+  [/^\/remote$/, () => remoteView],
+  [/^\/remote\/pair\/([A-Za-z-]{1,16})$/, () => remotePairView],
   [/^\/live$/, () => liveView],
+  [/^\/live\/guide$/, () => guideView],
   [/^\/live\/(\d+)$/, () => livePlayerView],
 ];
 
@@ -228,6 +235,7 @@ function drawTabs() {
   if (state.me && state.me.live_tv) rest.push(h("a", { class: "sheet-link", href: "#/live" }, icon("tv"), "IPTV"));
   if (state.me && state.me.podcasts) rest.push(h("a", { class: "sheet-link", href: "#/podcasts" }, icon("podcast"), "Podcasts"));
   if (state.me && state.me.live_music_archive) rest.push(h("a", { class: "sheet-link", href: "#/lma" }, icon("music"), "Live Music Archive"));
+  if (state.me && state.me.remote) rest.push(h("a", { class: "sheet-link", href: "#/remote" }, icon("remote"), "Phone remote"));
   if (state.me && state.me.is_admin) rest.push(h("a", { class: "sheet-link", href: "#/activity" }, icon("activity"), "Activity"));
   rest.push(h("a", { class: "sheet-link", href: "#/settings" }, icon("settings"), "Settings"));
   document.querySelector("#more-sheet nav").replaceChildren(...rest);

@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -40,6 +41,7 @@ import io.github.pete_builds.vcrx.tv.ui.LocalAppActions
 import io.github.pete_builds.vcrx.tv.ui.browse.BrowseFocus
 import io.github.pete_builds.vcrx.tv.ui.browse.HERO_ART_ALIGNMENT
 import io.github.pete_builds.vcrx.tv.ui.browse.HERO_HEIGHT
+import io.github.pete_builds.vcrx.tv.ui.browse.StartsOver
 import io.github.pete_builds.vcrx.tv.ui.browse.itemFocus
 import io.github.pete_builds.vcrx.tv.ui.components.Artwork
 import io.github.pete_builds.vcrx.tv.ui.components.CardShape
@@ -82,8 +84,11 @@ fun FriendsRow(
             Label("Nothing from friends' servers right now.", Modifier.padding(start = 24.dp), style = MaterialTheme.typography.labelMedium, color = Gray)
         } else {
             CompositionLocalProvider(LocalBringIntoViewSpec provides rowScroll) {
+                val state = rememberLazyListState()
+                if (firstRow) StartsOver(state, focus)
                 LazyRow(
                     modifier = Modifier.focusRestorer(),
+                    state = state,
                     contentPadding = PaddingValues(horizontal = 24.dp),
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {

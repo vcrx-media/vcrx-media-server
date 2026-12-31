@@ -81,9 +81,11 @@ import io.github.pete_builds.vcrx.tv.AppGraph
 import io.github.pete_builds.vcrx.tv.graph
 import io.github.pete_builds.vcrx.details.Fact
 import io.github.pete_builds.vcrx.net.ApiException
+import io.github.pete_builds.vcrx.net.keeping
 import io.github.pete_builds.vcrx.net.relatedItems
 import io.github.pete_builds.vcrx.net.Item
 import io.github.pete_builds.vcrx.net.Version
+import io.github.pete_builds.vcrx.picks.itemWithPick
 import io.github.pete_builds.vcrx.tv.settings.ResumeMode
 import io.github.pete_builds.vcrx.tv.ui.LocalAppActions
 import io.github.pete_builds.vcrx.tv.ui.components.BrandButton
@@ -104,7 +106,7 @@ import io.github.pete_builds.vcrx.tv.ui.theme.White
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-class DetailsViewModel(private val graph: AppGraph, private val itemId: Long) : ViewModel() {
+class DetailsViewModel(private val graph: AppGraph, private val itemId: Long, private val episodeId: Long?) : ViewModel() {
     /** Settings > Playback > Resume, which orders the play buttons. */
     val resumeMode: ResumeMode get() = graph.preferences.current.playback.resume
 
@@ -145,7 +147,7 @@ class DetailsViewModel(private val graph: AppGraph, private val itemId: Long) : 
         if (!quiet) state = LoadState.Loading
         viewModelScope.launch {
             try {
-                val item = graph.api.item(itemId)
+                val item = graph.api.itemWithPick(itemId, episodeId)
                 when (item.kind) {
                     "show" -> {
                         seasons = graph.api.children(item.id)
@@ -195,7 +197,9 @@ class DetailsViewModel(private val graph: AppGraph, private val itemId: Long) : 
         seasonId = id
         if (!quiet) episodes = LoadState.Loading
         episodes = try {
-            LoadState.Ready(graph.api.children(id))
+            val answer = graph.api.children(id)
+            // After playback one still changed; the others stay as they are (SeasonPageTest).
+            LoadState.Ready(answer.keeping((episodes as? LoadState.Ready)?.value.orEmpty()))
         } catch (e: ApiException) {
             if (quiet && episodes is LoadState.Ready) episodes else LoadState.Failed(e)
         }
@@ -234,8 +238,8 @@ class DetailsViewModel(private val graph: AppGraph, private val itemId: Long) : 
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun DetailsScreen(itemId: Long, fromContinue: Boolean = false) {
-    val vm = graphViewModel(key = "details:$itemId") { DetailsViewModel(it, itemId) }
+fun DetailsScreen(itemId: Long, fromContinue: Boolean = false, episodeId: Long? = null) {
+    val vm = graphViewModel(key = "details:$itemId") { DetailsViewModel(it, itemId, episodeId) }
     // The resume position changes during playback, which runs in its own activity.
     LifecycleResumeEffect(vm) {
         vm.refreshIfStale()
@@ -365,7 +369,7 @@ private fun Details(item: Item, vm: DetailsViewModel, rowScroll: BringIntoViewSp
                     }
                 }
             }
-            // The rest in the web page's order: extras, cast, Related, then Details.
+            // The rest in the web page's order: extras, cast, Related, then the Technical details button.
             if (item.extras.isNotEmpty()) {
                 item(key = "extras") { keepRowScroll { ExtrasRow(item, PAGE_EDGE) } }
             }
@@ -383,9 +387,8 @@ private fun Details(item: Item, vm: DetailsViewModel, rowScroll: BringIntoViewSp
                 }
             }
             val facts = webFacts(item)
-            if (facts.about.isNotEmpty()) item(key = "facts") { FactsList(facts.about) }
-            if (facts.file.isNotEmpty()) item(key = TECHNICAL) {
-                TechnicalDetails(facts.file, technical, technicalButton)
+            if (facts.isNotEmpty()) item(key = TECHNICAL) {
+                TechnicalDetails(facts, technical, technicalButton)
             }
         }
     }
@@ -484,23 +487,6 @@ private fun ResumeBarView(bar: ResumeBar) {
     }
 }
 
-/**
- * Details, row for row as the web's: a label and its value, one per line. It
- * takes focus, quietly, so the D-pad can reach it below the cast; text alone
- * cannot stop focus, and it would stay below the screen.
- */
-@Composable
-internal fun FactsList(facts: List<Fact>) {
-    Column(Modifier.padding(horizontal = PAGE_EDGE - 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        SectionTitle("Details", modifier = Modifier.padding(start = 12.dp))
-        FrameCard(onClick = {}, quiet = true, modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                facts.forEach { FactRow(it) }
-            }
-        }
-    }
-}
-
 @Composable
 private fun FactRow(fact: Fact) {
     Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
@@ -522,8 +508,8 @@ internal class TechnicalPanel {
 }
 
 /**
- * The file's own facts behind a button at the foot of the page, opening in
- * place. Each fact takes focus, so the D-pad steps through a long list, and
+ * The credits, ratings and the file's own facts behind a small button at the
+ * foot of the page, opening in place. Each fact takes focus, so the D-pad steps through a long list, and
  * opening puts focus on the first.
  */
 @Composable
@@ -540,6 +526,7 @@ internal fun TechnicalDetails(facts: List<Fact>, panel: TechnicalPanel, button: 
                 panel.open = !panel.open
                 opening = panel.open
             },
+            small = true,
             modifier = Modifier.padding(start = 12.dp, bottom = 8.dp).focusRequester(button)
                 .semantics { stateDescription = if (panel.open) "Expanded" else "Collapsed" },
         )

@@ -26,6 +26,11 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val ticket = intent.getLongExtra(EXTRA_TICKET, 0)
+        if (ticket != 0L && !graph.phoneRemote.awaits(ticket)) {
+            finish()
+            return
+        }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         controller = PlaybackController(
             activity = this,
@@ -37,15 +42,17 @@ class PlayerActivity : ComponentActivity() {
             dlna = intent.getStringExtra(EXTRA_DLNA_URL)?.let { DlnaVideo(it, intent.getStringExtra(EXTRA_DLNA_MIME)) },
             friend = intent.getLongExtra(EXTRA_PEER_ID, -1).takeIf { it > 0 }
                 ?.let { Friend(it, intent.getStringExtra(EXTRA_PEER_NAME) ?: "The friend's server") },
+            alone = intent.getBooleanExtra(EXTRA_ALONE, false),
         )
         graph.playback.value = controller
+        if (ticket != 0L) graph.phoneRemote.opened(ticket, controller)
         onBackPressedDispatcher.addCallback(this) { controller.stop() }
         setContent {
             BrandTheme {
                 PlayerScreen(controller, onExit = controller::stop)
             }
         }
-        controller.start()
+        controller.start(intent.getLongExtra(EXTRA_POSITION, -1).takeIf { it >= 0 })
         // A lent tape that came back mid-film: close the player, and the main
         // screen says "Be kind, rewind."
         lifecycleScope.launch {
@@ -58,17 +65,17 @@ class PlayerActivity : ComponentActivity() {
     // overrides it with a restricted annotation, which lint reports on any override.
     @SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: KeyEvent): Boolean =
-        controller.handleKey(event) || super.dispatchKeyEvent(event)
+        (::controller.isInitialized && controller.handleKey(event)) || super.dispatchKeyEvent(event)
 
     override fun onStop() {
         super.onStop()
         // Home, the input button or the TV sleeping: report the position and end the session.
-        controller.finishPlayback()
+        if (::controller.isInitialized) controller.finishPlayback()
         if (!isFinishing) finish()
     }
 
     override fun onDestroy() {
-        controller.finishPlayback()
+        if (::controller.isInitialized) controller.finishPlayback()
         super.onDestroy()
     }
 
@@ -82,13 +89,27 @@ class PlayerActivity : ComponentActivity() {
         private const val EXTRA_DLNA_MIME = "dlna_mime"
         private const val EXTRA_PEER_ID = "peer_id"
         private const val EXTRA_PEER_NAME = "peer_name"
+        private const val EXTRA_POSITION = "position_ms"
+        private const val EXTRA_TICKET = "ticket"
+        private const val EXTRA_ALONE = "alone"
 
-        fun intent(context: Context, itemId: Long, versionId: Long?, start: StartRequest, title: String): Intent =
+        /** [alone]: see [io.github.pete_builds.vcrx.tv.ui.AppActions.alone]. */
+        fun intent(context: Context, itemId: Long, versionId: Long?, start: StartRequest, title: String, alone: Boolean = false): Intent =
             Intent(context, PlayerActivity::class.java)
                 .putExtra(EXTRA_ITEM_ID, itemId)
                 .putExtra(EXTRA_VERSION_ID, versionId ?: -1L)
                 .putExtra(EXTRA_START, start.name)
                 .putExtra(EXTRA_TITLE, title)
+                .putExtra(EXTRA_ALONE, alone)
+
+        /**
+         * Plays a title a phone sent, from [positionMs], or from where this profile left it.
+         * It asks nothing first, and does not open once the phone has given up on [ticket].
+         */
+        fun sentIntent(context: Context, itemId: Long, title: String, positionMs: Long?, ticket: Long, alone: Boolean): Intent =
+            intent(context, itemId, null, StartRequest.Resume, title, alone)
+                .putExtra(EXTRA_POSITION, positionMs ?: -1L)
+                .putExtra(EXTRA_TICKET, ticket)
 
         /** Plays a friend's title, streamed from their server through this one. */
         fun friendIntent(context: Context, friend: Friend, itemId: Long, versionId: Long?, title: String): Intent =

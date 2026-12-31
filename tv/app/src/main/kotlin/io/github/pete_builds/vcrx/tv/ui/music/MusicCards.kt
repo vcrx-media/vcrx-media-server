@@ -2,7 +2,9 @@ package io.github.pete_builds.vcrx.tv.ui.music
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -59,6 +61,21 @@ fun SquareArt(url: String?, title: String, modifier: Modifier = Modifier, round:
         if (url != null) {
             AsyncImage(model = url, contentDescription = title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
         }
+    }
+}
+
+/**
+ * The cover over a page's facts and buttons: square, up to 300 dp, and the first
+ * to give way. A Column hands its last children what is left, so a cover of one
+ * size squashed the buttons under it; as the one child with a weight it is
+ * measured last. Where next to nothing is left (a long title in Android's largest
+ * text), the page goes without it.
+ */
+@Composable
+fun ColumnScope.ShrinkingArt(url: String?, title: String) {
+    BoxWithConstraints(Modifier.weight(1f, fill = false)) {
+        val side = minOf(maxWidth, maxHeight, 300.dp)
+        if (side >= 64.dp) SquareArt(url, title, Modifier.width(side))
     }
 }
 

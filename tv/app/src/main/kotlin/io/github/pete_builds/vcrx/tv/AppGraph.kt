@@ -1,5 +1,6 @@
 package io.github.pete_builds.vcrx.tv
 
+import android.app.Application
 import android.content.Context
 import io.github.pete_builds.vcrx.discovery.ServerDiscovery
 import android.content.res.Resources
@@ -35,13 +36,17 @@ import io.github.pete_builds.vcrx.tv.live.LiveRequests
 import io.github.pete_builds.vcrx.tv.music.AudiobookPlayer
 import io.github.pete_builds.vcrx.tv.music.MusicPlayer
 import io.github.pete_builds.vcrx.tv.player.PlaybackRemote
+import io.github.pete_builds.vcrx.tv.remote.TvRemote
 import io.github.pete_builds.vcrx.net.AuthInterceptor
+import io.github.pete_builds.vcrx.update.AppUpdater
+import io.github.pete_builds.vcrx.update.appUpdater
 import io.github.pete_builds.vcrx.net.ServerApi
 import io.github.pete_builds.vcrx.net.friendImageClient
 import io.github.pete_builds.vcrx.net.friendSessions
 import io.github.pete_builds.vcrx.net.ApiJson
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import io.github.pete_builds.vcrx.tv.ui.rewind.RewindLogic
@@ -79,9 +84,13 @@ class AppGraph(context: Context) {
             // home screen is emptied at once, then filled if the new one may.
             watchNext.clear()
             updateHomeScreen()
+            phoneRemote.sessionChanged()
         }
     }
     val profilePrefs = ProfilePrefs(context)
+
+    /** Updates of this app, from this server only. Used on the main thread. */
+    val updater: AppUpdater by lazy { appUpdater(context, api, "tv", BuildConfig.VERSION_NAME, MainScope()) }
 
     /** Settings and remembered subtitle choices, kept per server and user. */
     val preferences = PreferencesStore(context, settings)
@@ -193,6 +202,9 @@ class AppGraph(context: Context) {
 
     /** The film on screen, for what controls it without a key; null when the player is closed. */
     val playback = MutableStateFlow<PlaybackRemote?>(null)
+
+    /** Paired phones controlling this TV. */
+    val phoneRemote = TvRemote(app as Application, api, { tokens.token() != null }, playback)
 
     /** A card pressed on the home screen, waiting for the app to open it. */
     val cardInbox = CardInbox(SystemClock::elapsedRealtime)

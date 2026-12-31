@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/pete-builds/vcrx-media-server/server/internal/auth"
 	"github.com/pete-builds/vcrx-media-server/server/internal/catalog"
 	"github.com/pete-builds/vcrx-media-server/server/internal/loans"
 	"github.com/pete-builds/vcrx-media-server/server/internal/notify"
@@ -47,7 +48,7 @@ type Client struct {
 	UserID        int64
 	Username      string
 	IsAdmin       bool
-	AuthSessionID int64
+	SignIn        auth.SessionKey
 	DeviceID      string
 	DeviceName    string
 	DeviceModel   string
@@ -59,6 +60,19 @@ type Client struct {
 	// TokenID the invited device, so history can name it and revoke it.
 	PrincipalKind string
 	TokenID       int64
+}
+
+// Stored is the outcome of storing a playback, for a statement that finds the
+// sign-in by its key as it writes: the sign-in may have ended since the request
+// came in, and its row id be another's by now. auth.ErrInvalidToken if it has.
+func Stored(res sql.Result, err error) error {
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n > 0 {
+		return err
+	}
+	return auth.ErrInvalidToken
 }
 
 type StartRequest struct {
@@ -143,7 +157,7 @@ type Event struct {
 // Thresholds for watch state.
 const (
 	PlayedFraction  = 0.90
-	samePositionMs  = 1000 // a position that moved less than this was not played
+	SamePositionMs  = 1000 // a position that moved less than this was not played
 	MinResumeMs     = 10_000
 	StaleAfter      = 10 * time.Minute
 	DefaultInterval = 10 * time.Second
@@ -307,15 +321,15 @@ func (s *Service) Start(ctx context.Context, pol policy.Policy, c Client, req St
 	if refusal != nil {
 		endedAt = now
 	}
-	_, err = s.DB.ExecContext(ctx, `INSERT INTO playback_sessions (id, user_id, auth_session_id, item_id, version_id, username, item_title,
+	err = Stored(s.DB.ExecContext(ctx, `INSERT INTO playback_sessions (id, user_id, auth_session_id, item_id, version_id, username, item_title,
 			item_kind, version_summary, device_id, device_name, device_model, platform, client, client_version, ip, decision,
 			decision_reason, video_decision, audio_decision, bitrate, capabilities, state, start_position_ms, last_position_ms,
 			duration_ms, started_at, last_event_at, ended_at, principal_kind, token_id)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		id, c.UserID, nullID(c.AuthSessionID), req.ItemID, v.ID, c.Username, title, kind, summarize(v),
+		SELECT ?, ?, id, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM auth_sessions WHERE token_hash = ?`,
+		id, c.UserID, req.ItemID, v.ID, c.Username, title, kind, summarize(v),
 		c.DeviceID, c.DeviceName, c.DeviceModel, c.Platform, c.ClientName, c.ClientVersion, c.IP,
 		decision, reason, d.VideoDecision, d.AudioDecision, v.Bitrate, string(capsJSON), state, resume, resume,
-		v.DurationMs, now, now, endedAt, principalKind(c.PrincipalKind), nullID(c.TokenID))
+		v.DurationMs, now, now, endedAt, principalKind(c.PrincipalKind), nullID(c.TokenID), c.SignIn[:]))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -573,6 +587,12 @@ var validEvents = map[string]string{
 	"buffering": "buffering", "stop": "stopped", "error": "error",
 }
 
+// KnownEvent says whether RecordEvent takes events of this type.
+func KnownEvent(typ string) bool {
+	_, ok := validEvents[typ]
+	return ok
+}
+
 // RecordEvent appends an event, advances the session, and updates watch state. A
 // repeated stop is accepted quietly so clients can retry it safely.
 //
@@ -653,7 +673,7 @@ func (s *Service) RecordEvent(ctx context.Context, userID int64, sessionID strin
 		// nothing new, so it may not reopen a title finished while it was open
 		// (on another device, or marked by hand).
 		keepFinishedSince := int64(math.MaxInt64)
-		if max(ev.PositionMs-lastPos, lastPos-ev.PositionMs) < samePositionMs {
+		if max(ev.PositionMs-lastPos, lastPos-ev.PositionMs) < SamePositionMs {
 			keepFinishedSince = startedAt
 		}
 		if err := updateWatch(ctx, tx, userID, itemID.Int64, versionID, ev.PositionMs, duration, now, keepFinishedSince); err != nil {
@@ -713,11 +733,23 @@ func (s *Service) SweepStale(ctx context.Context) (int64, error) {
 	return res.RowsAffected()
 }
 
+// KeepAlive keeps an open session from SweepStale while its stream is being
+// read by something that reports no events. It credits no watching.
+func (s *Service) KeepAlive(ctx context.Context, sessionID string) error {
+	now := s.now()
+	_, err := s.DB.ExecContext(ctx, `UPDATE playback_sessions SET last_event_at = ? WHERE id = ? AND ended_at IS NULL AND last_event_at < ?`,
+		now.UnixMilli(), sessionID, now.Add(-time.Minute).UnixMilli())
+	return err
+}
+
 // StreamSession is what the converted-stream endpoints need from a session.
 type StreamSession struct {
-	VersionID int64
-	Decision  string
-	Caps      Capabilities
+	// ItemID and AuthSessionID (the sign-in that started it, 0 once that has
+	// ended) are set by ForStream only.
+	ItemID, AuthSessionID int64
+	VersionID             int64
+	Decision              string
+	Caps                  Capabilities
 	// BurnSubtitleID is the picture subtitle drawn into the stream, 0 for none.
 	BurnSubtitleID int64
 	Ended          bool
@@ -732,18 +764,19 @@ type StreamSession struct {
 // ForStream loads a session the user owns for its converted stream.
 func (s *Service) ForStream(ctx context.Context, userID int64, sessionID string) (StreamSession, error) {
 	var out StreamSession
-	var vid, xid sql.NullInt64
+	var iid, vid, xid, aid sql.NullInt64
 	var caps sql.NullString
 	var ended sql.NullInt64
-	err := s.DB.QueryRowContext(ctx, `SELECT version_id, extra_id, decision, capabilities, ended_at, terminated_message FROM playback_sessions
-		WHERE id = ? AND user_id = ?`, sessionID, userID).Scan(&vid, &xid, &out.Decision, &caps, &ended, &out.Terminated)
+	err := s.DB.QueryRowContext(ctx, `SELECT item_id, version_id, extra_id, decision, capabilities, ended_at, terminated_message, auth_session_id
+		FROM playback_sessions WHERE id = ? AND user_id = ?`, sessionID, userID).Scan(&iid, &vid, &xid, &out.Decision, &caps, &ended, &out.Terminated, &aid)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && !vid.Valid && !xid.Valid) {
 		return out, ErrSessionNotFound
 	}
 	if err != nil {
 		return out, err
 	}
-	out.VersionID, out.ExtraID, out.Ended = vid.Int64, xid.Int64, ended.Valid
+	out.ItemID, out.VersionID, out.ExtraID, out.Ended = iid.Int64, vid.Int64, xid.Int64, ended.Valid
+	out.AuthSessionID = aid.Int64
 	if caps.Valid {
 		var stored sessionCaps
 		_ = json.Unmarshal([]byte(caps.String), &stored)

@@ -1,0 +1,41 @@
+# Roku app: lint, the tests of its rules, and a start in a simulator. The simulator
+# plays no film, so a pass here says nothing about playback on a Roku.
+name: roku
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "roku/**"
+      - "tv/app/src/main/res/font/**"
+      - ".github/workflows/roku.yml"
+  pull_request:
+    paths:
+      - "roku/**"
+      - "tv/app/src/main/res/font/**"
+      - ".github/workflows/roku.yml"
+
+concurrency:
+  group: roku-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: lint, unit tests, start-up
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: roku
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Node is the runner image's own. No package runs a script as it installs.
+      - run: npm ci --ignore-scripts
+      - run: npm run lint
+      - run: npm test
+      - run: npm run start-up

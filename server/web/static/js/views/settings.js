@@ -6,10 +6,12 @@ import { homeLayoutTab } from "./homelayout.js";
 import { newsletterTab } from "./newsletter.js";
 import { dlnaTab } from "./dlna.js";
 import { discoveryTab } from "./discovery.js";
+import { updatesTab } from "./updates.js";
 import { iptvTab } from "./iptv.js";
 import { householdPanel } from "./household.js";
 import { devicesTab } from "./devices.js";
 import { friendsTab } from "./servers.js";
+import { remoteLink } from "./remote.js";
 import { markersTab, skipSetting, beforeMovieSetting } from "./markers.js";
 
 export async function settingsView({ match }) {
@@ -22,7 +24,7 @@ export async function settingsView({ match }) {
   }
   if (admin && tab !== "account") {
     const body = h("div", {});
-    const cleanup = await ({ libraries: librariesTab, devices: devicesTab, friends: friendsTab, newsletter: newsletterTab, dlna: dlnaTab, discovery: discoveryTab, iptv: iptvTab, markers: markersTab }[tab] || usersTab)(body);
+    const cleanup = await ({ libraries: librariesTab, devices: devicesTab, friends: friendsTab, newsletter: newsletterTab, dlna: dlnaTab, discovery: discoveryTab, updates: updatesTab, iptv: iptvTab, markers: markersTab }[tab] || usersTab)(body);
     const household = tab === "users" ? householdPanel(() => usersTab(body)) : null;
     return { el: h("div", { class: "settings wide-settings" }, h("h1", {}, "Settings"), tabs(tab, admin), body, household), title: "Settings", cleanup };
   }
@@ -56,6 +58,7 @@ export async function settingsView({ match }) {
           h("dt", {}, "API"), h("dd", {}, h("a", { href: "/api/v1/openapi.yaml" }, "OpenAPI description")))),
       skipSetting(),
       beforeMovieSetting(),
+      remoteLink(),
       h("section", { class: "section" }, out, note ? h("p", { class: "muted" }, note) : null),
       h("section", { class: "section faint" },
         h("p", {}, "VCRX Media Server is free software under the AGPL. Fonts: Inter and Rajdhani, SIL Open Font License 1.1 (",
@@ -65,10 +68,10 @@ export async function settingsView({ match }) {
 }
 
 // Everyone has Account and Home; admins also manage libraries, users, invited
-// devices, the newsletter, DLNA, discovery and IPTV providers.
+// devices, the newsletter, DLNA, discovery, IPTV providers and updates.
 function tabs(active, admin) {
   const all = [["account", "Account"], ["home", "Home"]];
-  if (admin) all.push(["libraries", "Libraries"], ["users", "Users"], ["devices", "Devices"], ["friends", "Friends"], ["newsletter", "Newsletter"], ["dlna", "DLNA"], ["discovery", "Discovery"], ["iptv", "IPTV"], ["markers", "Intros"]);
+  if (admin) all.push(["libraries", "Libraries"], ["users", "Users"], ["devices", "Devices"], ["friends", "Friends"], ["newsletter", "Newsletter"], ["dlna", "DLNA"], ["discovery", "Discovery"], ["iptv", "IPTV"], ["markers", "Intros"], ["updates", "Updates"]);
   return h("nav", { class: "tabs", "aria-label": "Settings" },
     all.map(([k, label]) => h("a", { href: `#/settings/${k}`, class: k === active ? "active" : "", "aria-current": k === active ? "page" : null }, label)));
 }

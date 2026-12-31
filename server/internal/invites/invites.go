@@ -664,7 +664,7 @@ func (s *Store) Revoke(ctx context.Context, id int64, by string) ([]string, erro
 	if _, err := tx.ExecContext(ctx, `DELETE FROM auth_sessions WHERE user_id = ?`, userID); err != nil {
 		return nil, err
 	}
-	open, err := endOpen(ctx, tx, `user_id = ?`, []any{userID}, now, "This device's invite was revoked.", by)
+	open, err := auth.EndPlaybacks(ctx, tx, `user_id = ?`, []any{userID}, now, "This device's invite was revoked.", by)
 	if err != nil {
 		return nil, err
 	}
@@ -681,43 +681,12 @@ func (s *Store) EndExpired(ctx context.Context) ([]string, error) {
 	}
 	defer func() { _ = tx.Rollback() }()
 	now := s.now().UnixMilli()
-	open, err := endOpen(ctx, tx, `user_id IN (SELECT user_id FROM device_tokens WHERE expires_at <= ?)`, []any{now}, now,
+	open, err := auth.EndPlaybacks(ctx, tx, `user_id IN (SELECT user_id FROM device_tokens WHERE expires_at <= ?)`, []any{now}, now,
 		"This device's invite has expired.", "expiry")
 	if err != nil {
 		return nil, err
 	}
 	return open, tx.Commit()
-}
-
-func endOpen(ctx context.Context, tx *sql.Tx, where string, args []any, now int64, msg, by string) ([]string, error) {
-	ids, err := openSessions(ctx, tx, where, args)
-	if err != nil {
-		return nil, err
-	}
-	for _, id := range ids {
-		if _, err := tx.ExecContext(ctx, `UPDATE playback_sessions SET state = 'stopped', ended_at = ?, last_event_at = ?,
-			terminated_message = ?, terminated_by = ? WHERE id = ? AND ended_at IS NULL`, now, now, msg, nullStr(by), id); err != nil {
-			return nil, err
-		}
-	}
-	return ids, nil
-}
-
-func openSessions(ctx context.Context, tx *sql.Tx, where string, args []any) ([]string, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT id FROM playback_sessions WHERE ended_at IS NULL AND `+where, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		ids = append(ids, id)
-	}
-	return ids, rows.Err()
 }
 
 // QRPNG draws text as a QR code, as PNG bytes.

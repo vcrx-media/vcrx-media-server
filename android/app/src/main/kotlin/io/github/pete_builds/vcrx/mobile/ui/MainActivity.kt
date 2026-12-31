@@ -101,7 +101,17 @@ class MainActivity : ComponentActivity() {
     // The splash takes the key that ends it. Activity.dispatchKeyEvent is public API;
     // androidx.core marks its override restricted, which lint reports.
     @SuppressLint("RestrictedApi")
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean = splash.takes(event) || super.dispatchKeyEvent(event)
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean = splash.takes(event) || tvVolume(event) || super.dispatchKeyEvent(event)
+
+    /** Takes the volume keys while the phone remote shows a TV whose volume can be set. */
+    var volumeKeys: ((up: Boolean) -> Unit)? = null
+
+    private fun tvVolume(event: KeyEvent): Boolean {
+        val keys = volumeKeys ?: return false
+        if (event.keyCode != KeyEvent.KEYCODE_VOLUME_UP && event.keyCode != KeyEvent.KEYCODE_VOLUME_DOWN) return false
+        if (event.action == KeyEvent.ACTION_DOWN) keys(event.keyCode == KeyEvent.KEYCODE_VOLUME_UP)
+        return true
+    }
 
     companion object {
         const val EXTRA_OPEN = "open"
@@ -115,6 +125,7 @@ private object Routes {
     const val PROFILES = "profiles"
     const val INVITE = "invite"
     const val HOME = "home"
+    const val PICKS = "picks"
     const val SEARCH = "search"
     const val LIBRARIES = "libraries"
     const val MUSIC = "music"
@@ -128,7 +139,11 @@ private object Routes {
     const val DOWNLOADS = "downloads"
     const val SETTINGS = "settings"
     const val NOW_PLAYING = "now"
+    const val REMOTE = "remote"
     val AUTH = setOf(CONNECT, LOGIN, PROFILES, INVITE)
+
+    /** Every first page a tab or an entry under More can open, shown to this viewer or not. */
+    val TABS = setOf(HOME, SEARCH, LIBRARIES, MUSIC, AUDIOBOOKS, PODCASTS, IPTV, LIVE_MUSIC, HOME_NETWORK, DOWNLOADS)
 }
 
 private data class Tab(val route: String, val label: String, val icon: @Composable () -> Painter)
@@ -159,10 +174,9 @@ private fun NavHostController.reset(route: String) = navigate(route) {
     launchSingleTop = true
 }
 
-private fun NavHostController.tab(route: String) = navigate(route) {
-    popUpTo(Routes.HOME) { saveState = true }
-    launchSingleTop = true
-    restoreState = true
+private fun NavHostController.tab(route: String) {
+    fun id(of: String) = checkNotNull(graph.findNode(of)) { of }.id
+    TabPress.open(this, id(route), id(Routes.HOME), Routes.TABS.mapTo(HashSet(), ::id))
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -250,6 +264,9 @@ private fun App(openRequest: String?, consumed: () -> Unit) {
                         if (!topLevel) IconButton(onClick = { nav.popBackStack() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
                     },
                     actions = {
+                        if (me?.remote == true && online && route != Routes.REMOTE) {
+                            IconButton(onClick = { nav.navigate(Routes.REMOTE) }) { Icon(painterResource(R.drawable.ic_tv), "Phone remote") }
+                        }
                         if (route != Routes.SETTINGS) IconButton(onClick = { nav.navigate(Routes.SETTINGS) }) { Icon(Icons.Filled.Settings, "Settings") }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = Brand.Black),
@@ -336,7 +353,8 @@ private fun App(openRequest: String?, consumed: () -> Unit) {
                 }
                 composable(Routes.PROFILES) { ProfilesScreen(onSignedIn = { nav.reset(Routes.HOME) }, onPassword = { nav.navigate(Routes.LOGIN) }) }
                 composable(Routes.INVITE) { InviteScreen(onSignedIn = { nav.reset(Routes.HOME) }, onBack = { nav.popBackStack() }) }
-                composable(Routes.HOME) { HomeScreen(onItem = { nav.navigate("item/$it") }) }
+                composable(Routes.HOME) { HomeScreen(onItem = { nav.navigate("item/$it") }, onPicks = { nav.navigate(Routes.PICKS) }) }
+                composable(Routes.PICKS) { PicksScreen(onItem = { id, alone -> nav.navigate("item/$id?alone=$alone") }) }
                 composable(Routes.SEARCH) { SearchScreen(onItem = { nav.navigate("item/$it") }) }
                 composable(Routes.LIBRARIES) {
                     var other by remember { mutableStateOf<String?>(null) }
@@ -427,12 +445,14 @@ private fun App(openRequest: String?, consumed: () -> Unit) {
                 }
                 composable(Routes.DOWNLOADS) { DownloadsScreen(remote) }
                 composable(Routes.SETTINGS) { SettingsScreen(onSwitchProfile = { nav.navigate(Routes.PROFILES) }, onSignedOut = { nav.reset(Routes.LOGIN) }) }
+                composable(Routes.REMOTE) { RemoteScreen() }
                 composable(Routes.NOW_PLAYING) { NowPlayingScreen(remote) }
                 composable("library/{id}", listOf(navArgument("id") { type = NavType.LongType })) {
                     LibraryScreen(it.arguments?.getLong("id") ?: 0, onItem = { id -> nav.navigate("item/$id") })
                 }
-                composable("item/{id}", listOf(navArgument("id") { type = NavType.LongType })) {
-                    DetailsScreen(it.arguments?.getLong("id") ?: 0, onItem = { id -> nav.navigate("item/$id") })
+                composable("item/{id}?alone={alone}", listOf(navArgument("id") { type = NavType.LongType }, navArgument("alone") { type = NavType.BoolType; defaultValue = false })) {
+                    val alone = it.arguments?.getBoolean("alone") == true
+                    DetailsScreen(it.arguments?.getLong("id") ?: 0, alone, onItem = { id -> nav.navigate("item/$id?alone=$alone") })
                 }
                 composable("album/{id}", listOf(navArgument("id") { type = NavType.LongType })) {
                     AlbumScreen(it.arguments?.getLong("id") ?: 0, remote, onArtist = { id -> nav.navigate("artist/$id") })
@@ -453,7 +473,9 @@ private fun dlnaFolderRoute(udn: String, objectId: String, title: String) =
 
 private fun titleFor(route: String?, tabs: List<Tab>): String = when (route) {
     Routes.SETTINGS -> "Settings"
+    Routes.PICKS -> "What should we watch?"
     Routes.NOW_PLAYING -> "Now playing"
+    Routes.REMOTE -> "Phone remote"
     Routes.PODCAST_ADD -> "Add a podcast"
     Routes.AUDIOBOOKS_ALL -> "All books"
     else -> tabs.firstOrNull { it.route == route }?.label ?: ""

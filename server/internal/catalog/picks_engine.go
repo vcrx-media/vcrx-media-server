@@ -322,6 +322,33 @@ func (p *picker) find(dropped map[string]bool, skip filmSet, n int) (chosen []*p
 	return chosen, false, nil
 }
 
+// still is which of ids, titles picked before, may be shown now, in the order
+// given. Only what is never dropped counts: everyone's access, the audience,
+// the time limit and dismissed titles. A film somebody has begun since is still
+// the one they chose.
+func (p *picker) still(ids []int64) ([]*pickTitle, error) {
+	var asked, out []*pickTitle
+	for _, t := range p.titles {
+		if slices.Contains(ids, t.id) {
+			asked = append(asked, t)
+		}
+	}
+	if err := p.open(asked); err != nil {
+		return nil, err
+	}
+	dropped := map[string]bool{}
+	for _, choice := range relaxOrder {
+		dropped[choice] = true
+	}
+	for _, t := range asked {
+		if p.fits(t, dropped) {
+			out = append(out, t)
+		}
+	}
+	slices.SortFunc(out, func(a, b *pickTitle) int { return cmp.Compare(slices.Index(ids, a.id), slices.Index(ids, b.id)) })
+	return out, nil
+}
+
 // any reports whether anything fits, shown already or not: which choices are
 // dropped must not change from one press of "show me others" to the next.
 func (p *picker) any(dropped map[string]bool) (bool, error) {

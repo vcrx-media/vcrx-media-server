@@ -92,6 +92,12 @@ object AppIcons {
     }
 
     /** More: three dots in a row. */
+    val Phone: ImageVector = icon("Phone", evenOdd = true) {
+        rect(6f, 2f, 12f, 20f)
+        rect(8f, 5f, 8f, 12f)
+        rect(11f, 18.5f, 2f, 2f)
+    }
+
     val More: ImageVector = icon("More") {
         rect(3f, 10f, 4f, 4f)
         rect(10f, 10f, 4f, 4f)

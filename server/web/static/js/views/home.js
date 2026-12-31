@@ -14,12 +14,12 @@ export async function homeView() {
   const customize = h("p", { class: "home-foot" }, h("a", { class: "btn btn-small", href: "#/settings/home" }, "Customize Home"));
   if (!rows.length) {
     const empty = h("div", { class: "empty" }, "Nothing here yet. Once a library has been scanned, its titles show up here.");
-    const list = h("div", { class: "rows" }, empty);
+    const list = h("div", { class: "rows" }, picksEntry(), empty);
     friendsRow(list, () => empty.remove());
     return { el: h("div", { class: "home" }, list, customize), title: "Home" };
   }
   const featured = await feature(rows);
-  const el = h("div", { class: "home" + (featured ? " with-feature" : "") }, featured, h("div", { class: "rows" }, rows.map((row) => {
+  const el = h("div", { class: "home" + (featured ? " with-feature" : "") }, featured, h("div", { class: "rows" }, picksEntry(), rows.map((row) => {
     const continuing = row.id === "continue_watching";
     const landscape = continuing || row.items.every((i) => i.kind === "episode");
     const section = h("section", { class: "row", "data-row": row.id, "aria-label": row.title },
@@ -44,8 +44,19 @@ async function continueListening(rowsEl) {
   const section = h("section", { class: "row listening-row", "data-row": "continue_listening", "aria-label": title },
     h("div", { class: "row-head" }, h("h2", {}, title)));
   section.append(scroller(h("div", { class: "strip books-strip" }, books.map(bookCard)), title));
+  afterContinueWatching(rowsEl, section);
+}
+
+// picksEntry is the way to "What should we watch?", above the rows.
+function picksEntry() {
+  return h("a", { class: "picks-entry", href: "#/picks" }, icon("star"),
+    h("span", {}, h("b", {}, "What should we watch?"), h("span", {}, "A few picks from your own library")), icon("right"));
+}
+
+// afterContinueWatching puts a late row after Continue Watching, else first.
+function afterContinueWatching(rowsEl, section) {
   const cw = rowsEl.querySelector('[data-row="continue_watching"]');
-  rowsEl.insertBefore(section, cw ? cw.nextSibling : rowsEl.firstChild);
+  rowsEl.insertBefore(section, cw ? cw.nextSibling : rowsEl.querySelector(".row"));
 }
 
 const PEER_STATES = { offline: "offline", checking: "not answering yet", bad_answer: "answering badly", unlinked: "ended the link",
@@ -80,10 +91,16 @@ async function friendsRow(rowsEl, onShown) {
   } else {
     section.append(h("p", { class: "muted" }, "Nothing from friends' servers right now."));
   }
-  // After Continue Watching, else first.
-  const cw = rowsEl.querySelector('[data-row="continue_watching"]');
-  rowsEl.insertBefore(section, cw ? cw.nextSibling : rowsEl.firstChild);
+  afterContinueWatching(rowsEl, section);
   if (onShown) onShown();
+}
+
+// rowSection is one row of posters under its heading, with See all when there
+// is a page of them (href).
+export function rowSection(row, href) {
+  return h("section", { class: "row", "data-row": row.id, "aria-label": row.title },
+    h("div", { class: "row-head" }, h("h2", {}, row.title), href ? h("a", { href, "aria-label": `See all ${row.title}` }, "See all") : null),
+    scroller(h("div", { class: "strip" }, row.items.map((i) => card(i))), row.title));
 }
 
 // seeAll links a row to its full list: a library's own page for Recently

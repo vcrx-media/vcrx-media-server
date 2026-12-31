@@ -40,19 +40,22 @@ done
 sorted="$(printf '%s' "$times" | sort -n)"
 # The middle one, or the mean of the two in the middle.
 low="$(sed -n "$(((starts + 1) / 2))p" <<< "$sorted")" high="$(sed -n "$((starts / 2 + 1))p" <<< "$sorted")"
-echo "cold start to first frame, $starts times: median $(((low + high) / 2)) ms, slowest $(tail -1 <<< "$sorted") ms"
+half=""
+[ $(((low + high) % 2)) = 0 ] || half=.5
+echo "cold start to first frame, $starts times: median $(((low + high) / 2))$half ms, slowest $(tail -1 <<< "$sorted") ms"
 
-# Home, with rows to move along: not the profile picker, not still loading, no error.
+# Home, with a row to move along. Both apps name the cards of Home's rows
+# "home_row", and nothing else: a page without them is another page, or Home not
+# loaded. Android calls the node itself scrollable only when more cards than fit.
 home_shows() {
   local screen
   screen="$(on exec-out uiautomator dump /dev/tty 2> /dev/null)" || return 1
-  grep -qE '(text|content-desc)="Home"' <<< "$screen" && grep -qF 'scrollable="true"' <<< "$screen" &&
-    ! grep -qE 'text="Who[^"]*s watching\?"|content-desc="Loading"' <<< "$screen"
+  grep -qE '<node [^>]*resource-id="home_row"[^>]* scrollable="true"' <<< "$screen"
 }
 tries=0
 until home_shows; do
   tries=$((tries + 1))
-  [ "$tries" -lt 30 ] || { echo "app-perf: Home did not show with rows on it. Is the app signed in, past the profile picker, with titles on Home?" >&2; exit 1; }
+  [ "$tries" -lt 30 ] || { echo "app-perf: Home did not show with rows on it. Is the app signed in, past the profile picker, with a row on Home that has more titles than fit? The app must be newer than 0.5.1." >&2; exit 1; }
   sleep 1
 done
 # Its pictures come after it. Frames are counted from here.

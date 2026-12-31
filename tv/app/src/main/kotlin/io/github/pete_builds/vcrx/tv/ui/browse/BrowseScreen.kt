@@ -57,6 +57,7 @@ import androidx.tv.material3.Surface
 import io.github.pete_builds.vcrx.tv.AppGraph
 import io.github.pete_builds.vcrx.net.ApiException
 import io.github.pete_builds.vcrx.net.Library
+import io.github.pete_builds.vcrx.tv.remote.RemoteWant
 import io.github.pete_builds.vcrx.tv.ui.components.AppIcons
 import io.github.pete_builds.vcrx.tv.ui.components.Label
 import io.github.pete_builds.vcrx.tv.ui.components.LoadState
@@ -77,6 +78,7 @@ import io.github.pete_builds.vcrx.tv.ui.music.MusicSection
 import io.github.pete_builds.vcrx.tv.ui.lma.LmaSection
 import io.github.pete_builds.vcrx.tv.ui.podcasts.PodcastsSection
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 
 const val HOME = "home"
@@ -134,8 +136,22 @@ class BrowseViewModel(private val graph: AppGraph) : ViewModel() {
     var homeNetwork by mutableStateOf(false)
         private set
 
+    /** Phone remote in Settings: the server has it and this session may use it. */
+    var phoneRemote by mutableStateOf(false)
+        private set
+
     init {
         loadLibraries()
+        // Here and not on the screen: the section must change before Browse is drawn
+        // again, or the one it left takes the focus.
+        viewModelScope.launch {
+            graph.phoneRemote.want.filterNotNull().collect { want ->
+                section = if (want is RemoteWant.Search) SEARCH else HOME
+                focus.restoreItemId = null
+                focus.restoreRowId = null
+                focus.toContent = true
+            }
+        }
         viewModelScope.launch { graph.homeNetworkRefused.collect { homeNetwork = false } }
         viewModelScope.launch {
             val me = try {
@@ -146,6 +162,7 @@ class BrowseViewModel(private val graph: AppGraph) : ViewModel() {
             isAdmin = me?.isAdmin ?: false
             liveTv = me?.liveTv ?: false
             podcasts = me?.podcasts ?: false
+            phoneRemote = me?.remote ?: false
             liveMusic = me?.liveMusicArchive ?: false
             // Unknown (no answer, or the profile list unreadable) is no: see HomeNetworkAccess.
             homeNetwork = me != null && graph.confirmHomeNetwork(me) == true
@@ -258,7 +275,7 @@ fun BrowseScreen() {
             when {
                 section == HOME -> HomeSection(vm.focus, onRetry = vm::loadLibraries)
                 section == SEARCH -> SearchSection(vm.focus)
-                section == SETTINGS -> SettingsSection(vm.focus)
+                section == SETTINGS -> SettingsSection(vm.focus, vm.phoneRemote)
                 section == ACTIVITY -> ActivitySection(vm.focus)
                 section == LIVE -> LiveSection(vm.focus)
                 section == PODCASTS -> PodcastsSection(vm.focus)

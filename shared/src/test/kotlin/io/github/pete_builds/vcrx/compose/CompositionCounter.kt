@@ -99,19 +99,24 @@ class CompositionCounter private constructor(private val scope: TestScope) {
             content = content,
         )
 
+        /** Adds each run of a composable to [counts], by its short name, until [stop]: for a test with a window of its own. */
+        fun count(counts: MutableMap<String, Int>) = Composer.setTracer(object : CompositionTracer {
+            override fun traceEventStart(key: Int, dirty1: Int, dirty2: Int, info: String) {
+                // "io.github.app.ItemCard (PosterCard.kt:59)"
+                val name = info.substringBefore(" (").substringAfterLast('.')
+                counts.merge(name, 1, Int::plus)
+            }
+
+            override fun traceEventEnd() = Unit
+            override fun isTraceInProgress() = true
+        })
+
+        fun stop() = Composer.setTracer(null)
+
         /** Composes [content], lets it settle, then hands the counter to [test]. */
         fun of(content: @Composable () -> Unit, test: CompositionCounter.() -> Unit) = runTest {
             val counter = CompositionCounter(this)
-            Composer.setTracer(object : CompositionTracer {
-                override fun traceEventStart(key: Int, dirty1: Int, dirty2: Int, info: String) {
-                    // "io.github.app.ItemCard (PosterCard.kt:59)"
-                    val name = info.substringBefore(" (").substringAfterLast('.')
-                    counter.counts.merge(name, 1, Int::plus)
-                }
-
-                override fun traceEventEnd() = Unit
-                override fun isTraceInProgress() = true
-            })
+            count(counter.counts)
             val recomposer = Recomposer(coroutineContext + counter.clock)
             val loop = launch(counter.clock) { recomposer.runRecomposeAndApplyChanges() }
             val composition = Composition(Nodes, recomposer)
@@ -123,7 +128,7 @@ class CompositionCounter private constructor(private val scope: TestScope) {
                 composition.dispose()
                 recomposer.cancel()
                 loop.join()
-                Composer.setTracer(null)
+                stop()
             }
         }
     }

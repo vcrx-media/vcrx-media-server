@@ -12,14 +12,16 @@
 // loading cursor left showing once a page has loaded or not shown, a
 // Continue Watching Remove control that does not remove, a
 // keyboard shortcuts list that does not open, a Home feature whose Play does
-// not play, season tabs that do not switch, a phone menu that does not open,
+// not play, a What should we watch page that finds nothing by keyboard, repeats a
+// title or loses its picks, season tabs that do not switch, a phone menu that does not open,
 // Home rows missing (the Halloween row, with the dev server's fixed date),
 // a Customize Home editor that does not hide or move a row, or an invited
 // device that is not signed in by its invite, sees past its scope, reaches
 // the profile picker, or survives being revoked, or a lent tape whose card does
 // not print or decode to its invite, whose borrower sees more than the one
 // title or cannot play it, whose owner can still play it, or whose borrower
-// is not told "Be kind, rewind." when it comes back, or music that stops when
+// is not told "Be kind, rewind." when it comes back, or a phone remote that
+// does not control a TV (scripts/web-smoke-remote.mjs), or music that stops when
 // the page changes, or a podcast or audiobook dashboard missing a row, a
 // Popular subscribe that does not stick, or a search sent twice; and, given a second dev server, a friend's server that
 // does not link, badge its titles on Home, play through this one, or leave
@@ -43,10 +45,13 @@
 // CHROME may name the browser binary. Talks to Chrome over --remote-debugging-pipe,
 // so it needs nothing beyond Node 20 and Chrome.
 
+import { phoneRemote } from "./web-smoke-remote.mjs";
 import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { picksGuards } from "./smoke-picks.mjs";
+import { guideChecks } from "./smoke-guide.mjs";
 
 const base = (process.argv[2] || "http://127.0.0.1:3751").replace(/\/$/, "");
 const peer = (process.env.VCRX_SMOKE_PEER || "").replace(/\/$/, "");
@@ -249,7 +254,8 @@ async function main() {
   // Each page: what it must show.
   const pages = [
     ["/", ".row .card"],
-    ...ids.libs.map((id) => [`/library/${id}`, ".grid .card"]),
+    ...ids.libs.map((id) => [`/library/${id}`, ".library-rows .row .card"]),
+    ...ids.libs.map((id) => [`/library/${id}?view=all`, ".grid .card"]),
     ...ids.libs.map((id) => [`/library/${id}/collections`, ".toolbar h1"]),
     [`/item/${ids.movie}`, ".versions-admin"], // the admin version tools render too
     // Its NFO names an invented cast.
@@ -269,11 +275,13 @@ async function main() {
     ["/settings/users", ".user-summary"],
     ["/settings/home", ".layout-list li"],
     ["/row/trending", ".grid .card"],
+    ["/picks", ".pick-form"],
     ["/settings/newsletter", ".newsletter-form"],
     // DLNA: off on the dev server; the form lists every library to tick.
     ["/settings/dlna", ".dlna-form .dlna-libraries input[type=checkbox]"],
     // Discovery: off on the dev server (mdns.enabled: false), following that default.
     ["/settings/discovery", ".discovery-form input[name=enabled]"],
+    ["/settings/updates", ".updates-form input[name=enabled]"],
     // IPTV providers: none on the dev server, so the list says so above the add form.
     ["/settings/iptv", ".iptv-add input[name=playlist]"],
     // Music: artists, albums, live shows, an album's tracklist, an artist, and
@@ -333,14 +341,67 @@ async function main() {
 
   await homeCost(s, evaluate);
 
+  // A library opens on the TV app's rows, in its order, narrowed to its own
+  // titles; a TV library's are shows, never episodes. See all and All movies
+  // open the grid, and an address with a sort still does.
+  console.log("library rows");
+  for (const kind of ["movie", "show"]) {
+    const lib = await evaluate(`return (await (await fetch("/api/v1/libraries")).json()).libraries.find((l) => l.kind === "${kind}").id;`);
+    // A watched first episode puts its show in the TV library's Continue Watching; taken back below.
+    const watched = (played) => evaluate(`
+      const j = async (p) => (await fetch("/api/v1" + p)).json();
+      const season = (await j("/items/${ids.show}/children")).items[0];
+      const first = (await j("/items/" + season.id + "/children")).items[0].id;
+      return (await fetch("/api/v1/items/" + first + "/watched", { method: "PUT", headers: { "Content-Type": "application/json", "X-VCRX-Client": "web" }, body: JSON.stringify({ played: ${played} }) })).status;`);
+    if (kind === "show" && (await watched(true)) !== 204) fail("library rows", "could not mark an episode watched");
+    await open(`/library/${lib}`);
+    const got = await evaluate(`${wait(`document.querySelector("#view .library-rows .row")`)}
+      const rows = [...document.querySelectorAll("#view .library-rows .row")];
+      const all = [...document.querySelectorAll("#view .library-rows .card")].map((c) => c.getAttribute("href").split("/").pop());
+      const kinds = await Promise.all([...new Set(all)].map(async (id) => { const i = await (await fetch("/api/v1/items/" + id)).json(); return i.kind + i.library_id; }));
+      return { titles: rows.map((r) => r.querySelector("h2").textContent), kinds: [...new Set(kinds)],
+        links: rows.map((r) => r.querySelector(".row-head a")?.getAttribute("href")).filter(Boolean),
+        added: rows.find((r) => r.dataset.row.startsWith("recently_added"))?.querySelector(".row-head a")?.getAttribute("href"),
+        tabs: [...document.querySelectorAll("#view .library-tabs a")].map((a) => a.textContent + (a.getAttribute("aria-current") ? "*" : "")) };`);
+    const want = kind === "movie" ? ["Continue Watching", "Recently Added", "Halloween Picks", "Recently Released"] : ["Continue Watching", "Recently Added", "Top Rated Shows"];
+    if (want.some((t, i) => got.titles[i] !== t)) fail("library rows", `${kind}: ${got.titles.join(", ")} (want ${want.join(", ")} first)`);
+    if (kind === "movie" && !got.titles.includes("Drama")) fail("library rows", `no Drama row: ${got.titles.join(", ")}`);
+    if (got.kinds.join() !== kind + lib) fail("library rows", `${kind}: cards of ${got.kinds.join(", ")}`);
+    if (got.added !== `#/library/${lib}?sort=added`) fail("library rows", `See all goes to ${got.added}`);
+    // A row's page of its own would mix in the other libraries.
+    if (!got.links.every((l) => l.startsWith(`#/library/${lib}?`) || l.startsWith("#/collection/"))) fail("library rows", `See all leaves the library: ${got.links.join(", ")}`);
+    if (got.tabs[0] !== "Recommended*" || got.tabs[1] !== (kind === "movie" ? "All movies" : "All shows")) fail("library rows", `tabs: ${got.tabs.join(", ")}`);
+    const grid = await evaluate(`document.querySelectorAll("#view .library-tabs a")[1].click();
+      ${wait(`document.querySelector("#view .grid .card")`)}
+      return { cards: document.querySelectorAll("#view .grid .card").length, on: document.querySelector("#view .library-tabs [aria-current]")?.textContent };`);
+    if (!grid.cards || !/^All /.test(grid.on || "")) fail("library rows", `All titles opened ${JSON.stringify(grid)}`);
+    // With Home failing, the library still lists its titles.
+    await open("/settings");
+    const alone = await evaluate(`${wait(`document.querySelector("#view .settings h1")`)}
+      const real = window.fetch;
+      window.fetch = (u, o) => (String(u).endsWith("/api/v1/home") ? Promise.reject(new TypeError("down")) : real(u, o));
+      try {
+        location.hash = "#/library/${lib}";
+        ${wait(`document.querySelector("#view .grid .card")`)}
+        return document.querySelectorAll("#view .grid .card").length;
+      } finally {
+        window.fetch = real;
+      }`);
+    if (!alone) fail("library rows", "with Home failing, the library shows no titles");
+    if (kind === "show" && (await watched(false)) !== 204) fail("library rows", "could not mark the episode unwatched again");
+  }
+
   // The details panel: writers, country, release date and the votes behind
   // the rating, from Harbor Lights' NFO.
   if (ids.cast) {
     console.log("details panel facts");
     await s("Page.navigate", { url: `${base}/#/item/${ids.cast}` });
-    const facts = await evaluate(`${wait(`document.querySelector(".facts")`)}
+    const { before, facts } = await evaluate(`${wait(`document.querySelector("#view button.file-facts-toggle")`)}
       const f = document.querySelector(".facts");
-      return f ? f.innerText : "";`);
+      const before = document.getElementById("view").innerText.includes("Rafe Lindqvist");
+      document.querySelector("#view button.file-facts-toggle")?.click();
+      return { before, facts: f ? f.innerText : "" };`);
+    if (before) fail("details panel", "the writers are on the page before Technical details is pressed");
     for (const want of ["Written by", "Rafe Lindqvist", "Country", "Canada", "Released", "2001", "IMDb 8.4", "310K votes"]) {
       if (!facts.includes(want)) fail("details panel", `no "${want}" in: ${facts.slice(0, 300).replace(/\n/g, " | ")}`);
     }
@@ -781,6 +842,8 @@ async function main() {
   }
   if (exceptions.length) fail("home feature", `threw: ${exceptions[0]}`);
 
+  await whatToWatch(s, evaluate, press, { reset: () => { exceptions = []; }, first: () => exceptions[0] });
+
   // A show's seasons are tabs: the open one lists its episodes, and the arrow
   // keys move to the next season and list that one's.
   console.log(`season tabs (#/item/${ids.show})`);
@@ -819,6 +882,9 @@ async function main() {
   await audiobookDashboard(s, evaluate, ids, { reset: () => { exceptions = []; }, first: () => exceptions[0] }, net);
   await podcasts(s, evaluate, ids, { reset: () => { exceptions = []; }, first: () => exceptions[0] });
   await podcastDashboard(s, evaluate, ids, { reset: () => { exceptions = []; }, first: () => exceptions[0] }, net);
+  exceptions = [];
+  await guideChecks({ s, base, evaluate, press, fail, net, album: ids.liveAlbum, exceptions: () => exceptions,
+    onEvent: (fn) => listeners.push((m) => { if (m.sessionId === sessionId) fn(m); }) });
   await liveMusicArchive(s, evaluate, ids, { reset: () => { exceptions = []; }, first: () => exceptions[0] });
   // Extras: Harbor Lights has a -trailer file and two extras folders, and Quiet
   // Street a theme.mp3 (scripts/dev-server.sh). None may become a title of its
@@ -1450,7 +1516,11 @@ async function main() {
     if (!del.ok) fail("subtitles delete", del.why);
   }
   await dlnaSettings(s, evaluate);
+  await updateSettings(s, evaluate);
   await profilePicker(s, evaluate, () => exceptions, (v) => { exceptions = v; });
+  await watchTogether(s, evaluate, () => exceptions, (v) => { exceptions = v; });
+  exceptions = [];
+  await picksGuards({ s, base, evaluate, fail, helpers: picksHelpers, exceptions: () => exceptions });
   await inviteLoop(s, evaluate, () => exceptions, (v) => { exceptions = v; });
   await invitedListening(s, evaluate, ids);
   if (peer) await friendsLoop(s, evaluate, () => exceptions, (v) => { exceptions = v; });
@@ -1565,6 +1635,8 @@ async function main() {
     }
   }
   await lendLoop(s, evaluate, ids, () => exceptions, (v) => { exceptions = v; });
+  exceptions = [];
+  await phoneRemote({ s, evaluate, base, movie: ids.direct || ids.movie, fail, exceptions: () => exceptions });
 }
 
 // What Home asks of the server: opened with an empty browser cache, then again.
@@ -1618,6 +1690,126 @@ async function homeCost(s, evaluate) {
 // loaded before the first ended, so the hand-over is near gapless; Space
 // pauses and plays; the lock screen gets the track; the listen reaches
 // Activity; a track Chrome cannot decode (ALAC) plays converted.
+// "What should we watch?", from the card on Home: a mood chosen with the arrow
+// keys and Enter gives picks with reasons; Show me others never repeats one and
+// ends in Start again; Not this takes a title out until Undo; coming back from
+// a title finds the same picks; and a failed request can be tried again.
+const picksHelpers = `
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const until = async (fn) => { for (let i = 0; i < 40 && !fn(); i++) await sleep(150); return fn(); };
+  const cards = () => [...document.querySelectorAll(".pick[data-item]")];
+  const shown = () => cards().map((c) => c.dataset.item);
+  const button = (text) => [...document.querySelectorAll(".picks button")].find((b) => b.innerText.trim() === text);
+  const answered = async (press) => { press(); await sleep(50); return until(() => !document.querySelector(".picks .skeleton") && document.querySelector(".picks h1")); };`;
+
+async function whatToWatch(s, evaluate, press, ex) {
+  console.log("what should we watch");
+  ex.reset();
+  const bad = (what) => fail("what should we watch", what);
+  await s("Page.navigate", { url: `${base}/#/` });
+  const opened = await evaluate(`${picksHelpers}
+    const a = await until(() => document.querySelector(".picks-entry"));
+    if (!a) return "Home has no way in";
+    a.click();
+    const mood = await until(() => document.querySelector('input[name="pick-mood"]:checked'));
+    if (!mood) return "the page shows no choices";
+    mood.focus();
+    return "";`);
+  if (opened) return bad(opened);
+  await press("ArrowRight", "ArrowRight", 39);
+  await press("Enter", "Enter", 13, "\r");
+  const first = await evaluate(`${picksHelpers}
+    await until(() => cards().length);
+    return { ids: shown(), lead: (document.querySelector(".pick-lead") || {}).innerText, focus: document.activeElement.tagName,
+      bare: cards().filter((c) => !c.querySelector(".pick-reasons li") || !c.querySelector(".btn-primary")).length };`);
+  if (!first.ids.length) return bad(`the keyboard found nothing (${first.lead})`);
+  if (!/Funny/.test(first.lead)) bad(`the answer says it is for "${first.lead}", want Funny`);
+  if (first.focus !== "H1") bad(`focus is on ${first.focus} after the answer, want its heading`);
+  if (first.bare) bad(`${first.bare} pick(s) without a reason or Play`);
+
+  const more = await evaluate(`${picksHelpers}
+    await answered(() => button("Change choices").click());
+    document.querySelector('input[name="pick-mood"][value=""]').click();
+    await answered(() => button("Find something").click());
+    const all = [...shown()];
+    for (let i = 0; i < 20 && button("Show me others"); i++) {
+      await answered(() => button("Show me others").click());
+      all.push(...shown());
+    }
+    const ended = !!button("Start again");
+    if (ended) await answered(() => button("Start again").click());
+    return { n: all.length, unique: new Set(all).size, ended, again: shown().length };`);
+  if (more.unique !== more.n) bad(`Show me others repeated a title: ${more.n} shown, ${more.unique} different`);
+  if (more.n < 6) bad(`only ${more.n} titles in all`);
+  if (!more.ended || !more.again) bad("running out did not offer Start again, or it found nothing");
+
+  const gone = await evaluate(`${picksHelpers}
+    const list = async () => (await (await fetch("/api/v1/picks/dismissed")).json()).items.map((i) => String(i.id));
+    const before = shown();
+    cards()[0].querySelector('[aria-label^="Not this"]').click();
+    await until(() => document.querySelector(".pick-gone"));
+    const mid = { shown: shown(), listed: (await list()).includes(before[0]), focus: document.activeElement.innerText };
+    document.activeElement.click();
+    await until(() => shown().length === before.length);
+    const back = { same: String(shown()) === String(before), listed: (await list()).includes(before[0]) };
+    location.hash = "#/item/" + before[0];
+    await until(() => document.querySelector(".hero h1"));
+    history.back();
+    await until(() => cards().length);
+    return { before, mid, back, returned: String(shown()) === String(before) };`);
+  if (gone.mid.shown.includes(gone.before[0]) || !gone.mid.listed) bad("Not this did not take the title out");
+  if (gone.mid.focus !== "Undo") bad(`after Not this, focus is on "${gone.mid.focus}", want Undo`);
+  if (!gone.back.same || gone.back.listed) bad("Undo did not bring the title back");
+  if (!gone.returned) bad("coming back from a title lost the picks");
+
+  const retry = await evaluate(`${picksHelpers}
+    const real = window.fetch;
+    window.fetch = (u, o) => (String(u).endsWith("/picks") ? Promise.reject(new TypeError("offline")) : real(u, o));
+    await answered(() => button("Change choices").click());
+    button("Find something").click();
+    const box = await until(() => document.querySelector(".picks .error-box"));
+    window.fetch = real;
+    if (!box) return "a failed request showed no error";
+    button("Try again").click();
+    return (await until(() => cards().length)) ? "" : "Try again found nothing";`);
+  if (retry) bad(retry);
+  if (ex.first()) bad(`threw: ${ex.first()}`);
+}
+
+// Watching together: a kid's profile an admin has shared can be included, and
+// then only titles it may see are picked. Runs after profilePicker, which makes
+// the kid.
+async function watchTogether(s, evaluate, getExceptions, setExceptions) {
+  console.log("what should we watch, together");
+  setExceptions([]);
+  await s("Page.navigate", { url: `${base}/#/` });
+  const res = await evaluate(`${picksHelpers}
+    const call = (p, method = "GET", body) => fetch("/api/v1" + p, { method, body: body && JSON.stringify(body),
+      headers: { "X-VCRX-Client": "web", "Content-Type": "application/json" } }).then((r) => (r.status === 204 ? null : r.json()));
+    const kid = (await call("/admin/profiles")).profiles.find((p) => p.username === "Smoke Kid");
+    const name = () => [...document.querySelectorAll(".pick-people label")].find((l) => l.innerText.includes("Smoke Kid"));
+    const visit = async () => { location.hash = "#/"; await until(() => document.querySelector(".picks-entry")); location.hash = "#/picks"; await until(() => document.querySelector(".picks h1")); if (button("Change choices")) button("Change choices").click(); };
+    await visit();
+    if (name()) return { why: "a profile nobody shared is offered" };
+    await call("/admin/profiles/" + kid.id, "PUT", { shared_picks: true });
+    await visit();
+    if (!name()) return { why: "the shared kid's profile is not offered" };
+    name().click();
+    await answered(() => button("Find something").click());
+    const ratings = [];
+    for (const id of shown()) ratings.push((await call("/items/" + id)).content_rating || "none");
+    const lead = document.querySelector(".pick-lead").innerText;
+    await call("/admin/profiles/" + kid.id, "PUT", { shared_picks: false });
+    await visit();
+    return { ratings, lead, still: !!name() };`);
+  const bad = (what) => fail("watching together", what);
+  if (res.why) return bad(res.why);
+  if (!res.ratings.length || res.ratings.some((r) => !["G", "PG", "TV-G", "TV-PG", "TV-Y", "TV-Y7"].includes(r))) bad(`with a kid (PG), picks are rated ${res.ratings.join(", ") || "nothing at all"}`);
+  if (!res.lead.includes("With Smoke Kid")) bad(`the answer does not say who it is with: ${res.lead}`);
+  if (res.still) bad("the profile is still offered after sharing was turned off");
+  if (getExceptions().length) bad(`threw: ${getExceptions()[0]}`);
+}
+
 async function music(s, evaluate, press, ids, ex) {
   if (!ids.music || !ids.liveAlbum) {
     fail("music", "no music library with a live show (run against scripts/dev-server.sh)");
@@ -1649,7 +1841,7 @@ async function music(s, evaluate, press, ids, ex) {
   if (!started.bar) fail("music", "no player bar while music plays");
 
   // A page change: the router replaces #view, never the bar or the audio.
-  await s("Page.navigate", { url: `${base}/#/library/${ids.libs[0]}` });
+  await s("Page.navigate", { url: `${base}/#/library/${ids.libs[0]}?view=all` });
   const across = await evaluate(`${wait(`document.querySelector("#view .grid .card")`)}
     const before = ${playing};
     await new Promise((r) => setTimeout(r, 1200));
@@ -2618,6 +2810,172 @@ async function hlsMSE(evaluate, ids) {
   if (!(Math.abs(res.total - 90) < 1 && Math.abs(res.duration - 90) < 1)) fail("play HLS (MSE)", `playlist ${res.total} s, media ${res.duration} s, want 90`);
 }
 
+// Settings, Updates: off, nothing is checked; on, the invented release "vcrx
+// dev-feeds" answers with is shown, its notes as plain text, with the steps
+// for how the server was installed and the apps ready to be offered.
+async function updateSettings(s, evaluate) {
+  console.log("settings: Updates finds a release, shows its notes as text and turns off again");
+  await s("Page.navigate", { url: `${base}/#/settings/updates` });
+  const r = await evaluate(`
+    const wait = async (fn, n = 100) => { for (let i = 0; i < n; i++) { const v = fn(); if (v) return v; await new Promise((r) => setTimeout(r, 100)); } return null; };
+    const $ = (sel) => document.querySelector(sel);
+    const put = (enabled) => fetch("/api/v1/admin/updates", { method: "PUT", headers: { "Content-Type": "application/json", "X-VCRX-Client": "web" },
+      body: JSON.stringify({ enabled, prerelease: false, interval_hours: 24 }) });
+    await put(false); // whatever an earlier run left
+    location.hash = "#/settings/home";
+    await wait(() => !$(".updates-form"));
+    location.hash = "#/settings/updates";
+    if (!(await wait(() => $(".updates-form")))) return { why: "no form" };
+    if (!$(".updates-check").disabled || $(".updates-available")) return { why: "off, yet it can check or shows a release" };
+    $(".updates-form input[name=enabled]").click();
+    $(".updates-form button[type=submit]").click();
+    if (!(await wait(() => $(".updates-available")))) return { why: "no release shown after turning checks on: " + $(".updates-status")?.textContent };
+    const ready = await wait(() => /9\\.9\\.9 ready/.test($(".updates-app-tv").textContent) && /9\\.9\\.9 ready/.test($(".updates-app-phone").textContent));
+    const pre = $(".updates-notes pre");
+    const pick = $(".updates-available select");
+    const before = !!$(".updates-steps");
+    pick.value = "synology";
+    pick.dispatchEvent(new Event("change", { bubbles: true }));
+    const out = { ready: !!ready, notes: pre.textContent, markup: pre.children.length, before, steps: $(".updates-steps")?.textContent || "" };
+    $(".updates-form input[name=enabled]").click();
+    $(".updates-form button[type=submit]").click();
+    out.off = !!(await wait(() => !$(".updates-available") && $(".updates-check").disabled));
+    return out;`);
+  if (r.why) return fail("updates", r.why);
+  if (!r.ready) fail("updates", "the apps were not ready after the check");
+  if (r.markup || !r.notes.includes("<b>")) fail("updates", `the notes were read as markup: ${r.notes}`);
+  if (r.before) fail("updates", "steps shown before anyone said how the server was installed");
+  if (!r.steps.includes("9.9.9")) fail("updates", `Synology steps: ${r.steps}`);
+  if (!r.off) fail("updates", "the release is still shown after turning checks off");
+
+  console.log("settings: Updates keeps what is open while a check runs, and knows a test release");
+  const c = await evaluate(`
+    const wait = async (fn, n = 100) => { for (let i = 0; i < n; i++) { const v = fn(); if (v) return v; await new Promise((r) => setTimeout(r, 100)); } return null; };
+    const $ = (sel) => document.querySelector(sel);
+    const real = window.fetch;
+    let asked = 0;
+    const st = { ...(await (await real("/api/v1/admin/updates")).json()), enabled: true, checking: true, server: "available", install: "docker", apps: [], problems: [],
+      latest: { version: "9.9.9-rc.1", prerelease: true, url: "https://example.com/", published_at: "2026-10-30T12:00:00Z", notes: "Invented." }, update: null };
+    const release = (change) => { st.latest = { ...st.latest, ...change }; st.update = st.latest.prerelease ? null : st.latest; };
+    const answer = () => new Response(JSON.stringify(st), { headers: { "Content-Type": "application/json" } });
+    let hold = null; // when set, a poll's answer waits for it
+    let slow = 0; // how long the server takes to save
+    window.fetch = async (url, opts) => {
+      if (!String(url).endsWith("/admin/updates")) return real(url, opts);
+      if (opts?.method === "PUT") {
+        await new Promise((r) => setTimeout(r, slow));
+        Object.assign(st, JSON.parse(opts.body));
+        return answer();
+      }
+      asked++;
+      const r = answer();
+      if (hold) await hold;
+      return r;
+    };
+    const open = async () => {
+      location.hash = "#/settings/home";
+      await wait(() => !$(".updates-form"));
+      location.hash = "#/settings/updates";
+      return wait(() => $(".updates-available"));
+    };
+    const pick = (how) => { const el = $(".updates-available select"); el.value = how; el.dispatchEvent(new Event("change", { bubbles: true })); return $(".updates-steps").textContent; };
+    try {
+      if (!(await open())) return { why: "no test release shown" };
+      const out = { test: $(".updates-available").textContent, testPick: !!$(".updates-available select") };
+      // A finished version is out too: it is what this server can be updated to.
+      st.update = { ...st.latest, version: "9.9.7", prerelease: false };
+      out.finished = !!(await wait(() => / 9\\.9\\.7 is out/.test($(".updates-available h2").textContent)))
+        && pick("synology").includes("9.9.7") && $(".updates-latest").textContent.includes("9.9.9-rc.1");
+      release({ version: "9.9.8", prerelease: false });
+      out.newer = !!(await wait(() => / 9\\.9\\.8 is out/.test($(".updates-available h2").textContent)));
+      out.clone = pick("clone");
+      out.commands = [...document.querySelectorAll(".updates-steps pre")].map((p) => p.textContent);
+      const notes = $(".updates-notes"), list = $(".updates-available select");
+      notes.open = true;
+      list.focus();
+      const from = asked;
+      await wait(() => asked >= from + 2);
+      await new Promise((r) => setTimeout(r, 200));
+      out.polls = asked - from;
+      out.kept = notes.isConnected && notes.open && document.activeElement === list;
+
+      // The same version, with new notes, and then marked as a test release.
+      release({ notes: "Rewritten." });
+      out.notes = !!(await wait(() => $(".updates-notes pre").textContent === "Rewritten."));
+      out.notesKept = $(".updates-notes").open && $(".updates-available select")?.value === "clone";
+      release({ prerelease: true });
+      out.flag = !!(await wait(() => $(".updates-wait")));
+
+      // A check that goes on keeps the button, its focus and an error already said.
+      st.error = "An invented error.";
+      const said = await wait(() => $(".updates-error"));
+      const button = $(".updates-check");
+      button.focus();
+      const until = asked + 2;
+      st.last_checked = 1_800_000_000_000;
+      await wait(() => asked >= until);
+      await new Promise((r) => setTimeout(r, 200));
+      out.button = button.isConnected && document.activeElement === button && button.textContent === "Checking";
+      out.error = !!said && said === $(".updates-error");
+      st.error = "";
+      out.errorGone = !!(await wait(() => !$(".updates-error")));
+
+      // The folder's problems follow what the server says, both ways.
+      st.problems = ["An invented problem."];
+      out.problem = !!(await wait(() => $(".updates-problems")?.textContent.includes("An invented problem.")));
+      st.problems = [];
+      out.solved = !!(await wait(() => !$(".updates-problems")));
+
+      // A poll asked before a save, answered after it: the save stands.
+      let answerNow;
+      hold = new Promise((r) => { answerNow = r; });
+      const before = asked;
+      await wait(() => asked > before);
+      $(".updates-form input[name=enabled]").click();
+      $(".updates-form button[type=submit]").click();
+      const off = () => $(".updates-latest").textContent.includes("checks are off");
+      out.saved = !!(await wait(off));
+      answerNow();
+      hold = null;
+      await new Promise((r) => setTimeout(r, 300));
+      out.stands = off();
+
+      // A save that takes longer than the time between two polls: none is asked
+      // meanwhile, for its answer would be from before the save.
+      const last = asked;
+      await wait(() => asked > last);
+      await new Promise((r) => setTimeout(r, 200));
+      slow = 1500;
+      hold = new Promise((r) => { answerNow = r; });
+      const during = asked;
+      $(".updates-form input[name=enabled]").click();
+      $(".updates-form button[type=submit]").click();
+      out.slowSaved = !!(await wait(() => !off()));
+      out.askedDuring = asked - during;
+      answerNow();
+      hold = null;
+      await new Promise((r) => setTimeout(r, 300));
+      out.slowStands = !off();
+      const after = asked;
+      out.follows = !!(await wait(() => asked > after));
+      return out;
+    } finally { window.fetch = real; location.hash = "#/settings/home"; }`);
+  if (c.why) return fail("updates", c.why);
+  if (c.polls < 2 || !c.kept) fail("updates", `a running check closed the notes or took the focus: ${JSON.stringify(c)}`);
+  if (!c.finished) fail("updates", "a newer test release hid the finished version");
+  if (!c.button) fail("updates", "a running check took the focus from its button");
+  if (!c.error || !c.errorGone) fail("updates", `an error was drawn again, or stayed: ${JSON.stringify(c)}`);
+  if (!c.newer) fail("updates", "a newer version found by the check was not shown");
+  if (c.testPick || !/wait for the finished release/.test(c.test) || /docker compose|deploy\.sh|install\.sh|brew /.test(c.test)) fail("updates", `a test release has no server to install, yet the page says: ${c.test}`);
+  if (c.commands.join() !== "deploy/deploy.sh --release v9.9.8,deploy/deploy.sh" || !/released image/.test(c.clone) || !/built from source/.test(c.clone)) fail("updates", `steps for a clone: ${c.clone}`);
+  if (!c.notes || !c.flag) fail("updates", `new notes or the test mark on the same version were not shown: ${JSON.stringify(c)}`);
+  if (!c.notesKept) fail("updates", "new notes closed the notes or forgot how the server was installed");
+  if (!c.problem || !c.solved) fail("updates", `the folder's problems were not drawn again: ${JSON.stringify(c)}`);
+  if (!c.slowSaved || c.askedDuring || !c.slowStands) fail("updates", `a poll asked during a slow save, or undid it: ${JSON.stringify(c)}`);
+  if (!c.follows) fail("updates", "after a save the page no longer follows the running check");
+  if (!c.saved || !c.stands) fail("updates", `a late answer undid a saved setting: ${JSON.stringify(c)}`);
+}
+
 // "Who's watching?" on a phone: a kid's profile with a PIN refuses a wrong
 // PIN on the pad and opens with the right one; back on the admin, reached
 // from the kid, it asks for the password. Leaves the browser as the admin.
@@ -3343,6 +3701,37 @@ async function friendsLoop(s, evaluate, getExceptions, setExceptions) {
       if (!(page.t > 1.5)) fail("friends", `the friend's title did not play (t=${page.t}, media error ${page.err}) ${page.overlay}`);
       if (!new RegExp(`/api/v1/peers/${linked.id}/playback/sessions/[0-9a-f]{32}/`).test(page.src)) fail("friends", `the video did not stream through this server: ${page.src}`);
       else console.log(`  played ${page.hash} through ${new URL(page.src).pathname.replace(/[0-9a-f]{32}/, "<session>")}`);
+
+      // Left halfway, it goes on from there, and can start over.
+      const half = await evaluate(`${helpers}
+        const v = document.querySelector("video:not([data-stale])");
+        const at = v.duration / 2;
+        v.currentTime = at;
+        for (let i = 0; i < 60 && (v.seeking || v.currentTime < at); i++) await sleep(150);
+        location.hash = ${JSON.stringify(home.href)};
+        const resume = await wait(".hero .actions .btn-primary", 60);
+        if (!resume) return { why: "no way to play it again" };
+        const label = resume.textContent.trim();
+        const over = [...document.querySelectorAll(".hero .actions .btn")].find((b) => /from the start/.test(b.textContent));
+        const opened = async (btn) => {
+          document.querySelectorAll("video").forEach((x) => { x.dataset.stale = "1"; });
+          btn.click();
+          const fresh = () => document.querySelector("video:not([data-stale])");
+          for (let i = 0; i < 80 && !(fresh() && fresh().readyState > 1 && !fresh().seeking); i++) await sleep(150);
+          await sleep(300);
+          return fresh() ? fresh().currentTime : -1;
+        };
+        const on = await opened(resume);
+        location.hash = ${JSON.stringify(home.href)};
+        await wait(".hero .actions .btn-glass", 60);
+        const again = [...document.querySelectorAll(".hero .actions .btn")].find((b) => /from the start/.test(b.textContent));
+        return { at, label, over: !!over, on, start: again ? await opened(again) : -1 };`);
+      if (half.why) fail("friends", half.why);
+      else {
+        if (!/^Resume from /.test(half.label) || !half.over) fail("friends", `left at ${half.at} s, the page offers "${half.label}"`);
+        if (Math.abs(half.on - half.at) > 4) fail("friends", `left at ${half.at} s, it goes on at ${half.on} s`);
+        if (!(half.start >= 0 && half.start < 4)) fail("friends", `Play from the start began at ${half.start} s`);
+      }
     }
     await s("Page.navigate", { url: `${base}/#/settings/friends?after=play` });
     await sleep(300);
@@ -3387,7 +3776,7 @@ if (failures.length) {
   process.exit(1);
 }
 console.log("\nweb-smoke: every page, every playback path (HLS included), Continue Watching removal, search as you type, the shortcuts list, " +
-  "the Home feature and rows, Customize Home, season tabs, the manifest and icons, the phone tab bar and Back, the History section, the trailer, extras and theme music, " +
-  "Skip Intro and Next Episode, the invite and pairing loop, lending a tape, music (playing across pages, gapless hand-over, Space), audiobooks (chapters, speed, saved place, Continue listening, the dashboard), " +
+  "the Home feature and rows, What should we watch, Customize Home, season tabs, the manifest and icons, the phone tab bar and Back, the History section, the trailer, extras and theme music, " +
+  "Skip Intro and Next Episode, the invite and pairing loop, lending a tape, the phone remote, music (playing across pages, gapless hand-over, Space), audiobooks (chapters, speed, saved place, Continue listening, the dashboard), " +
   "podcasts (subscribe by URL, play through VCRX, speed, saved place, the dashboard with search, Popular and search off), the Live Music Archive (search, a band's year, a show, a track through VCRX)" +
   (peer ? ", and linking, badging, playing and unlinking a friend's server" : "") + " passed");
