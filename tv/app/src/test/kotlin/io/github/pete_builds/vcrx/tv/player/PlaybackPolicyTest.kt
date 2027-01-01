@@ -97,6 +97,23 @@ class PlaybackPolicyTest {
     }
 
     @Test
+    fun aPickedTrackIsFoundAgainInAConvertedStream() {
+        val film = listOf(
+            Track(id = 1, index = 1, language = "eng", channels = 6, isDefault = true),
+            Track(id = 2, index = 2, language = "eng", title = "Commentary", channels = 2),
+            Track(id = 3, index = 3, language = "fra", channels = 6),
+            Track(id = 4, index = 4, language = "und", channels = 2),
+        )
+        assertEquals("not the film's own sound", 2, PlaybackPolicy.sameAudioIndex(film, "en", "Commentary", 2))
+        assertEquals(1, PlaybackPolicy.sameAudioIndex(film, "en", null, 6))
+        assertEquals(3, PlaybackPolicy.sameAudioIndex(film, "fr", "Another name", 2))
+        assertEquals(4, PlaybackPolicy.sameAudioIndex(film, null, null, 2))
+        assertEquals("either: the default of its language", 1, PlaybackPolicy.sameAudioIndex(film, "en", "Another name", 1))
+        assertNull(PlaybackPolicy.sameAudioIndex(film + film.last().copy(id = 5, index = 5), null, null, 2))
+        assertNull(PlaybackPolicy.sameAudioIndex(film, "de", null, 2))
+    }
+
+    @Test
     fun aConvertedStreamsAudioLanguageIsTheRequestedTrackOrTheDefault() {
         assertEquals("eng", PlaybackPolicy.convertedAudioLanguage(tracks, 2))
         assertEquals("jpn", PlaybackPolicy.convertedAudioLanguage(tracks, null))

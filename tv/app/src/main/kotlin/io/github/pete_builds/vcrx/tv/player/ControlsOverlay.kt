@@ -61,10 +61,11 @@ class ControlsOverlay(
         touch()
     }
 
-    /** The film is no longer on screen: a list over what is there now would act on a film that is over. */
-    fun closeLists() {
+    /** The film left the screen, or starts over: an open list or a seek being chosen was about what is gone. */
+    fun filmLeft() {
         dialog = null
         menu = null
+        scrubTargetMs = null
     }
 
     /** Any key while the controls are up keeps them up a while longer. */

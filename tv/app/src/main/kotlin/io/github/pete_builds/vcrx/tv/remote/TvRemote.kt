@@ -140,11 +140,10 @@ class TvRemote(
 
     private suspend fun receive() = coroutineScope {
         val watch = launch {
-            val told = LastTold(target.read(), SystemClock.elapsedRealtime())
             while (true) {
                 delay(LOOK_MS)
                 if (phones.value.isEmpty()) continue
-                if (told.news(target.read(), SystemClock.elapsedRealtime())) receiver.changed()
+                if (target.news()) receiver.changed()
             }
         }
         receiver.run()

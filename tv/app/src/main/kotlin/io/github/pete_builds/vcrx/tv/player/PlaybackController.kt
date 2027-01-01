@@ -88,7 +88,7 @@ class PlaybackController(
         get() = shownPhase
         private set(value) {
             shownPhase = value
-            if (value != Phase.Playing) controls.closeLists()
+            if (value != Phase.Playing) controls.filmLeft()
         }
     override var positionMs by mutableStateOf(0L)
         private set
@@ -370,6 +370,7 @@ class PlaybackController(
     /** Asks for this title again, with what is chosen now, and goes on from [atMs]. A pause holds. */
     private fun reopen(atMs: Long? = if (session != null || dlna != null) seeker.shownPosition() else startedAt) {
         if (released) return
+        controls.filmLeft()
         burn?.close()
         reporter?.stop(seeker.shownPosition(), seeker.duration())
         reporter = null
@@ -436,8 +437,8 @@ class PlaybackController(
      */
     private fun playConverted(created: PlaybackSession, replaces: Boolean) {
         // A track picked while the file itself played goes before Settings.
-        val audio = tracks.audioPicked?.let { prefs.audio.copy(preferOriginal = false, language = it) } ?: prefs.audio
-        convertedAudioIndex = PlaybackPolicy.convertedAudioIndex(created.version.audioTracks, audio, deviceLanguage)
+        convertedAudioIndex = tracks.audioPicked?.let { PlaybackPolicy.sameAudioIndex(created.version.audioTracks, it.language, it.label, it.channelCount) }
+            ?: PlaybackPolicy.convertedAudioIndex(created.version.audioTracks, prefs.audio, deviceLanguage)
         streamLabel = StreamKinds.label(created)
         report(created)
         seeker.openConverted(created)

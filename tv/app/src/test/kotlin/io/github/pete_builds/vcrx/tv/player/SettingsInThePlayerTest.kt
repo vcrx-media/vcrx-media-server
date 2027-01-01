@@ -8,7 +8,6 @@ import io.github.pete_builds.vcrx.tv.TvApplication
 import java.time.Duration
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -29,7 +28,7 @@ class SettingsInThePlayerTest {
     private val server = FakeHttp { request ->
         when {
             !request.path.endsWith("/playback/sessions") -> Answer(404, "{}")
-            refuses -> Answer(409, """{"error":{"code":"cannot_play","message":"Not at this quality."}}""")
+            refuses -> Answer(422, """{"error":{"code":"transcode_unavailable","message":"This server cannot convert."}}""")
             else -> Answer(
                 201,
                 """{"session_id":"s1","decision":"direct_play","item_id":7,"version":{"id":3,"duration_ms":600000},
@@ -91,7 +90,7 @@ class SettingsInThePlayerTest {
         refuses = true
         film.settings.rows(MenuPage.Quality).last().choose()
         settle { film.phase != Phase.Starting }
-        assertFalse("control: refused", film.phase == Phase.Playing)
+        assertTrue("its screen offers the original: ${film.phase}", film.phase is Phase.Refused)
         refuses = false
         film.settings.originalQuality?.invoke()
         settle { film.phase == Phase.Playing }
