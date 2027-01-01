@@ -102,7 +102,10 @@ class DetailsViewModel(private val graph: AppGraph, private val itemId: Long, pr
     private val details = mutableStateMapOf<Long, Item>()
 
     /** All that is known of [item], with its newest watched state. */
-    fun full(item: Item): Item = details[item.id]?.copy(watch = item.watch) ?: item
+    fun full(item: Item): Item = details[item.id]?.copy(watch = item.watch) ?: edits[item.id]?.invoke(item) ?: item
+
+    /** What was changed here, by id: for a title whose full details are not in yet, and for an answer that was under way then. */
+    private val edits = mutableStateMapOf<Long, (Item) -> Item>()
 
     /** The show the page is about, once known. */
     val show: Item? get() = (state as? LoadState.Ready)?.value?.let { page -> if (page.kind == "show") page else showIdOf(page)?.let { details[it] } }
@@ -143,19 +146,35 @@ class DetailsViewModel(private val graph: AppGraph, private val itemId: Long, pr
     private fun change(id: Long, change: (Item) -> Item) {
         (state as? LoadState.Ready)?.value?.takeIf { it.id == id }?.let { state = LoadState.Ready(change(it)) }
         details[id]?.let { details[id] = change(it) }
+        val earlier = edits[id]
+        edits[id] = { change(earlier?.invoke(it) ?: it) }
+    }
+
+    /** Asks for a title, and puts back what was changed while the answer was on its way. */
+    private suspend fun fetch(id: Long, ask: suspend () -> Item): Item {
+        val before = edits[id]
+        val answer = ask()
+        return edits[id]?.takeIf { it !== before }?.invoke(answer) ?: answer
     }
 
     /** Whether [item], or the show it is of, is on the watchlist. */
-    fun watchlisted(item: Item): Boolean = (if (showIdOf(item) == null) item else show)?.watchlisted == true
+    fun watchlisted(item: Item): Boolean {
+        val showId = showIdOf(item) ?: return item.watchlisted
+        return (show ?: full(Item(id = showId, kind = "show", title = ""))).watchlisted
+    }
 
     /** The file Play plays: the one picked, else the best. */
     fun version(item: Item): Version? = item.versions.firstOrNull { it.id == mine(item).versionId } ?: item.versions.firstOrNull()
+
+    /** The file to name when [item] is played; null leaves it to the server, which picks the best. */
+    fun versionToPlay(item: Item): Long? = mine(item).let { it.versionId ?: version(item)?.id?.takeIf { _ -> it.needsItsVersion } }
 
     /** The episode Watch plays on a show or season; null when the whole of a show has been watched. */
     fun nextOf(item: Item): Item? = if (item.kind == "show") {
         item.nextEpisode
     } else {
-        (episodes as? LoadState.Ready)?.value?.let { all -> all.firstOrNull { it.watch?.played != true } ?: all.firstOrNull() }
+        // The server knows which was watched last; until it has said, the first not watched.
+        full(item).nextEpisode ?: (episodes as? LoadState.Ready)?.value?.let { all -> all.firstOrNull { it.watch?.played != true } ?: all.firstOrNull() }
     }
 
     /** What Play All plays: the season, or all of the show's but its specials. */
@@ -205,7 +224,7 @@ class DetailsViewModel(private val graph: AppGraph, private val itemId: Long, pr
         states.values.forEach { it.recall() }
         viewModelScope.launch {
             try {
-                val item = graph.api.itemWithPick(itemId, episodeId)
+                val item = fetch(itemId) { graph.api.itemWithPick(itemId, episodeId) }
                 when (item.kind) {
                     "show" -> {
                         seasons = graph.api.children(item.id)
@@ -252,7 +271,7 @@ class DetailsViewModel(private val graph: AppGraph, private val itemId: Long, pr
 
     private suspend fun fetchDetails(id: Long) {
         try {
-            details[id] = graph.api.item(id)
+            details[id] = fetch(id) { graph.api.item(id) }
         } catch (_: ApiException) {
             // The page goes on with the short ones.
         }
@@ -265,6 +284,7 @@ class DetailsViewModel(private val graph: AppGraph, private val itemId: Long, pr
 
     private suspend fun loadEpisodes(id: Long, quiet: Boolean) {
         seasonId = id
+        loadDetails(id)
         if (!quiet) episodes = LoadState.Loading
         episodes = try {
             val answer = graph.api.children(id)
@@ -327,6 +347,8 @@ fun DetailsScreen(itemId: Long, fromContinue: Boolean = false, episodeId: Long? 
             // As Plex: a show has a page of its own, and each season one with the
             // focused episode's facts and a sideways strip of episodes.
             val show = vm.show
+            // Here, so that it plays on from one of a show's pages to the next.
+            if (item.kind in SHOW_KINDS) ThemeMusic(item)
             when {
                 item.kind !in SHOW_KINDS -> TitleDetails(item, vm, rowScroll, fromContinue)
                 vm.onShow && show != null -> TitleDetails(show, vm, rowScroll, fromContinue = false)

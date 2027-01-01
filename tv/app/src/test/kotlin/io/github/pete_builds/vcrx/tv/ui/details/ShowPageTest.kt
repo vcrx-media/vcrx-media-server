@@ -14,11 +14,16 @@ import io.github.pete_builds.vcrx.net.ItemsResponse
 import io.github.pete_builds.vcrx.net.WatchState
 import io.github.pete_builds.vcrx.tv.TvApplication
 import io.github.pete_builds.vcrx.tv.player.PlayerChoices
+import io.github.pete_builds.vcrx.tv.settings.ResumeMode
 import io.github.pete_builds.vcrx.tv.ui.AppActions
+import io.github.pete_builds.vcrx.compose.CompositionCounter
 import io.github.pete_builds.vcrx.tv.ui.PageInWindow
 import io.github.pete_builds.vcrx.tv.ui.text
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlinx.serialization.encodeToString
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -55,13 +60,21 @@ class ShowPageTest {
         nextEpisode = episodes.getValue(91)[1],
     )
 
+    /** Season 1's next as the server says it, and what it does not answer, or not yet. */
+    @Volatile private var seasonNext: Item? = null
+    @Volatile private var unknown = emptySet<String>()
+    private val seasonTwo = CountDownLatch(1)
+
     private fun open(id: Long, test: PageInWindow.() -> Unit) = PageInWindow({ path ->
         val item = path.removePrefix("/api/v1/items/")
+        if (path == "/api/v1/items/92/children") seasonTwo.await(30, TimeUnit.SECONDS)
         when {
+            item in unknown -> null
             path == "/api/v1/items/80/children" -> ApiJson.encodeToString(ItemsResponse(seasons))
             item.endsWith("/children") -> episodes[item.removeSuffix("/children").toLong()]?.let { ApiJson.encodeToString(ItemsResponse(it)) }
             path == "/api/v1/lists" -> """{"lists": []}"""
             path.startsWith("/api/v1/watchlist/") || path.endsWith("/rating") || path.endsWith("/watched") -> "{}"
+            item == "91" -> ApiJson.encodeToString(seasons[0].copy(nextEpisode = seasonNext))
             else -> (episodes.values.flatten() + seasons + show).firstOrNull { it.id.toString() == item }?.let { ApiJson.encodeToString(it) }
         }
     }) { DetailsScreen(id) }.use(test)
@@ -112,6 +125,7 @@ class ShowPageTest {
     /** As the remote goes along them: a tab pressed keeps focus, and its page is under it. */
     @Test
     fun theTabsMoveBetweenTheShowAndItsSeasons() = open(80) {
+        seasonTwo.countDown()
         go(KEYCODE_DPAD_UP)
         assertEquals("Show", focused())
         go(KEYCODE_DPAD_RIGHT, 2)
@@ -183,5 +197,59 @@ class ShowPageTest {
         AppActions(NavController(activity), activity).playInOrder(episodes.getValue(91), quality = null)
         val started = shadowOf(activity).nextStartedActivity
         assertEquals(listOf(102L, 103L, 104L), PlayerChoices.from(started).queue)
+        AppActions(NavController(activity), activity).alone().playInOrder(episodes.getValue(91), quality = null)
+        assertNull("picked by stricter rules: nothing follows", PlayerChoices.from(shadowOf(activity).nextStartedActivity).queue)
+    }
+
+    @Test
+    fun aSeasonsWatchIsTheServersChoice() {
+        seasonNext = episodes.getValue(91)[3].copy(watch = WatchState(positionMs = 600_000, durationMs = 1_800_000))
+        open(91) {
+            go(KEYCODE_DPAD_LEFT, 4)
+            go(KEYCODE_DPAD_DOWN)
+            assertEquals("Resume S1 E4", focused())
+        }
+        assertEquals("start over is what Settings say", false, resumes(seasonNext, ResumeMode.StartOver))
+        assertEquals("Watch S1 E4", watchLabel(seasonNext, resume = false))
+    }
+
+    @Test
+    fun whatIsSavedShowsAlsoWithoutTheFullDetails() {
+        unknown = setOf("102", "80")
+        open(91) {
+            go(KEYCODE_DPAD_DOWN)
+            press(KEYCODE_DPAD_RIGHT)
+            go(KEYCODE_DPAD_CENTER)
+            assertEquals("Remove Show from Watchlist", focused())
+            press(KEYCODE_DPAD_RIGHT)
+            go(KEYCODE_DPAD_CENTER)
+            go(KEYCODE_DPAD_CENTER)
+            assertEquals("Your rating: 1 star", focused())
+        }
+    }
+
+    /** Else a panel opened on the season would be the first episode's once they are in. */
+    @Test
+    fun thereAreNoButtonsWhileASeasonLoads() = open(91) {
+        go(KEYCODE_DPAD_UP)
+        press(KEYCODE_DPAD_RIGHT)
+        // No longer than that: the app gives up on an answer that is late.
+        press(KEYCODE_DPAD_CENTER)
+        assertEquals("Season 2", focused())
+        assertEquals(false, says("More"))
+        seasonTwo.countDown()
+        settle()
+        assertTrue(says("More"))
+    }
+
+    @Test
+    fun theThemeIsTheShowsOwnPagesToo() {
+        val drawn = HashMap<String, Int>()
+        CompositionCounter.count(drawn)
+        try {
+            open(80) { assertTrue("$drawn", (drawn["ThemeMusic"] ?: 0) > 0) }
+        } finally {
+            CompositionCounter.stop()
+        }
     }
 }

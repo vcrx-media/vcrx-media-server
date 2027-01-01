@@ -80,7 +80,7 @@ internal fun TitleButtons(item: Item, vm: DetailsViewModel, primary: FocusReques
     val version = vm.version(item)
     fun play(resume: Boolean) = actions.play(
         item.id, playTitle(item),
-        mine.versionId ?: version?.id?.takeIf { mine.needsItsVersion },
+        vm.versionToPlay(item),
         fromStart = !resume, resume = resume, choices = mine.choices,
     )
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -89,9 +89,11 @@ internal fun TitleButtons(item: Item, vm: DetailsViewModel, primary: FocusReques
             val resumeMs = savedPlace(item)
             if (item.kind in CONTAINERS) {
                 val next = vm.nextOf(item)
-                TitleButton(watchLabel(next), Icons.Filled.PlayArrow, first) {
+                // What the button says, it does: it does not ask again.
+                val resume = resumes(next, vm.resumeMode)
+                TitleButton(watchLabel(next, resume), Icons.Filled.PlayArrow, first) {
                     if (next != null) {
-                        actions.play(next.id, playTitle(next), choices = PlayerChoices(quality = mine.quality))
+                        actions.play(next.id, playTitle(next), resume = resume, choices = PlayerChoices(quality = mine.quality))
                     } else {
                         mine.playAll(vm.seasonsOf(item), shuffle = false, start = { actions.playInOrder(it, mine.quality) })
                     }
@@ -141,10 +143,13 @@ internal fun TitleButtons(item: Item, vm: DetailsViewModel, primary: FocusReques
 /** What holds episodes rather than playing itself. */
 internal val CONTAINERS = setOf("show", "season")
 
-/** "Watch S1 E2", or "Resume S1 E2" part way through it. */
-internal fun watchLabel(next: Item?): String {
+/** Whether Watch picks up part way through [next]; not when Settings say to start over. */
+internal fun resumes(next: Item?, mode: ResumeMode): Boolean = next?.let(::savedPlace) != null && mode != ResumeMode.StartOver
+
+/** "Watch S1 E2", or "Resume S1 E2". */
+internal fun watchLabel(next: Item?, resume: Boolean): String {
     val code = next?.seasonNumber?.let { s -> next.episodeNumber?.let { e -> "S$s E$e" } }
-    return listOfNotNull(if (next?.let(::savedPlace) != null) "Resume" else "Watch", code).joinToString(" ")
+    return listOfNotNull(if (resume) "Resume" else "Watch", code).joinToString(" ")
 }
 
 /** A watchlist holds shows, so on a season or an episode the button says that is what it saves. */
@@ -153,10 +158,10 @@ private fun watchlistLabel(item: Item, saved: Boolean): String {
     return if (saved) "Remove ${what}from Watchlist" else "Add ${what}to Watchlist"
 }
 
-/** Plays [episodes] one after another, each from its start. */
+/** Plays [episodes] one after another, each from its start; only the first for a title that plays alone. */
 internal fun AppActions.playInOrder(episodes: List<Item>, quality: QualityCap?) {
     val first = episodes.firstOrNull() ?: return
-    play(first.id, playTitle(first), fromStart = true, choices = PlayerChoices(quality = quality, queue = episodes.drop(1).map { it.id }))
+    play(first.id, playTitle(first), fromStart = true, choices = PlayerChoices(quality = quality, queue = episodes.drop(1).map { it.id }.takeUnless { alone }))
 }
 
 /** Where the person stopped in a film they have not finished; null when there is no such place. */

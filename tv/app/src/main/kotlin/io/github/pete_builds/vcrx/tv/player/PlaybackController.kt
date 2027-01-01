@@ -238,7 +238,7 @@ class PlaybackController(
                 }
                 val probed = async(Dispatchers.Default) { tvCapabilities(activity) }
                 details = item.await()
-                nextEpisode = if (queue == null) PlaybackPolicy.following(details, alone) else queued.await()
+                nextEpisode = PlaybackPolicy.following(details, alone, queue, queued.await())
                 val capabilities = CapabilityPolicy.apply(probed.await(), prefs.withQuality(settings.choices.quality))
                 if (released) return@launch
                 val saved = details?.watch?.takeIf { !it.played }?.positionMs?.takeIf { it > 0 }

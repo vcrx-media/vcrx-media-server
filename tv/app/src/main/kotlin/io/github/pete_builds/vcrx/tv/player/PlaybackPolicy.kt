@@ -40,9 +40,14 @@ object PlaybackPolicy {
     /**
      * The episode that may follow this one: on Up next, or by Next Episode. None after a
      * title that plays [alone] (see [io.github.pete_builds.vcrx.tv.ui.AppActions.alone]):
-     * at its end the player closes.
+     * at its end the player closes. Play All and Shuffle follow their own [queue], whose
+     * first is [queued]: when its details did not come, its id is still enough to play it.
      */
-    fun following(details: Item?, alone: Boolean): Item? = details?.takeIf { it.kind == "episode" && !alone }?.nextEpisode
+    fun following(details: Item?, alone: Boolean, queue: List<Long>? = null, queued: Item? = null): Item? = when {
+        alone -> null
+        queue != null -> queued ?: queue.firstOrNull()?.let { Item(id = it, kind = "episode", title = "Next episode") }
+        else -> details?.takeIf { it.kind == "episode" }?.nextEpisode
+    }
 
     /** Seconds of Up Next countdown, or null for no countdown (the next episode waits for Play). */
     fun countdownSeconds(prefs: PlaybackPrefs): Int? =

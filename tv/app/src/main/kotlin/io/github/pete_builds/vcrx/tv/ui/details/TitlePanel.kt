@@ -193,8 +193,11 @@ private fun moreRows(pages: PanelPages, item: Item, vm: DetailsViewModel, fromCo
                     actions.playInOrder(episodes, mine.quality)
                 }
             }
-            add(PanelRow("Play All", Icons.Filled.PlayArrow) { play(shuffle = false) })
-            add(PanelRow(if (item.kind == "show") "Shuffle Show" else "Shuffle Season", MusicIcons.Shuffle) { play(shuffle = true) })
+            // Picked by stricter rules than this person's: nothing follows what it plays.
+            if (!actions.alone) {
+                add(PanelRow("Play All", Icons.Filled.PlayArrow) { play(shuffle = false) })
+                add(PanelRow(if (item.kind == "show") "Shuffle Show" else "Shuffle Season", MusicIcons.Shuffle) { play(shuffle = true) })
+            }
             add(PanelRow("Quality", Icons.Filled.Build, Describe.quality(mine.shownQuality), opens = PanelPage.Quality))
         }
         if (trailer != null) add(PanelRow("Watch Trailer", AppIcons.Movie) {

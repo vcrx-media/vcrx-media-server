@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import io.github.pete_builds.vcrx.net.Item
+import io.github.pete_builds.vcrx.tv.player.PlayerChoices
 import io.github.pete_builds.vcrx.tv.ui.LocalAppActions
 import io.github.pete_builds.vcrx.tv.ui.components.Artwork
 import io.github.pete_builds.vcrx.tv.ui.components.BrandChip
@@ -84,7 +85,6 @@ internal fun showIdOf(item: Item): Long? = when (item.kind) {
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun ShowDetails(item: Item, vm: DetailsViewModel, rowScroll: BringIntoViewSpec) {
-    ThemeMusic(item)
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val stripReveal = remember { BringIntoViewRequester() }
@@ -99,7 +99,10 @@ internal fun ShowDetails(item: Item, vm: DetailsViewModel, rowScroll: BringIntoV
         delay(DETAIL_SETTLE_MS)
         vm.loadDetails(focusedId)
     }
-    val target = (episodes.firstOrNull { it.id == focusedId } ?: season)?.let(vm::full)
+    // None while a season loads: the buttons must not change what they are for under an open panel.
+    val target = (episodes.firstOrNull { it.id == focusedId } ?: season)?.takeIf { vm.episodes !is LoadState.Loading }?.let(vm::full)
+    // Subtitles picked on another episode are this one's too.
+    LaunchedEffect(target?.id) { target?.let { vm.mine(it).recall() } }
     val episode = target?.takeIf { it.kind == "episode" }
     val pages = remember { PanelPages() }
     val onButtons = remember { mutableStateOf(false) }
@@ -315,7 +318,7 @@ private fun EpisodeStrip(vm: DetailsViewModel, season: Item?, page: Item, episod
     ) {
         if (season != null) item(key = season.id) {
             FrameCard(
-                onClick = { vm.nextOf(season)?.let { actions.play(it.id, playTitle(it), null) } },
+                onClick = { vm.nextOf(season)?.let { actions.play(it.id, playTitle(it), choices = PlayerChoices(quality = vm.mine(season).quality)) } },
                 modifier = Modifier.width(EPISODE_WIDTH).then(darkUnlessChosen(season.id, vm, onButtons))
                     .then(if (startIndex == 0) Modifier.focusRequester(start) else Modifier)
                     .onFocusChanged { if (it.isFocused) vm.focusedId = season.id },
@@ -329,7 +332,7 @@ private fun EpisodeStrip(vm: DetailsViewModel, season: Item?, page: Item, episod
         }
         itemsIndexed(episodes, key = { _, e -> e.id }) { index, ep ->
             FrameCard(
-                onClick = { actions.play(ep.id, playTitle(ep), null) },
+                onClick = { actions.play(ep.id, playTitle(ep), vm.versionToPlay(vm.full(ep)), choices = vm.mine(ep).choices) },
                 modifier = Modifier.width(EPISODE_WIDTH).then(darkUnlessChosen(ep.id, vm, onButtons))
                     .then(if (index + lead == startIndex) Modifier.focusRequester(start) else Modifier)
                     .onFocusChanged { if (it.isFocused) vm.focusedId = ep.id },
