@@ -1,7 +1,6 @@
 package io.github.pete_builds.vcrx.tv.player
 
 import android.annotation.SuppressLint
-import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -118,13 +117,6 @@ class PlayerActivity : ComponentActivity() {
             intent(context, itemId, versionId, StartRequest.Default, title)
                 .putExtra(EXTRA_PEER_ID, friend.peerId)
                 .putExtra(EXTRA_PEER_NAME, friend.name)
-
-        /** Plays what [activity] plays again, from [atMs]; null keeps the place it was opened with. */
-        fun again(activity: Activity, atMs: Long?): Intent = Intent(activity.intent).apply {
-            // The phone that sent it has had its answer.
-            removeExtra(EXTRA_TICKET)
-            atMs?.let { putExtra(EXTRA_POSITION, it) }
-        }
 
         /** Plays the Up Next episode. */
         fun intent(context: Context, next: NextPlay): Intent =

@@ -17,13 +17,12 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class FilmSettingsTest {
     private val calls = mutableListOf<String>()
-    private var reopened: PlayerChoices? = null
 
     private fun TestScope.settings(start: PlayerChoices = PlayerChoices(), saved: QualityCap? = QualityCap.Original) = FilmSettings(
         this, start, saved,
         now = { currentTime },
         setSpeed = { calls += "speed $it" },
-        reopen = { reopened = it },
+        reopen = { calls += "reopen" },
         stop = { calls += "stop" },
     )
 
@@ -49,7 +48,6 @@ class FilmSettingsTest {
         s.pick(MenuPage.Main, "Playback info")
         assertEquals(listOf("1.5x", "Zoom", "On", "On"), listOf("Speed", "Picture", "Repeat", "Playback info").map { s.value(it) })
         assertEquals("1.5x" to "Zoom", s.selected(MenuPage.Speed) to s.selected(MenuPage.Picture))
-        assertTrue(s.showsInfo)
         assertEquals(listOf("speed 1.5"), calls)
     }
 
@@ -95,10 +93,22 @@ class FilmSettingsTest {
         first.pick(MenuPage.Sleep, "In 30 minutes")
         pass(20 * 60_000L)
         first.close()
-        settings(first.choices.forNext())
+        settings(first.choices.forNext()).startTimer()
         pass(10 * 60_000L - 1)
         assertEquals(emptyList<String>(), calls)
         pass(1)
+        assertEquals(listOf("stop"), calls)
+    }
+
+    /** The player is not whole yet when it is given these choices. */
+    @Test
+    fun aTimerThatRanOutBetweenEpisodesWaitsToBeStarted() = runTest {
+        pass(5_000)
+        val s = settings(PlayerChoices(sleep = SleepTimer.Minutes15, sleepAtMs = 1_000))
+        pass(1_000)
+        assertEquals(emptyList<String>(), calls)
+        s.startTimer()
+        runCurrent()
         assertEquals(listOf("stop"), calls)
     }
 
@@ -129,17 +139,20 @@ class FilmSettingsTest {
         val s = settings(PlayerChoices(picture = PictureMode.Zoom), saved = QualityCap.Fhd8)
         assertEquals("1080p, up to 8.0 Mbps", s.selected(MenuPage.Quality))
         s.pick(MenuPage.Quality, "1080p, up to 8.0 Mbps")
-        assertNull("the one playing now", reopened)
+        assertEquals("the one playing now", emptyList<String>(), calls)
         s.pick(MenuPage.Quality, "720p, up to 4.0 Mbps")
-        assertEquals(PlayerChoices(picture = PictureMode.Zoom, quality = QualityCap.Hd4), reopened)
+        assertEquals(PlayerChoices(picture = PictureMode.Zoom, quality = QualityCap.Hd4), s.choices)
+        assertEquals(listOf("reopen"), calls)
     }
 
     @Test
     fun aRefusedQualityCanGoBackToOriginal() = runTest {
         assertNull(settings().originalQuality)
         assertNull(settings(PlayerChoices(quality = QualityCap.Original)).originalQuality)
-        assertNotNull(settings(PlayerChoices(quality = QualityCap.Hd4)).originalQuality?.invoke())
-        assertEquals(QualityCap.Original, reopened?.quality)
+        val s = settings(PlayerChoices(quality = QualityCap.Hd4))
+        assertNotNull(s.originalQuality?.invoke())
+        assertEquals(QualityCap.Original, s.choices.quality)
+        assertEquals(listOf("reopen"), calls)
     }
 
     /** A trailer and a file from the home network are played as they are. */

@@ -6,6 +6,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Test
 
@@ -72,6 +73,8 @@ class ControlsOverlayTest {
         o.openMenu(MenuPage.Speed)
         pass(60_000)
         assertEquals(Overlay.Controls, o.overlay)
+        o.closeLists()
+        assertFalse(o.listOpen)
         o.openMenu(null)
         pass(6_000)
         assertEquals(Overlay.Hidden, o.overlay)

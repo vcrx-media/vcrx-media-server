@@ -66,7 +66,7 @@ class PlaybackController(
     override val friend: Friend? = null,
     /** Nothing follows it: see [io.github.pete_builds.vcrx.tv.ui.AppActions.alone]. */
     private val alone: Boolean = false,
-    /** From the title before this one, or from this one when it is opened again. */
+    /** From the episode before this one. */
     choices: PlayerChoices = PlayerChoices(),
 ) : PlaybackRemote {
     override val playbackId: String = UUID.randomUUID().toString()
@@ -83,8 +83,13 @@ class PlaybackController(
     val skipBackMs: Long = PlaybackPolicy.skipBackMs(prefs.playback)
     val skipForwardMs: Long = PlaybackPolicy.skipForwardMs(prefs.playback)
 
-    override var phase by mutableStateOf<Phase>(Phase.Starting)
-        private set
+    private var shownPhase by mutableStateOf<Phase>(Phase.Starting)
+    override var phase: Phase
+        get() = shownPhase
+        private set(value) {
+            shownPhase = value
+            if (value != Phase.Playing) controls.closeLists()
+        }
     override var positionMs by mutableStateOf(0L)
         private set
     override var durationMs by mutableStateOf(0L)
@@ -136,6 +141,9 @@ class PlaybackController(
     /** What this playback was asked for with, to ask again when the drawn subtitle changes. */
     private var asked: Capabilities? = null
     private var released = false
+
+    /** Where the last [start] was told to begin; null left it to the saved place. */
+    private var startedAt: Long? = null
     private var heartbeat: Job? = null
     private var ticker: Job? = null
 
@@ -168,6 +176,7 @@ class PlaybackController(
     private val tracks = DirectTracks(player)
     val subtitles = PlayerSubtitles(
         scope, tracks, prefs.subtitles, deviceLanguage, subtitleMemory(), notice, friend?.name,
+        speed = { player.playbackParameters.speed },
         cuePosition = { if (reloading || phase != Phase.Playing) null else seeker.position() },
     )
     override val subtitlesOn: Boolean get() = subtitles.on
@@ -178,7 +187,7 @@ class PlaybackController(
         savedQuality = prefs.playback.quality.takeIf { dlna == null && extraId == null },
         now = SystemClock::elapsedRealtime,
         setSpeed = ::setSpeed,
-        reopen = { reopen(if (session != null || dlna != null) seeker.shownPosition() else null, it) },
+        reopen = { reopen() },
         stop = ::stop,
     )
 
@@ -197,10 +206,13 @@ class PlaybackController(
         player.addListener(listener())
     }
 
-    /** Opens a session and starts playing. [startAtMs] overrides the saved position, for retries. */
+    /** Opens a session, and plays unless paused. [startAtMs] overrides the saved position, for retries. */
     fun start(startAtMs: Long? = null) {
         if (released) return
-        player.playWhenReady = true
+        // Not before: a time that is up closes the player, and all of it must be there.
+        settings.startTimer()
+        if (released) return
+        startedAt = startAtMs
         dlna?.let {
             playHomeNetwork(it, startAtMs ?: 0L)
             return
@@ -351,14 +363,20 @@ class PlaybackController(
     }
 
     fun retry() {
-        val at = if (session != null || dlna != null) seeker.shownPosition() else null
+        player.playWhenReady = true
+        reopen()
+    }
+
+    /** Asks for this title again, with what is chosen now, and goes on from [atMs]. A pause holds. */
+    private fun reopen(atMs: Long? = if (session != null || dlna != null) seeker.shownPosition() else startedAt) {
+        if (released) return
         burn?.close()
         reporter?.stop(seeker.shownPosition(), seeker.duration())
         reporter = null
         session = null
         seeker.reset()
         player.stop()
-        start(at)
+        start(atMs)
     }
 
     /** [replaces]: [created] takes the place of the session on screen. */
@@ -417,7 +435,9 @@ class PlaybackController(
      * direct play.
      */
     private fun playConverted(created: PlaybackSession, replaces: Boolean) {
-        convertedAudioIndex = PlaybackPolicy.convertedAudioIndex(created.version.audioTracks, prefs.audio, deviceLanguage)
+        // A track picked while the file itself played goes before Settings.
+        val audio = tracks.audioPicked?.let { prefs.audio.copy(preferOriginal = false, language = it) } ?: prefs.audio
+        convertedAudioIndex = PlaybackPolicy.convertedAudioIndex(created.version.audioTracks, audio, deviceLanguage)
         streamLabel = StreamKinds.label(created)
         report(created)
         seeker.openConverted(created)
@@ -552,7 +572,10 @@ class PlaybackController(
             buffering = state == Player.STATE_BUFFERING
             ready = state == Player.STATE_READY
             when (state) {
-                Player.STATE_READY -> burn?.played()
+                Player.STATE_READY -> {
+                    films.holdSpeed(settings.choices.speed)
+                    burn?.played()
+                }
                 Player.STATE_BUFFERING -> if (player.playWhenReady) reporter?.onBuffering(seeker.position(), seeker.duration())
                 Player.STATE_ENDED -> {
                     if (seeker.endedEarly()) {
@@ -564,7 +587,7 @@ class PlaybackController(
                     reporter?.stop(seeker.duration() ?: seeker.position(), seeker.duration())
                     val next = following
                     when {
-                        settings.choices.repeat && settings.choices.sleep != SleepTimer.AfterThis -> reopen(0L, settings.choices)
+                        settings.choices.repeat && settings.choices.sleep != SleepTimer.AfterThis -> reopen(0L)
                         next != null -> startUpNext(next)
                         else -> activity.finish()
                     }
@@ -602,14 +625,6 @@ class PlaybackController(
         // Before the next one opens, so this one's place is saved, its decoder is free and a second press does nothing.
         finishPlayback()
         activity.startActivity(settings.choices.forNext().putIn(PlayerActivity.intent(activity, nextPlay(next, friend))))
-        activity.finish()
-    }
-
-    /** This title again in a fresh player, from [atMs], or from where this one was told to start. */
-    private fun reopen(atMs: Long?, choices: PlayerChoices) {
-        if (released) return
-        finishPlayback()
-        activity.startActivity(choices.putIn(PlayerActivity.again(activity, atMs)))
         activity.finish()
     }
 
@@ -682,9 +697,13 @@ class PlaybackController(
     private fun subtitleMemory() = object : PlayerSubtitles.Memory {
         private val keeps = keepsSubtitleChoices(dlna != null, friend)
 
-        override fun recall(): StickyChoice? = if (keeps) graph.preferences.stickySubtitle(itemId, details?.showId) else null
+        /** Where nothing is kept, for this playback: a change of quality opens the title again. */
+        private var here: StickyChoice? = null
+
+        override fun recall(): StickyChoice? = if (keeps) graph.preferences.stickySubtitle(itemId, details?.showId) else here
 
         override fun remember(choice: StickyChoice) {
+            here = choice
             if (keeps) graph.preferences.rememberSubtitle(itemId, details?.showId, choice)
         }
     }

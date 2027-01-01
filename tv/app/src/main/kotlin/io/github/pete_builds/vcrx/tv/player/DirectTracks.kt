@@ -10,6 +10,10 @@ import androidx.media3.common.util.UnstableApi
 /** The audio and subtitle tracks the player found in the file itself, and choosing one. */
 @OptIn(UnstableApi::class)
 class DirectTracks(private val player: Player) {
+    /** The language of the audio track the viewer picked, for a stream that has other tracks than this file; null until then. */
+    var audioPicked: String? = null
+        private set
+
     private class Found(val group: Tracks.Group, val index: Int)
 
     private fun text(tracks: Tracks): List<Found> =
@@ -83,6 +87,7 @@ class DirectTracks(private val player: Player) {
     }
 
     private fun selectAudio(group: Tracks.Group, index: Int) {
+        audioPicked = group.getTrackFormat(index).language
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
             .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
             .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, index))

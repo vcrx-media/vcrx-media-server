@@ -29,6 +29,8 @@ data class PlayerChoices(
     /** When [sleep] stops playback, on the clock that counts since the TV started. */
     val sleepAtMs: Long? = null,
     val repeat: Boolean = false,
+    /** The facts about the stream are on screen. */
+    val info: Boolean = false,
 ) {
     /** Nothing is to follow this title. */
     val endsHere: Boolean get() = repeat || sleep == SleepTimer.AfterThis
@@ -43,6 +45,7 @@ data class PlayerChoices(
         .putExtra(SLEEP, sleep.name)
         .putExtra(SLEEP_AT, sleepAtMs ?: -1L)
         .putExtra(REPEAT, repeat)
+        .putExtra(INFO, info)
 
     companion object {
         val SPEEDS = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
@@ -53,6 +56,7 @@ data class PlayerChoices(
         private const val SLEEP = "choice_sleep"
         private const val SLEEP_AT = "choice_sleep_at"
         private const val REPEAT = "choice_repeat"
+        private const val INFO = "choice_info"
 
         fun from(intent: Intent) = PlayerChoices(
             speed = intent.getFloatExtra(SPEED, 1f),
@@ -61,6 +65,7 @@ data class PlayerChoices(
             sleep = named<SleepTimer>(intent.getStringExtra(SLEEP)) ?: SleepTimer.Off,
             sleepAtMs = intent.getLongExtra(SLEEP_AT, -1L).takeIf { it >= 0 },
             repeat = intent.getBooleanExtra(REPEAT, false),
+            info = intent.getBooleanExtra(INFO, false),
         )
 
         private inline fun <reified T : Enum<T>> named(name: String?): T? = enumValues<T>().firstOrNull { it.name == name }

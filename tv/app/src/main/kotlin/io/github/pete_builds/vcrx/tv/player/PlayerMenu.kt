@@ -76,16 +76,19 @@ internal fun MenuRows(settings: FilmSettings, bars: ControlsOverlay, page: MenuP
 internal fun EndsAt(film: PlaybackRemote, speed: Float) {
     val context = LocalContext.current
     val format = remember { DateFormat.getTimeFormat(context) }
-    // While paused nothing else moves, and the end moves away.
-    val now by produceState(System.currentTimeMillis()) {
-        while (true) {
+    // While the film stands still only the clock moves, and the end with it.
+    val still by produceState(0, film.isPlaying) {
+        while (!film.isPlaying) {
             delay(CLOCK_MS)
-            value = System.currentTimeMillis()
+            value++
         }
     }
     // The position moves twice a second and the text once a minute: only a new text is drawn.
     val text by remember(film, speed) {
         derivedStateOf {
+            // The clock is read as the film moves: one of them older than the other would move the end.
+            still
+            val now = System.currentTimeMillis()
             val end = PlayerChoices.endsAt(now, film.positionMs, film.durationMs, speed)
             listOfNotNull(format.format(Date(now)), end?.let { "Ends at ${format.format(Date(it))}" }).joinToString("  ·  ")
         }

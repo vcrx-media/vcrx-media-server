@@ -34,6 +34,7 @@ class PlayerSubtitles(
     private val notice: NoticeLine,
     /** The friend whose server the film is on, for what a failure says. */
     private val friendName: String?,
+    private val speed: () -> Float = { 1f },
     /** Where to draw a converted stream's cues for; null while there is no picture to draw them on. */
     private val cuePosition: () -> Long?,
 ) {
@@ -244,7 +245,7 @@ class PlayerSubtitles(
                 }
                 val showing = timeline.at(at)
                 if (showing != cues) cues = showing
-                delay(CueTimeline.waitMs(at, timeline.nextChangeAfter(at)))
+                delay(CueTimeline.waitMs(at, timeline.nextChangeAfter(at), speed()))
             }
         }
     }

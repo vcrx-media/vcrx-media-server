@@ -9,6 +9,7 @@ import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.ui.PlayerView
 import io.github.pete_builds.vcrx.tv.TvApplication
 import io.github.pete_builds.vcrx.tv.settings.QualityCap
 import io.github.pete_builds.vcrx.tv.ui.PageInWindow
@@ -21,6 +22,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 /** The player's Settings menu under the remote's keys, and what it needs from Android and Media3. */
@@ -54,7 +56,7 @@ class PlayerMenuTest {
 
     @Test
     fun theChoicesGoThroughAnIntent() {
-        val all = PlayerChoices(1.5f, PictureMode.Stretch, QualityCap.Hd4, SleepTimer.Hour1, 5_000, repeat = true)
+        val all = PlayerChoices(1.5f, PictureMode.Stretch, QualityCap.Hd4, SleepTimer.Hour1, 5_000, repeat = true, info = true)
         assertEquals(all, PlayerChoices.from(all.putIn(Intent())))
         assertEquals(PlayerChoices(), PlayerChoices.from(PlayerChoices().putIn(Intent())))
         assertEquals("a title opened from its page", PlayerChoices(), PlayerChoices.from(Intent()))
@@ -89,6 +91,17 @@ class PlayerMenuTest {
         assertFalse(sink.supportsFormat(sound(MimeTypes.AUDIO_AC3)))
         assertTrue(sink.supportsFormat(sound(MimeTypes.AUDIO_RAW)))
         assertFalse(sink.decodeOnly(true))
+    }
+
+    @Test
+    fun zoomedSubtitlesAreDrawnOnTheScreenAndNotInTheLargerFrame() {
+        val view = PlayerView(RuntimeEnvironment.getApplication())
+        val frame = view.findViewById<android.view.View>(androidx.media3.ui.R.id.exo_content_frame)
+        assertEquals("control", frame, view.subtitleView?.parent)
+        keepSubtitlesOnScreen(view, zoomed = true)
+        assertEquals(view, view.subtitleView?.parent)
+        keepSubtitlesOnScreen(view, zoomed = false)
+        assertEquals(frame, view.subtitleView?.parent)
     }
 
     @Test

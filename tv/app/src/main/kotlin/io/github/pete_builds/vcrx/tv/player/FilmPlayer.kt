@@ -84,6 +84,11 @@ class FilmPlayer(context: Context, http: OkHttpClient, dlnaHttp: OkHttpClient, a
         return sink?.decodeOnly(speed != 1f) == true
     }
 
+    /** Passthrough sound puts the player back to normal speed, and the sound that replaces it does not change that. */
+    fun holdSpeed(speed: Float) {
+        if (player.playbackParameters.speed != speed) player.setPlaybackSpeed(speed)
+    }
+
     /** Opens what is playing again at the same place. Not for a converted stream, which cannot be read from the middle. */
     fun reopen() {
         player.stop()

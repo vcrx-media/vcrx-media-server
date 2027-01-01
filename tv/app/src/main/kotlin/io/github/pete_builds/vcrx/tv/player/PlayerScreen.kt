@@ -1,5 +1,6 @@
 package io.github.pete_builds.vcrx.tv.player
 
+import android.view.ViewGroup
 import androidx.annotation.OptIn
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
@@ -109,7 +110,7 @@ fun PlayerScreen(controller: PlaybackController, onExit: () -> Unit) {
                 LoadingCursor(Modifier.align(Alignment.TopStart), description = "Loading")
             }
         }
-        if (controller.settings.showsInfo && controller.phase == Phase.Playing) {
+        if (controller.settings.choices.info && controller.phase == Phase.Playing) {
             InfoPanel({ PlaybackInfo.of(controller.player, controller.streamLabel) }, Modifier.align(Alignment.TopStart).padding(start = 48.dp, top = 72.dp))
         }
         if (controller.showsSkipButton) SkipButton(controller)
@@ -227,7 +228,10 @@ private fun Video(controller: PlaybackController) {
                 player = controller.player
             }
         },
-        update = { it.resizeMode = resizeMode(controller.settings.choices.picture) },
+        update = {
+            it.resizeMode = resizeMode(controller.settings.choices.picture)
+            keepSubtitlesOnScreen(it, zoomed = controller.settings.choices.picture == PictureMode.Zoom)
+        },
     )
     // A converted stream carries no subtitles; the controller times the cues to the file
     // and they are drawn here, in the same style.
@@ -245,6 +249,19 @@ private fun resizeMode(picture: PictureMode): Int = when (picture) {
     PictureMode.Fit -> AspectRatioFrameLayout.RESIZE_MODE_FIT
     PictureMode.Stretch -> AspectRatioFrameLayout.RESIZE_MODE_FILL
     PictureMode.Zoom -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+}
+
+/**
+ * The player's view draws the file's subtitles inside the picture's frame. Zoomed, that
+ * frame is larger than the screen and its bottom lines are cut off, so they move out of it.
+ */
+@OptIn(UnstableApi::class)
+internal fun keepSubtitlesOnScreen(view: PlayerView, zoomed: Boolean) {
+    val subtitles = view.subtitleView ?: return
+    val frame = if (zoomed) view else view.findViewById<ViewGroup>(androidx.media3.ui.R.id.exo_content_frame)
+    if (subtitles.parent === frame) return
+    (subtitles.parent as ViewGroup).removeView(subtitles)
+    frame.addView(subtitles)
 }
 
 @Composable

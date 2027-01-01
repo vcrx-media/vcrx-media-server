@@ -45,6 +45,21 @@ interface TvScreen {
 }
 
 /**
+ * What the phones were last told, which they reckon on from at normal speed. A film at
+ * another speed drifts away from that a little with every look, so each look is held
+ * against what was told and not against the look before.
+ */
+class LastTold(private var status: TvStatus, private var atMs: Long) {
+    /** Whether phones should hear of [now]. If so, it is what they were last told. */
+    fun news(now: TvStatus, nowMs: Long): Boolean {
+        if (!TvRemoteTarget.changed(status, now, nowMs - atMs)) return false
+        status = now
+        atMs = nowMs
+        return true
+    }
+}
+
+/**
  * What paired phones see of this TV and can do to it. The film is reached only
  * through [PlaybackRemote], whose rules decide what a command does.
  */
