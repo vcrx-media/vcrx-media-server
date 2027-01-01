@@ -55,7 +55,7 @@ object PicksRoute
 data class GuideRoute(val channelId: Long = -1)
 
 /** Navigation any screen may need, without threading callbacks through every layer. */
-class AppActions(private val nav: NavController, private val activity: Activity, private val alone: Boolean = false) {
+class AppActions(private val nav: NavController, private val activity: Activity, val alone: Boolean = false) {
     /**
      * For a title picked by stricter rules than those of the person signed in,
      * such as one for kids: what plays, from here or from the title's own page,

@@ -52,13 +52,15 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Surface
 import io.github.pete_builds.vcrx.net.Item
 import io.github.pete_builds.vcrx.net.Version
+import io.github.pete_builds.vcrx.tv.player.PlayerChoices
+import io.github.pete_builds.vcrx.tv.settings.QualityCap
 import io.github.pete_builds.vcrx.tv.settings.ResumeMode
+import io.github.pete_builds.vcrx.tv.ui.AppActions
 import io.github.pete_builds.vcrx.tv.ui.LocalAppActions
 import io.github.pete_builds.vcrx.tv.ui.components.AppIcons
 import io.github.pete_builds.vcrx.tv.ui.components.Label
 import io.github.pete_builds.vcrx.tv.ui.theme.Accent
 import io.github.pete_builds.vcrx.tv.ui.theme.Black
-import io.github.pete_builds.vcrx.tv.ui.theme.Gray
 import io.github.pete_builds.vcrx.tv.ui.theme.Shapes
 import io.github.pete_builds.vcrx.tv.ui.theme.Surfaces
 import io.github.pete_builds.vcrx.tv.ui.theme.White
@@ -66,60 +68,100 @@ import java.util.Date
 import kotlinx.coroutines.delay
 
 /**
- * A movie page's buttons in one line, as Plex has them on Google TV: round icons, and the
+ * A title's buttons in one line, as Plex has them on Google TV: round icons, and the
  * one the remote is on opens into a white pill that says what it does. At the line's end,
- * the picture, sound and subtitles the film will play with.
+ * the picture, sound and subtitles it will play with. A show and a season have Watch, with
+ * the episode that is next.
  */
 @Composable
-internal fun MovieButtons(item: Item, vm: DetailsViewModel, primary: FocusRequester, open: (PanelPage) -> Unit) {
+internal fun TitleButtons(item: Item, vm: DetailsViewModel, primary: FocusRequester, open: (PanelPage) -> Unit) {
     val actions = LocalAppActions.current
-    val mine = vm.movie
+    val mine = vm.mine(item)
     val version = vm.version(item)
     fun play(resume: Boolean) = actions.play(
         item.id, playTitle(item),
-        vm.versionId ?: version?.id?.takeIf { mine.needsItsVersion },
+        vm.versionToPlay(item),
         fromStart = !resume, resume = resume, choices = mine.choices,
     )
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Row(Modifier.focusRestorer(primary).focusGroup(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             val first = Modifier.focusRequester(primary)
             val resumeMs = savedPlace(item)
-            if (resumeMs == null) {
-                MovieButton("Play", Icons.Filled.PlayArrow, first) { play(resume = false) }
+            if (item.kind in CONTAINERS) {
+                val next = vm.nextOf(item)
+                // What the button says, it does: it does not ask again.
+                val resume = resumes(next, vm.resumeMode)
+                TitleButton(watchLabel(next, resume), Icons.Filled.PlayArrow, first) {
+                    if (next != null) {
+                        actions.play(next.id, playTitle(next), fromStart = !resume && savedPlace(next) != null, resume = resume, choices = PlayerChoices(quality = mine.quality))
+                    } else {
+                        mine.playAll(vm.seasonsOf(item), shuffle = false, start = { actions.playInOrder(it, mine.quality) })
+                    }
+                }
+            } else if (resumeMs == null) {
+                TitleButton("Play", Icons.Filled.PlayArrow, first) { play(resume = false) }
             } else {
                 val startOver = vm.resumeMode == ResumeMode.StartOver
                 // The time left is not known when nothing says how long the film is.
                 val bar = resumeBar(item)
                 val resume: @Composable (Modifier) -> Unit = { m ->
                     if (bar == null) {
-                        MovieButton("Resume from ${formatTime(resumeMs)}", Icons.Filled.PlayArrow, m) { play(resume = true) }
+                        TitleButton("Resume from ${formatTime(resumeMs)}", Icons.Filled.PlayArrow, m) { play(resume = true) }
                     } else {
-                        MovieButton("Resume • ${bar.left}", m, icon = { ProgressRing(bar.fraction) }) { play(resume = true) }
+                        TitleButton("Resume • ${bar.left}", m, icon = { ProgressRing(bar.fraction) }) { play(resume = true) }
                     }
                 }
                 val restart: @Composable (Modifier) -> Unit = { m ->
-                    MovieButton("Play from the start", Icons.Filled.Refresh, m) { play(resume = false) }
+                    TitleButton("Play from the start", Icons.Filled.Refresh, m) { play(resume = false) }
                 }
                 // Settings say start over: that is the first button, and resuming is one step right.
                 if (startOver) { restart(first); resume(Modifier) } else { resume(first); restart(Modifier) }
             }
-            MovieButton(
-                if (item.watchlisted) "Remove from Watchlist" else "Add to Watchlist",
-                if (item.watchlisted) AppIcons.BookmarkOn else AppIcons.Bookmark,
-                on = item.watchlisted,
-            ) { mine.toggleWatchlist(item) }
-            MovieButton(
+            val saved = vm.watchlisted(item)
+            TitleButton(
+                watchlistLabel(item, saved),
+                if (saved) AppIcons.BookmarkOn else AppIcons.Bookmark,
+                on = saved,
+            ) { mine.setWatchlisted(!saved) }
+            TitleButton(
                 item.userRating?.let { "Your rating: ${starsText(it)}" } ?: "Rate",
                 if (item.userRating != null) Icons.Filled.Star else AppIcons.StarOutline,
                 on = item.userRating != null,
             ) { open(PanelPage.Rate) }
             val played = item.watch?.played == true
-            MovieButton(if (played) "Mark as Unwatched" else "Mark as Watched", Icons.Filled.Check, on = played) { vm.toggleWatched(item) }
-            MovieButton("More", Icons.Filled.MoreVert) { open(PanelPage.More) }
+            TitleButton(if (played) "Mark as Unwatched" else "Mark as Watched", Icons.Filled.Check, on = played) {
+                // A whole show or season is asked about first: it is many episodes, and each one's place.
+                if (item.kind in CONTAINERS) open(PanelPage.Watched) else vm.toggleWatched(item)
+            }
+            TitleButton("More", Icons.Filled.MoreVert) { open(PanelPage.More) }
         }
         Spacer(Modifier.width(16.dp))
         if (version != null) PlaysWith(version, mine, Modifier.weight(1f))
     }
+}
+
+/** What holds episodes rather than playing itself. */
+internal val CONTAINERS = setOf("show", "season")
+
+/** Whether Watch picks up part way through [next]; not when Settings say to start over. */
+internal fun resumes(next: Item?, mode: ResumeMode): Boolean = next?.let(::savedPlace) != null && mode != ResumeMode.StartOver
+
+/** "Watch S1 E2", or "Resume S1 E2". */
+internal fun watchLabel(next: Item?, resume: Boolean): String {
+    val code = next?.seasonNumber?.let { s -> next.episodeNumber?.let { e -> "S$s E$e" } }
+    return listOfNotNull(if (resume) "Resume" else "Watch", code).joinToString(" ")
+}
+
+/** A watchlist holds shows, so on a season or an episode the button says that is what it saves. */
+private fun watchlistLabel(item: Item, saved: Boolean): String {
+    val what = if (item.kind == "season" || item.kind == "episode") "Show " else ""
+    return if (saved) "Remove ${what}from Watchlist" else "Add ${what}to Watchlist"
+}
+
+/** Plays [episodes] one after another, each from its start; only the first for a title that plays alone. */
+internal fun AppActions.playInOrder(episodes: List<Item>, quality: QualityCap?) {
+    val first = episodes.firstOrNull() ?: return
+    play(first.id, playTitle(first), fromStart = true, choices = PlayerChoices(quality = quality, queue = episodes.drop(1).map { it.id }.takeUnless { alone }))
 }
 
 /** Where the person stopped in a film they have not finished; null when there is no such place. */
@@ -132,11 +174,11 @@ internal fun starsText(rating: Int): String {
 }
 
 @Composable
-private fun MovieButton(label: String, icon: ImageVector, modifier: Modifier = Modifier, on: Boolean = false, onClick: () -> Unit) =
-    MovieButton(label, modifier, on, { Icon(icon, contentDescription = null, modifier = Modifier.fillMaxSize()) }, onClick)
+private fun TitleButton(label: String, icon: ImageVector, modifier: Modifier = Modifier, on: Boolean = false, onClick: () -> Unit) =
+    TitleButton(label, modifier, on, { Icon(icon, contentDescription = null, modifier = Modifier.fillMaxSize()) }, onClick)
 
 @Composable
-private fun MovieButton(label: String, modifier: Modifier, on: Boolean = false, icon: @Composable () -> Unit, onClick: () -> Unit) {
+private fun TitleButton(label: String, modifier: Modifier, on: Boolean = false, icon: @Composable () -> Unit, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     Surface(
         onClick = onClick,
@@ -179,7 +221,7 @@ private fun ProgressRing(fraction: Float) {
 
 /** The picture, sound and subtitles the film will play with, in small dark boxes. */
 @Composable
-private fun PlaysWith(version: Version, mine: MovieState, modifier: Modifier) {
+private fun PlaysWith(version: Version, mine: TitleState, modifier: Modifier) {
     val facts = listOfNotNull(
         videoName(version)?.let { null to it },
         mine.audioOf(version)?.let { AppIcons.Audio to audioName(it) },
@@ -211,5 +253,5 @@ internal fun Clock(modifier: Modifier = Modifier) {
             value = format.format(Date())
         }
     }
-    Label(time, modifier.background(Black.copy(alpha = 0.4f), Shapes.Pill).padding(horizontal = 10.dp, vertical = 3.dp), style = MaterialTheme.typography.labelMedium, color = Gray)
+    Label(time, modifier.background(Black.copy(alpha = 0.4f), Shapes.Pill).padding(horizontal = 10.dp, vertical = 3.dp), style = MaterialTheme.typography.labelMedium, color = Faded)
 }

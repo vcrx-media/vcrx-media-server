@@ -60,6 +60,12 @@ class PlaybackPolicyTest {
         assertEquals(second, PlaybackPolicy.following(first, alone = false))
         assertNull(PlaybackPolicy.following(first, alone = true))
         assertNull(PlaybackPolicy.following(null, alone = false))
+        // Play All and Shuffle: their own order, also when the next one's details did not come.
+        val third = second.copy(id = 30)
+        assertEquals(third, PlaybackPolicy.following(first, alone = false, queue = listOf(30), queued = third))
+        assertEquals(30L, PlaybackPolicy.following(first, alone = false, queue = listOf(30))?.id)
+        assertNull("the end of it", PlaybackPolicy.following(first, alone = false, queue = emptyList()))
+        assertNull("picked by stricter rules", PlaybackPolicy.following(first, alone = true, queue = listOf(30), queued = third))
     }
 
     @Test

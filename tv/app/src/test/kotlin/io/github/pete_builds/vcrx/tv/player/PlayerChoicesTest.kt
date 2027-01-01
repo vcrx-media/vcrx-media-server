@@ -20,4 +20,13 @@ class PlayerChoicesTest {
         assertNull(PlayerChoices.from(PlayerChoices().putIn(Intent())).audioIndex)
         assertEquals("the next film's tracks are its own", PlayerChoices(quality = picked.quality), picked.forNext())
     }
+
+    @Test
+    fun playAllGoesDownItsOwnOrderAndEnds() {
+        val all = PlayerChoices.from(PlayerChoices(queue = listOf(4, 2)).putIn(Intent()))
+        assertEquals(listOf(4L, 2L), all.queue)
+        assertEquals(listOf(2L), all.forNext().queue)
+        assertEquals("the last one: nothing follows, rather than the show's own order", emptyList<Long>(), PlayerChoices.from(all.forNext().forNext().putIn(Intent())).queue)
+        assertNull("no order was asked for", PlayerChoices.from(Intent()).queue)
+    }
 }

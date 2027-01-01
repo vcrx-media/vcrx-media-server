@@ -80,7 +80,12 @@ func TestMyTitles(t *testing.T) {
 	for _, bad := range []any{map[string]any{"rating": 0}, map[string]any{"rating": 11}, map[string]any{}} {
 		wantError(t, "a rating out of range", f.do("PUT", rate, f.adminTok, bad), 400, "bad_request")
 	}
-	// An episode is neither watchlisted nor rated.
+	// An episode is rated on its own; a watchlist holds its show instead.
+	episode := fmt.Sprintf("/api/v1/items/%d", f.episodeID)
+	ok("PUT", episode+"/rating", map[string]any{"rating": 10})
+	if r := f.do("GET", episode, f.adminTok, nil); !strings.Contains(string(r.body), `"user_rating":10`) {
+		t.Errorf("the episode's page does not say its rating: %s", r.body)
+	}
 	wantError(t, "an episode", f.do("PUT", fmt.Sprintf("/api/v1/watchlist/%d", f.episodeID), f.adminTok, nil), 404, "not_found")
 }
 

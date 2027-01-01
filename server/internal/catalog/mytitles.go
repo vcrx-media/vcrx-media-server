@@ -45,10 +45,16 @@ type UserListDetail struct {
 	Items []ItemSummary `json:"items"`
 }
 
-// visibleTitle is ErrNotFound unless the item is a movie or show the caller may see.
-func (c *Catalog) visibleTitle(ctx context.Context, pol policy.Policy, itemID int64) error {
+// The kinds a watchlist or list holds, and those a person can rate.
+const (
+	listedKinds = `('movie', 'show')`
+	ratedKinds  = `('movie', 'show', 'season', 'episode')`
+)
+
+// visibleTitle is ErrNotFound unless the item is of one of these kinds and the caller may see it.
+func (c *Catalog) visibleTitle(ctx context.Context, pol policy.Policy, itemID int64, kinds string) error {
 	cond, args := pol.ItemCond("i")
-	ids, err := c.queryIDs(ctx, `SELECT i.id FROM items i WHERE i.id = ? AND i.kind IN ('movie', 'show') AND `+cond, append([]any{itemID}, args...)...)
+	ids, err := c.queryIDs(ctx, `SELECT i.id FROM items i WHERE i.id = ? AND i.kind IN `+kinds+` AND `+cond, append([]any{itemID}, args...)...)
 	if err == nil && len(ids) == 0 {
 		return ErrNotFound
 	}
@@ -57,7 +63,7 @@ func (c *Catalog) visibleTitle(ctx context.Context, pol policy.Policy, itemID in
 
 // SetWatchlisted puts a movie or show on the caller's watchlist, or takes it off.
 func (c *Catalog) SetWatchlisted(ctx context.Context, pol policy.Policy, userID, itemID int64, on bool) error {
-	if err := c.visibleTitle(ctx, pol, itemID); err != nil {
+	if err := c.visibleTitle(ctx, pol, itemID, listedKinds); err != nil {
 		return err
 	}
 	if !on {
@@ -87,12 +93,12 @@ func (c *Catalog) added(ctx context.Context, res sql.Result, err error, there st
 	return err
 }
 
-// SetRating saves the caller's own rating of a movie or show, out of ten; 0 clears it.
+// SetRating saves the caller's own rating of a movie, show, season or episode, out of ten; 0 clears it.
 func (c *Catalog) SetRating(ctx context.Context, pol policy.Policy, userID, itemID int64, rating int) error {
 	if rating < 0 || rating > 10 {
 		return ErrRating
 	}
-	if err := c.visibleTitle(ctx, pol, itemID); err != nil {
+	if err := c.visibleTitle(ctx, pol, itemID, ratedKinds); err != nil {
 		return err
 	}
 	if rating == 0 {
@@ -189,7 +195,7 @@ func (c *Catalog) CreateList(ctx context.Context, pol policy.Policy, userID int6
 		return UserList{}, ErrListName
 	}
 	if itemID != 0 {
-		if err := c.visibleTitle(ctx, pol, itemID); err != nil {
+		if err := c.visibleTitle(ctx, pol, itemID, listedKinds); err != nil {
 			return UserList{}, err
 		}
 	}
@@ -244,7 +250,7 @@ func (c *Catalog) SetInList(ctx context.Context, pol policy.Policy, userID, list
 	if _, err := c.listName(ctx, userID, listID); err != nil {
 		return err
 	}
-	if err := c.visibleTitle(ctx, pol, itemID); err != nil {
+	if err := c.visibleTitle(ctx, pol, itemID, listedKinds); err != nil {
 		return err
 	}
 	if !in {

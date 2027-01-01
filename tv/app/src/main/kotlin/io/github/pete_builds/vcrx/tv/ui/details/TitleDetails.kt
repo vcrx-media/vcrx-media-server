@@ -31,20 +31,20 @@ import androidx.compose.ui.unit.dp
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import io.github.pete_builds.vcrx.net.Item
-import io.github.pete_builds.vcrx.tv.ui.theme.Gray
 import io.github.pete_builds.vcrx.tv.ui.theme.White
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * A movie's page, laid out as Plex's on Google TV (Pete's screens, 2027-01-01): the
+ * A movie's page, or a show's own, laid out as Plex's on Google TV (Pete's screens, 2027-01-01): the
  * text on the left over the wash with the backdrop on the right, the clock at the top,
  * one line of buttons, then Cast & Crew on the same screen. What does not have a button
- * of its own is in the panel the last one opens ([MoviePanel]).
+ * of its own is in the panel the last one opens ([TitlePanel]).
+ * A show has its seasons too: as tabs at the top and as posters under the buttons.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-internal fun MovieDetails(item: Item, vm: DetailsViewModel, rowScroll: BringIntoViewSpec, fromContinue: Boolean) {
+internal fun TitleDetails(item: Item, vm: DetailsViewModel, rowScroll: BringIntoViewSpec, fromContinue: Boolean) {
     val primaryFocus = remember { FocusRequester() }
     val pages = remember { PanelPages() }
     val list = rememberLazyListState()
@@ -52,6 +52,7 @@ internal fun MovieDetails(item: Item, vm: DetailsViewModel, rowScroll: BringInto
     val headerReveal = remember { BringIntoViewRequester() }
     // Back from a related title: its card takes focus, not Play.
     val returning = remember { vm.openedRelated != null }
+    val isShow = item.kind == "show"
 
     // The rows inside the page keep the TV's own sideways scrolling.
     val keepRowScroll: @Composable (@Composable () -> Unit) -> Unit = { content ->
@@ -86,7 +87,8 @@ internal fun MovieDetails(item: Item, vm: DetailsViewModel, rowScroll: BringInto
                     },
                 ) {
                     Clock(Modifier.align(Alignment.TopEnd))
-                    Column(Modifier.padding(top = 36.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (isShow) Tabs(vm, keepRowScroll)
+                    Column(Modifier.padding(top = if (isShow) 56.dp else 36.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Column(Modifier.widthIn(max = TEXT_WIDTH), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(item.title, style = MaterialTheme.typography.displaySmall, color = White, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             HeroChipRow(movieFacts(item), MaterialTheme.typography.labelMedium)
@@ -95,15 +97,16 @@ internal fun MovieDetails(item: Item, vm: DetailsViewModel, rowScroll: BringInto
                                 Text(it, style = MaterialTheme.typography.bodyMedium, color = White, maxLines = 3, overflow = TextOverflow.Ellipsis)
                             }
                             directedBy(item)?.let {
-                                Text(it, style = MaterialTheme.typography.bodyMedium, color = Gray, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(it, style = MaterialTheme.typography.bodyMedium, color = Faded, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
-                        Box(Modifier.padding(top = 4.dp)) { MovieButtons(item, vm, primaryFocus, pages::open) }
+                        Box(Modifier.padding(top = 4.dp)) { TitleButtons(item, vm, primaryFocus, pages::open) }
                         // In the panel while that is open.
-                        (vm.actionError ?: vm.movie.problem.takeIf { pages.page == null })?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+                        (vm.actionError ?: vm.mine(item).problem.takeIf { pages.page == null })?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
                     }
                 }
             }
+            if (isShow) item(key = "seasons") { keepRowScroll { SeasonPosters(vm) } }
             if (item.cast.isNotEmpty() || item.crew.isNotEmpty()) item(key = "cast") { keepRowScroll { CastRow(item) } }
             if (item.extras.isNotEmpty()) item(key = "extras") { keepRowScroll { ExtrasRow(item, PAGE_EDGE) } }
             if (vm.related.isNotEmpty()) item(key = "related") {
@@ -121,8 +124,8 @@ internal fun MovieDetails(item: Item, vm: DetailsViewModel, rowScroll: BringInto
         }
     }
 
-    LaunchedEffect(item.id) { if (!returning) runCatching { primaryFocus.requestFocus() } }
-    MoviePanel(pages, item, vm, fromContinue)
+    LaunchedEffect(item.id) { if (!returning && !vm.tabTakesFocus) runCatching { primaryFocus.requestFocus() } }
+    TitlePanel(pages, item, vm, fromContinue)
 }
 
 /** The text's column: about half the screen, so the backdrop shows on the right. */

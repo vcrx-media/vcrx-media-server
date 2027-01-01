@@ -230,9 +230,15 @@ class PlaybackController(
                         runCatching { graph.api.itemFrom(friend, itemId) }.getOrNull()
                     }
                 }
+                val queue = settings.choices.queue
+                val queued = async {
+                    withTimeoutOrNull(DETAILS_TIMEOUT_MS) {
+                        runCatching { queue?.firstOrNull()?.let { graph.api.item(it) } }.getOrNull()
+                    }
+                }
                 val probed = async(Dispatchers.Default) { tvCapabilities(activity) }
                 details = item.await()
-                nextEpisode = PlaybackPolicy.following(details, alone)
+                nextEpisode = PlaybackPolicy.following(details, alone, queue, queued.await())
                 val capabilities = CapabilityPolicy.apply(probed.await(), prefs.withQuality(settings.choices.quality))
                 if (released) return@launch
                 val saved = details?.watch?.takeIf { !it.played }?.positionMs?.takeIf { it > 0 }
@@ -642,7 +648,10 @@ class PlaybackController(
         val next = RemoteRules.nextToPlay(phase, released, nextEpisode) ?: return
         // Before the next one opens, so this one's place is saved, its decoder is free and a second press does nothing.
         finishPlayback()
-        activity.startActivity(settings.choices.forNext().putIn(PlayerActivity.intent(activity, nextPlay(next, friend))))
+        val play = nextPlay(next, friend)
+        // Play All and Shuffle play each episode whole, also one left part way through.
+        val intent = if (settings.choices.queue == null) PlayerActivity.intent(activity, play) else PlayerActivity.intent(activity, play.itemId, null, StartRequest.Beginning, play.title)
+        activity.startActivity(settings.choices.forNext().putIn(intent))
         activity.finish()
     }
 
