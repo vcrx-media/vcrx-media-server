@@ -66,7 +66,7 @@ class LibraryStartsOverTest {
         page.press(KeyEvent.KEYCODE_DPAD_CENTER)
         page.settle()
         page.press(KeyEvent.KEYCODE_DPAD_DOWN, 9)
-        assertEquals("Row 2 tape 12", page.focused())
+        assertEquals("Row 3 tape 6", page.focused())
         chooseAgain()
     }
 }

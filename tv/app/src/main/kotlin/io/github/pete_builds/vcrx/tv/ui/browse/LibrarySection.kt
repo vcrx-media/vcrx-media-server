@@ -28,6 +28,7 @@ import io.github.pete_builds.vcrx.net.PagedList
 import io.github.pete_builds.vcrx.net.ServerApi
 import io.github.pete_builds.vcrx.net.gone
 import io.github.pete_builds.vcrx.net.keeping
+import io.github.pete_builds.vcrx.tv.ui.theme.Space
 import io.github.pete_builds.vcrx.tv.ui.components.EmptyView
 import io.github.pete_builds.vcrx.tv.ui.components.BrandButton
 import io.github.pete_builds.vcrx.tv.ui.components.Label
@@ -37,8 +38,8 @@ import io.github.pete_builds.vcrx.tv.ui.graphViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
-/** Posters per row in library and search grids: two rows fit on a 16:9 screen. */
-const val POSTER_COLUMNS = 5
+/** Posters per row in library and search grids: two rows fit under the top bar on a 16:9 screen. */
+const val POSTER_COLUMNS = 6
 
 enum class SortField(val api: String, val label: String, val defaultOrder: String) {
     Title("title", "Title", "asc"),
@@ -127,7 +128,7 @@ fun libraryGridModel(library: Library): LibraryViewModel =
 @Composable
 fun LibrarySection(library: Library, focus: BrowseFocus) {
     val vm = libraryGridModel(library)
-    Column(Modifier.padding(top = 24.dp)) {
+    Column(Modifier.padding(top = Space.S)) {
         LibraryHeader(library.name) { SortButtons(vm) }
         LibraryGrid(vm, focus)
     }
@@ -137,7 +138,7 @@ fun LibrarySection(library: Library, focus: BrowseFocus) {
 @Composable
 fun LibraryHeader(name: String, buttons: @Composable () -> Unit) {
     Row(
-        Modifier.padding(horizontal = 24.dp),
+        Modifier.padding(horizontal = Space.Page),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Label(name, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(end = 12.dp, top = 12.dp))
@@ -170,7 +171,7 @@ fun LibraryGrid(vm: LibraryViewModel, focus: BrowseFocus) {
                 LazyVerticalGrid(
                     state = grid,
                     columns = GridCells.Fixed(POSTER_COLUMNS),
-                    contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 20.dp, bottom = 48.dp),
+                    contentPadding = PaddingValues(start = Space.Page, end = Space.Page, top = 20.dp, bottom = 48.dp),
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                     verticalArrangement = Arrangement.spacedBy(20.dp),
                 ) {

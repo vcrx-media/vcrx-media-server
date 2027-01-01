@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.tv.material3.MaterialTheme
+import io.github.pete_builds.vcrx.tv.ui.theme.Space
 import io.github.pete_builds.vcrx.tv.AppGraph
 import io.github.pete_builds.vcrx.net.ApiException
 import io.github.pete_builds.vcrx.net.Item
@@ -93,14 +94,14 @@ fun SearchSection(focus: BrowseFocus) {
         }
     }
 
-    Column(Modifier.padding(top = 24.dp)) {
+    Column(Modifier.padding(top = Space.S)) {
         TvTextField(
             value = vm.query,
             onValueChange = { vm.onQuery(it) },
             label = "Search movies, shows and episodes",
             imeAction = ImeAction.Search,
             onImeAction = { vm.onQuery(vm.query, immediate = true) },
-            modifier = Modifier.padding(horizontal = 24.dp).width(560.dp).focusRequester(fieldFocus),
+            modifier = Modifier.padding(horizontal = Space.Page).width(560.dp).focusRequester(fieldFocus),
         )
         val results = vm.results
         Box(Modifier.padding(top = 8.dp)) {
@@ -108,7 +109,7 @@ fun SearchSection(focus: BrowseFocus) {
                 results == null -> Label(
                     "Type a title",
                     style = MaterialTheme.typography.labelMedium,
-                    modifier = Modifier.padding(24.dp),
+                    modifier = Modifier.padding(horizontal = Space.Page, vertical = 24.dp),
                 )
                 else -> LoadStateContent(results, onRetry = { vm.onQuery(vm.query, immediate = true) }) { items ->
                     if (items.isEmpty()) {
@@ -124,7 +125,7 @@ fun SearchSection(focus: BrowseFocus) {
                     } else {
                         LazyVerticalGrid(
                             columns = GridCells.Fixed(POSTER_COLUMNS),
-                            contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 16.dp, bottom = 48.dp),
+                            contentPadding = PaddingValues(start = Space.Page, end = Space.Page, top = 16.dp, bottom = 48.dp),
                             horizontalArrangement = Arrangement.spacedBy(16.dp),
                             verticalArrangement = Arrangement.spacedBy(20.dp),
                         ) {

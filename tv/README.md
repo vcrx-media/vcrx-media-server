@@ -121,7 +121,7 @@ The bearer token is encrypted with an AES-GCM key held in the Android Keystore; 
 
 ## Settings
 
-Settings is the last entry in the left rail. Each page lists its rows with the current value at the right; the focused row adds a one-line description. Everything is stored per server and user, so two people sharing a TV keep their own.
+Settings is under More in the top bar. Each page lists its rows with the current value at the right; the focused row adds a one-line description. Everything is stored per server and user, so two people sharing a TV keep their own.
 
 | Page | What it changes |
 |---|---|
@@ -146,7 +146,8 @@ The button on Home, below Continue Watching, opens it with focus on **Find somet
 | Where | Key | Does |
 |---|---|---|
 | Everywhere | D-pad, center | Move focus (a green border on cards, a green fill on buttons), select |
-| Browse | Back | Content to the left rail, rail to Home, Home's rail out of the app |
+| Browse | Up, from the top row | To the top bar, on the open page |
+| | Back | Content to the top bar, the bar to Home, Home's bar out of the app |
 | Login | Back | Back to Connect |
 | Player, controls hidden | Center, Play/Pause | Play or pause |
 | | Left, Right | Seek by the skip size (10 s unless changed in Settings); hold to go faster (30 s, then 60 s steps), applied on release |
@@ -172,7 +173,7 @@ Pressing Home during playback ends the session and saves the position. The final
 
 ## Home network (other DLNA servers)
 
-Home network, under More in the rail, lists the other DLNA media servers on the network (a NAS, for example) and browses them with the D-pad: a folder opens below, a video plays full screen in the usual player with its own audio and subtitle tracks, and a song plays the folder's songs from there on Now Playing. It plays straight from that server, never through VCRX, so it keeps no watch state or Activity, and seeking works where that server answers byte ranges. VCRX's own DLNA server is left out when it is the server this TV is signed in to. The client is `dlna/` (the phone has a copy); its address rules and limits are in [SECURITY-AND-PRIVACY.md](../docs/SECURITY-AND-PRIVACY.md). Not shown on a kid profile or an invited device.
+Home network, under More in the top bar, lists the other DLNA media servers on the network (a NAS, for example) and browses them with the D-pad: a folder opens below, a video plays full screen in the usual player with its own audio and subtitle tracks, and a song plays the folder's songs from there on Now Playing. It plays straight from that server, never through VCRX, so it keeps no watch state or Activity, and seeking works where that server answers byte ranges. VCRX's own DLNA server is left out when it is the server this TV is signed in to. The client is `dlna/` (the phone has a copy); its address rules and limits are in [SECURITY-AND-PRIVACY.md](../docs/SECURITY-AND-PRIVACY.md). Not shown on a kid profile or an invited device.
 
 ## Files the TV cannot play directly
 

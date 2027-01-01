@@ -19,6 +19,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.tv.material3.MaterialTheme
+import io.github.pete_builds.vcrx.tv.ui.theme.Space
 import io.github.pete_builds.vcrx.tv.AppGraph
 import io.github.pete_builds.vcrx.tv.graph
 import io.github.pete_builds.vcrx.tv.music.AudiobookPlayer
@@ -97,8 +98,8 @@ fun AudiobookSection(library: Library, focus: BrowseFocus) {
     val nav = LocalAudiobookNav.current
     val playing by AudiobookPlayer.get(context.graph, context).state.collectAsState()
 
-    Column(Modifier.padding(top = 24.dp)) {
-        Row(Modifier.padding(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(Modifier.padding(top = Space.S)) {
+        Row(Modifier.padding(horizontal = Space.Page), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Label(library.name, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(end = 12.dp, top = 12.dp))
             BookSort.entries.forEach { s -> BrandButton(text = s.label, onClick = { vm.choose(s) }, primary = s == vm.sort) }
             if (playing.book != null) BrandButton(text = "Now playing", onClick = nav::openPlaying, icon = MusicIcons.Next)
@@ -109,7 +110,7 @@ fun AudiobookSection(library: Library, focus: BrowseFocus) {
             } else {
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(MUSIC_COLUMNS),
-                    contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 20.dp, bottom = 48.dp),
+                    contentPadding = PaddingValues(start = Space.Page, end = Space.Page, top = 20.dp, bottom = 48.dp),
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                     verticalArrangement = Arrangement.spacedBy(20.dp),
                 ) {

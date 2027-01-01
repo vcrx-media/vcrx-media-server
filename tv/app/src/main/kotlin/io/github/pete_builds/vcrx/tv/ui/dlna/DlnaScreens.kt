@@ -47,6 +47,7 @@ import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import coil3.compose.AsyncImage
+import io.github.pete_builds.vcrx.tv.ui.theme.Space
 import io.github.pete_builds.vcrx.tv.AppGraph
 import io.github.pete_builds.vcrx.dlna.BrowsePager
 import io.github.pete_builds.vcrx.dlna.DlnaDevice
@@ -80,7 +81,7 @@ import kotlinx.coroutines.launch
 // Home network: other DLNA media servers on the same network (a NAS, for
 // example), browsed folder by folder with the D-pad and played straight from
 // them, as on the phone. VCRX itself is left out when it is the server this
-// TV is signed in to: its libraries are already in the rail.
+// TV is signed in to: its libraries are already in the top bar.
 
 private const val NOTHING_FOUND = "This TV must be on the same network as the server, and the server's DLNA or UPnP media sharing must be on."
 
@@ -88,9 +89,9 @@ private const val NOTHING_FOUND = "This TV must be on the same network as the se
  * Around every Home network screen: [content] shows once the server has
  * confirmed, on this visit, that this profile may have it. Leaving the front
  * ends the visit: the content is gone until the next yes, its place kept.
- * A no also stops songs from there and takes Home network out of the rail
+ * A no also stops songs from there and takes Home network out of the top bar
  * ([AppGraph.homeNetworkRefused]). No answer shows a retry, never the
- * content (#187). [focus] is Browse's, whose rail hands focus over; a page of
+ * content (#187). [focus] is Browse's, whose top bar hands focus over; a page of
  * its own has none, and the retry takes focus at once.
  */
 @Composable
@@ -116,7 +117,7 @@ fun HomeNetworkGate(focus: BrowseFocus? = null, content: @Composable () -> Unit)
         HomeNetworkAccess.Visit.Refused -> EmptyView("Home network is not available", "This profile may not use it.")
         HomeNetworkAccess.Visit.Unconfirmed -> {
             val retry = remember { FocusRequester() }
-            Column(Modifier.padding(start = 24.dp, top = 36.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.padding(start = Space.Page, top = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("Home network did not open", style = MaterialTheme.typography.headlineSmall)
                 Text("VCRX could not check whether this profile may use it.", color = Gray)
                 BrandButton("Try again", onClick = {
@@ -135,21 +136,21 @@ fun HomeNetworkGate(focus: BrowseFocus? = null, content: @Composable () -> Unit)
 }
 
 /**
- * Home network in the Browse rail. On Android 17 it needs Nearby devices
+ * Home network in the top bar. On Android 17 it needs Nearby devices
  * first (#191): without it the search finds nothing, so it says why, with an
  * Allow button, rather than "No media servers found". It never asks on its
- * own, since the section shows as the rail passes over it.
+ * own, since the section shows as the top bar passes over it.
  */
 @Composable
 fun DlnaSection(focus: BrowseFocus) {
-    // Allowed from here: the servers take focus, as when the rail hands over.
+    // Allowed from here: the servers take focus, as when the top bar hands over.
     val access = rememberLocalNetworkAccess { if (it) focus.toContent = true }
     if (access.allowed) {
         HomeNetworkGate(focus) { DlnaServers(focus) }
         return
     }
     val allow = remember { FocusRequester() }
-    NearbyDevicesNeeded(access, allow, Modifier.padding(start = 24.dp, top = 36.dp))
+    NearbyDevicesNeeded(access, allow, Modifier.padding(start = Space.Page, top = 20.dp))
     LaunchedEffect(focus.toContent) {
         if (!focus.toContent) return@LaunchedEffect
         runCatching { allow.requestFocus() }
@@ -169,19 +170,19 @@ private fun DlnaServers(focus: BrowseFocus) {
     val again = remember { FocusRequester() }
     LaunchedEffect(Unit) { if (state == DlnaSearchState.Idle) home.refresh() }
     val searching = state == DlnaSearchState.Searching
-    Column(Modifier.padding(top = 24.dp)) {
-        Label("Home network", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(start = 24.dp, top = 12.dp))
+    Column(Modifier.padding(top = Space.S)) {
+        Label("Home network", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(start = Space.Page, top = 12.dp))
         Text(
             "Media servers on this network. Files play straight from them; nothing is saved to VCRX.",
             style = MaterialTheme.typography.bodySmall,
             color = Gray,
-            modifier = Modifier.padding(start = 24.dp, top = 4.dp, bottom = 12.dp),
+            modifier = Modifier.padding(start = Space.Page, top = 4.dp, bottom = 12.dp),
         )
         BrandButton(
             if (searching) "Searching" else "Search again",
             onClick = { scope.launch { home.refresh() } },
             enabled = !searching,
-            modifier = Modifier.padding(start = 24.dp).focusRequester(again),
+            modifier = Modifier.padding(start = Space.Page).focusRequester(again),
         )
         Box(Modifier.padding(top = 12.dp)) {
             when (val s = state) {
@@ -190,7 +191,7 @@ private fun DlnaServers(focus: BrowseFocus) {
                 is DlnaSearchState.Found -> if (s.servers.isEmpty()) {
                     EmptyView("No media servers found", NOTHING_FOUND)
                 } else {
-                    LazyColumn(contentPadding = PaddingValues(start = 24.dp, end = 24.dp, bottom = 48.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    LazyColumn(contentPadding = PaddingValues(start = Space.Page, end = Space.Page, bottom = 48.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         items(s.servers, key = { it.udn }) { d ->
                             BrandRow(
                                 onClick = { nav.openDlnaFolder(d.udn, ROOT, d.friendlyName) },
@@ -211,7 +212,7 @@ private fun DlnaServers(focus: BrowseFocus) {
             }
         }
     }
-    // The rail handed over: the first server, or Search again when there is none.
+    // The top bar handed over: the first server, or Search again when there is none.
     LaunchedEffect(state, focus.toContent) {
         if (!focus.toContent || searching) return@LaunchedEffect
         val found = (state as? DlnaSearchState.Found)?.servers.orEmpty()

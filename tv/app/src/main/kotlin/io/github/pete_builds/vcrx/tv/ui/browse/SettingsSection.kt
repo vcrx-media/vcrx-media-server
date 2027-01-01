@@ -26,6 +26,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
+import io.github.pete_builds.vcrx.tv.ui.theme.Space
 import io.github.pete_builds.vcrx.tv.BuildConfig
 import io.github.pete_builds.vcrx.tv.R
 import io.github.pete_builds.vcrx.tv.graph
@@ -40,7 +41,7 @@ import io.github.pete_builds.vcrx.tv.ui.theme.Gray
 import io.github.pete_builds.vcrx.update.updateSummary
 
 /**
- * Settings in the Browse rail: who is signed in, then one row per page with what
+ * Settings, under More in the top bar: who is signed in, then one row per page with what
  * it is set to now. Subtitles come first: they are what people change most.
  */
 @Composable
@@ -56,7 +57,7 @@ fun SettingsSection(focus: BrowseFocus, phoneRemote: Boolean) {
     val app = "${stringResource(R.string.app_title)} ${BuildConfig.VERSION_NAME}"
 
     Column(
-        Modifier.padding(24.dp).width(640.dp).verticalScroll(rememberScrollState()),
+        Modifier.padding(start = Space.Page, top = Space.S).width(640.dp).verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Column(Modifier.padding(start = 16.dp, bottom = 16.dp)) {

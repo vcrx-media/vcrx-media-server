@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.viewModelScope
+import io.github.pete_builds.vcrx.tv.ui.theme.Space
 import io.github.pete_builds.vcrx.tv.AppGraph
 import io.github.pete_builds.vcrx.net.ApiException
 import io.github.pete_builds.vcrx.net.HomeRow
@@ -147,7 +148,7 @@ class LibraryRowsViewModel(private val graph: AppGraph, private val library: Lib
  * title. The two buttons sit in one header that never changes place, so
  * switching keeps focus on the button. Back from the grid returns to the
  * rows, on their first card (on Recommended when there are none); Back from
- * the rows goes to the rail.
+ * the rows goes to the top bar.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -172,7 +173,7 @@ fun LibraryRowsSection(library: Library, focus: BrowseFocus) {
         }
     }
     val films = library.kind == "movie"
-    Column(Modifier.padding(top = 24.dp).onFocusChanged { hasFocus = it.hasFocus }) {
+    Column(Modifier.padding(top = Space.S).onFocusChanged { hasFocus = it.hasFocus }) {
         val grid = if (vm.recommended) null else libraryGridModel(library)
         LibraryHeader(library.name) {
             BrandButton(

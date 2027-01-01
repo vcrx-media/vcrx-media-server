@@ -316,7 +316,7 @@ fun CircleCard(
 /**
  * A full-width row for menus, lists and dialogs. Focus tints it green with a
  * green ring and white text; a selected row reads white with a short green mark at its leading edge.
- * [restColor] is the label colour of rows that are neither: the rail rests gray.
+ * [restColor] is the label colour of rows that are neither: the top bar rests gray.
  */
 @Composable
 fun BrandRow(

@@ -215,7 +215,7 @@ object PodcastDashboard {
      * What to do with the card to return to. While the entry's reload is still out
      * ([settled] false) it waits: the rows on screen are the old ones, and an episode
      * may be about to move rows. Then it is applied, or cleared when no card can take
-     * it, since left set on Browse's shared focus memory it would stop the rail
+     * it, since left set on Browse's shared focus memory it would stop the top bar
      * handing focus to the first card or to Search.
      */
     fun restoreStep(settled: Boolean, itemId: Long?, rowId: String?, cards: Set<Card>): RestoreStep = when {
