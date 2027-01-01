@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -28,6 +29,7 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import io.github.pete_builds.vcrx.net.Item
 import io.github.pete_builds.vcrx.tv.graph
+import io.github.pete_builds.vcrx.tv.settings.ResumeMode
 import io.github.pete_builds.vcrx.tv.ui.components.Label
 import io.github.pete_builds.vcrx.tv.ui.components.episodeCode
 import io.github.pete_builds.vcrx.tv.ui.details.formatRuntime
@@ -85,6 +87,13 @@ fun HomeHero(
     }
 }
 
+/** Settings, Playback: whether Play on a half-watched title begins it again. */
+@Composable
+private fun startsOver(): Boolean {
+    val prefs by LocalContext.current.graph.preferences.flow.collectAsState()
+    return prefs.playback.resume == ResumeMode.StartOver
+}
+
 /** The year and the rest, then when it would end if played now, which moves on while the page sits open. */
 @Composable
 private fun HeroMetaLine(item: Item) {
@@ -96,7 +105,7 @@ private fun HeroMetaLine(item: Item) {
             delay(20_000)
         }
     }
-    listOfNotNull(heroMeta(item).ifEmpty { null }, TapeTime.ends(item, now, hours24)).joinToString("   ").ifEmpty { null }?.let {
+    listOfNotNull(heroMeta(item).ifEmpty { null }, TapeTime.ends(item, now, hours24, startOver = TapeTime.stoppedAt(item) != null && startsOver())).joinToString("   ").ifEmpty { null }?.let {
         Label(it, style = MaterialTheme.typography.labelMedium, color = Gray)
     }
 }

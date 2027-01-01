@@ -52,12 +52,13 @@ import kotlinx.coroutines.delay
 /** The row's id in [BrowseFocus], and in Home's list. */
 const val FRIENDS_ROW = "friends"
 
-private val CARD_WIDTH = 132.dp
+/** As Home's own posters. The hero names the title and whose server it is on, so the card does not. */
+private val CARD_WIDTH = 116.dp
 private const val FRIEND_ART_DELAY_MS = 400L
 
 /**
- * Home's row from friends' servers: their newest titles, each saying whose
- * server it is on, and a line for any server that is not answering.
+ * Home's row from friends' servers: their newest titles, and one line
+ * for the servers that are not answering, so the cards still fit under the hero.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -73,8 +74,8 @@ fun FriendsRow(
     val place = remember { RowPlace() }
     Column(modifier.then(place.watch), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         RowTitle("From friends' servers") { place.text(home.items) { Friends.focusId(it) } }
-        Friends.problems(home.peers).forEach {
-            Label(it, Modifier.padding(start = Space.Page), style = MaterialTheme.typography.labelMedium, color = Gray)
+        Friends.problems(home.peers).takeIf { it.isNotEmpty() }?.let {
+            Label(it.joinToString(",  "), Modifier.padding(start = Space.Page), style = MaterialTheme.typography.labelMedium, color = Gray)
         }
         if (home.items.isEmpty()) {
             Label("Nothing from friends' servers right now.", Modifier.padding(start = Space.Page), style = MaterialTheme.typography.labelMedium, color = Gray)
@@ -105,8 +106,6 @@ fun FriendsRow(
                                     Artwork(t.id, "poster", t.hasPoster, t.title, CardShape.Poster.requestWidth, peerId = t.peerId)
                                 }
                             }
-                            Label(t.title, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleSmall)
-                            Label(Friends.source(t.peerName, t.resolution), style = MaterialTheme.typography.labelSmall, color = Accent)
                         }
                     }
                 }

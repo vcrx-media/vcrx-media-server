@@ -34,6 +34,7 @@ import io.github.pete_builds.vcrx.tv.ui.theme.Black
 import io.github.pete_builds.vcrx.tv.ui.theme.Motion
 import io.github.pete_builds.vcrx.tv.ui.theme.Space
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
 /** How tall the hero stands; the rows scroll beneath it. The first row still fits whole under it. */
 val HERO_HEIGHT = 290.dp
@@ -88,6 +89,8 @@ private class ArtLayer(val url: String) {
 @Composable
 private fun CrossfadingArt(url: String?, imageLoader: ImageLoader?) {
     val layers = remember { mutableStateListOf<ArtLayer>() }
+    // The whole stack's, for a title with no picture: faint layers must not lose the solid one under them.
+    val stack = remember { Animatable(1f) }
     LaunchedEffect(url, imageLoader) {
         layers.removeAll { it.loaded != true }
         // A fast run along a row cuts fades short. The bottom one stays: it is the only one sure to be
@@ -97,34 +100,36 @@ private fun CrossfadingArt(url: String?, imageLoader: ImageLoader?) {
         if (next != null) {
             layers.add(next)
             if (snapshotFlow { next.loaded }.first { it != null } == true) {
+                launch { stack.animateTo(1f, tween(Motion.SLOW, easing = Motion.Ease)) }
                 next.alpha.animateTo(1f, tween(Motion.SLOW, easing = Motion.Ease))
                 layers.removeAll { it !== next }
                 return@LaunchedEffect
             }
             layers.remove(next)
         }
-        // No picture for this title: the last one leaves softly too.
-        val last = layers.lastOrNull() ?: return@LaunchedEffect
-        layers.removeAll { it !== last }
-        last.alpha.animateTo(0f, tween(Motion.SLOW, easing = Motion.Ease))
+        // No picture for this title: what shows leaves softly too, all together.
+        stack.animateTo(0f, tween(Motion.SLOW, easing = Motion.Ease))
         layers.clear()
+        stack.snapTo(1f)
     }
     if (layers.isEmpty()) return
     val loader = imageLoader ?: SingletonImageLoader.get(LocalContext.current)
-    layers.forEach { layer ->
-        key(layer) {
-            AsyncImage(
-                model = layer.url,
-                imageLoader = loader,
-                contentDescription = null,
-                // Cropped around the picture's top third, not its middle: backdrops put
-                // faces high, and a centred crop cut off heads (Pete, 2026-11-02).
-                contentScale = ContentScale.Crop,
-                alignment = HERO_ART_ALIGNMENT,
-                onSuccess = { layer.loaded = true },
-                onError = { layer.loaded = false },
-                modifier = Modifier.fillMaxSize().graphicsLayer { alpha = layer.alpha.value },
-            )
+    Box(Modifier.fillMaxSize().graphicsLayer { alpha = stack.value }) {
+        layers.forEach { layer ->
+            key(layer) {
+                AsyncImage(
+                    model = layer.url,
+                    imageLoader = loader,
+                    contentDescription = null,
+                    // Cropped around the picture's top third, not its middle: backdrops put
+                    // faces high, and a centred crop cut off heads (Pete, 2026-11-02).
+                    contentScale = ContentScale.Crop,
+                    alignment = HERO_ART_ALIGNMENT,
+                    onSuccess = { layer.loaded = true },
+                    onError = { layer.loaded = false },
+                    modifier = Modifier.fillMaxSize().graphicsLayer { alpha = layer.alpha.value },
+                )
+            }
         }
     }
 }

@@ -3,11 +3,17 @@ package io.github.pete_builds.vcrx.tv.ui.browse
 import android.view.KeyEvent
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import io.github.pete_builds.vcrx.net.ApiJson
 import io.github.pete_builds.vcrx.net.CastMember
+import io.github.pete_builds.vcrx.net.HomeResponse
 import io.github.pete_builds.vcrx.net.HomeRow
 import io.github.pete_builds.vcrx.net.Item
+import io.github.pete_builds.vcrx.net.Peer
+import io.github.pete_builds.vcrx.net.PeerTitle
+import io.github.pete_builds.vcrx.net.PeersHome
 import io.github.pete_builds.vcrx.net.WatchState
 import io.github.pete_builds.vcrx.tv.TvApplication
+import io.github.pete_builds.vcrx.tv.graph
 import io.github.pete_builds.vcrx.tv.ui.PageInWindow
 import io.github.pete_builds.vcrx.tv.ui.hasFocus
 import io.github.pete_builds.vcrx.tv.ui.text
@@ -49,6 +55,41 @@ class HomePageTest {
         // The longest name and plot still leave the cast above the rows.
         val cast = said.single { it.text().startsWith("Player 0") }
         assertTrue(cast.size.height > 0 && cast.positionInRoot.y / 2 + cast.size.height / 2 <= HERO_HEIGHT.value)
+    }
+
+    /** Friends' servers that are not answering take one line, however many. */
+    @Test
+    fun friendsCardsFitWholeUnderTheHero() {
+        val away = List(3) { Peer(id = it + 1L, name = "Harbor $it", state = "offline") }
+        val friends = PeersHome(away, List(4) { PeerTitle(it + 1L, "movie", "Friend tape $it", peerId = 1, peerName = "Harbor") })
+        PageInWindow({ null }) { HomeContent(emptyList(), friends, BrowseFocus(), { film }, { false }, { friends.items[0] }, {}, {}) }.use { page ->
+            val card = page.nodes().single { it.hasFocus() }
+            assertEquals("Friend tape 0", card.text())
+            val bottom = card.positionInRoot.y / 2 + card.size.height / 2
+            assertTrue("the card ends at ${bottom}dp", bottom <= 540)
+        }
+    }
+
+    /** Back from playing it: the counter shows the new place without the remote moving off the card. */
+    @Test
+    fun theHeroMovesWithWhatWasPlayed() {
+        var at = 60_000L
+        fun film() = Item(id = 5, kind = "movie", title = "Tape", hasBackdrop = true, runtimeMs = 6_000_000, watch = WatchState(positionMs = at))
+        PageInWindow({ path ->
+            when (path) {
+                "/api/v1/home" -> ApiJson.encodeToString(HomeResponse(listOf(HomeRow("recent", "Recent", items = listOf(film())))))
+                "/api/v1/items/5" -> ApiJson.encodeToString(film())
+                else -> null
+            }
+        }) {}.use { page ->
+            val vm = HomeViewModel(page.activity.get().graph)
+            page.settle()
+            assertEquals(60_000L, vm.hero?.watch?.positionMs)
+            at = 120_000
+            vm.load(quiet = true)
+            page.settle()
+            assertEquals(120_000L, vm.hero?.watch?.positionMs)
+        }
     }
 
     @Test

@@ -46,6 +46,8 @@ class TapeTimeTest {
         assertEquals("Ends 9:40 PM", TapeTime.ends(film, eight, hours24 = false, utc))
         assertEquals("Ends 21:40", TapeTime.ends(film, eight, hours24 = true, utc))
         assertEquals("Ends 8:42 PM", TapeTime.ends(film.at(58 * minute), eight, hours24 = false, utc))
+        // Settings, Playback, Always start over: Play begins at the beginning, and the card still says what is left.
+        assertEquals("Ends 9:40 PM", TapeTime.ends(film.at(58 * minute), eight, hours24 = false, utc, startOver = true))
         // Watched to the end: it would start over.
         assertEquals("Ends 9:40 PM", TapeTime.ends(film.at(58 * minute, played = true), eight, hours24 = false, utc))
         assertNull(TapeTime.ends(film.copy(kind = "show"), eight, hours24 = false, utc))

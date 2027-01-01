@@ -165,6 +165,20 @@ class HomeViewModel(private val graph: AppGraph) : ViewModel() {
         }
     }
 
+    /** The title the hero kept through a refresh, asked for again: its counter moves with what was played. */
+    private fun refreshHero() {
+        val id = hero?.id ?: return
+        viewModelScope.launch {
+            val full = try {
+                graph.api.item(id)
+            } catch (_: ApiException) {
+                return@launch
+            }
+            details[id] = full
+            if (hero?.id == id) hero = full
+        }
+    }
+
     private fun feature(rows: List<HomeRow>) {
         val pick = HomeRows.featured(rows, System.currentTimeMillis() / 86_400_000L)
         if (pick == null) {
@@ -193,6 +207,7 @@ class HomeViewModel(private val graph: AppGraph) : ViewModel() {
                 // Played since? Details come again, for resume points.
                 details.clear()
                 feature(rows)
+                refreshHero()
                 shown.show(rows)
             } catch (e: ApiException) {
                 shown.failed(e, quiet)
