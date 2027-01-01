@@ -69,4 +69,20 @@ class LibraryStartsOverTest {
         assertEquals("Row 3 tape 6", page.focused())
         chooseAgain()
     }
+
+    /** From the first line of the grid, whose own first card is there to take the focus. */
+    @Test
+    fun backFromTheGrid() {
+        page.press(KeyEvent.KEYCODE_DPAD_UP)
+        page.press(KeyEvent.KEYCODE_DPAD_RIGHT)
+        page.press(KeyEvent.KEYCODE_DPAD_CENTER)
+        page.settle()
+        page.press(KeyEvent.KEYCODE_DPAD_DOWN, 2)
+        page.press(KeyEvent.KEYCODE_BACK)
+        page.settle()
+        assertEquals("Row 0 tape 0", page.focused())
+        // The card of the rows, not the grid's of the same name.
+        page.press(KeyEvent.KEYCODE_DPAD_DOWN)
+        assertEquals("Row 1 tape 0", page.focused())
+    }
 }

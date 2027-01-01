@@ -12,6 +12,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -160,6 +161,15 @@ fun LibraryRowsSection(library: Library, focus: BrowseFocus) {
     }
     var hasFocus by remember { mutableStateOf(false) }
     val recommendedButton = remember { FocusRequester() }
+    // Handed over only once the grid is gone: its own first card took the focus otherwise,
+    // as it went, and the focus fell to the top bar.
+    var backToRows by remember { mutableStateOf(false) }
+    LaunchedEffect(vm.recommended) {
+        if (backToRows) {
+            backToRows = false
+            focus.toContent = true
+        }
+    }
     BackHandler(enabled = hasFocus && !vm.recommended) {
         focus.restoreItemId = null
         focus.restoreRowId = null
@@ -169,7 +179,7 @@ fun LibraryRowsSection(library: Library, focus: BrowseFocus) {
         if ((vm.state as? LoadState.Ready)?.value.isNullOrEmpty()) {
             runCatching { recommendedButton.requestFocus() }
         } else {
-            focus.toContent = true
+            backToRows = true
         }
     }
     val films = library.kind == "movie"
