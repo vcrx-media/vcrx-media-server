@@ -72,6 +72,9 @@ private val BAR_HEIGHT = 42.dp
 private val BAR_PAD = 4.dp
 private val TAB_HEIGHT = BAR_HEIGHT - BAR_PAD * 2
 
+/** The longest name a tab shows: with every tab there and [TopBarPlaces.MAX_LIBRARIES] long names, the pill still ends short of the time. */
+private val TAB_LABEL = 80.dp
+
 /** Where a page without a picture of its own starts: below the bar. */
 val TOP_BAR_CLEAR = BAR_TOP + BAR_HEIGHT + Space.S
 
@@ -206,7 +209,7 @@ private fun Tab(place: TopBarPlaces.Place, selected: Boolean, onClick: () -> Uni
             if (place.kind == TopBarPlaces.Kind.Search) {
                 Icon(Icons.Filled.Search, contentDescription = null, modifier = Modifier.size(18.dp))
             } else {
-                Label(place.label, Modifier.widthIn(max = 120.dp), style = MaterialTheme.typography.labelMedium)
+                Label(place.label, Modifier.widthIn(max = TAB_LABEL), style = MaterialTheme.typography.labelMedium)
             }
         }
     }

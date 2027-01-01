@@ -6,9 +6,12 @@ import io.github.pete_builds.vcrx.net.HomeResponse
 import io.github.pete_builds.vcrx.net.HomeRow
 import io.github.pete_builds.vcrx.net.Item
 import io.github.pete_builds.vcrx.tv.TvApplication
+import io.github.pete_builds.vcrx.tv.graph
+import io.github.pete_builds.vcrx.tv.remote.RemoteWant
 import io.github.pete_builds.vcrx.tv.ui.PageInWindow
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -98,5 +101,22 @@ class TopBarTest {
         assertEquals("Row 2 tape 0", page.focused())
         page.press(KeyEvent.KEYCODE_BACK)
         assertEquals("Home", page.focused())
+    }
+
+    /** Home asked for from a phone, over a title opened in a library: the library starts afresh next time. */
+    @Test
+    fun aPhonesHomeForgetsTheCardThatWasOpen() {
+        val graph = page.activity.get().graph
+        val vm = BrowseViewModel(graph)
+        vm.section = librarySection(7)
+        vm.focus.restoreItemId = 5
+        vm.focus.restoreRowId = "row"
+        graph.phoneRemote.want.value = RemoteWant.Home
+        page.settle()
+        assertEquals(HOME, vm.section)
+        vm.section = librarySection(7)
+        assertNull(vm.focus.restoreItemId)
+        assertNull(vm.focus.restoreRowId)
+        graph.phoneRemote.want.value = null
     }
 }

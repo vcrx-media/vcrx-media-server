@@ -118,6 +118,10 @@ class BrowseViewModel(private val graph: AppGraph) : ViewModel() {
         // again, or the one it left takes the focus.
         viewModelScope.launch {
             graph.phoneRemote.want.filterNotNull().collect { want ->
+                // The page being left was not coming back to its card: kept, the card would hold up the
+                // first one when that page is next chosen.
+                focus.restoreItemId = null
+                focus.restoreRowId = null
                 section = if (want is RemoteWant.Search) SEARCH else HOME
                 focus.restoreItemId = null
                 focus.restoreRowId = null

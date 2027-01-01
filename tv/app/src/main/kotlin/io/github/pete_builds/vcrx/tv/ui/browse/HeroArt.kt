@@ -69,6 +69,11 @@ internal fun HeroFrame(url: String?, modifier: Modifier = Modifier, imageLoader:
     }
 }
 
+/** Leaves the bottom picture and the newest over it. */
+internal fun <T> trimmed(layers: MutableList<T>) {
+    while (layers.size > 2) layers.removeAt(1)
+}
+
 /** One picture in the stack; its alpha is read as it draws, so a fade recomposes nothing. */
 private class ArtLayer(val url: String) {
     /** Null until the picture has loaded (true) or failed (false). */
@@ -85,8 +90,9 @@ private fun CrossfadingArt(url: String?, imageLoader: ImageLoader?) {
     val layers = remember { mutableStateListOf<ArtLayer>() }
     LaunchedEffect(url, imageLoader) {
         layers.removeAll { it.loaded != true }
-        // A fast run along a row cuts fades short; keep what shows, not the whole run.
-        while (layers.size > 2) layers.removeAt(0)
+        // A fast run along a row cuts fades short. The bottom one stays: it is the only one sure to be
+        // solid, and without it the faint ones over it would show as near black.
+        trimmed(layers)
         val next = url?.let(::ArtLayer)
         if (next != null) {
             layers.add(next)
