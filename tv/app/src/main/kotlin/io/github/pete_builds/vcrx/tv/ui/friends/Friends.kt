@@ -55,6 +55,16 @@ object Friends {
         "${it.name} is $state"
     }
 
+    /** [problems] in the one line Home has for them: the first, and how many more there are. */
+    fun problemLine(peers: List<Peer>): String? {
+        val all = problems(peers)
+        return when (all.size) {
+            0 -> null
+            1 -> all[0]
+            else -> "${all.size} friends' servers have a problem: ${all[0]}, and ${all.size - 1} more"
+        }
+    }
+
     /**
      * A title's place in focus. A friend's ids are its own, so they would collide
      * with this server's; these are negative, one per friend and title, and

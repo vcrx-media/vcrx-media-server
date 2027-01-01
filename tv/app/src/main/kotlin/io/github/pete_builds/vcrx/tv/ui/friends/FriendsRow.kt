@@ -74,8 +74,8 @@ fun FriendsRow(
     val place = remember { RowPlace() }
     Column(modifier.then(place.watch), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         RowTitle("From friends' servers") { place.text(home.items) { Friends.focusId(it) } }
-        Friends.problems(home.peers).takeIf { it.isNotEmpty() }?.let {
-            Label(it.joinToString(",  "), Modifier.padding(start = Space.Page), style = MaterialTheme.typography.labelMedium, color = Gray)
+        Friends.problemLine(home.peers)?.let {
+            Label(it, Modifier.padding(start = Space.Page), style = MaterialTheme.typography.labelMedium, color = Gray)
         }
         if (home.items.isEmpty()) {
             Label("Nothing from friends' servers right now.", Modifier.padding(start = Space.Page), style = MaterialTheme.typography.labelMedium, color = Gray)

@@ -168,7 +168,9 @@ class HomeViewModel(private val graph: AppGraph) : ViewModel() {
     /** The title the hero kept through a refresh, asked for again: its counter moves with what was played. */
     private fun refreshHero() {
         val id = hero?.id ?: return
-        viewModelScope.launch {
+        // In the hero's own job, so the newest request is the only one left to answer.
+        heroJob?.cancel()
+        heroJob = viewModelScope.launch {
             val full = try {
                 graph.api.item(id)
             } catch (_: ApiException) {
@@ -186,7 +188,7 @@ class HomeViewModel(private val graph: AppGraph) : ViewModel() {
             return
         }
         // A refresh after playback keeps whatever the hero was showing.
-        if (pick.id == featuredId && hero != null) return
+        if (pick.id == featuredId && hero != null) return refreshHero()
         featuredId = pick.id
         showInHero(pick, featured = true)
     }
@@ -207,7 +209,6 @@ class HomeViewModel(private val graph: AppGraph) : ViewModel() {
                 // Played since? Details come again, for resume points.
                 details.clear()
                 feature(rows)
-                refreshHero()
                 shown.show(rows)
             } catch (e: ApiException) {
                 shown.failed(e, quiet)
@@ -271,7 +272,7 @@ internal fun HomeContent(
     onFriendFocused: (PeerTitle) -> Unit,
     picks: Boolean = false,
 ) {
-    val heroShown by remember(hero) { derivedStateOf { hero() != null } }
+    val heroShown by remember(hero, friendHero) { derivedStateOf { hero() != null || friendHero() != null } }
     Column(Modifier.fillMaxSize()) {
         HeroSlot(hero, heroFeatured, friendHero)
         HomeRowList(rows, friends, focus, picks, underHero = heroShown, onFocused, onFriendFocused, Modifier.weight(1f))

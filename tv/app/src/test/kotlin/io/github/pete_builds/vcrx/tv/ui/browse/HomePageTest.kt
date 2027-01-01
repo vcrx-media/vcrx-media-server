@@ -62,11 +62,14 @@ class HomePageTest {
     fun friendsCardsFitWholeUnderTheHero() {
         val away = List(3) { Peer(id = it + 1L, name = "Harbor $it", state = "offline") }
         val friends = PeersHome(away, List(4) { PeerTitle(it + 1L, "movie", "Friend tape $it", peerId = 1, peerName = "Harbor") })
-        PageInWindow({ null }) { HomeContent(emptyList(), friends, BrowseFocus(), { film }, { false }, { friends.items[0] }, {}, {}) }.use { page ->
-            val card = page.nodes().single { it.hasFocus() }
-            assertEquals("Friend tape 0", card.text())
-            val bottom = card.positionInRoot.y / 2 + card.size.height / 2
-            assertTrue("the card ends at ${bottom}dp", bottom <= 540)
+        // With a title of this server's in the hero, and on a server with none of its own.
+        for (own in listOf(film, null)) {
+            PageInWindow({ null }) { HomeContent(emptyList(), friends, BrowseFocus(), { own }, { false }, { friends.items[0] }, {}, {}) }.use { page ->
+                val card = page.nodes().single { it.hasFocus() }
+                assertEquals("Friend tape 0", card.text())
+                val bottom = card.positionInRoot.y / 2 + card.size.height / 2
+                assertTrue("the card ends at ${bottom}dp", bottom <= 540)
+            }
         }
     }
 
@@ -84,6 +87,7 @@ class HomePageTest {
         }) {}.use { page ->
             val vm = HomeViewModel(page.activity.get().graph)
             page.settle()
+            assertEquals("asked for once as Home opens", 1, page.asked("/api/v1/items/5"))
             assertEquals(60_000L, vm.hero?.watch?.positionMs)
             at = 120_000
             vm.load(quiet = true)
