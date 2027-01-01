@@ -67,6 +67,11 @@ class PlayerSubtitles(
     /** Converted: the file's picture subtitle tracks, when the server can draw them in. */
     private var pictureTracks: List<Track> = emptyList()
 
+    /** The title's subtitles as the server lists them, and the one picked on its page until the viewer picks here. */
+    private var all: List<Track> = emptyList()
+    private var picked: Track? = null
+    private var pickedHere = false
+
     /** Direct play: the opening subtitle choice has been made for the current file. */
     private var decided = false
 
@@ -88,16 +93,23 @@ class PlayerSubtitles(
         on = direct.selectSubtitle(null)
     }
 
+    /** What the file about to play has, and the track picked on the title's page. */
+    fun offer(tracks: List<Track>, pickedId: Long?) {
+        all = tracks
+        picked = tracks.firstOrNull { it.id == pickedId }.takeUnless { pickedHere }
+    }
+
     fun close() {
         loadJob?.cancel()
         cueTicker?.cancel()
     }
 
     /** Direct play: the player read the file's tracks. The first time, the opening choice is made. */
-    fun onTracks(tracks: Tracks) {
+    fun onTracks(tracks: Tracks, audioLanguage: String? = direct.audioLanguage(tracks)) {
         if (!decided) {
             decided = true
-            direct.selectSubtitle(SubtitlePicker.choose(prefs, direct.subtitles(tracks), direct.audioLanguage(tracks), memory.recall(), deviceLanguage))
+            val asked = picked?.let { direct.subtitle(it, all, tracks) }
+            direct.selectSubtitle(asked ?: SubtitlePicker.choose(prefs, direct.subtitles(tracks), audioLanguage, memory.recall(), deviceLanguage))
         }
         on = tracks.groups.any { it.type == C.TRACK_TYPE_TEXT && it.isSelected }
     }
@@ -111,7 +123,14 @@ class PlayerSubtitles(
         val pictures = created.version.subtitleTracks.filter { it.isImageBased }
         pictureTracks = if (created.subtitleBurn) pictures else emptyList()
         pictureUnavailable = pictures.isNotEmpty() && !created.subtitleBurn
-        val show = if (replaces) textAfterSwitch else SubtitlePicker.choose(prefs, subs.candidates, audioLanguage, memory.recall(), deviceLanguage)
+        val asked = picked
+        if (!replaces && asked != null && asked in pictureTracks) {
+            selectConverted(null)
+            askPicture(asked.id)
+            return
+        }
+        val exact = subs.candidates.firstOrNull { it.id == asked?.id.toString() }
+        val show = if (replaces) textAfterSwitch else exact ?: SubtitlePicker.choose(prefs, subs.candidates, audioLanguage, memory.recall(), deviceLanguage)
         // Nothing over a drawn-in subtitle.
         val drawnIn = created.burnedSubtitleId != null
         selectConverted(if (drawnIn) null else show?.let { subs.source(it) })
@@ -172,6 +191,7 @@ class PlayerSubtitles(
 
     /** The viewer chose [candidate] (null: off). Applies it and remembers it for this title and its show. */
     private fun choose(candidate: SubtitleCandidate?) {
+        pickedHere = true
         memory.remember(SubtitlePicker.sticky(candidate))
         val switch = burn
         if (switch != null && (switch.shown != null || switch.asking)) {
@@ -187,6 +207,11 @@ class PlayerSubtitles(
 
     /** Asks for the picture track [trackId] to be drawn in. Not remembered: it costs a conversion, so each playback picks it. */
     private fun choosePicture(trackId: Long) {
+        pickedHere = true
+        askPicture(trackId)
+    }
+
+    private fun askPicture(trackId: Long) {
         val switch = burn ?: return
         if (switch.selected == trackId) return
         textAfterSwitch = null

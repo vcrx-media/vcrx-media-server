@@ -79,16 +79,30 @@ class PanelPages {
     var left: PanelPage? = null
         private set
 
+    /** Counts the moves, so an answer that comes late knows whether its page is still the one open. */
+    var visit = 0
+        private set
+
     fun open(page: PanelPage) {
+        visit++
         left = null
         open.add(page)
     }
 
     fun back() {
+        visit++
         left = open.removeLastOrNull()
     }
 
-    fun close() = open.clear()
+    /** Back from the page opened at [visit], unless the viewer has left it. */
+    fun backFrom(visit: Int) {
+        if (visit == this.visit) back()
+    }
+
+    fun close() {
+        visit++
+        open.clear()
+    }
 }
 
 /** A line of the panel. [chosen] is null for what is not a choice. */
@@ -125,8 +139,7 @@ internal fun MoviePanel(pages: PanelPages, item: Item, vm: DetailsViewModel, fro
                 })
                 PanelPage.Version -> Rows(pages, item.versions.map { v ->
                     PanelRow(versionLabel(v), detail = versionDetail(v), chosen = v == version) {
-                        // The sound tracks are the other file's.
-                        if (v != version) mine.audio = null
+                        if (v != version) mine.otherVersion()
                         vm.versionId = v.id
                         pages.back()
                     }
@@ -154,7 +167,7 @@ private fun moreRows(pages: PanelPages, item: Item, vm: DetailsViewModel, fromCo
     val played = item.watch?.played == true
     // A series' next film has no resume point: removing it dismisses the
     // series until another of its films is finished (#198).
-    val removable = resumeBar(item) != null || (fromContinue && !played && !vm.removed)
+    val removable = savedPlace(item) != null || (fromContinue && !played && !vm.removed)
     return buildList {
         if (version != null) {
             if (version.audioTracks.size > 1) add(PanelRow("Audio", AppIcons.Audio, mine.audioOf(version)?.let(::audioName), opens = PanelPage.Audio))
@@ -188,6 +201,7 @@ private fun subtitleRows(pages: PanelPages, version: Version?, mine: MovieState)
 
 @Composable
 private fun FindSubtitles(pages: PanelPages, version: Version, mine: MovieState) {
+    val visit = remember { pages.visit }
     LaunchedEffect(Unit) { mine.findSubtitles(version) }
     val found = mine.found
     when {
@@ -199,7 +213,7 @@ private fun FindSubtitles(pages: PanelPages, version: Version, mine: MovieState)
                 "made for this file".takeIf { hit.hashMatch },
                 "for the hard of hearing".takeIf { hit.hearingImpaired },
             )
-            PanelRow(hit.release.ifBlank { hit.fileName }, detail = about.joinToString(" · ")) { mine.download(version, hit, done = pages::back) }
+            PanelRow(hit.release.ifBlank { hit.fileName }, detail = about.joinToString(" · ")) { mine.download(version, hit, done = { pages.backFrom(visit) }) }
         }, empty = "No subtitles were found for this film.")
     }
 }
@@ -225,7 +239,8 @@ private fun titles(n: Int) = if (n == 1) "1 title" else "$n titles"
 private fun NewList(pages: PanelPages, mine: MovieState) {
     var name by remember { mutableStateOf("") }
     val field = remember { FocusRequester() }
-    val save = { mine.makeList(name, made = pages::back) }
+    val visit = remember { pages.visit }
+    val save = { mine.makeList(name, made = { pages.backFrom(visit) }) }
     TvTextField(name, { name = it }, "The list's name", Modifier.padding(bottom = 12.dp).focusRequester(field), imeAction = ImeAction.Done, onImeAction = { save() })
     Row(PanelRow("Save", Icons.Filled.Check) { save() }, Modifier)
     LaunchedEffect(Unit) { runCatching { field.requestFocus() } }

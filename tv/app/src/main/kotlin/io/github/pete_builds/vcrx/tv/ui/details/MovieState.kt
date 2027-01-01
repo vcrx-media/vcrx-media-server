@@ -19,6 +19,7 @@ import io.github.pete_builds.vcrx.net.setRating
 import io.github.pete_builds.vcrx.net.setWatchlisted
 import io.github.pete_builds.vcrx.net.userLists
 import io.github.pete_builds.vcrx.tv.AppGraph
+import io.github.pete_builds.vcrx.tv.player.PlaybackPolicy
 import io.github.pete_builds.vcrx.tv.player.PlayerChoices
 import io.github.pete_builds.vcrx.tv.player.StickyChoice
 import io.github.pete_builds.vcrx.tv.player.SubtitleCandidate
@@ -26,6 +27,7 @@ import io.github.pete_builds.vcrx.tv.player.SubtitlePicker
 import io.github.pete_builds.vcrx.tv.settings.QualityCap
 import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 /**
@@ -50,7 +52,13 @@ class MovieState(
     /** The sound track picked here; null leaves it to Settings > Audio. */
     var audio by mutableStateOf<Track?>(null)
 
-    val choices: PlayerChoices get() = PlayerChoices(quality = quality, audioIndex = audio?.index)
+    /** The subtitle track picked here, by its id; null leaves it to what is remembered and Settings. */
+    private var subtitleId by mutableStateOf<Long?>(null)
+
+    /** A track belongs to one file, so that is the one to play. */
+    val needsItsVersion: Boolean get() = audio != null || subtitleId != null
+
+    val choices: PlayerChoices get() = PlayerChoices(quality = quality, audioIndex = audio?.index, subtitleId = subtitleId)
 
     /** The subtitle choice remembered for this film, here or in the player. */
     private var sticky by mutableStateOf<StickyChoice?>(null)
@@ -61,24 +69,34 @@ class MovieState(
     var found by mutableStateOf<SubtitleSearch?>(null)
         private set
 
+    private var search: Job? = null
+
     init {
         recall()
     }
 
     /** Back from the player, which may have changed the subtitle choice. */
     fun recall() {
-        sticky = graph.preferences.stickySubtitle(itemId, null)
+        val now = graph.preferences.stickySubtitle(itemId, null)
+        if (now != sticky) subtitleId = null
+        sticky = now
     }
 
-    private fun attempt(act: suspend () -> Unit) {
+    private fun attempt(act: suspend () -> Unit): Job {
         problem = null
-        scope.launch {
+        return scope.launch {
             try {
                 act()
             } catch (e: ApiException) {
                 problem = e.message
             }
         }
+    }
+
+    /** Another file of the film is to play: its tracks are not these. */
+    fun otherVersion() {
+        audio = null
+        subtitleId = null
     }
 
     fun toggleWatchlist(item: Item) = attempt {
@@ -111,25 +129,31 @@ class MovieState(
     }
 
     fun findSubtitles(version: Version) {
+        // A slow answer for another file must not become this one's.
+        search?.cancel()
         found = null
-        attempt { found = graph.api.searchSubtitles(version.id) }
+        search = attempt { found = graph.api.searchSubtitles(version.id) }
     }
 
     fun download(version: Version, hit: SubtitleHit, done: () -> Unit) = attempt {
-        graph.api.downloadSubtitle(version.id, hit)
+        val track = graph.api.downloadSubtitle(version.id, hit)
         // It was asked for, so it is what shows.
-        remember(SubtitleCandidate("", hit.language ?: hit.languageCode, label = hit.release))
+        remember(SubtitleCandidate(track.toString(), hit.language ?: hit.languageCode))
         reload()
         done()
     }
 
     /** The sound track that will play. */
     fun audioOf(version: Version): Track? =
-        audio?.takeIf { it in version.audioTracks } ?: version.audioTracks.firstOrNull { it.isDefault } ?: version.audioTracks.firstOrNull()
+        audio?.takeIf { it in version.audioTracks }
+            ?: PlaybackPolicy.convertedAudioIndex(version.audioTracks, graph.preferences.current.audio, Locale.getDefault().language)
+                ?.let { index -> version.audioTracks.firstOrNull { it.index == index } }
+            ?: version.audioTracks.firstOrNull { it.isDefault } ?: version.audioTracks.firstOrNull()
 
     /** The subtitle track that will show, as the player decides it; null is none. */
     fun subtitleOf(version: Version): Track? {
         val tracks = version.subtitleTracks
+        tracks.firstOrNull { it.id == subtitleId }?.let { return it }
         val chosen = SubtitlePicker.choose(
             graph.preferences.current.subtitles, tracks.map(::candidate), audioOf(version)?.language, sticky, Locale.getDefault().language,
         )
@@ -139,8 +163,10 @@ class MovieState(
     fun chooseSubtitle(track: Track?) = remember(track?.let(::candidate))
 
     private fun remember(chosen: SubtitleCandidate?) {
-        graph.preferences.rememberSubtitle(itemId, null, SubtitlePicker.sticky(chosen))
-        recall()
+        val choice = SubtitlePicker.sticky(chosen)
+        graph.preferences.rememberSubtitle(itemId, null, choice)
+        sticky = choice
+        subtitleId = chosen?.id?.toLong()
     }
 
     private fun candidate(t: Track) = SubtitleCandidate(t.id.toString(), t.language, t.isForced, t.isDefault, t.title)

@@ -104,6 +104,7 @@ class RequestContractTest {
         Answer("get", "/api/v1/lists", "200", UserListsResponse.serializer()),
         Answer("post", "/api/v1/lists", "201", UserList.serializer()),
         Answer("get", "/api/v1/versions/{version_id}/subtitles/search", "200", SubtitleSearch.serializer()),
+        Answer("post", "/api/v1/versions/{version_id}/subtitles/download", "201", SubtitleDownload.serializer()),
     )
 
     /** A title's page and a title in a list share Item; only the page carries these. */

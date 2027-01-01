@@ -78,6 +78,12 @@ class MoviePageTest {
         assertEquals(listOf("Resume • 1h 20m left", "Play from the start", "Add to Watchlist", "Rate", "Mark as Watched", "More"), toTheRight(5))
     }
 
+    /** The server keeps a place for a film whose length nothing says. */
+    @Test
+    fun aPlaceInAFilmOfUnknownLengthIsStillResumed() = open(film(""""watch": {"position_ms": 1000000, "played": false},""")) {
+        assertEquals("Resume from 16:40", focused())
+    }
+
     /** As on Plex, with the longest plot the page shows: the names and parts under the photos are not below the edge. */
     @Test
     fun theCastIsOnTheFirstScreen() = open {

@@ -143,4 +143,15 @@ func TestUserLists(t *testing.T) {
 		t.Errorf("delete: %d %s", r.code, r.body)
 	}
 	wantError(t, "deleted", f.do("GET", path, f.adminTok, nil), 404, "not_found")
+
+	// The newest list's id is not given again once it is deleted.
+	last := int64(0)
+	for range 2 {
+		r := f.do("POST", "/api/v1/lists", f.friendTok, map[string]any{"name": "Short-lived"})
+		if err := json.Unmarshal(r.body, &l); err != nil || r.code != 201 || l.ID == last {
+			t.Fatalf("list %d after %d: %d %v", l.ID, last, r.code, err)
+		}
+		last = l.ID
+		f.do("DELETE", fmt.Sprintf("/api/v1/lists/%d", l.ID), f.friendTok, nil)
+	}
 }

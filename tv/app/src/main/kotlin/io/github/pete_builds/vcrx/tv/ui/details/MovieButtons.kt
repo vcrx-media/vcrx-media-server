@@ -77,20 +77,25 @@ internal fun MovieButtons(item: Item, vm: DetailsViewModel, primary: FocusReques
     val version = vm.version(item)
     fun play(resume: Boolean) = actions.play(
         item.id, playTitle(item),
-        // A sound track belongs to one file.
-        vm.versionId ?: version?.id?.takeIf { mine.audio != null },
+        vm.versionId ?: version?.id?.takeIf { mine.needsItsVersion },
         fromStart = !resume, resume = resume, choices = mine.choices,
     )
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Row(Modifier.focusRestorer(primary).focusGroup(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             val first = Modifier.focusRequester(primary)
-            val bar = resumeBar(item)
-            if (bar == null) {
+            val resumeMs = savedPlace(item)
+            if (resumeMs == null) {
                 MovieButton("Play", Icons.Filled.PlayArrow, first) { play(resume = false) }
             } else {
                 val startOver = vm.resumeMode == ResumeMode.StartOver
+                // The time left is not known when nothing says how long the film is.
+                val bar = resumeBar(item)
                 val resume: @Composable (Modifier) -> Unit = { m ->
-                    MovieButton("Resume • ${bar.left}", m, icon = { ProgressRing(bar.fraction) }) { play(resume = true) }
+                    if (bar == null) {
+                        MovieButton("Resume from ${formatTime(resumeMs)}", Icons.Filled.PlayArrow, m) { play(resume = true) }
+                    } else {
+                        MovieButton("Resume • ${bar.left}", m, icon = { ProgressRing(bar.fraction) }) { play(resume = true) }
+                    }
                 }
                 val restart: @Composable (Modifier) -> Unit = { m ->
                     MovieButton("Play from the start", Icons.Filled.Refresh, m) { play(resume = false) }
@@ -116,6 +121,9 @@ internal fun MovieButtons(item: Item, vm: DetailsViewModel, primary: FocusReques
         if (version != null) PlaysWith(version, mine, Modifier.weight(1f))
     }
 }
+
+/** Where the person stopped in a film they have not finished; null when there is no such place. */
+internal fun savedPlace(item: Item): Long? = item.watch?.takeIf { !it.played }?.positionMs?.takeIf { it > 0 }
 
 /** "3 stars" for a rating of 6, and "3.5 stars" for one of 7 another app saved. */
 internal fun starsText(rating: Int): String {

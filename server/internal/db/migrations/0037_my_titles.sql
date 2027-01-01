@@ -20,8 +20,10 @@ CREATE TABLE user_ratings (
 );
 CREATE INDEX user_ratings_item ON user_ratings (item_id);
 
+-- AUTOINCREMENT: a deleted list's id is never given to another, which an app
+-- still showing the old one would then change.
 CREATE TABLE user_lists (
-    id         INTEGER PRIMARY KEY,
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     name       TEXT NOT NULL COLLATE NOCASE,
     created_at INTEGER NOT NULL,

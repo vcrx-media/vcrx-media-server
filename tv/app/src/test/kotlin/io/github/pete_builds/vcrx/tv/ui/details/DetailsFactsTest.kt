@@ -110,6 +110,19 @@ class DetailsFactsTest {
     }
 
     @Test
+    fun anAnswerThatComesLateLeavesAnotherPageOpen() {
+        val pages = PanelPages()
+        pages.open(PanelPage.NewList)
+        val visit = pages.visit
+        pages.back()
+        pages.open(PanelPage.Rate)
+        pages.backFrom(visit)
+        assertEquals(PanelPage.Rate, pages.page)
+        pages.backFrom(pages.visit)
+        assertEquals(null, pages.page)
+    }
+
+    @Test
     fun aRatingReadsInStars() {
         assertEquals(listOf("1 star", "3 stars", "3.5 stars", "5 stars"), listOf(2, 6, 7, 10).map(::starsText))
     }

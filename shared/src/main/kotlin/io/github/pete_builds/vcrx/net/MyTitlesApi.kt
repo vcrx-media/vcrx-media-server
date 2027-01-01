@@ -41,6 +41,12 @@ data class SubtitleHit(
 data class SubtitleSearch(val results: List<SubtitleHit> = emptyList(), @SerialName("can_download") val canDownload: Boolean = false)
 
 @Serializable
+internal data class SubtitleDownload(val subtitle: DownloadedSubtitle)
+
+@Serializable
+internal data class DownloadedSubtitle(@SerialName("stream_id") val trackId: Long)
+
+@Serializable
 internal data class DownloadSubtitleRequest(@SerialName("file_id") val fileId: Long)
 
 private suspend fun ServerApi.putOrDelete(path: String, on: Boolean) {
@@ -70,7 +76,8 @@ suspend fun ServerApi.deleteList(listId: Long) = putOrDelete("/api/v1/lists/$lis
 suspend fun ServerApi.searchSubtitles(versionId: Long): SubtitleSearch =
     get("/api/v1/versions/$versionId/subtitles/search", SubtitleSearch.serializer())
 
-/** Downloads a subtitle the search found; the title then has it as one more track. */
-suspend fun ServerApi.downloadSubtitle(versionId: Long, hit: SubtitleHit) {
-    send<Unit>(post("/api/v1/versions/$versionId/subtitles/download", DownloadSubtitleRequest(hit.fileId), DownloadSubtitleRequest.serializer()), null)
-}
+/** Downloads a subtitle the search found. Answers with the id of the track the title then has. */
+suspend fun ServerApi.downloadSubtitle(versionId: Long, hit: SubtitleHit): Long = send(
+    post("/api/v1/versions/$versionId/subtitles/download", DownloadSubtitleRequest(hit.fileId), DownloadSubtitleRequest.serializer()),
+    SubtitleDownload.serializer(),
+).subtitle.trackId

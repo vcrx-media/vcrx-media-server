@@ -15,9 +15,11 @@ import (
 // of every answer and cannot be added or taken off.
 
 const (
-	maxListName  = 60
-	maxLists     = 50
-	maxListItems = 500
+	maxListName = 60
+	maxLists    = 50
+	// maxSaved is how many titles a list or the watchlist holds. The TV has no
+	// See all, so Home carries every one of them.
+	maxSaved = 1000
 )
 
 var (
@@ -62,8 +64,26 @@ func (c *Catalog) SetWatchlisted(ctx context.Context, pol policy.Policy, userID,
 		_, err := c.DB.ExecContext(ctx, `DELETE FROM watchlist WHERE user_id = ? AND item_id = ?`, userID, itemID)
 		return err
 	}
-	_, err := c.DB.ExecContext(ctx, `INSERT INTO watchlist (user_id, item_id, added_at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING`,
-		userID, itemID, c.now().UnixMilli())
+	// The count is part of the insert, so two adds at once cannot pass the limit.
+	res, err := c.DB.ExecContext(ctx, `INSERT INTO watchlist (user_id, item_id, added_at)
+		SELECT ?, ?, ? WHERE (SELECT COUNT(*) FROM watchlist WHERE user_id = ?) < ? ON CONFLICT DO NOTHING`,
+		userID, itemID, c.now().UnixMilli(), userID, maxSaved)
+	return c.added(ctx, res, err, `SELECT item_id FROM watchlist WHERE user_id = ? AND item_id = ?`, userID, itemID)
+}
+
+// added is what an insert that stops at a limit came to: nil when the title
+// went in or, by the query there, was in already.
+func (c *Catalog) added(ctx context.Context, res sql.Result, err error, there string, args ...any) error {
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n > 0 {
+		return err
+	}
+	already, err := c.queryIDs(ctx, there, args...)
+	if err == nil && len(already) == 0 {
+		return ErrListsFull
+	}
 	return err
 }
 
@@ -89,7 +109,7 @@ func (c *Catalog) SetRating(ctx context.Context, pol policy.Policy, userID, item
 // one, so Home shows them all rather than the first few.
 func (q *homeQuery) savedRow(query string, args ...any) ([]int64, error) {
 	all := *q
-	all.limit = SeeAllSize
+	all.limit = maxSaved
 	return all.rankedOnce(query, args...)
 }
 
@@ -103,8 +123,8 @@ func (c *Catalog) UserLists(ctx context.Context, pol policy.Policy, userID, item
 	cond, args := pol.ItemCond("i")
 	rows, err := c.DB.QueryContext(ctx, `SELECT l.id, l.name,
 			(SELECT COUNT(*) FROM user_list_items li JOIN items i ON i.id = li.item_id WHERE li.list_id = l.id AND `+cond+`),
-			EXISTS (SELECT 1 FROM user_list_items li WHERE li.list_id = l.id AND li.item_id = ?)
-		FROM user_lists l WHERE l.user_id = ? ORDER BY l.name`, append(append([]any{}, args...), itemID, userID)...)
+			EXISTS (SELECT 1 FROM user_list_items li JOIN items i ON i.id = li.item_id WHERE li.list_id = l.id AND li.item_id = ? AND `+cond+`)
+		FROM user_lists l WHERE l.user_id = ? ORDER BY l.name`, append(append(append(append([]any{}, args...), itemID), args...), userID)...)
 	if err != nil {
 		return nil, err
 	}
@@ -130,13 +150,18 @@ func (c *Catalog) listName(ctx context.Context, userID, listID int64) (string, e
 	return name, err
 }
 
+// listTitles are a list's titles in the order they were added. It asks for the
+// owner itself, as every query of a list does: the list may go between two.
+const listTitles = `SELECT li.item_id FROM user_list_items li JOIN user_lists l ON l.id = li.list_id
+	WHERE li.list_id = ? AND l.user_id = ? ORDER BY li.added_at, li.item_id`
+
 // userList is one list's name and its titles, in the order they were added.
 func (q *homeQuery) userList(listID int64) (string, []int64, error) {
 	name, err := q.c.listName(q.ctx, q.user, listID)
 	if err != nil {
 		return "", nil, err
 	}
-	ids, err := q.savedRow(`SELECT item_id FROM user_list_items WHERE list_id = ? ORDER BY added_at, item_id`, listID)
+	ids, err := q.savedRow(listTitles, listID, q.user)
 	return name, ids, err
 }
 
@@ -146,7 +171,7 @@ func (c *Catalog) UserList(ctx context.Context, pol policy.Policy, userID, listI
 	if err != nil {
 		return UserListDetail{}, err
 	}
-	ids, err := c.queryIDs(ctx, `SELECT item_id FROM user_list_items WHERE list_id = ? ORDER BY added_at, item_id`, listID)
+	ids, err := c.queryIDs(ctx, listTitles, listID, userID)
 	if err != nil {
 		return UserListDetail{}, err
 	}
@@ -223,22 +248,13 @@ func (c *Catalog) SetInList(ctx context.Context, pol policy.Policy, userID, list
 		return err
 	}
 	if !in {
-		_, err := c.DB.ExecContext(ctx, `DELETE FROM user_list_items WHERE list_id = ? AND item_id = ?`, listID, itemID)
+		_, err := c.DB.ExecContext(ctx, `DELETE FROM user_list_items WHERE item_id = ? AND list_id IN (SELECT id FROM user_lists WHERE id = ? AND user_id = ?)`,
+			itemID, listID, userID)
 		return err
 	}
-	// The count is part of the insert, so two adds at once cannot pass the limit.
 	res, err := c.DB.ExecContext(ctx, `INSERT INTO user_list_items (list_id, item_id, added_at)
-		SELECT ?, ?, ? WHERE (SELECT COUNT(*) FROM user_list_items WHERE list_id = ?) < ? ON CONFLICT DO NOTHING`,
-		listID, itemID, c.now().UnixMilli(), listID, maxListItems)
-	if err != nil {
-		return err
-	}
-	if n, err := res.RowsAffected(); err != nil || n > 0 {
-		return err
-	}
-	already, err := c.queryIDs(ctx, `SELECT item_id FROM user_list_items WHERE list_id = ? AND item_id = ?`, listID, itemID)
-	if err == nil && len(already) == 0 {
-		return ErrListsFull
-	}
-	return err
+		SELECT l.id, ?, ? FROM user_lists l WHERE l.id = ? AND l.user_id = ?
+			AND (SELECT COUNT(*) FROM user_list_items WHERE list_id = l.id) < ? ON CONFLICT DO NOTHING`,
+		itemID, c.now().UnixMilli(), listID, userID, maxSaved)
+	return c.added(ctx, res, err, `SELECT item_id FROM user_list_items WHERE list_id = ? AND item_id = ?`, listID, itemID)
 }

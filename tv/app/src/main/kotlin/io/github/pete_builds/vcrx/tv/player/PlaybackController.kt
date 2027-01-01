@@ -388,6 +388,7 @@ class PlaybackController(
         markers = created.markers
         skipMode = created.skipMarkers
         subtitles.reset()
+        subtitles.offer(created.version.subtitleTracks, settings.choices.subtitleId)
         if (!StreamKinds.isPlayable(created)) {
             phase = Phase.Failed("The server sent a kind of stream this app cannot play. Update the app.", false)
             return
@@ -451,12 +452,12 @@ class PlaybackController(
         subtitles.startConverted(created, ConvertedSubtitles(graph.api, created.webVttSubtitles), audioLanguage, replaces)
     }
 
-    /** Once the file's tracks are known: the sound track picked on the title's page. */
-    private fun chooseAudio() {
-        val index = settings.choices.audioIndex?.takeUnless { audioChosen } ?: return
+    /** Once the file's tracks are known: the sound track picked on the title's page. Answers with its language. */
+    private fun chooseAudio(): String? {
+        val index = settings.choices.audioIndex?.takeUnless { audioChosen } ?: return null
         audioChosen = true
-        val inFile = session?.version?.audioTracks.orEmpty().sortedBy { it.index }
-        tracks.chooseAudio(inFile.indexOfFirst { it.index == index }, inFile.size)
+        val all = session?.version?.audioTracks.orEmpty()
+        return all.firstOrNull { it.index == index }?.let { tracks.chooseAudio(it, all) }
     }
 
     /** What a converted stream's seeks ask of the server and the player. */
@@ -611,8 +612,9 @@ class PlaybackController(
 
         override fun onTracksChanged(tracks: Tracks) {
             if (seeker.converted || tracks.groups.isEmpty()) return
-            chooseAudio()
-            subtitles.onTracks(tracks)
+            // The new sound is not in [tracks] yet, and the subtitles go by its language.
+            val spoken = chooseAudio()
+            if (spoken == null) subtitles.onTracks(tracks) else subtitles.onTracks(tracks, spoken)
         }
 
         override fun onPositionDiscontinuity(old: Player.PositionInfo, new: Player.PositionInfo, reason: Int) {

@@ -15,8 +15,9 @@ import org.robolectric.annotation.Config
 class PlayerChoicesTest {
     @Test
     fun theChoicesOfTheTitlesPageReachThePlayer() {
-        val picked = PlayerChoices(quality = QualityCap.entries.last(), audioIndex = 0)
+        val picked = PlayerChoices(quality = QualityCap.entries.last(), audioIndex = 0, subtitleId = 7)
         assertEquals(picked, PlayerChoices.from(picked.putIn(Intent())))
         assertNull(PlayerChoices.from(PlayerChoices().putIn(Intent())).audioIndex)
+        assertEquals("the next film's tracks are its own", PlayerChoices(quality = picked.quality), picked.forNext())
     }
 }
