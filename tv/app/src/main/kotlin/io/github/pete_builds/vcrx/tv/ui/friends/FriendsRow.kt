@@ -1,7 +1,6 @@
 package io.github.pete_builds.vcrx.tv.ui.friends
 
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Arrangement
@@ -9,9 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
@@ -21,36 +18,34 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
-import coil3.compose.AsyncImage
 import io.github.pete_builds.vcrx.net.PeerTitle
 import io.github.pete_builds.vcrx.net.PeersHome
 import io.github.pete_builds.vcrx.tv.graph
 import io.github.pete_builds.vcrx.tv.ui.LocalAppActions
 import io.github.pete_builds.vcrx.tv.ui.browse.BrowseFocus
-import io.github.pete_builds.vcrx.tv.ui.browse.HERO_ART_ALIGNMENT
-import io.github.pete_builds.vcrx.tv.ui.browse.HERO_HEIGHT
+import io.github.pete_builds.vcrx.tv.ui.browse.HERO_TEXT_TOP
+import io.github.pete_builds.vcrx.tv.ui.browse.HeroFrame
+import io.github.pete_builds.vcrx.tv.ui.browse.RowPlace
+import io.github.pete_builds.vcrx.tv.ui.browse.RowTitle
 import io.github.pete_builds.vcrx.tv.ui.browse.StartsOver
 import io.github.pete_builds.vcrx.tv.ui.browse.itemFocus
 import io.github.pete_builds.vcrx.tv.ui.components.Artwork
 import io.github.pete_builds.vcrx.tv.ui.components.CardShape
 import io.github.pete_builds.vcrx.tv.ui.components.FrameCard
 import io.github.pete_builds.vcrx.tv.ui.components.Label
-import io.github.pete_builds.vcrx.tv.ui.components.SectionTitle
 import io.github.pete_builds.vcrx.tv.ui.theme.Accent
-import io.github.pete_builds.vcrx.tv.ui.theme.Black
 import io.github.pete_builds.vcrx.tv.ui.theme.Gray
+import io.github.pete_builds.vcrx.tv.ui.theme.Space
 import io.github.pete_builds.vcrx.tv.ui.theme.White
 import kotlinx.coroutines.delay
 
@@ -75,13 +70,14 @@ fun FriendsRow(
     modifier: Modifier = Modifier,
 ) {
     val actions = LocalAppActions.current
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        SectionTitle("From friends' servers", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = 24.dp))
+    val place = remember { RowPlace() }
+    Column(modifier.then(place.watch), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        RowTitle("From friends' servers") { place.text(home.items) { Friends.focusId(it) } }
         Friends.problems(home.peers).forEach {
-            Label(it, Modifier.padding(start = 24.dp), style = MaterialTheme.typography.labelMedium, color = Gray)
+            Label(it, Modifier.padding(start = Space.Page), style = MaterialTheme.typography.labelMedium, color = Gray)
         }
         if (home.items.isEmpty()) {
-            Label("Nothing from friends' servers right now.", Modifier.padding(start = 24.dp), style = MaterialTheme.typography.labelMedium, color = Gray)
+            Label("Nothing from friends' servers right now.", Modifier.padding(start = Space.Page), style = MaterialTheme.typography.labelMedium, color = Gray)
         } else {
             CompositionLocalProvider(LocalBringIntoViewSpec provides rowScroll) {
                 val state = rememberLazyListState()
@@ -89,7 +85,7 @@ fun FriendsRow(
                 LazyRow(
                     modifier = Modifier.focusRestorer(),
                     state = state,
-                    contentPadding = PaddingValues(horizontal = 24.dp),
+                    contentPadding = PaddingValues(horizontal = Space.Page),
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
                     items(home.items, key = { Friends.key(it) }) { t ->
@@ -103,7 +99,7 @@ fun FriendsRow(
                                 },
                                 modifier = Modifier.fillMaxWidth()
                                     .then(itemFocus(focus, id, first = firstRow && t == home.items.first(), rowId = FRIENDS_ROW))
-                                    .onFocusChanged { if (it.isFocused) onFocused(t) },
+                                    .onFocusChanged { if (it.isFocused) { place.card = id; onFocused(t) } },
                             ) {
                                 Box(Modifier.fillMaxWidth().aspectRatio(CardShape.Poster.aspect)) {
                                     Artwork(t.id, "poster", t.hasPoster, t.title, CardShape.Poster.requestWidth, peerId = t.peerId)
@@ -124,19 +120,14 @@ fun FriendsRow(
 fun FriendHero(t: PeerTitle) {
     val graph = LocalContext.current.graph
     // The picture is asked for only once focus has rested, so a run along the row asks for few.
+    // The one before stays until then, and the new one fades in over it.
     val url by produceState<String?>(null, t) {
-        value = null
         delay(FRIEND_ART_DELAY_MS)
         value = if (t.hasBackdrop) graph.api.artworkUrl(t.id, "backdrop", 1280, t.peerId) else null
     }
-    Box(Modifier.fillMaxWidth().height(HERO_HEIGHT)) {
-        if (url != null) {
-            AsyncImage(model = url, imageLoader = graph.friendImages, contentDescription = null, contentScale = ContentScale.Crop, alignment = HERO_ART_ALIGNMENT, modifier = Modifier.fillMaxSize())
-        }
-        Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Black, 0.45f to Black.copy(alpha = 0.75f), 1f to Color.Transparent)))
-        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.55f to Color.Transparent, 1f to Black)))
+    HeroFrame(url, imageLoader = graph.friendImages) {
         Column(
-            Modifier.align(Alignment.CenterStart).padding(start = 24.dp, top = 16.dp).width(440.dp),
+            Modifier.align(Alignment.CenterStart).padding(start = Space.Page, top = HERO_TEXT_TOP).width(440.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Label(Friends.source(t.peerName, t.resolution), style = MaterialTheme.typography.labelMedium, color = Accent)

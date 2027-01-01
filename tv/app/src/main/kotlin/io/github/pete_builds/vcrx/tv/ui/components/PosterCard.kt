@@ -10,11 +10,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -27,15 +29,14 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import coil3.SingletonImageLoader
 import coil3.compose.AsyncImage
-import io.github.pete_builds.vcrx.tv.graph
 import io.github.pete_builds.vcrx.net.Item
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.draw.clip
+import io.github.pete_builds.vcrx.tv.graph
+import io.github.pete_builds.vcrx.tv.ui.browse.TapeTime
+import io.github.pete_builds.vcrx.tv.ui.theme.Accent
 import io.github.pete_builds.vcrx.tv.ui.theme.Black
 import io.github.pete_builds.vcrx.tv.ui.theme.CornerRadius
 import io.github.pete_builds.vcrx.tv.ui.theme.Graphite
 import io.github.pete_builds.vcrx.tv.ui.theme.Gray
-import io.github.pete_builds.vcrx.tv.ui.theme.Accent
 import io.github.pete_builds.vcrx.tv.ui.theme.Shapes
 import io.github.pete_builds.vcrx.tv.ui.theme.White
 
@@ -58,6 +59,8 @@ fun ItemCard(
     focusModifier: Modifier = Modifier,
     /** Home leaves the title off: its hero names whichever card has focus, as Plex does. */
     showTitle: Boolean = true,
+    /** Say how long is left above the progress bar: Continue Watching. */
+    timeLeft: Boolean = false,
     onFocused: (() -> Unit)? = null,
 ) {
     Column(if (width != null) modifier.width(width) else modifier.fillMaxWidth()) {
@@ -66,7 +69,7 @@ fun ItemCard(
             Box(Modifier.fillMaxWidth().aspectRatio(shape.aspect)) {
                 val (kind, hasArt) = artworkFor(item, shape)
                 Artwork(item.id, kind, hasArt, item.title, shape.requestWidth)
-                WatchBadge(item)
+                WatchBadge(item, timeLeft)
             }
         }
         if (showTitle) {
@@ -153,7 +156,7 @@ fun Artwork(
 
 /** Accent badges: a watched tick, an unplayed count, and a progress bar along the bottom. */
 @Composable
-private fun WatchBadge(item: Item) {
+private fun WatchBadge(item: Item, timeLeft: Boolean) {
     val watch = item.watch ?: return
     Box(Modifier.fillMaxSize()) {
         if (watch.played && item.kind != "show" && item.kind != "season") {
@@ -173,6 +176,17 @@ private fun WatchBadge(item: Item) {
         }
         val duration = watch.durationMs ?: item.runtimeMs
         if (!watch.played && watch.positionMs > 0 && duration != null && duration > 0) {
+            if (timeLeft) {
+                TapeTime.left(item)?.let {
+                    Label(
+                        it,
+                        Modifier.align(Alignment.BottomStart).padding(start = 8.dp, end = 8.dp, bottom = 18.dp)
+                            .background(Black.copy(alpha = 0.72f), Shapes.Chip).padding(horizontal = 6.dp, vertical = 1.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = White,
+                    )
+                }
+            }
             // How far in: a slim rounded track floating inside the artwork's bottom edge.
             val fraction = (watch.positionMs.toFloat() / duration).coerceIn(0.02f, 1f)
             Box(
