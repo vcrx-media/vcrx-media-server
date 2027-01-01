@@ -31,6 +31,13 @@ class ControlsOverlay(
         private set
     var dialog by mutableStateOf<TrackKind?>(null)
 
+    /** The open page of the Settings menu. */
+    var menu by mutableStateOf<MenuPage?>(null)
+        private set
+
+    /** A list is open over the controls, which stay up behind it. */
+    val listOpen: Boolean get() = dialog != null || menu != null
+
     /** Where held left or right keys have moved the playhead to; committed on release. */
     var scrubTargetMs by mutableStateOf<Long?>(null)
         private set
@@ -46,6 +53,19 @@ class ControlsOverlay(
     fun hideControls() {
         overlay = if (!playWhenReady()) Overlay.Info else Overlay.Hidden
         autoHide?.cancel()
+    }
+
+    /** Opens [page] of the Settings menu; null closes it. */
+    fun openMenu(page: MenuPage?) {
+        menu = page
+        touch()
+    }
+
+    /** The film left the screen, or starts over: an open list or a seek being chosen was about what is gone. */
+    fun filmLeft() {
+        dialog = null
+        menu = null
+        scrubTargetMs = null
     }
 
     /** Any key while the controls are up keeps them up a while longer. */
@@ -96,7 +116,7 @@ class ControlsOverlay(
         autoHide = scope.launch {
             delay(afterMs)
             // Paused: keep the position on screen; playing: clear the picture.
-            if (dialog == null && scrubTargetMs == null) overlay = if (playWhenReady()) Overlay.Hidden else Overlay.Info
+            if (!listOpen && scrubTargetMs == null) overlay = if (playWhenReady()) Overlay.Hidden else Overlay.Info
         }
     }
 

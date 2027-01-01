@@ -64,8 +64,8 @@ class CueTimeline<T>(cues: List<TimedCue<T>>) {
     }
 
     companion object {
-        /** How long to wait before looking again: until the next change, but at least [minMs] and at most [maxMs]. */
-        fun waitMs(positionMs: Long, nextChangeMs: Long?, minMs: Long = 20, maxMs: Long = 250): Long =
-            ((nextChangeMs ?: Long.MAX_VALUE) - positionMs).coerceIn(minMs, maxMs)
+        /** How long to wait before looking again at a film playing at [speed]: until the next change, but at least [minMs] and at most [maxMs]. */
+        fun waitMs(positionMs: Long, nextChangeMs: Long?, speed: Float = 1f, minMs: Long = 20, maxMs: Long = 250): Long =
+            if (nextChangeMs == null) maxMs else ((nextChangeMs - positionMs) / speed).toLong().coerceIn(minMs, maxMs)
     }
 }

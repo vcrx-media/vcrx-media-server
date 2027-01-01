@@ -48,16 +48,16 @@ class ControlButtonsTest {
         PageInWindow({ null }) {
             val play = remember { FocusRequester() }
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomStart) {
-                ControlButtons(false, false, 10_000, 30_000, play, remember { FocusRequester() }, {}, {}, {}, {})
+                ControlButtons(false, false, 10_000, 30_000, play, remember { FocusRequester() }, {}, {}, {}, {}, {})
             }
             LaunchedEffect(Unit) { play.requestFocus() }
         }.use { page ->
             val seen = mutableListOf(whole(page))
-            for (key in listOf(KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_LEFT)) repeat(5) {
+            for (key in listOf(KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_LEFT)) repeat(6) {
                 page.press(key)
                 seen += whole(page)
             }
-            val there = listOf("Play", "Subtitles off", "Subtitle track", "Back 10s", "Forward 30s", "Audio")
+            val there = listOf("Play", "Subtitles off", "Subtitle track", "Back 10s", "Forward 30s", "Audio", "Settings")
             assertEquals(there + there.reversed().drop(1), seen)
         }
     }

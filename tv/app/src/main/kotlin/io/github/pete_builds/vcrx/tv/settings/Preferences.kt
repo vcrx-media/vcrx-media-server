@@ -25,6 +25,9 @@ data class Preferences(
     /** Mirrors the server's skip_markers (rememberServerSkipIntro in player/SkipButton.kt), which the player reads from each session. */
     val skipIntro: SkipIntroMode = SkipIntroMode.ShowButton,
 ) {
+    /** These, with [cap] for the one title it was chosen for; null changes nothing. */
+    fun withQuality(cap: QualityCap?): Preferences = if (cap == null) this else copy(playback = playback.copy(quality = cap))
+
     companion object {
         private val json = Json {
             ignoreUnknownKeys = true

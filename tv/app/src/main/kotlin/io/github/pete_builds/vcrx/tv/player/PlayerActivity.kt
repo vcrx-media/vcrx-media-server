@@ -43,6 +43,7 @@ class PlayerActivity : ComponentActivity() {
             friend = intent.getLongExtra(EXTRA_PEER_ID, -1).takeIf { it > 0 }
                 ?.let { Friend(it, intent.getStringExtra(EXTRA_PEER_NAME) ?: "The friend's server") },
             alone = intent.getBooleanExtra(EXTRA_ALONE, false),
+            choices = PlayerChoices.from(intent),
         )
         graph.playback.value = controller
         if (ticket != 0L) graph.phoneRemote.opened(ticket, controller)

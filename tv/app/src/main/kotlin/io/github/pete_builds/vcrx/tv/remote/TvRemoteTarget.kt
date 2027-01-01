@@ -1,5 +1,6 @@
 package io.github.pete_builds.vcrx.tv.remote
 
+import android.os.SystemClock
 import io.github.pete_builds.vcrx.player.SkipAction
 import io.github.pete_builds.vcrx.remote.RemoteCommand
 import io.github.pete_builds.vcrx.remote.RemoteTarget
@@ -45,10 +46,39 @@ interface TvScreen {
 }
 
 /**
+ * What the phones were last told, which they reckon on from at normal speed. A film at
+ * another speed drifts away from that a little with every look, so each look is held
+ * against what was told and not against the look before.
+ */
+private class LastTold(private val clock: () -> Long) {
+    private var status: TvStatus? = null
+    private var atMs = 0L
+
+    fun tell(now: TvStatus) {
+        status = now
+        atMs = clock()
+    }
+
+    /** Whether phones should hear of [now]. It then counts as told, so one change asks for one report. */
+    fun news(now: TvStatus): Boolean {
+        val last = status
+        if (last != null && !TvRemoteTarget.changed(last, now, clock() - atMs)) return false
+        tell(now)
+        return last != null
+    }
+}
+
+/**
  * What paired phones see of this TV and can do to it. The film is reached only
  * through [PlaybackRemote], whose rules decide what a command does.
  */
-class TvRemoteTarget(private val playing: StateFlow<PlaybackRemote?>, private val screen: TvScreen) : RemoteTarget {
+class TvRemoteTarget(
+    private val playing: StateFlow<PlaybackRemote?>,
+    private val screen: TvScreen,
+    clock: () -> Long = SystemClock::elapsedRealtime,
+) : RemoteTarget {
+    private val told = LastTold(clock)
+
     /** The Skip button as the phones were last told of it. */
     private var offered: SkipAction? = null
     private var tickets = 0L
@@ -66,8 +96,11 @@ class TvRemoteTarget(private val playing: StateFlow<PlaybackRemote?>, private va
 
     override fun status(): TvStatus {
         offered = playing.value?.skipAction?.takeIf(::skips)
-        return read()
+        return read().also(told::tell)
     }
+
+    /** Something worth telling the phones has happened since they were last told. */
+    fun news(): Boolean = told.news(read())
 
     /** The same without telling anyone, to see whether anything changed. */
     fun read(): TvStatus {

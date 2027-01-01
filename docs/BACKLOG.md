@@ -198,6 +198,28 @@ The rest of the scan's findings are tracked outside this repository until they a
 
 **Shape of the work:** two or three people install a release on their own machines from the README alone, with no help. Everything that stops them becomes an issue, and fixing those comes before new features. Ask which devices they watch on; the answer picks the next app.
 
+## Asked for (Pete, 2027-01-01)
+
+### 21. The buttons Plex's TV app has
+
+**Asked:** look at Plex on the TV with a movie open, list its buttons, and add them.
+
+**The player.** Everything behind Plex's gear is in the TV player's Settings menu: quality, speed, picture (Plex: Display Mode), sleep timer, repeat and playback info, and the top bar shows the time and when the film ends. Subtitles and audio tracks were there before. Not built:
+
+- **Find subtitles** from the player. The server can search and download already (`/versions/{id}/subtitles/search`); only the web app asks it.
+- **Audio sync:** move the sound earlier or later.
+- **Boost dialog** and **normalize loudness.** Plex turns both off while sound passes through to a receiver, and so would VCRX.
+
+**A movie's page.** Resume, Play from the start, Mark watched, Trailer, versions and file details are there. Not built:
+
+- **Watchlist,** Plex's bookmark button: needs a table on the server, and a row on Home.
+- **Your own rating,** Plex's Rate & Review: needs a table on the server.
+- **Add to a playlist or collection** from the TV.
+- **Subtitle and audio choice before playing.**
+- **Watch together:** the same film in step on two TVs. The largest of these.
+
+Left out on purpose: More Ways to Watch (other streaming services) and the friends' activity line, which are Plex's own online service.
+
 ## Small things left over from 2026-12-24
 
 Found while building or reviewing the items above. None loses data; most need an unusual moment. Seen in code or in a test model unless it says otherwise, so reproduce one before fixing it.

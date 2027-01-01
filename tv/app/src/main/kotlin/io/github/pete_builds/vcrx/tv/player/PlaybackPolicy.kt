@@ -63,6 +63,21 @@ object PlaybackPolicy {
         return (match.firstOrNull { it.isDefault } ?: match.firstOrNull())?.index
     }
 
+    /**
+     * The stream index of the track the viewer picked in the file itself, by what the
+     * player knows of it: its language, name and channels. Of several that could be it
+     * the language's default, so a pick in one language never gives another; null when
+     * nothing says which it is.
+     */
+    fun sameAudioIndex(tracks: List<Track>, language: String?, name: String?, channels: Int): Int? {
+        fun known(code: String?) = Languages.base(code)?.takeIf { it != "und" }
+        val spoken = tracks.filter { it.index != null && known(it.language) == known(language) }
+        val named = spoken.filter { it.title.orEmpty() == name.orEmpty() }
+        val one = listOf(named, named.filter { it.channels == channels }, spoken).firstOrNull { it.size == 1 }?.single()
+        if (one != null || known(language) == null) return one?.index
+        return (spoken.firstOrNull { it.isDefault } ?: spoken.firstOrNull())?.index
+    }
+
     /** The language of the audio a converted stream plays: the requested track, else the file's default. */
     fun convertedAudioLanguage(tracks: List<Track>, index: Int?): String? {
         val chosen = index?.let { i -> tracks.firstOrNull { it.index == i } }

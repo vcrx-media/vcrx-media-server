@@ -325,6 +325,27 @@ class TvRemoteTargetTest {
         assertTrue("closed", TvRemoteTarget.changed(last, target.read(), 500))
     }
 
+    /** Phones reckon on at normal speed, so a film at double speed is told of again before it is far off. */
+    @Test
+    fun aFilmAtAnotherSpeedIsToldOfAsItDriftsAway() {
+        fun news(speed: Int, reportEveryMs: Long = Long.MAX_VALUE): List<Long> {
+            var now = 0L
+            val target = TvRemoteTarget(playing, screen, clock = { now })
+            val film = FakeRemote().apply { positionMs = 0 }
+            playing.value = film
+            target.status()
+            return (500L..10_000L step 500).filter {
+                now = it
+                film.positionMs = now * speed
+                if (now % reportEveryMs == 0L) target.status()
+                target.news()
+            }
+        }
+        assertEquals("control: normal speed", emptyList<Long>(), news(1))
+        assertEquals(listOf(2_500L, 5_000L, 7_500L, 10_000L), news(2))
+        assertEquals("counted from the last report, whoever asked for it", emptyList<Long>(), news(2, reportEveryMs = 2_000))
+    }
+
     private companion object {
         const val HIDDEN = 99L
     }

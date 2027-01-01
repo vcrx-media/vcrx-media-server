@@ -2,6 +2,7 @@ package io.github.pete_builds.vcrx.tv.player
 
 import androidx.annotation.OptIn
 import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
@@ -10,6 +11,10 @@ import androidx.media3.common.util.UnstableApi
 /** The audio and subtitle tracks the player found in the file itself, and choosing one. */
 @OptIn(UnstableApi::class)
 class DirectTracks(private val player: Player) {
+    /** The audio track the viewer picked, to find it again in a converted stream; null until then. */
+    var audioPicked: Format? = null
+        private set
+
     private class Found(val group: Tracks.Group, val index: Int)
 
     private fun text(tracks: Tracks): List<Found> =
@@ -83,6 +88,7 @@ class DirectTracks(private val player: Player) {
     }
 
     private fun selectAudio(group: Tracks.Group, index: Int) {
+        audioPicked = group.getTrackFormat(index)
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
             .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
             .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, index))

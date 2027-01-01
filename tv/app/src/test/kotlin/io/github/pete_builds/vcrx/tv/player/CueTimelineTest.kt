@@ -55,6 +55,7 @@ class CueTimelineTest {
         assertEquals(250L, CueTimeline.waitMs(0, 60_000))
         assertEquals(250L, CueTimeline.waitMs(0, null))
         assertEquals(20L, CueTimeline.waitMs(1_000, 1_000))
+        assertEquals("at double speed it comes in half the time", 50L, CueTimeline.waitMs(900, 1_000, speed = 2f))
     }
 
     @Test

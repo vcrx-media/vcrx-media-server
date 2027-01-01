@@ -6,6 +6,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Test
 
@@ -63,6 +64,23 @@ class ControlsOverlayTest {
         o.dialog = TrackKind.Audio
         pass(60_000)
         assertEquals(Overlay.Controls, o.overlay)
+    }
+
+    @Test
+    fun theOpenSettingsMenuKeepsTheControlsToo() = runTest {
+        val o = overlay()
+        o.showControls()
+        o.openMenu(MenuPage.Speed)
+        pass(60_000)
+        assertEquals(Overlay.Controls, o.overlay)
+        o.scrub(1, 0)
+        o.filmLeft()
+        assertFalse(o.listOpen)
+        o.commitScrub()
+        assertEquals("a key let go after the film started over", emptyList<Long>(), seeks)
+        o.openMenu(null)
+        pass(6_000)
+        assertEquals(Overlay.Hidden, o.overlay)
     }
 
     @Test

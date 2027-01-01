@@ -22,9 +22,9 @@ class RemoteRulesTest {
     /** After Skip Credits the film is paused inside the credits behind Up next; the button is not there to press again. */
     @Test
     fun theSkipButtonShowsOnlyOverTheFilmWithNoMenuOpen() {
-        assertTrue(RemoteRules.skipButton(Phase.Playing, closed = false, menu = null))
-        assertFalse(RemoteRules.skipButton(Phase.Playing, closed = false, menu = TrackKind.Subtitles))
-        for (phase in otherScreens + Phase.Starting) assertFalse("$phase", RemoteRules.skipButton(phase, closed = false, menu = null))
+        assertTrue(RemoteRules.skipButton(Phase.Playing, closed = false, listOpen = false))
+        assertFalse(RemoteRules.skipButton(Phase.Playing, closed = false, listOpen = true))
+        for (phase in otherScreens + Phase.Starting) assertFalse("$phase", RemoteRules.skipButton(phase, closed = false, listOpen = false))
     }
 
     /** Resumed inside the credits: until the film's length is known they are only skipped, then they lead to the next episode. */
@@ -56,7 +56,7 @@ class RemoteRulesTest {
         for (phase in otherScreens + Phase.Playing + Phase.Starting) {
             assertFalse(RemoteRules.runs(phase, closed = true))
             assertFalse(RemoteRules.onScreen(phase, closed = true))
-            assertFalse(RemoteRules.skipButton(phase, closed = true, menu = null))
+            assertFalse(RemoteRules.skipButton(phase, closed = true, listOpen = false))
             assertNull("$phase", RemoteRules.nextToPlay(phase, closed = true, next))
         }
     }
