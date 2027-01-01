@@ -67,7 +67,7 @@ class HomeRowsTest {
     @Test
     fun theRailHandsHomeToItsFirstCard() {
         // The hero has no buttons since 2026-11-03 (Pete: "users will just click on
-        // the movie"), so the rail hands over to the first card of the first row,
+        // the movie"), so the bar hands over to the first card of the first row,
         // as it did before Home had a hero, and Back from Details to the card.
         assertTrue(HomeRows.cardTakesFocus(inFront = true, restoring = false, first = true, toContent = true, restoreItemId = null))
         assertFalse(HomeRows.cardTakesFocus(inFront = true, restoring = false, first = false, toContent = true, restoreItemId = null))
@@ -78,7 +78,7 @@ class HomeRowsTest {
     fun nothingTakesFocusWhileDetailsFadesInOverBrowse() {
         // Seen on the TV 2026-10-31 (vc208): pressing a card set the restore,
         // Browse recomposed under the fading-in Details, and the restore ran
-        // there and was used up, so Back landed on the rail.
+        // there and was used up, so Back landed on the bar.
         assertFalse(HomeRows.cardTakesFocus(inFront = false, restoring = true, first = false, toContent = false, restoreItemId = 4))
         assertFalse(HomeRows.cardTakesFocus(inFront = false, restoring = false, first = true, toContent = true, restoreItemId = null))
         // Back in front, the same flags take focus.

@@ -17,7 +17,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
-/** A library chosen in the rail while it is already open: its first card takes focus, from anywhere in it. */
+/** A library chosen in the bar while it is already open: its first card takes focus, from anywhere in it. */
 @RunWith(RobolectricTestRunner::class)
 @Config(application = TvApplication::class, sdk = [35], qualifiers = "w960dp-h540dp-land-television-xhdpi")
 class LibraryStartsOverTest {
@@ -36,7 +36,7 @@ class LibraryStartsOverTest {
     @After
     fun close() = page.close()
 
-    /** As the rail does. */
+    /** As the bar does. */
     private fun chooseAgain() {
         focus.toContent = true
         page.settle()
@@ -66,7 +66,23 @@ class LibraryStartsOverTest {
         page.press(KeyEvent.KEYCODE_DPAD_CENTER)
         page.settle()
         page.press(KeyEvent.KEYCODE_DPAD_DOWN, 9)
-        assertEquals("Row 2 tape 12", page.focused())
+        assertEquals("Row 3 tape 6", page.focused())
         chooseAgain()
+    }
+
+    /** From the first line of the grid, whose own first card is there to take the focus. */
+    @Test
+    fun backFromTheGrid() {
+        page.press(KeyEvent.KEYCODE_DPAD_UP)
+        page.press(KeyEvent.KEYCODE_DPAD_RIGHT)
+        page.press(KeyEvent.KEYCODE_DPAD_CENTER)
+        page.settle()
+        page.press(KeyEvent.KEYCODE_DPAD_DOWN, 2)
+        page.press(KeyEvent.KEYCODE_BACK)
+        page.settle()
+        assertEquals("Row 0 tape 0", page.focused())
+        // The card of the rows, not the grid's of the same name.
+        page.press(KeyEvent.KEYCODE_DPAD_DOWN)
+        assertEquals("Row 1 tape 0", page.focused())
     }
 }

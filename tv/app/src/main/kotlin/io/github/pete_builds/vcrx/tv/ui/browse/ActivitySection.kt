@@ -26,6 +26,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
+import io.github.pete_builds.vcrx.tv.ui.theme.Space
 import io.github.pete_builds.vcrx.tv.AppGraph
 import io.github.pete_builds.vcrx.net.ApiException
 import io.github.pete_builds.vcrx.net.NowPlaying
@@ -92,7 +93,7 @@ class ActivityViewModel(private val graph: AppGraph) : ViewModel() {
 fun ActivitySection(focus: BrowseFocus) {
     val vm = graphViewModel(key = "activity") { ActivityViewModel(it) }
     val first = remember { FocusRequester() }
-    Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(Modifier.padding(start = Space.Page, end = Space.Page, top = Space.S), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Label("Now playing", style = MaterialTheme.typography.labelLarge)
         vm.note?.let { Text(it, style = MaterialTheme.typography.bodyLarge) }
         LoadStateContent(vm.state, onRetry = { }) { now ->

@@ -1,28 +1,13 @@
 package io.github.pete_builds.vcrx.tv.ui.browse
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.runtime.Composable
@@ -31,46 +16,27 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
 import androidx.lifecycle.viewModelScope
-import androidx.tv.material3.Border
-import androidx.tv.material3.ClickableSurfaceDefaults
-import androidx.tv.material3.Glow
-import androidx.tv.material3.Icon
-import androidx.tv.material3.MaterialTheme
-import androidx.tv.material3.Surface
 import io.github.pete_builds.vcrx.tv.AppGraph
 import io.github.pete_builds.vcrx.net.ApiException
 import io.github.pete_builds.vcrx.net.Library
 import io.github.pete_builds.vcrx.tv.remote.RemoteWant
-import io.github.pete_builds.vcrx.tv.ui.components.AppIcons
-import io.github.pete_builds.vcrx.tv.ui.components.Label
 import io.github.pete_builds.vcrx.tv.ui.components.LoadState
 import io.github.pete_builds.vcrx.tv.ui.components.LoadingView
 import io.github.pete_builds.vcrx.tv.ui.graphViewModel
-import io.github.pete_builds.vcrx.tv.ui.theme.Accent
-import io.github.pete_builds.vcrx.tv.ui.theme.AccentTint
 import io.github.pete_builds.vcrx.tv.ui.theme.Black
-import io.github.pete_builds.vcrx.tv.ui.theme.FocusStroke
-import io.github.pete_builds.vcrx.tv.ui.theme.Gray
 import io.github.pete_builds.vcrx.tv.ui.theme.Motion
-import io.github.pete_builds.vcrx.tv.ui.theme.Surfaces
-import io.github.pete_builds.vcrx.tv.ui.theme.White
 import io.github.pete_builds.vcrx.tv.ui.audiobooks.AudiobookSection
 import io.github.pete_builds.vcrx.tv.ui.dlna.DlnaSection
 import io.github.pete_builds.vcrx.dlna.HomeNetworkAccess
@@ -96,7 +62,7 @@ fun librarySection(id: Long) = "library:$id"
  * a trip to Details and back.
  */
 class BrowseFocus {
-    /** The rail handed over: the section's first item takes focus once it has loaded. */
+    /** The bar handed over: the section's first item takes focus once it has loaded. */
     var toContent by mutableStateOf(true)
 
     /** The item whose card opened Details; that card takes focus again on return. */
@@ -108,28 +74,34 @@ class BrowseFocus {
 
 class BrowseViewModel(private val graph: AppGraph) : ViewModel() {
     var section by mutableStateOf(HOME)
-    val focus = BrowseFocus()
+    private val focuses = HashMap<String, BrowseFocus>()
+
+    /**
+     * The open section's own. One shared by all of them also told the page being left to
+     * take the focus, which it did as it went, and the focus fell back to the top bar.
+     */
+    val focus: BrowseFocus get() = focuses.getOrPut(section) { BrowseFocus() }
     var libraries by mutableStateOf<LoadState<List<Library>>>(LoadState.Loading)
         private set
 
-    /** Admins get Activity in the rail; the server enforces it either way. */
+    /** Admins get Activity under More; the server enforces it either way. */
     var isAdmin by mutableStateOf(false)
         private set
 
-    /** IPTV in the rail: the user may watch it and there are channels. */
+    /** IPTV in the menu: the user may watch it and there are channels. */
     var liveTv by mutableStateOf(false)
         private set
 
-    /** Podcasts in the rail: on for this server and this user (never an invited device). */
+    /** Podcasts in the menu: on for this server and this user (never an invited device). */
     var podcasts by mutableStateOf(false)
         private set
 
-    /** Live Music in the rail: the archive is on for this server and this is an account or profile. */
+    /** Live Music in the menu: the archive is on for this server and this is an account or profile. */
     var liveMusic by mutableStateOf(false)
         private set
 
     /**
-     * Home network (other DLNA media servers) in the rail: for an account or an
+     * Home network (other DLNA media servers) in the menu: for an account or an
      * adult profile once the server has said who this is; never a kid profile
      * or an invited device ([HomeNetworkAccess]).
      */
@@ -146,6 +118,10 @@ class BrowseViewModel(private val graph: AppGraph) : ViewModel() {
         // again, or the one it left takes the focus.
         viewModelScope.launch {
             graph.phoneRemote.want.filterNotNull().collect { want ->
+                // The page being left was not coming back to its card: kept, the card would hold up the
+                // first one when that page is next chosen.
+                focus.restoreItemId = null
+                focus.restoreRowId = null
                 section = if (want is RemoteWant.Search) SEARCH else HOME
                 focus.restoreItemId = null
                 focus.restoreRowId = null
@@ -197,80 +173,35 @@ fun browseInFront(): Boolean {
 /** Whether Browse is in front at this moment. For effects only: never read it during composition. */
 fun Lifecycle.inFrontNow(): Boolean = currentState.isAtLeast(Lifecycle.State.RESUMED)
 
-private data class RailEntry(val key: String, val label: String, val icon: ImageVector)
-
-/**
- * The rail is a floating pill, centred top to bottom on the left edge, as in
- * Plex (Pete, 2026-11-03: "the menu on the left is actually a floating centred
- * vertically pill. i like that"). Its width at rest (icons only) and with focus
- * in it (icons and labels), and its gap from the screen's edge. 30% smaller
- * than the first cut at rest (Pete, 2026-11-03), so it takes less of the picture.
- */
-private val RAIL_CLOSED = 40.dp
-private val RAIL_OPEN = 170.dp
-private val RAIL_INSET = 12.dp
-
-/** One rail button: a circle at rest, a pill with its label when the rail is open. */
-private val RAIL_ITEM = 30.dp
-
-/** A capsule at rest (radius half its width); the same corners, gentler, once it widens. */
-private val RAIL_SHAPE = RoundedCornerShape(RAIL_CLOSED / 2)
-private val RAIL_ITEM_SHAPE = RoundedCornerShape(RAIL_ITEM / 2)
-
-/** Where the page starts: just past the resting pill, which floats over nothing. */
-private val CONTENT_START = RAIL_INSET + RAIL_CLOSED + 8.dp
-
-/** How dark the whole page goes while the rail is open, as a share of the rail's own wash. */
-private const val PAGE_DIM = 0.7f
-
-/** How far past the open rail its black wash fades to nothing. */
-private val RAIL_FADE = 200.dp
+/** How dark the page goes while the remote is in the top bar: the eye goes to the bar, the picture stays. */
+private const val PAGE_DIM = 0.45f
 
 @Composable
 fun BrowseScreen() {
     val vm = graphViewModel { BrowseViewModel(it) }
-    val railRequester = remember { FocusRequester() }
-    var railHasFocus by remember { mutableStateOf(false) }
+    val requesters = remember { HashMap<String, FocusRequester>() }
+    val requester = { key: String -> requesters.getOrPut(key) { FocusRequester() } }
+    val page = remember { FocusRequester() }
+    var barHasFocus by remember { mutableStateOf(false) }
     var anyFocus by remember { mutableStateOf(false) }
 
     val libraries = (vm.libraries as? LoadState.Ready)?.value.orEmpty()
-    // Podcasts, audiobooks, Live Music and Home network sit under More once there are two of them (RailMore).
-    val more = RailMore.places(libraries, vm.podcasts, vm.liveMusic, vm.homeNetwork)
-    val entries = buildList {
-        add(RailEntry(HOME, "Home", Icons.Filled.Home))
-        libraries.forEach {
-            val icon = when (it.kind) {
-                "show" -> AppIcons.Tv
-                "music", "audiobook" -> AppIcons.Audio
-                else -> AppIcons.Movie
-            }
-            add(RailEntry(librarySection(it.id), it.name, icon))
-        }
-        if (vm.liveTv) add(RailEntry(LIVE, "IPTV", AppIcons.Live))
-        if (vm.podcasts) add(RailEntry(PODCASTS, "Podcasts", AppIcons.Podcast))
-        if (vm.liveMusic) add(RailEntry(LIVE_MUSIC, "Live Music", AppIcons.LiveMusic))
-        if (vm.homeNetwork) add(RailEntry(HOME_NETWORK, "Home network", AppIcons.HomeNetwork))
-        if (RailMore.grouped(more)) add(RailEntry(RailMore.KEY, "More", AppIcons.More))
-        add(RailEntry(SEARCH, "Search", Icons.Filled.Search))
-        if (vm.isAdmin) add(RailEntry(ACTIVITY, "Activity", Icons.Filled.PlayArrow))
-        add(RailEntry(SETTINGS, "Settings", Icons.Filled.Settings))
-    }.filter { RailMore.inRail(it.key, more) }
+    val access = TopBarPlaces.Access(vm.liveTv, vm.podcasts, vm.liveMusic, vm.homeNetwork, vm.isAdmin)
+    val menu = remember(libraries, access) { TopBarPlaces.menu(libraries, access) }
+    val tab = menu.tab(vm.section)
 
-    // Back walks outward: content to the rail, the rail to Home, Home's rail out of the app.
-    BackHandler(enabled = !railHasFocus) { runCatching { railRequester.requestFocus() } }
-    BackHandler(enabled = railHasFocus && vm.section != HOME) { vm.section = HOME }
+    // Back walks outward: content to the bar, the bar to Home, Home's bar out of the app.
+    BackHandler(enabled = !barHasFocus) { runCatching { requester(tab).requestFocus() } }
+    BackHandler(enabled = barHasFocus && vm.section != HOME) {
+        vm.section = HOME
+        runCatching { requester(HOME).requestFocus() }
+    }
 
-    // The rail rests as a slim column of icons, so the content gets the screen.
-    // With focus in it, it widens over the content (never pushing it, which would
-    // lay out every row again) on a black wash, and the labels show.
-    val railWidth by animateDpAsState(
-        if (railHasFocus) RAIL_OPEN else RAIL_CLOSED,
-        tween(Motion.NORMAL, easing = Motion.Ease),
-        label = "rail width",
-    )
-    val railWash by animateFloatAsState(if (railHasFocus) 0.94f else 0f, tween(Motion.NORMAL, easing = Motion.Ease), label = "rail wash")
+    val dim by animateFloatAsState(if (barHasFocus) PAGE_DIM else 0f, tween(Motion.NORMAL, easing = Motion.Ease), label = "page dim")
     Box(Modifier.fillMaxSize().onFocusChanged { anyFocus = it.hasFocus }) {
-        Box(Modifier.fillMaxSize().padding(start = CONTENT_START).focusRestorer().focusGroup()) {
+        // Home and IPTV open on a picture that runs up behind the bar; every other page starts below it.
+        val top = if (vm.section == HOME || vm.section == LIVE) 0.dp else TOP_BAR_CLEAR
+        Box(Modifier.fillMaxSize().padding(top = top).focusRequester(page).focusRestorer().focusGroup()) {
             val section = vm.section
             when {
                 section == HOME -> HomeSection(vm.focus, onRetry = vm::loadLibraries)
@@ -280,16 +211,16 @@ fun BrowseScreen() {
                 section == LIVE -> LiveSection(vm.focus)
                 section == PODCASTS -> PodcastsSection(vm.focus)
                 section == LIVE_MUSIC -> LmaSection(vm.focus)
-                // Refused since the rail was drawn: its entry is gone, so Home takes over, and the focus.
+                // Refused since the bar was drawn: its entry is gone, so Home takes over, and the focus.
                 section == HOME_NETWORK && !vm.homeNetwork -> LaunchedEffect(section) {
-                    vm.focus.toContent = true
                     vm.section = HOME
+                    vm.focus.toContent = true
                 }
                 section == HOME_NETWORK -> DlnaSection(vm.focus)
                 // More with fewer than two places left (a setting changed): its one
-                // place is back in the rail, so the page has nothing to offer.
-                section == RailMore.KEY && !RailMore.grouped(more) -> LaunchedEffect(section) { vm.section = HOME }
-                section == RailMore.KEY -> MoreSection(vm.focus, more) { key ->
+                // place is back in the bar, so the page has nothing to offer.
+                section == TopBarPlaces.MORE && menu.more.isEmpty() -> LaunchedEffect(section) { vm.section = HOME }
+                section == TopBarPlaces.MORE -> MoreSection(vm.focus, menu.more) { key ->
                     vm.section = key
                     vm.focus.toContent = true
                 }
@@ -306,113 +237,28 @@ fun BrowseScreen() {
                 }
             }
         }
-        // With the rail open, the whole page dims, posters included, so the eye
-        // goes to the rail (Pete, 2026-11-02: "the content on the right should dim
-        // more"). Behind the rail itself the wash is darker still, and it fades out
-        // past the rail so it never ends on a hard edge through the hero's text.
-        if (railWash > 0f) {
-            Box(Modifier.fillMaxSize().background(Black.copy(alpha = railWash * PAGE_DIM)))
-            Box(
-                Modifier
-                    .width(RAIL_OPEN + RAIL_FADE)
-                    .fillMaxHeight()
-                    .background(
-                        Brush.horizontalGradient(
-                            0f to Black.copy(alpha = railWash),
-                            RAIL_OPEN / (RAIL_OPEN + RAIL_FADE) to Black.copy(alpha = railWash * 0.85f),
-                            1f to Color.Transparent,
-                        ),
-                    ),
-            )
-        }
-        // The pill floats over the page: dark and a little see-through at rest, so
-        // the hero's art shows behind it, near solid once it opens.
-        val pillAlpha by animateFloatAsState(if (railHasFocus) 0.96f else 0.72f, tween(Motion.NORMAL, easing = Motion.Ease), label = "pill")
-        Column(
-            Modifier
-                .align(Alignment.CenterStart)
-                .padding(start = RAIL_INSET)
-                .width(railWidth)
-                .background(Surfaces.Raised.copy(alpha = pillAlpha), RAIL_SHAPE)
-                .border(1.dp, Surfaces.Wash, RAIL_SHAPE)
-                .padding(RAIL_PAD)
-                .onFocusChanged { railHasFocus = it.hasFocus }
-                .focusRestorer(railRequester)
-                .focusGroup(),
-            verticalArrangement = Arrangement.spacedBy(3.dp),
-        ) {
-            // No brand in the pill: anything shown only while it is open would
-            // change its height, and a centred pill would then move every icon.
-            entries.forEach { entry ->
-                val selected = entry.key == RailMore.railKey(vm.section, more)
-                RailItem(
-                    entry = entry,
-                    selected = selected,
-                    open = railHasFocus,
-                    onClick = {
-                        vm.section = entry.key
-                        vm.focus.toContent = true
-                    },
-                    modifier = if (selected) Modifier.focusRequester(railRequester) else Modifier,
-                )
-            }
-        }
+        Box(Modifier.fillMaxSize().drawBehind { if (dim > 0f) drawRect(Black.copy(alpha = dim)) })
+        TopBar(
+            menu.bar,
+            selected = tab,
+            requester = requester,
+            page = page,
+            onFocus = { barHasFocus = it },
+            onChoose = { key ->
+                vm.section = key
+                vm.focus.toContent = true
+            },
+        )
     }
 
     // If nothing took focus (a section failed silently, or Browse came back with its
-    // card gone), give it to the rail so the D-pad always has somewhere to start.
+    // card gone), give it to the bar so the D-pad always has somewhere to start.
     // Counted from when Browse is back in front, after the card has had its turn.
     val inFront = browseInFront()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(vm.section, inFront) {
         if (!inFront) return@LaunchedEffect
         delay(600)
-        if (!anyFocus && lifecycle.inFrontNow()) runCatching { railRequester.requestFocus() }
+        if (!anyFocus && lifecycle.inFrontNow()) runCatching { requester(tab).requestFocus() }
     }
 }
-
-/**
- * One place in the rail. At rest a circle around the icon: the page you are on
- * reads white on a faint wash, the rest gray. Focused, the app's usual green
- * tint and ring. With the rail open the label shows beside the icon; closed,
- * TalkBack still reads it from the button.
- */
-@Composable
-private fun RailItem(entry: RailEntry, selected: Boolean, open: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    Surface(
-        onClick = onClick,
-        modifier = modifier.fillMaxWidth().height(RAIL_ITEM).semantics { contentDescription = entry.label },
-        shape = ClickableSurfaceDefaults.shape(RAIL_ITEM_SHAPE),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = if (selected) Surfaces.Wash else Color.Transparent,
-            contentColor = if (selected) White else Gray,
-            focusedContainerColor = AccentTint,
-            focusedContentColor = White,
-            pressedContainerColor = AccentTint,
-            pressedContentColor = White,
-        ),
-        border = ClickableSurfaceDefaults.border(
-            focusedBorder = Border(BorderStroke(FocusStroke, Accent), shape = RAIL_ITEM_SHAPE),
-            pressedBorder = Border(BorderStroke(FocusStroke, Accent), shape = RAIL_ITEM_SHAPE),
-        ),
-        glow = ClickableSurfaceDefaults.glow(Glow.None, Glow.None, Glow.None),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
-    ) {
-        // The same gap both sides of the icon, so at rest it fills its size and sits centred
-        // in the circle. The label carries its own end gap: on the row, that gap would also
-        // apply at rest and squeeze the icon smaller and left of centre.
-        Row(
-            Modifier.fillMaxHeight().padding(horizontal = (RAIL_ITEM - RAIL_ICON) / 2),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Icon(entry.icon, contentDescription = null, modifier = Modifier.size(RAIL_ICON))
-            if (open) Label(entry.label, Modifier.padding(end = 5.dp), style = MaterialTheme.typography.labelLarge)
-        }
-    }
-}
-
-private val RAIL_ICON = 16.dp
-
-/** The pill's padding around its buttons: (RAIL_CLOSED - RAIL_ITEM) / 2. */
-private val RAIL_PAD = 5.dp

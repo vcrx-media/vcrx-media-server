@@ -52,6 +52,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import io.github.pete_builds.vcrx.music.PodcastPlayback
+import io.github.pete_builds.vcrx.tv.ui.theme.Space
 import io.github.pete_builds.vcrx.tv.AppGraph
 import io.github.pete_builds.vcrx.tv.graph
 import io.github.pete_builds.vcrx.tv.music.MusicPlayer
@@ -521,10 +522,10 @@ private val CARD_WIDTH = 150.dp
 private val LIST_WIDTH = 760.dp
 
 /**
- * Podcasts in the Browse rail (under More when it is full): the dashboard
+ * Podcasts in the top bar (under More when it is full): the dashboard
  * ([PodcastDashboard]), the directory search, or the category picker. Back from
  * search or the picker returns to the dashboard; Back from the dashboard goes to
- * the rail, as from any section.
+ * the top bar, as from any section.
  */
 @Composable
 fun PodcastsSection(focus: BrowseFocus) {
@@ -634,10 +635,10 @@ private fun PodcastDashboardPage(
         }
     }
 
-    // Focus moved into the page by hand: the rail's pending hand-over is spent, so a slow reload settling
+    // Focus moved into the page by hand: the bar's pending hand-over is spent, so a slow reload settling
     // later does not pull focus to the first card (#196).
-    Column(Modifier.padding(top = 24.dp).onFocusChanged { if (it.hasFocus && focus.toContent && focus.restoreItemId == null) focus.toContent = false }) {
-        Row(Modifier.padding(horizontal = 24.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(Modifier.padding(top = Space.S).onFocusChanged { if (it.hasFocus && focus.toContent && focus.restoreItemId == null) focus.toContent = false }) {
+        Row(Modifier.padding(horizontal = Space.Page), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Label("Podcasts", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(end = 12.dp))
             if (page.search) {
                 BrandButton("Search", onClick = vm::openSearch, icon = Icons.Filled.Search, modifier = Modifier.focusRequester(searchButton))
@@ -647,10 +648,10 @@ private fun PodcastDashboardPage(
             }
         }
         vm.notice?.let {
-            Text(it, style = MaterialTheme.typography.bodySmall, color = Accent, modifier = Modifier.padding(start = 24.dp, top = 8.dp))
+            Text(it, style = MaterialTheme.typography.bodySmall, color = Accent, modifier = Modifier.padding(start = Space.Page, top = 8.dp))
         }
         LoadStateContent(vm.mine, onRetry = vm::enter) { _ ->
-            // With Search on top, the rail hands over to it; otherwise to the first card.
+            // With Search on top, the top bar hands over to it; otherwise to the first card.
             val firstRow = if (page.search) null else page.rows.firstOrNull()?.key
             LazyColumn(contentPadding = PaddingValues(top = 16.dp, bottom = 48.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
                 items(page.rows, key = { it.key }) { row ->
@@ -665,7 +666,7 @@ private fun PodcastDashboardPage(
                                 )
                             }
                         }
-                        is PodcastDashboard.NewRow -> Column(Modifier.padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        is PodcastDashboard.NewRow -> Column(Modifier.padding(horizontal = Space.Page), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Label("New episodes", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(bottom = 6.dp))
                             row.episodes.forEachIndexed { index, e ->
                                 // Keyed by episode, so each row's focus memory stays with its episode as the list changes.
@@ -699,7 +700,7 @@ private fun PodcastDashboardPage(
                                 )
                             }
                         }
-                        is PodcastDashboard.NoShows -> Text(row.text, style = MaterialTheme.typography.bodyMedium, color = Gray, modifier = Modifier.padding(horizontal = 24.dp))
+                        is PodcastDashboard.NoShows -> Text(row.text, style = MaterialTheme.typography.bodyMedium, color = Gray, modifier = Modifier.padding(horizontal = Space.Page))
                         is PodcastDashboard.PopularRow -> {
                             val firstCard = remember { FocusRequester() }
                             FrontRow(row.title) {
@@ -738,7 +739,7 @@ private fun PodcastDashboardPage(
                                 vm.focusChart = null
                             }
                         }
-                        is PodcastDashboard.PopularFailed -> Column(Modifier.padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        is PodcastDashboard.PopularFailed -> Column(Modifier.padding(horizontal = Space.Page), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Label(row.title, style = MaterialTheme.typography.labelLarge)
                             Text(row.message, style = MaterialTheme.typography.bodySmall, color = Gray)
                             BrandButton(
@@ -755,7 +756,7 @@ private fun PodcastDashboardPage(
             }
         }
     }
-    // The rail handed over: Search takes focus when it is there (the cards take it otherwise, through itemFocus).
+    // The top bar handed over: Search takes focus when it is there (the cards take it otherwise, through itemFocus).
     // Keyed on the restore too: once a lost one is cleared, the hand-over to Search can happen.
     LaunchedEffect(page.search, focus.toContent, focus.restoreItemId) {
         if (page.search && focus.toContent && focus.restoreItemId == null && lifecycle.inFrontNow()) {
@@ -804,15 +805,15 @@ private fun PodcastSearch(vm: PodcastsViewModel, focus: BrowseFocus) {
     val nav = LocalMusicNav.current
     val field = remember { FocusRequester() }
     val shows = (vm.mine as? LoadState.Ready)?.value?.shows.orEmpty()
-    Column(Modifier.padding(top = 24.dp)) {
-        Label("Search podcasts", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(start = 24.dp, top = 12.dp))
+    Column(Modifier.padding(top = Space.S)) {
+        Label("Search podcasts", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(start = Space.Page, top = 12.dp))
         Text(
             "Your server asks Apple's podcast directory; only the words you type are sent.",
             style = MaterialTheme.typography.bodySmall,
             color = Gray,
-            modifier = Modifier.padding(start = 24.dp, top = 4.dp, bottom = 12.dp),
+            modifier = Modifier.padding(start = Space.Page, top = 4.dp, bottom = 12.dp),
         )
-        Row(Modifier.padding(horizontal = 24.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(Modifier.padding(horizontal = Space.Page), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             TvTextField(
                 value = vm.query,
                 onValueChange = { vm.query = it },
@@ -824,7 +825,7 @@ private fun PodcastSearch(vm: PodcastsViewModel, focus: BrowseFocus) {
             BrandButton("Search", onClick = vm::runSearch, primary = true)
         }
         vm.notice?.let {
-            Text(it, style = MaterialTheme.typography.bodySmall, color = Accent, modifier = Modifier.padding(start = 24.dp, top = 8.dp))
+            Text(it, style = MaterialTheme.typography.bodySmall, color = Accent, modifier = Modifier.padding(start = Space.Page, top = 8.dp))
         }
         val results = vm.results
         Box(Modifier.padding(top = 8.dp)) {
@@ -834,7 +835,7 @@ private fun PodcastSearch(vm: PodcastsViewModel, focus: BrowseFocus) {
                         EmptyView("No shows found", "Apple's directory has no show matching \"${vm.searched}\".")
                     } else {
                         LazyColumn(
-                            contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 48.dp),
+                            contentPadding = PaddingValues(start = Space.Page, end = Space.Page, top = 8.dp, bottom = 48.dp),
                             verticalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
                             items(found, key = { it.feedUrl }) { s ->
@@ -888,7 +889,7 @@ private fun CategoryPicker(vm: PodcastsViewModel, focus: BrowseFocus) {
     val c = vm.categories ?: return
     val first = remember { FocusRequester() }
     val firstOpen = !c.chosen
-    Column(Modifier.padding(start = 24.dp, top = 36.dp, end = 48.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(Modifier.padding(start = Space.Page, top = 20.dp, end = 48.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Label("Podcasts", style = MaterialTheme.typography.labelLarge)
         SectionTitle("What do you like to listen to?")
         Text(

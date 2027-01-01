@@ -38,6 +38,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.viewModelScope
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
+import io.github.pete_builds.vcrx.tv.ui.theme.Space
 import io.github.pete_builds.vcrx.tv.AppGraph
 import io.github.pete_builds.vcrx.tv.graph
 import io.github.pete_builds.vcrx.tv.music.LiveMusic
@@ -227,11 +228,11 @@ private fun LmaFrontPage(focus: BrowseFocus) {
 @Composable
 internal fun FrontRow(title: String, content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Label(title, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(start = 24.dp))
+        Label(title, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(start = Space.Page))
         // focusRestorer, as Home's rows have: coming back into a row lands on the card left there.
         LazyRow(
             modifier = Modifier.focusRestorer(),
-            contentPadding = PaddingValues(horizontal = 24.dp),
+            contentPadding = PaddingValues(horizontal = Space.Page),
             horizontalArrangement = Arrangement.spacedBy(16.dp),
             content = content,
         )
@@ -242,21 +243,21 @@ internal fun FrontRow(title: String, content: androidx.compose.foundation.lazy.L
 // that cannot clash with an item's, an album's, an artist's or a podcast's.
 private fun bandKey(id: String) = -((id.hashCode().toLong() and 0xffffffffL) + (3L shl 40))
 
-/** Live Music in the Browse rail: a band search, as the web's first page. */
+/** Live Music in the top bar: a band search, as the web's first page. */
 @Composable
 fun LmaSection(focus: BrowseFocus) {
     val vm = graphViewModel(key = LIVE_MUSIC) { LmaSearchViewModel(it) }
     val nav = LocalMusicNav.current
     val field = remember { FocusRequester() }
-    Column(Modifier.padding(top = 24.dp)) {
-        Label("Live Music Archive", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(start = 24.dp, top = 12.dp))
+    Column(Modifier.padding(top = Space.S)) {
+        Label("Live Music Archive", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(start = Space.Page, top = 12.dp))
         Text(
             "Live recordings from archive.org, streamed. Nothing is downloaded or kept.",
             style = MaterialTheme.typography.bodySmall,
             color = Gray,
-            modifier = Modifier.padding(start = 24.dp, top = 4.dp, bottom = 12.dp),
+            modifier = Modifier.padding(start = Space.Page, top = 4.dp, bottom = 12.dp),
         )
-        Row(Modifier.padding(horizontal = 24.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(Modifier.padding(horizontal = Space.Page), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             TvTextField(
                 value = vm.query,
                 onValueChange = { vm.query = it },
@@ -275,7 +276,7 @@ fun LmaSection(focus: BrowseFocus) {
                         EmptyView("No matches", "No band in the Live Music Archive matches \"${vm.searched}\".")
                     } else {
                         LazyColumn(
-                            contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 48.dp),
+                            contentPadding = PaddingValues(start = Space.Page, end = Space.Page, top = 8.dp, bottom = 48.dp),
                             verticalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
                             items(artists, key = { it.id }) { a ->

@@ -5,15 +5,10 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.gestures.ScrollableState
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.ui.focus.onFocusChanged
-import io.github.pete_builds.vcrx.compose.HomeRowMark
-import io.github.pete_builds.vcrx.tv.ui.AppActions
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -21,19 +16,25 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
@@ -41,30 +42,33 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewModelScope
 import androidx.tv.material3.MaterialTheme
-import io.github.pete_builds.vcrx.tv.AppGraph
-import io.github.pete_builds.vcrx.tv.graph
+import io.github.pete_builds.vcrx.compose.HomeRowMark
 import io.github.pete_builds.vcrx.net.ApiException
-import io.github.pete_builds.vcrx.net.picksOptions
-import io.github.pete_builds.vcrx.tv.ui.components.BrandButton
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Star
 import io.github.pete_builds.vcrx.net.HomeRow
 import io.github.pete_builds.vcrx.net.Item
 import io.github.pete_builds.vcrx.net.PeerTitle
 import io.github.pete_builds.vcrx.net.PeersHome
+import io.github.pete_builds.vcrx.net.picksOptions
+import io.github.pete_builds.vcrx.tv.AppGraph
+import io.github.pete_builds.vcrx.tv.graph
+import io.github.pete_builds.vcrx.tv.settings.HomeLayout
+import io.github.pete_builds.vcrx.tv.ui.AppActions
+import io.github.pete_builds.vcrx.tv.ui.LocalAppActions
+import io.github.pete_builds.vcrx.tv.ui.components.BrandButton
+import io.github.pete_builds.vcrx.tv.ui.components.CardShape
+import io.github.pete_builds.vcrx.tv.ui.components.ItemCard
+import io.github.pete_builds.vcrx.tv.ui.components.Label
+import io.github.pete_builds.vcrx.tv.ui.components.LoadState
+import io.github.pete_builds.vcrx.tv.ui.components.LoadStateContent
+import io.github.pete_builds.vcrx.tv.ui.components.MessageView
+import io.github.pete_builds.vcrx.tv.ui.components.SectionTitle
 import io.github.pete_builds.vcrx.tv.ui.friends.FRIENDS_ROW
 import io.github.pete_builds.vcrx.tv.ui.friends.FriendHero
 import io.github.pete_builds.vcrx.tv.ui.friends.Friends
 import io.github.pete_builds.vcrx.tv.ui.friends.FriendsRow
-import io.github.pete_builds.vcrx.tv.settings.HomeLayout
-import io.github.pete_builds.vcrx.tv.ui.LocalAppActions
-import io.github.pete_builds.vcrx.tv.ui.components.CardShape
-import io.github.pete_builds.vcrx.tv.ui.components.MessageView
-import io.github.pete_builds.vcrx.tv.ui.components.ItemCard
-import io.github.pete_builds.vcrx.tv.ui.components.SectionTitle
-import io.github.pete_builds.vcrx.tv.ui.components.LoadState
-import io.github.pete_builds.vcrx.tv.ui.components.LoadStateContent
 import io.github.pete_builds.vcrx.tv.ui.graphViewModel
+import io.github.pete_builds.vcrx.tv.ui.theme.Gray
+import io.github.pete_builds.vcrx.tv.ui.theme.Space
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -212,7 +216,7 @@ fun HomeSection(focus: BrowseFocus, onRetry: () -> Unit) {
         vm.refreshIfStale()
         onPauseOrDispose { }
     }
-    LoadStateContent(vm.state, onRetry = { vm.load(); onRetry() }) { loaded ->
+    LoadStateContent(vm.state, onRetry = { vm.load(); onRetry() }, Modifier.padding(top = PAGE_TOP, start = 24.dp)) { loaded ->
         val rows = remember(loaded, homePrefs.home) { HomeLayout.arrange(loaded, homePrefs.home) { it.id } }
         val friends = vm.friends
         if (rows.isEmpty() && friends == null) {
@@ -291,7 +295,7 @@ internal fun HomeRowList(
         LazyColumn(
             modifier,
             state = list,
-            contentPadding = PaddingValues(top = if (underHero) 8.dp else 24.dp, bottom = 48.dp),
+            contentPadding = PaddingValues(top = if (underHero) 8.dp else PAGE_TOP, bottom = 48.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
             // What should we watch? and the friends' row, when there are any, take their place among the others.
@@ -300,7 +304,7 @@ internal fun HomeRowList(
             val snap = { at: Int -> Modifier.onFocusChanged { if (it.hasFocus) scope.launch { list.animateScrollToItem(at) } } }
             fun homeRows(from: Int, part: List<HomeRow>, shift: Int) {
                 itemsIndexed(part, key = { _, row -> row.id }) { i, row ->
-                    // The hero has no buttons, so the rail hands over to the first card.
+                    // The hero has no buttons, so the bar hands over to the first card.
                     HomeRowView(
                         row, focus, firstRow = from + i == 0, onFocused = onFocused,
                         rowScroll = rowScroll,
@@ -329,7 +333,7 @@ internal fun HomeRowList(
 /**
  * Takes a list back to its start when its first card is to take focus: while it is
  * scrolled away that card does not exist, so nothing would. Home pressed on a phone,
- * or in the rail, comes here from anywhere on Home. It draws nothing again.
+ * or in the bar, comes here from anywhere on Home. It draws nothing again.
  */
 @Composable
 internal fun StartsOver(list: LazyListState, focus: BrowseFocus) = StartsOver(list, focus) { list.scrollToItem(0) }
@@ -357,7 +361,7 @@ private fun PicksEntry(focus: BrowseFocus, first: Boolean, modifier: Modifier) {
             focus.restoreRowId = PICKS_ROW
             actions.openPicks()
         },
-        modifier = modifier.padding(start = 24.dp).then(itemFocus(focus, PICKS_BUTTON, first = first, rowId = PICKS_ROW)),
+        modifier = modifier.padding(start = Space.Page).then(itemFocus(focus, PICKS_BUTTON, first = first, rowId = PICKS_ROW)),
         icon = Icons.Filled.Star,
     )
 }
@@ -395,11 +399,12 @@ internal fun HomeRowView(
     cards: Modifier = Modifier,
 ) {
     val actions = LocalAppActions.current
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        SectionTitle(row.title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = 24.dp))
+    val place = remember { RowPlace() }
+    Column(modifier.then(place.watch), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        RowTitle(row.title) { place.text(row.items) { it.id } }
         // The row keeps the TV's own sideways scrolling.
         CompositionLocalProvider(LocalBringIntoViewSpec provides rowScroll) {
-            HomeRowCards(row, focus, firstRow, onFocused, actions, shape ?: shapeFor(row), cards)
+            HomeRowCards(row, focus, firstRow, { place.card = it.id; onFocused(it) }, actions, shape ?: shapeFor(row), cards)
         }
     }
 }
@@ -411,13 +416,41 @@ private fun HomeRowCards(row: HomeRow, focus: BrowseFocus, firstRow: Boolean, on
     LazyRow(
         modifier = modifier.focusRestorer(),
         state = state,
-        contentPadding = PaddingValues(horizontal = 24.dp),
+        contentPadding = PaddingValues(horizontal = Space.Page),
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         itemsIndexed(row.items, key = { _, item -> item.id }) { index, item ->
             HomeCard(row.id, item, shape, focus, first = firstRow && index == 0, onFocused, actions)
         }
     }
+}
+
+/**
+ * Which of a row's cards has focus. Only the row's counter reads it, so a press
+ * along the row redraws the counter and nothing else.
+ */
+internal class RowPlace {
+    var card by mutableStateOf<Long?>(null)
+    private var inRow by mutableStateOf(false)
+    val watch = Modifier.onFocusChanged { inRow = it.hasFocus }
+
+    /** "03 / 20" while the row has focus, else null. */
+    fun <T> text(items: List<T>, id: (T) -> Long): String? =
+        if (inRow) TapeTime.place(items.indexOfFirst { id(it) == card }, items.size) else null
+}
+
+/** A row's title and, while the row has focus, a tape counter for the card the remote is on. */
+@Composable
+internal fun RowTitle(title: String, place: () -> String?) {
+    Row(Modifier.padding(horizontal = Space.Page), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        SectionTitle(title, Modifier.alignByBaseline().weight(1f, fill = false), style = MaterialTheme.typography.titleMedium)
+        RowCounter(place, Modifier.alignByBaseline())
+    }
+}
+
+@Composable
+private fun RowCounter(place: () -> String?, modifier: Modifier) {
+    place()?.let { Label(it, modifier, style = MaterialTheme.typography.labelSmall, color = Gray) }
 }
 
 /**
@@ -432,6 +465,7 @@ internal fun HomeCard(rowId: String, item: Item, shape: CardShape, focus: Browse
         shape = shape,
         width = if (shape == CardShape.Poster) HOME_POSTER_WIDTH else HOME_WIDE_WIDTH,
         showTitle = false,
+        timeLeft = rowId == ShowRows.CONTINUE,
         onFocused = { onFocused(item) },
         onClick = {
             focus.restoreItemId = item.id
@@ -444,7 +478,7 @@ internal fun HomeCard(rowId: String, item: Item, shape: CardShape, focus: Browse
 
 /**
  * Attaches a requester to a card and takes focus when Browse wants it here: the
- * card that opened Details, or the first card after the rail handed focus over.
+ * card that opened Details, or the first card after the bar handed focus over.
  */
 @Composable
 fun itemFocus(focus: BrowseFocus, itemId: Long, first: Boolean, rowId: String? = null): Modifier {

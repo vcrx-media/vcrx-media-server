@@ -124,7 +124,7 @@ class AppGraph(context: Context) {
 
     private val homeNetworkRefusals = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
 
-    /** Emits when the server says this session may not have Home network, so the rail drops it. */
+    /** Emits when the server says this session may not have Home network, so the top bar drops it. */
     val homeNetworkRefused: SharedFlow<Unit> = homeNetworkRefusals.asSharedFlow()
 
     /**

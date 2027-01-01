@@ -39,11 +39,11 @@ object HomeRows {
 
     /**
      * Whether a card takes focus now: the card that opened Details, or the
-     * first card after the rail handed over, and only while Browse is the page
+     * first card after the top bar handed over, and only while Browse is the page
      * in front ([inFront]). Browse stays on screen for the 700ms that Details
      * fades in over it, and recomposes there: a card taking focus back then
      * used up the restore before Details had even opened, so Back always fell
-     * through to the rail.
+     * through to the top bar.
      */
     fun cardTakesFocus(inFront: Boolean, restoring: Boolean, first: Boolean, toContent: Boolean, restoreItemId: Long?): Boolean =
         inFront && (restoring || (first && toContent && restoreItemId == null))
