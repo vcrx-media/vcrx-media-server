@@ -304,7 +304,7 @@ internal fun HomeRowList(
             val snap = { at: Int -> Modifier.onFocusChanged { if (it.hasFocus) scope.launch { list.animateScrollToItem(at) } } }
             fun homeRows(from: Int, part: List<HomeRow>, shift: Int) {
                 itemsIndexed(part, key = { _, row -> row.id }) { i, row ->
-                    // The hero has no buttons, so the rail hands over to the first card.
+                    // The hero has no buttons, so the bar hands over to the first card.
                     HomeRowView(
                         row, focus, firstRow = from + i == 0, onFocused = onFocused,
                         rowScroll = rowScroll,
@@ -333,7 +333,7 @@ internal fun HomeRowList(
 /**
  * Takes a list back to its start when its first card is to take focus: while it is
  * scrolled away that card does not exist, so nothing would. Home pressed on a phone,
- * or in the rail, comes here from anywhere on Home. It draws nothing again.
+ * or in the bar, comes here from anywhere on Home. It draws nothing again.
  */
 @Composable
 internal fun StartsOver(list: LazyListState, focus: BrowseFocus) = StartsOver(list, focus) { list.scrollToItem(0) }
@@ -478,7 +478,7 @@ internal fun HomeCard(rowId: String, item: Item, shape: CardShape, focus: Browse
 
 /**
  * Attaches a requester to a card and takes focus when Browse wants it here: the
- * card that opened Details, or the first card after the rail handed focus over.
+ * card that opened Details, or the first card after the bar handed focus over.
  */
 @Composable
 fun itemFocus(focus: BrowseFocus, itemId: Long, first: Boolean, rowId: String? = null): Modifier {

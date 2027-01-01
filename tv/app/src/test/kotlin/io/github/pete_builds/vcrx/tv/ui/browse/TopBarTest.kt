@@ -81,6 +81,16 @@ class TopBarTest {
         assertEquals("Home", page.focused())
     }
 
+    /** More draws no cards of its own, so a page being left that took the focus showed here too. */
+    @Test
+    fun moreTakesTheFocus() {
+        page.press(KeyEvent.KEYCODE_DPAD_UP)
+        page.press(KeyEvent.KEYCODE_DPAD_RIGHT, 3)
+        page.press(KeyEvent.KEYCODE_DPAD_CENTER)
+        page.settle()
+        assertEquals("Activity", page.focused())
+    }
+
     /** From a lower row, Back is the short way up, and the bar is on screen. */
     @Test
     fun backFromALowerRow() {

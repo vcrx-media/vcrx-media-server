@@ -32,16 +32,17 @@ import coil3.SingletonImageLoader
 import coil3.compose.AsyncImage
 import io.github.pete_builds.vcrx.tv.ui.theme.Black
 import io.github.pete_builds.vcrx.tv.ui.theme.Motion
+import io.github.pete_builds.vcrx.tv.ui.theme.Space
 import kotlinx.coroutines.flow.first
 
 /** How tall the hero stands; the rows scroll beneath it. The first row still fits whole under it. */
 val HERO_HEIGHT = 290.dp
 
 /** The top of the page belongs to the menu, the mark and the clock: nothing to read or focus above this. */
-val HERO_TEXT_TOP = 64.dp
+val HERO_TEXT_TOP = TOP_BAR_CLEAR
 
 /** Where a page with no hero starts, under the same menu. */
-val PAGE_TOP = 72.dp
+val PAGE_TOP = TOP_BAR_CLEAR + Space.S
 
 /** Where the hero crops its backdrop: centred on the top third of the picture (-1 is the top edge, 0 the middle). */
 private val HERO_ART_ALIGNMENT = BiasAlignment(horizontalBias = 0f, verticalBias = -0.67f)

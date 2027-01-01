@@ -212,7 +212,7 @@ private val CHANNEL_CARD_WIDTH = 200.dp
 private const val HERO_ART_DELAY_MS = 400L
 
 /**
- * IPTV in the Browse rail: a hero for the channel with focus (its logo large,
+ * IPTV in the top bar: a hero for the channel with focus (its logo large,
  * what is on now with its description and time left, what is next, and the
  * programme's picture when the guide has one), then rows of 16x9 channel
  * cards: Favourites, Recently Watched, then each playlist group in the
@@ -257,7 +257,7 @@ fun LiveSection(focus: BrowseFocus) {
         // Each row's scroll, by row id, so a card can be brought into view from outside its row.
         val rowStates = vm.rowStates
         val focused = remember { FocusedCard() }
-        // Coming from the rail, only the first card takes the handover: a saved
+        // Coming from the bar, only the first card takes the handover: a saved
         // sideways scroll would leave it out of the row, so the row starts over.
         LaunchedEffect(focus.toContent) {
             if (focus.toContent && focus.restoreItemId == null) rowStates[rows.firstOrNull()?.id]?.requestScrollToItem(0)

@@ -59,5 +59,6 @@ class TapeTimeTest {
         assertEquals("100 / 120", TapeTime.place(99, 120))
         assertNull(TapeTime.place(-1, 20))
         assertNull(TapeTime.place(4, 4))
+        assertNull("a row of one has no place to count", TapeTime.place(0, 1))
     }
 }

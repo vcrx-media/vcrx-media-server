@@ -3,12 +3,9 @@ package io.github.pete_builds.vcrx.tv.ui.browse
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Search
@@ -25,8 +22,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModel
@@ -79,7 +74,13 @@ class BrowseFocus {
 
 class BrowseViewModel(private val graph: AppGraph) : ViewModel() {
     var section by mutableStateOf(HOME)
-    val focus = BrowseFocus()
+    private val focuses = HashMap<String, BrowseFocus>()
+
+    /**
+     * The open section's own. One shared by all of them also told the page being left to
+     * take the focus, which it did as it went, and the focus fell back to the top bar.
+     */
+    val focus: BrowseFocus get() = focuses.getOrPut(section) { BrowseFocus() }
     var libraries by mutableStateOf<LoadState<List<Library>>>(LoadState.Loading)
         private set
 
@@ -171,9 +172,6 @@ fun Lifecycle.inFrontNow(): Boolean = currentState.isAtLeast(Lifecycle.State.RES
 /** How dark the page goes while the remote is in the top bar: the eye goes to the bar, the picture stays. */
 private const val PAGE_DIM = 0.45f
 
-/** How far down the bar's own shade reaches, so the mark and the time read over any picture. */
-private val BAR_SHADE = 96.dp
-
 @Composable
 fun BrowseScreen() {
     val vm = graphViewModel { BrowseViewModel(it) }
@@ -211,8 +209,8 @@ fun BrowseScreen() {
                 section == LIVE_MUSIC -> LmaSection(vm.focus)
                 // Refused since the bar was drawn: its entry is gone, so Home takes over, and the focus.
                 section == HOME_NETWORK && !vm.homeNetwork -> LaunchedEffect(section) {
-                    vm.focus.toContent = true
                     vm.section = HOME
+                    vm.focus.toContent = true
                 }
                 section == HOME_NETWORK -> DlnaSection(vm.focus)
                 // More with fewer than two places left (a setting changed): its one
@@ -236,7 +234,6 @@ fun BrowseScreen() {
             }
         }
         Box(Modifier.fillMaxSize().drawBehind { if (dim > 0f) drawRect(Black.copy(alpha = dim)) })
-        Box(Modifier.fillMaxWidth().height(BAR_SHADE).background(Brush.verticalGradient(0f to Black.copy(alpha = 0.6f), 1f to Color.Transparent)))
         TopBar(
             menu.bar,
             selected = tab,

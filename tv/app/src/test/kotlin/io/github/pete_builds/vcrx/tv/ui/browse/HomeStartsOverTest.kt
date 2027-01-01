@@ -33,7 +33,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 /**
- * Home pressed on a phone, or in the rail, while Home is already open: the first card
+ * Home pressed on a phone, or in the bar, while Home is already open: the first card
  * takes focus, also when it was scrolled away and its row or its place in the row is gone.
  */
 @RunWith(RobolectricTestRunner::class)

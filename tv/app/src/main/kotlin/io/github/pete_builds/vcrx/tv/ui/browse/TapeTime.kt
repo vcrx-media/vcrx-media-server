@@ -38,9 +38,9 @@ object TapeTime {
         return "Ends " + DateTimeFormatter.ofPattern(if (hours24) "HH:mm" else "h:mm a", Locale.US).format(at)
     }
 
-    /** "03 / 20": the card with focus and how many its row has. Null when that card is not in the row. */
+    /** "03 / 20": the card with focus and how many its row has. Null when that card is not in the row, or is all of it. */
     fun place(index: Int, count: Int): String? =
-        if (index !in 0 until count) null else "%02d / %02d".format(Locale.US, index + 1, count)
+        if (count < 2 || index !in 0 until count) null else "%02d / %02d".format(Locale.US, index + 1, count)
 
     private fun playable(item: Item) = item.kind == "movie" || item.kind == "episode"
 }
