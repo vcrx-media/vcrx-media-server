@@ -93,7 +93,7 @@ internal fun TitleButtons(item: Item, vm: DetailsViewModel, primary: FocusReques
                 val resume = resumes(next, vm.resumeMode)
                 TitleButton(watchLabel(next, resume), Icons.Filled.PlayArrow, first) {
                     if (next != null) {
-                        actions.play(next.id, playTitle(next), resume = resume, choices = PlayerChoices(quality = mine.quality))
+                        actions.play(next.id, playTitle(next), fromStart = !resume && savedPlace(next) != null, resume = resume, choices = PlayerChoices(quality = mine.quality))
                     } else {
                         mine.playAll(vm.seasonsOf(item), shuffle = false, start = { actions.playInOrder(it, mine.quality) })
                     }

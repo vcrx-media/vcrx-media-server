@@ -102,10 +102,10 @@ class DetailsViewModel(private val graph: AppGraph, private val itemId: Long, pr
     private val details = mutableStateMapOf<Long, Item>()
 
     /** All that is known of [item], with its newest watched state. */
-    fun full(item: Item): Item = details[item.id]?.copy(watch = item.watch) ?: edits[item.id]?.invoke(item) ?: item
+    fun full(item: Item): Item = details[item.id]?.copy(watch = item.watch) ?: edits[item.id].orEmpty().fold(item) { it, edit -> edit(it) }
 
-    /** What was changed here, by id: for a title whose full details are not in yet, and for an answer that was under way then. */
-    private val edits = mutableStateMapOf<Long, (Item) -> Item>()
+    /** What was changed here, by id and in order: for a title whose full details are not in yet, and for an answer that was under way then. */
+    private val edits = mutableStateMapOf<Long, List<(Item) -> Item>>()
 
     /** The show the page is about, once known. */
     val show: Item? get() = (state as? LoadState.Ready)?.value?.let { page -> if (page.kind == "show") page else showIdOf(page)?.let { details[it] } }
@@ -146,15 +146,13 @@ class DetailsViewModel(private val graph: AppGraph, private val itemId: Long, pr
     private fun change(id: Long, change: (Item) -> Item) {
         (state as? LoadState.Ready)?.value?.takeIf { it.id == id }?.let { state = LoadState.Ready(change(it)) }
         details[id]?.let { details[id] = change(it) }
-        val earlier = edits[id]
-        edits[id] = { change(earlier?.invoke(it) ?: it) }
+        edits[id] = edits[id].orEmpty() + change
     }
 
     /** Asks for a title, and puts back what was changed while the answer was on its way. */
     private suspend fun fetch(id: Long, ask: suspend () -> Item): Item {
-        val before = edits[id]
-        val answer = ask()
-        return edits[id]?.takeIf { it !== before }?.invoke(answer) ?: answer
+        val before = edits[id].orEmpty().size
+        return ask().let { answer -> edits[id].orEmpty().drop(before).fold(answer) { it, edit -> edit(it) } }
     }
 
     /** Whether [item], or the show it is of, is on the watchlist. */
@@ -284,7 +282,8 @@ class DetailsViewModel(private val graph: AppGraph, private val itemId: Long, pr
 
     private suspend fun loadEpisodes(id: Long, quiet: Boolean) {
         seasonId = id
-        loadDetails(id)
+        // Also when it is known: which episode is next may have changed since. A quiet load asks again itself.
+        if (!quiet || id !in details) viewModelScope.launch { fetchDetails(id) }
         if (!quiet) episodes = LoadState.Loading
         episodes = try {
             val answer = graph.api.children(id)
@@ -348,7 +347,7 @@ fun DetailsScreen(itemId: Long, fromContinue: Boolean = false, episodeId: Long? 
             // focused episode's facts and a sideways strip of episodes.
             val show = vm.show
             // Here, so that it plays on from one of a show's pages to the next.
-            if (item.kind in SHOW_KINDS) ThemeMusic(item)
+            if (item.kind in SHOW_KINDS) ThemeMusic(show?.takeIf { vm.onShow } ?: item)
             when {
                 item.kind !in SHOW_KINDS -> TitleDetails(item, vm, rowScroll, fromContinue)
                 vm.onShow && show != null -> TitleDetails(show, vm, rowScroll, fromContinue = false)

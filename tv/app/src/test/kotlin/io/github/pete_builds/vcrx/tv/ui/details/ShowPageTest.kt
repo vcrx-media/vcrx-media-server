@@ -213,6 +213,20 @@ class ShowPageTest {
         assertEquals("Watch S1 E4", watchLabel(seasonNext, resume = false))
     }
 
+    /** What is next may have changed while another season was on. */
+    @Test
+    fun aSeasonComeBackToAsksWhatIsNext() = open(91) {
+        seasonTwo.countDown()
+        go(KEYCODE_DPAD_UP)
+        press(KEYCODE_DPAD_RIGHT)
+        go(KEYCODE_DPAD_CENTER)
+        val asked = asked("/api/v1/items/91")
+        press(KEYCODE_DPAD_LEFT)
+        go(KEYCODE_DPAD_CENTER)
+        assertEquals("Season 1", focused())
+        assertEquals(asked + 1, asked("/api/v1/items/91"))
+    }
+
     @Test
     fun whatIsSavedShowsAlsoWithoutTheFullDetails() {
         unknown = setOf("102", "80")
