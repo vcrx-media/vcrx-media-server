@@ -31,12 +31,16 @@ data class PlayerChoices(
     val repeat: Boolean = false,
     /** The facts about the stream are on screen. */
     val info: Boolean = false,
+    /** The sound track picked on the title's page, by its place in the file; null leaves it to Settings > Audio. */
+    val audioIndex: Int? = null,
+    /** The subtitle track picked there, by the server's id; null leaves it to what is remembered and Settings. */
+    val subtitleId: Long? = null,
 ) {
     /** Nothing is to follow this title. */
     val endsHere: Boolean get() = repeat || sleep == SleepTimer.AfterThis
 
-    /** For the next episode: Repeat and After this title were about the one that is over. */
-    fun forNext(): PlayerChoices = copy(repeat = false, sleep = if (sleep == SleepTimer.AfterThis) SleepTimer.Off else sleep)
+    /** For the next episode: Repeat, After this title and the tracks picked were about the one that is over. */
+    fun forNext(): PlayerChoices = copy(repeat = false, audioIndex = null, subtitleId = null, sleep = if (sleep == SleepTimer.AfterThis) SleepTimer.Off else sleep)
 
     fun putIn(intent: Intent): Intent = intent
         .putExtra(SPEED, speed)
@@ -46,6 +50,8 @@ data class PlayerChoices(
         .putExtra(SLEEP_AT, sleepAtMs ?: -1L)
         .putExtra(REPEAT, repeat)
         .putExtra(INFO, info)
+        .putExtra(AUDIO, audioIndex ?: -1)
+        .putExtra(SUBTITLE, subtitleId ?: -1L)
 
     companion object {
         val SPEEDS = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
@@ -57,6 +63,8 @@ data class PlayerChoices(
         private const val SLEEP_AT = "choice_sleep_at"
         private const val REPEAT = "choice_repeat"
         private const val INFO = "choice_info"
+        private const val AUDIO = "choice_audio"
+        private const val SUBTITLE = "choice_subtitle"
 
         fun from(intent: Intent) = PlayerChoices(
             speed = intent.getFloatExtra(SPEED, 1f),
@@ -66,6 +74,8 @@ data class PlayerChoices(
             sleepAtMs = intent.getLongExtra(SLEEP_AT, -1L).takeIf { it >= 0 },
             repeat = intent.getBooleanExtra(REPEAT, false),
             info = intent.getBooleanExtra(INFO, false),
+            audioIndex = intent.getIntExtra(AUDIO, -1).takeIf { it >= 0 },
+            subtitleId = intent.getLongExtra(SUBTITLE, -1L).takeIf { it >= 0 },
         )
 
         private inline fun <reified T : Enum<T>> named(name: String?): T? = enumValues<T>().firstOrNull { it.name == name }

@@ -12,6 +12,7 @@ import androidx.media3.common.util.UnstableApi
 import io.github.pete_builds.vcrx.net.ApiJson
 import io.github.pete_builds.vcrx.net.PlaybackSession
 import io.github.pete_builds.vcrx.net.ServerApi
+import io.github.pete_builds.vcrx.net.Track
 import io.github.pete_builds.vcrx.player.BurnSwitch
 import io.github.pete_builds.vcrx.tv.settings.SubtitlePrefs
 import java.lang.reflect.Proxy
@@ -79,6 +80,54 @@ class PlayerSubtitlesTest {
         remembered = null
         s.onTracks(tracks)
         assertNull(showing())
+    }
+
+    /** The server's list of a file's tracks: two English ones nothing tells apart but their ids. */
+    private fun listed(vararg languages: String) = languages.mapIndexed { i, l -> Track(id = 10L + i, index = 2 + i, language = l) }
+
+    private fun inGroup(id: String, mime: String, language: String) = Tracks.Group(
+        TrackGroup(id, Format.Builder().setSampleMimeType(mime).setLanguage(language).build()), false, intArrayOf(C.FORMAT_HANDLED), booleanArrayOf(false),
+    )
+
+    @Test
+    fun theTrackPickedOnThePageIsTheOneThatShows() = runTest {
+        val s = subtitles()
+        s.reset()
+        s.offer(listed("eng", "eng"), pickedId = 11)
+        // The player lists them by what draws them, not in the file's order.
+        tracks = Tracks(listOf(inGroup("2", MimeTypes.APPLICATION_PGS, "en"), inGroup("1", MimeTypes.APPLICATION_SUBRIP, "en")))
+        s.onTracks(tracks, "en")
+        assertEquals("2", chosen.overrides.values.single().mediaTrackGroup.id)
+
+        // Picked here since: opening the title again does not bring the page's pick back.
+        s.options().first().apply()
+        s.reset()
+        s.offer(listed("eng", "eng"), pickedId = 11)
+        s.onTracks(tracks, "en")
+        assertNull(showing())
+    }
+
+    @Test
+    fun theSoundPickedOnThePageIsFoundByItsPlaceAndLanguage() {
+        val direct = DirectTracks(player)
+        val all = listed("eng", "fre")
+        tracks = Tracks(listOf(inGroup("2", MimeTypes.AUDIO_AC3, "fr"), inGroup("1", MimeTypes.AUDIO_AAC, "en")))
+        assertEquals("fre", direct.chooseAudio(all[1], all))
+        assertEquals("2", chosen.overrides.values.single().mediaTrackGroup.id)
+        // What the player read does not fit the server's list: nothing is guessed.
+        chosen = TrackSelectionParameters.DEFAULT
+        tracks = Tracks(listOf(inGroup("1", MimeTypes.AUDIO_AC3, "fr"), inGroup("2", MimeTypes.AUDIO_AAC, "en")))
+        assertNull(direct.chooseAudio(all[1], all))
+        assertTrue(chosen.overrides.isEmpty())
+    }
+
+    @Test
+    fun subtitlesGoByTheSoundJustPicked() = runTest {
+        val s = subtitles()
+        s.reset()
+        tracks = file("en", "en")
+        s.onTracks(tracks, "fre")
+        assertEquals("en", showing())
     }
 
     @Test
@@ -149,5 +198,26 @@ class PlayerSubtitlesTest {
         runCurrent()
         assertFalse(s.on)
         assertEquals(listOf(6L, null), asked)
+    }
+
+    /** A picture track beside a file that plays directly: the player never gets it, so the server draws it. */
+    @Test
+    fun aPictureTrackPickedOnThePageIsDrawnInOnce() = runTest {
+        val s = subtitles()
+        val asked = mutableListOf<Long?>()
+        s.burn = BurnSwitch(backgroundScope, {}, { asked += it; convertedSession(pictures) }, { it.burnedSubtitleId }, { true }, {}, {}, { _, _ -> })
+        val beside = listOf(Track(id = 5, language = "fre", isExternal = true, isImageBased = true))
+        tracks = file("en", "en")
+        s.reset()
+        s.offer(beside, pickedId = 5, draws = true)
+        repeat(2) { s.onTracks(tracks) }
+        runCurrent()
+        assertEquals(listOf<Long?>(5L), asked)
+        // A server that cannot: what Settings say.
+        s.reset()
+        s.offer(beside, pickedId = 5, draws = false)
+        s.onTracks(tracks)
+        runCurrent()
+        assertEquals(1, asked.size)
     }
 }

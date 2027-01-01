@@ -26,6 +26,8 @@ type RowSlot struct {
 // middle of, what is new, then what is popular, then ways in by taste.
 var HomeSlots = []RowSlot{
 	{"continue_watching", "Continue Watching", "Titles in progress, the next episode of shows you are watching and the next film of series you have started.", true},
+	{"watchlist", "Watchlist", "Movies and shows you put on your watchlist, newest first.", true},
+	{"my_lists", "Your Lists", "One row for each list you made.", true},
 	{"recently_added_movies", "Recently Added Movies", "The newest films, one row per movie library.", true},
 	{"recently_added_tv", "Recently Added TV Shows", "Shows with new episodes, one row per TV library.", true},
 	{"seasonal", "Holiday and Seasonal Picks", "Halloween, Thanksgiving, Christmas, Valentine's Day and summer, in their season.", true},

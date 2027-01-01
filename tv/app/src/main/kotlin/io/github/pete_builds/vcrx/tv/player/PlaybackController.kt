@@ -156,6 +156,9 @@ class PlaybackController(
     /** Converted: the audio track asked for by stream index, from the audio language setting; null lets the server choose. */
     private var convertedAudioIndex: Int? = null
 
+    /** The sound track picked on the title's page has been chosen; what the viewer picks after that stays. */
+    private var audioChosen = false
+
     private val seeker: StreamSeeker = StreamSeeker(scope, { player.currentPosition }, films::durationMs, streams())
 
     /** A converted stream is reopening at a new position. */
@@ -385,6 +388,8 @@ class PlaybackController(
         markers = created.markers
         skipMode = created.skipMarkers
         subtitles.reset()
+        // Once a stream takes the place of another, what shows was asked for here.
+        subtitles.offer(created.version.subtitleTracks, settings.choices.subtitleId.takeUnless { replaces }, created.subtitleBurn)
         if (!StreamKinds.isPlayable(created)) {
             phase = Phase.Failed("The server sent a kind of stream this app cannot play. Update the app.", false)
             return
@@ -438,6 +443,7 @@ class PlaybackController(
     private fun playConverted(created: PlaybackSession, replaces: Boolean) {
         // A track picked while the file itself played goes before Settings.
         convertedAudioIndex = tracks.audioPicked?.let { PlaybackPolicy.sameAudioIndex(created.version.audioTracks, it.language, it.label, it.channelCount) }
+            ?: settings.choices.audioIndex?.takeIf { i -> created.version.audioTracks.any { it.index == i } }
             ?: PlaybackPolicy.convertedAudioIndex(created.version.audioTracks, prefs.audio, deviceLanguage)
         streamLabel = StreamKinds.label(created)
         report(created)
@@ -445,6 +451,14 @@ class PlaybackController(
         startReporting(created)
         val audioLanguage = PlaybackPolicy.convertedAudioLanguage(created.version.audioTracks, convertedAudioIndex)
         subtitles.startConverted(created, ConvertedSubtitles(graph.api, created.webVttSubtitles), audioLanguage, replaces)
+    }
+
+    /** Once the file's tracks are known: the sound track picked on the title's page. Answers with its language. */
+    private fun chooseAudio(): String? {
+        val index = settings.choices.audioIndex?.takeUnless { audioChosen } ?: return null
+        audioChosen = true
+        val all = session?.version?.audioTracks.orEmpty()
+        return all.firstOrNull { it.index == index }?.let { tracks.chooseAudio(it, all) }
     }
 
     /** What a converted stream's seeks ask of the server and the player. */
@@ -598,7 +612,10 @@ class PlaybackController(
         }
 
         override fun onTracksChanged(tracks: Tracks) {
-            if (!seeker.converted && !tracks.groups.isEmpty()) subtitles.onTracks(tracks)
+            if (seeker.converted || tracks.groups.isEmpty()) return
+            // The new sound is not in [tracks] yet, and the subtitles go by its language.
+            val spoken = chooseAudio()
+            if (spoken == null) subtitles.onTracks(tracks) else subtitles.onTracks(tracks, spoken)
         }
 
         override fun onPositionDiscontinuity(old: Player.PositionInfo, new: Player.PositionInfo, reason: Int) {

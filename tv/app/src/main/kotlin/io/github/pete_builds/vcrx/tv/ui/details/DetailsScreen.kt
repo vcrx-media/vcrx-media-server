@@ -8,18 +8,13 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import io.github.pete_builds.vcrx.tv.ui.theme.Accent
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.border
-import androidx.compose.foundation.focusGroup
-import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -31,25 +26,18 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.relocation.BringIntoViewRequester
-import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -69,6 +57,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import io.github.pete_builds.vcrx.tv.ui.components.revealWithMargin
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
@@ -89,9 +78,7 @@ import io.github.pete_builds.vcrx.picks.itemWithPick
 import io.github.pete_builds.vcrx.tv.settings.ResumeMode
 import io.github.pete_builds.vcrx.tv.ui.LocalAppActions
 import io.github.pete_builds.vcrx.tv.ui.components.BrandButton
-import io.github.pete_builds.vcrx.tv.ui.components.BrandDialog
 import io.github.pete_builds.vcrx.tv.ui.components.BrandIconButton
-import io.github.pete_builds.vcrx.tv.ui.components.BrandRow
 import io.github.pete_builds.vcrx.tv.ui.components.FrameCard
 import io.github.pete_builds.vcrx.tv.ui.components.Label
 import io.github.pete_builds.vcrx.tv.ui.components.LoadState
@@ -103,7 +90,6 @@ import io.github.pete_builds.vcrx.tv.ui.graphViewModel
 import io.github.pete_builds.vcrx.tv.ui.theme.Gray
 import io.github.pete_builds.vcrx.tv.ui.theme.Motion
 import io.github.pete_builds.vcrx.tv.ui.theme.White
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class DetailsViewModel(private val graph: AppGraph, private val itemId: Long, private val episodeId: Long?) : ViewModel() {
@@ -139,12 +125,23 @@ class DetailsViewModel(private val graph: AppGraph, private val itemId: Long, pr
         private set
     private var loadedAt = 0L
 
+    /** What the movie page's own buttons show and change. */
+    val movie = MovieState(
+        graph, viewModelScope, itemId,
+        update = { change -> (state as? LoadState.Ready)?.let { state = LoadState.Ready(change(it.value)) } },
+        reload = { load(quiet = true) },
+    )
+
+    /** The file Play plays: the one picked, else the best. */
+    fun version(item: Item): Version? = item.versions.firstOrNull { it.id == versionId } ?: item.versions.firstOrNull()
+
     init {
         load()
     }
 
     fun load(quiet: Boolean = false) {
         if (!quiet) state = LoadState.Loading
+        movie.recall()
         viewModelScope.launch {
             try {
                 val item = graph.api.itemWithPick(itemId, episodeId)
@@ -256,150 +253,8 @@ fun DetailsScreen(itemId: Long, fromContinue: Boolean = false, episodeId: Long? 
         CompositionLocalProvider(LocalBringIntoViewSpec provides reveal) {
             // Shows, seasons and episodes get Plex's layout: season pills, the
             // focused episode's facts, and a sideways strip of episodes.
-            if (item.kind in SHOW_KINDS) ShowDetails(item, vm, rowScroll) else Details(item, vm, rowScroll, fromContinue)
+            if (item.kind in SHOW_KINDS) ShowDetails(item, vm, rowScroll) else MovieDetails(item, vm, rowScroll, fromContinue)
         }
-    }
-}
-
-@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
-@Composable
-private fun Details(item: Item, vm: DetailsViewModel, rowScroll: BringIntoViewSpec, fromContinue: Boolean = false) {
-    val primaryFocus = remember { FocusRequester() }
-    var pickVersion by remember { mutableStateOf(false) }
-    val list = rememberLazyListState()
-    val scope = rememberCoroutineScope()
-    val headerReveal = remember { BringIntoViewRequester() }
-    val technical = remember(item.id) { TechnicalPanel() }
-    val technicalButton = remember { FocusRequester() }
-    CloseTechnicalOnBack(technical, technicalButton)
-    ThemeMusic(item)
-    // Back from a related title: its card takes focus, not Play.
-    val returning = remember { vm.openedRelated != null }
-
-    // The rows inside the page keep the TV's own sideways scrolling.
-    val keepRowScroll: @Composable (@Composable () -> Unit) -> Unit = { content ->
-        CompositionLocalProvider(LocalBringIntoViewSpec provides rowScroll, content = content)
-    }
-    // Past the header, the backdrop dims so the rows below read on black.
-    val scrolled by remember { derivedStateOf { list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > 120 } }
-    Box(Modifier.fillMaxSize()) {
-        Backdrop(item, dimmed = scrolled)
-        // Only top and bottom padding on the list: the rows inside run the full
-        // width with their own side padding, so a focused pill or card has room
-        // to grow instead of being cut off at the list's inner edge.
-        LazyColumn(
-            state = list,
-            contentPadding = PaddingValues(top = 48.dp, bottom = 96.dp),
-            verticalArrangement = Arrangement.spacedBy(36.dp),
-        ) {
-            item(key = "header") {
-                Row(
-                    // Coming back up from the seasons or the cast: the whole header,
-                    // not just its buttons. Focus also starts the list's own reveal of
-                    // the focused button, which would cancel a scroll launched beside
-                    // it; so ask for the header through the same reveal, wait for it
-                    // to finish, then settle the list at its top.
-                    Modifier.bringIntoViewRequester(headerReveal).padding(top = 24.dp).padding(horizontal = PAGE_EDGE).onFocusChanged { state ->
-                        if (state.hasFocus && headerFits(list)) {
-                            scope.launch {
-                                headerReveal.bringIntoView()
-                                list.animateScrollToItem(0)
-                            }
-                        }
-                    },
-                ) {
-                    val episode = item.kind == "episode"
-                    // As on Google TV: no poster, just the text on the left over the
-                    // wash, with the backdrop showing on the right. In the web page's
-                    // order: where it sits, the title, the facts in a line, genres,
-                    // tagline, plot, who directed it, how far in, then the buttons.
-                    Column(Modifier.widthIn(max = HEADER_WIDTH), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        if (episode && item.showTitle != null) {
-                            Label(item.showTitle, style = MaterialTheme.typography.labelLarge, color = Gray)
-                        }
-                        if (episode && item.episodeNumber != null) {
-                            val end = item.episodeNumberEnd?.let { "-$it" }.orEmpty()
-                            Label("Season ${item.seasonNumber} · Episode ${item.episodeNumber}$end", style = MaterialTheme.typography.labelMedium, color = Accent, caps = true)
-                        }
-                        Text(item.title, style = MaterialTheme.typography.displaySmall, color = White, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        HeroChipRow(heroChips(item))
-                        if (item.genres.isNotEmpty()) Label(item.genres.take(4).joinToString(" · "), style = MaterialTheme.typography.labelMedium, color = Gray)
-                        item.tagline?.takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.titleMedium, color = Gray) }
-                        item.overview?.takeIf { it.isNotBlank() }?.let {
-                            Text(it, style = MaterialTheme.typography.bodyLarge, maxLines = 5, overflow = TextOverflow.Ellipsis)
-                        }
-                        directedBy(item)?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = Gray, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                        resumeBar(item)?.let { ResumeBarView(it) }
-                        // Wraps: Resume, Play from the start, Version, Trailer and the icons do not fit on one line.
-                        FlowRow(
-                            Modifier.padding(top = 8.dp).focusRestorer(primaryFocus).focusGroup(),
-                            horizontalArrangement = Arrangement.spacedBy(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(16.dp),
-                        ) {
-                            run {
-                                PlayButtons(item, vm, primaryFocus)
-                                if (item.versions.size > 1) {
-                                    val chosen = item.versions.firstOrNull { it.id == vm.versionId } ?: item.versions.first()
-                                    BrandButton("Version: ${versionLabel(chosen)}", onClick = { pickVersion = true })
-                                }
-                                TrailerButton(item)
-                                WatchedButton(item.watch?.played == true) { vm.toggleWatched(item) }
-                                // A series' next film has no resume point: removing it dismisses the
-                                // series until another of its films is finished (#198).
-                                val nextFilm = fromContinue && item.kind == "movie" && item.watch?.played != true && !vm.removed
-                                if (resumeBar(item) != null || nextFilm) {
-                                    BrandIconButton(
-                                        Icons.Filled.Close,
-                                        contentDescription = "Remove from Continue Watching",
-                                        onClick = { vm.forgetProgress(item) },
-                                    )
-                                }
-                            }
-                        }
-                        // A film series: open its other titles.
-                        if (item.collections.isNotEmpty()) {
-                            val actions = LocalAppActions.current
-                            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                                item.collections.forEach { c ->
-                                    BrandButton("Part of ${c.name}", onClick = { actions.openCollection(c.id, c.name) })
-                                }
-                            }
-                        }
-                        vm.actionError?.let { Text(it, style = MaterialTheme.typography.bodyLarge) }
-                    }
-                }
-            }
-            // The rest in the web page's order: extras, cast, Related, then the Technical details button.
-            if (item.extras.isNotEmpty()) {
-                item(key = "extras") { keepRowScroll { ExtrasRow(item, PAGE_EDGE) } }
-            }
-            if (item.cast.isNotEmpty() || item.crew.isNotEmpty()) item(key = "cast") { keepRowScroll { CastRow(item) } }
-            if (vm.related.isNotEmpty()) item(key = "related") {
-                keepRowScroll {
-                    // Play is in the header, which has to be back on screen to take focus.
-                    RelatedRow(vm, onCardGone = {
-                        scope.launch {
-                            list.scrollToItem(0)
-                            delay(50)
-                            runCatching { primaryFocus.requestFocus() }
-                        }
-                    })
-                }
-            }
-            val facts = webFacts(item)
-            if (facts.isNotEmpty()) item(key = TECHNICAL) {
-                TechnicalDetails(facts, technical, technicalButton)
-            }
-        }
-    }
-
-    LaunchedEffect(item.id) { if (!returning) runCatching { primaryFocus.requestFocus() } }
-
-    if (pickVersion) {
-        VersionPicker(item.versions, vm.versionId ?: item.versions.first().id, onPick = {
-            vm.versionId = it
-            pickVersion = false
-        }, onDismiss = { pickVersion = false })
     }
 }
 
@@ -438,9 +293,6 @@ internal fun PlayButtons(item: Item, vm: DetailsViewModel, primaryFocus: FocusRe
 /** How far the page's text and rows sit in from the screen's edges. */
 internal val PAGE_EDGE = 48.dp
 
-/** The header's text column: a little over half the screen, so the backdrop shows on the right. */
-private val HEADER_WIDTH = 520.dp
-
 /** "Directed by" and the names, for under the plot; null with no directors. */
 internal fun directedBy(item: Item): String? =
     item.directors.takeIf { it.isNotEmpty() }?.let { "Directed by ${it.joinToString(", ")}" }
@@ -450,12 +302,12 @@ internal val REVEAL_MARGIN = 48.dp
 
 /** The hero's facts in a line, as the web's chips: plain text, boxed facts, then star scores. */
 @Composable
-internal fun HeroChipRow(chips: List<HeroChip>) {
+internal fun HeroChipRow(chips: List<HeroChip>, style: TextStyle = MaterialTheme.typography.labelLarge) {
     if (chips.isEmpty()) return
     FlowRow(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         chips.forEach { c ->
             when (c.style) {
-                ChipStyle.Plain -> Label(c.text, Modifier.align(Alignment.CenterVertically), style = MaterialTheme.typography.labelLarge, color = Gray)
+                ChipStyle.Plain -> Label(c.text, Modifier.align(Alignment.CenterVertically), style = style, color = Gray)
                 ChipStyle.Boxed -> Label(
                     c.text,
                     Modifier.align(Alignment.CenterVertically).border(1.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(4.dp))
@@ -464,8 +316,8 @@ internal fun HeroChipRow(chips: List<HeroChip>) {
                     color = Gray,
                 )
                 ChipStyle.Score -> Row(Modifier.align(Alignment.CenterVertically), verticalAlignment = Alignment.CenterVertically) {
-                    Text("★", style = MaterialTheme.typography.labelLarge, color = ScoreStar)
-                    Text(" ${c.text}", style = MaterialTheme.typography.labelLarge, color = White)
+                    Text("★", style = style, color = ScoreStar)
+                    Text(" ${c.text}", style = style, color = White)
                     Text(" ${c.source.orEmpty()}", style = MaterialTheme.typography.labelSmall, color = Gray)
                 }
             }
@@ -474,18 +326,7 @@ internal fun HeroChipRow(chips: List<HeroChip>) {
 }
 
 /** The IMDb star's yellow, as on the web. */
-private val ScoreStar = Color(0xFFF5C518)
-
-/** How far in, above the buttons: a thin bar and the time left, as on the web. */
-@Composable
-private fun ResumeBarView(bar: ResumeBar) {
-    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.width(260.dp).height(4.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(alpha = 0.22f))) {
-            Box(Modifier.fillMaxWidth(bar.fraction).fillMaxSize().background(Accent))
-        }
-        Label(bar.left, style = MaterialTheme.typography.labelMedium, color = Gray)
-    }
-}
+internal val ScoreStar = Color(0xFFF5C518)
 
 @Composable
 private fun FactRow(fact: Fact) {
@@ -627,26 +468,6 @@ private fun CastPhoto(name: String, url: String?) {
 internal fun castInitials(name: String): String =
     name.split(Regex("\\s+")).filter { it.isNotEmpty() }.take(2).joinToString("") { it.take(1) }.uppercase()
 
-@Composable
-private fun VersionPicker(versions: List<Version>, selected: Long, onPick: (Long) -> Unit, onDismiss: () -> Unit) {
-    val first = remember { FocusRequester() }
-    BrandDialog("Choose a version", onDismiss) {
-        versions.forEachIndexed { index, version ->
-            BrandRow(
-                onClick = { onPick(version.id) },
-                selected = version.id == selected,
-                modifier = if (index == 0) Modifier.focusRequester(first) else Modifier,
-            ) {
-                Column {
-                    Label(versionLabel(version))
-                    Label(versionDetail(version), style = MaterialTheme.typography.labelSmall)
-                }
-            }
-        }
-    }
-    LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
-}
-
 /** Mark watched beside Play: a tick in a circle, green once watched. */
 @Composable
 internal fun WatchedButton(played: Boolean, onClick: () -> Unit) {
@@ -708,7 +529,7 @@ fun versionLabel(v: Version): String =
     v.label?.takeIf { it.isNotBlank() }
         ?: listOfNotNull(v.resolution, v.videoCodec?.uppercase(), v.hdrType?.uppercase()).joinToString(" ").ifEmpty { v.fileName }
 
-private fun versionDetail(v: Version): String = listOfNotNull(
+internal fun versionDetail(v: Version): String = listOfNotNull(
     v.container?.uppercase(),
     v.videoProfile,
     v.bitDepth?.let { "$it-bit" },

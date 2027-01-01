@@ -57,10 +57,16 @@ class PreferencesStore(private val context: Context, private val settings: Setti
         return memory.lookup(itemId, showId)
     }
 
+    /** Counts the choices, as two in a row can be equal: one track after another just like it. */
+    @Volatile
+    var choicesMade = 0
+        private set
+
     @Synchronized
     fun rememberSubtitle(itemId: Long, showId: Long?, choice: StickyChoice) {
         ensureScope()
         memory.remember(itemId, showId, choice)
+        choicesMade++
         saveMemory()
     }
 

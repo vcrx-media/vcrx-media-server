@@ -118,6 +118,9 @@ type ItemDetail struct {
 	ThemeMusic *ThemeMusic `json:"theme_music"`
 	// Loan is set while the movie is out on loan (milestone 10), else null.
 	Loan *LoanInfo `json:"loan"`
+	// Watchlisted and UserRating (out of ten) are the caller's own.
+	Watchlisted bool   `json:"watchlisted"`
+	UserRating  *int64 `json:"user_rating"`
 }
 
 // LoanInfo is a lent movie as its detail page shows it: nobody but the

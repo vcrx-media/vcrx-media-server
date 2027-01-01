@@ -188,6 +188,10 @@ data class Item(
     val trailer: Trailer? = null,
     /** A show's theme.mp3. */
     @SerialName("theme_music") val themeMusic: ThemeMusic? = null,
+    /** On this person's watchlist. */
+    val watchlisted: Boolean = false,
+    /** This person's own rating, out of ten. */
+    @SerialName("user_rating") val userRating: Int? = null,
 )
 
 /** One actor. [personId] is TMDb's id, set when enrichment named them; [hasPhoto] means the server has a headshot. */
