@@ -1,5 +1,6 @@
 package io.github.pete_builds.vcrx.tv.ui.details
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
@@ -9,9 +10,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -26,13 +25,13 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.State
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
@@ -43,6 +42,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.MaterialTheme
@@ -51,12 +51,12 @@ import io.github.pete_builds.vcrx.net.Item
 import io.github.pete_builds.vcrx.tv.ui.LocalAppActions
 import io.github.pete_builds.vcrx.tv.ui.components.Artwork
 import io.github.pete_builds.vcrx.tv.ui.components.BrandChip
-import io.github.pete_builds.vcrx.tv.ui.components.BrandIconButton
 import io.github.pete_builds.vcrx.tv.ui.components.FrameCard
+import io.github.pete_builds.vcrx.tv.ui.components.ItemCard
 import io.github.pete_builds.vcrx.tv.ui.components.Label
 import io.github.pete_builds.vcrx.tv.ui.components.LoadState
 import io.github.pete_builds.vcrx.tv.ui.components.LoadingView
-import io.github.pete_builds.vcrx.tv.ui.components.episodeCode
+import io.github.pete_builds.vcrx.tv.ui.components.SectionTitle
 import io.github.pete_builds.vcrx.tv.ui.theme.Accent
 import io.github.pete_builds.vcrx.tv.ui.theme.Gray
 import io.github.pete_builds.vcrx.tv.ui.theme.White
@@ -66,12 +66,20 @@ import kotlinx.coroutines.launch
 /** The kinds that get the show layout below rather than a movie's. */
 internal val SHOW_KINDS = setOf("show", "season", "episode")
 
+/** The show a season or an episode is of; null for anything else. */
+internal fun showIdOf(item: Item): Long? = when (item.kind) {
+    "season" -> item.showId ?: item.parentId
+    "episode" -> item.showId
+    else -> null
+}
+
 /**
- * A show, season or episode, laid out as Plex does on Google TV (Pete's Spin
- * City screen, 2026-11-03): the seasons as pills along the top; the show's name,
- * then the focused episode's title, facts, plot and director; a sideways strip
- * of the season's episodes as wide stills; the episode's buttons under it; then
- * Cast & Crew and the Related row. Moving along the strip changes what the header says.
+ * A season or episode, laid out as Plex does on Google TV (Pete's screens, 2026-11-03
+ * and 2027-01-01): the show and its seasons as tabs along the top; the show's name,
+ * then the focused episode's title, facts, plot and director; a sideways strip with
+ * the season itself and its episodes as wide stills; the buttons of the one in focus
+ * under it; then Cast & Crew and the Related row. Moving along the strip changes what
+ * the header says and what the buttons are for. The show's own page is [TitleDetails].
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -82,34 +90,40 @@ internal fun ShowDetails(item: Item, vm: DetailsViewModel, rowScroll: BringIntoV
     val stripReveal = remember { BringIntoViewRequester() }
     val stripFocus = remember { FocusRequester() }
     val episodes = (vm.episodes as? LoadState.Ready)?.value.orEmpty()
-    val focusedId = vm.focusedId?.takeIf { id -> episodes.any { it.id == id } } ?: startEpisode(item, episodes)?.id
+    val season = vm.season
+    val focusedId = vm.focusedId?.takeIf { id -> id == season?.id || episodes.any { it.id == id } } ?: startEpisode(item, episodes)?.id
     // The header follows focus along the strip; the full details (date, director,
     // guest cast) come a moment later, once focus has settled on one episode.
     LaunchedEffect(focusedId) {
         if (focusedId == null) return@LaunchedEffect
         delay(DETAIL_SETTLE_MS)
-        vm.loadEpisodeDetail(focusedId)
+        vm.loadDetails(focusedId)
     }
-    val summary = episodes.firstOrNull { it.id == focusedId }
-    val episode = focusedId?.let { vm.episodeDetails[it] } ?: summary
+    val target = (episodes.firstOrNull { it.id == focusedId } ?: season)?.let(vm::full)
+    val episode = target?.takeIf { it.kind == "episode" }
+    val pages = remember { PanelPages() }
+    val onButtons = remember { mutableStateOf(false) }
+    BackHandler(enabled = vm.cameFromShow) { vm.openShow() }
     val showTitle = if (item.kind == "show") item.title else item.showTitle ?: item.title
     val keepRowScroll: @Composable (@Composable () -> Unit) -> Unit = { content ->
         CompositionLocalProvider(LocalBringIntoViewSpec provides rowScroll, content = content)
     }
     val scrolled by remember { derivedStateOf { list.firstVisibleItemIndex > 2 } }
-    val technical = remember(episode?.id) { TechnicalPanel() }
-    val technicalButton = remember { FocusRequester() }
-    CloseTechnicalOnBack(technical, technicalButton)
 
     Box(Modifier.fillMaxSize()) {
         Backdrop(item, dimmed = scrolled)
         LazyColumn(
             state = list,
-            contentPadding = PaddingValues(top = 24.dp, bottom = 96.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp),
+            contentPadding = PaddingValues(top = 20.dp, bottom = 96.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            if (vm.seasons.size > 1) item(key = "seasons") { keepRowScroll { SeasonPills(vm) } }
-            item(key = "header") { EpisodeHeader(showTitle, episode, item) }
+            item(key = "seasons") {
+                Box(Modifier.fillMaxWidth().padding(horizontal = PAGE_EDGE)) {
+                    Clock(Modifier.align(Alignment.CenterEnd))
+                    Tabs(vm, keepRowScroll)
+                }
+            }
+            item(key = "header") { EpisodeHeader(showTitle, episode, target ?: item) }
             item(key = "strip") {
                 // Back up to the strip from below: the whole top of the page again, header included.
                 Box(
@@ -121,9 +135,16 @@ internal fun ShowDetails(item: Item, vm: DetailsViewModel, rowScroll: BringIntoV
                             }
                         }
                     },
-                ) { keepRowScroll { EpisodeStrip(vm, episodes, focusedId) } }
+                ) { keepRowScroll { EpisodeStrip(vm, season, item, episodes, focusedId, onButtons) } }
             }
-            if (episode != null) item(key = "actions") { EpisodeActions(episode, vm) }
+            if (target != null) item(key = "actions") {
+                val primary = remember { FocusRequester() }
+                Column(Modifier.padding(horizontal = PAGE_EDGE).onFocusChanged { onButtons.value = it.hasFocus }, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TitleButtons(target, vm, primary, pages::open)
+                    // In the panel while that is open.
+                    (vm.actionError ?: vm.mine(target).problem.takeIf { pages.page == null })?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+                }
+            }
             if (item.extras.isNotEmpty()) item(key = "extras") { keepRowScroll { ExtrasRow(item, PAGE_EDGE) } }
             // The focused episode's cast (its guests, then the show's) once known, else the show's.
             val people = episode?.takeIf { it.cast.isNotEmpty() || it.crew.isNotEmpty() } ?: item
@@ -140,12 +161,9 @@ internal fun ShowDetails(item: Item, vm: DetailsViewModel, rowScroll: BringIntoV
                     })
                 }
             }
-            val facts = episode?.let { webFacts(it) }.orEmpty()
-            if (facts.isNotEmpty()) item(key = TECHNICAL) {
-                TechnicalDetails(facts, technical, technicalButton)
-            }
         }
     }
+    if (target != null) TitlePanel(pages, target, vm, fromContinue = false)
 }
 
 /** How long focus rests on an episode before its full details are fetched. */
@@ -176,20 +194,52 @@ internal fun airDate(ymd: String?): String? = try {
     null
 }
 
+/** The show and its seasons as tabs in a dark track, the one that is on lit, as Plex's. */
 @Composable
-private fun SeasonPills(vm: DetailsViewModel) {
-    // A dark track with the seasons in it, the chosen one lit, as Plex's.
-    Box(Modifier.padding(horizontal = PAGE_EDGE)) {
+internal fun Tabs(vm: DetailsViewModel, rowScroll: @Composable (@Composable () -> Unit) -> Unit) {
+    if (vm.seasons.isEmpty()) return
+    val at = if (vm.onShow) 0 else vm.seasons.indexOfFirst { it.id == vm.seasonId } + 1
+    val row = rememberLazyListState(initialFirstVisibleItemIndex = (at - 1).coerceAtLeast(0))
+    val lit = remember { FocusRequester() }
+    rowScroll {
         LazyRow(
-            Modifier.clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.35f)).focusRestorer(),
+            // The clock has the line's right end.
+            Modifier.padding(end = 120.dp).clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.35f)).focusRestorer(lit),
+            state = row,
             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
+            fun tab(on: Boolean) = if (on) Modifier.focusRequester(lit) else Modifier
+            item(key = "show") { BrandChip("Show", selected = at == 0, onClick = { if (!vm.onShow) vm.openShow(byTab = true) }, modifier = tab(at == 0)) }
+            itemsIndexed(vm.seasons, key = { _, s -> s.id }) { i, season ->
+                BrandChip(season.title, selected = at == i + 1, onClick = { vm.openSeason(season.id, byTab = true) }, modifier = tab(at == i + 1))
+            }
+        }
+    }
+    // The show's page and a season's are two layouts: the tab pressed has focus on the new one too.
+    LaunchedEffect(Unit) {
+        if (vm.tabTakesFocus) {
+            delay(50)
+            runCatching { lit.requestFocus() }
+            vm.tabTakesFocus = false
+        }
+    }
+}
+
+/** The seasons as posters, on the show's page. */
+@Composable
+internal fun SeasonPosters(vm: DetailsViewModel) {
+    val n = vm.seasons.size
+    if (n == 0) return
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        SectionTitle(if (n == 1) "1 Season" else "$n Seasons", modifier = Modifier.padding(start = PAGE_EDGE))
+        LazyRow(
+            Modifier.focusRestorer(),
+            contentPadding = PaddingValues(horizontal = PAGE_EDGE, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
             itemsIndexed(vm.seasons, key = { _, s -> s.id }) { _, season ->
-                BrandChip(season.title, selected = season.id == vm.seasonId, onClick = {
-                    vm.focusedId = null
-                    vm.selectSeason(season.id)
-                })
+                ItemCard(season, onClick = { vm.openSeason(season.id, byTab = false) })
             }
         }
     }
@@ -201,36 +251,38 @@ private fun SeasonPills(vm: DetailsViewModel) {
 private fun EpisodeHeader(showTitle: String, episode: Item?, page: Item) {
     Column(
         Modifier.padding(horizontal = PAGE_EDGE).height(HEADER_HEIGHT).widthIn(max = HEADER_TEXT_WIDTH),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Text(showTitle, style = MaterialTheme.typography.displaySmall, color = White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(showTitle, style = MaterialTheme.typography.headlineMedium, color = White, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (episode == null) {
-            HeroChipRow(heroChips(page))
+            if (page.kind == "season") Text(page.title, style = MaterialTheme.typography.titleLarge, color = White, maxLines = 1)
+            HeroChipRow(heroChips(page), MaterialTheme.typography.labelMedium)
             page.overview?.takeIf { it.isNotBlank() }?.let {
-                Text(it, style = MaterialTheme.typography.bodyLarge, maxLines = 4, overflow = TextOverflow.Ellipsis)
+                Text(it, style = MaterialTheme.typography.bodyMedium, maxLines = 4, overflow = TextOverflow.Ellipsis)
             }
             return@Column
         }
         Text(episode.title, style = MaterialTheme.typography.titleLarge, color = White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        HeroChipRow(episodeChips(episode))
+        HeroChipRow(episodeChips(episode), MaterialTheme.typography.labelMedium)
         episode.overview?.takeIf { it.isNotBlank() }?.let {
-            Text(it, style = MaterialTheme.typography.bodyLarge, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            Text(it, style = MaterialTheme.typography.bodyMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
         }
-        directedBy(episode)?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = Gray, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        directedBy(episode)?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = Faded, maxLines = 1, overflow = TextOverflow.Ellipsis) }
     }
 }
 
 /** Show name, episode title, facts, three lines of plot and the director, without the strip moving. */
-private val HEADER_HEIGHT = 232.dp
+private val HEADER_HEIGHT = 192.dp
 private val HEADER_TEXT_WIDTH = 560.dp
 
 /**
- * The season's episodes as wide stills in a row: the number in a corner, a bar
- * for how far in, a tick once watched. Focus picks the episode the header
- * shows; select plays it (the player asks or resumes, per Settings).
+ * The season, then its episodes as wide stills in a row: the number in a corner, a bar
+ * for how far in, a tick once watched. Focus picks what the header and the buttons are
+ * about; select plays it (the player asks or resumes, per Settings), and on the season
+ * the episode that is next. While focus is [onButtons], the cards they are not for go dark.
  */
 @Composable
-private fun EpisodeStrip(vm: DetailsViewModel, episodes: List<Item>, focusedId: Long?) {
+private fun EpisodeStrip(vm: DetailsViewModel, season: Item?, page: Item, episodes: List<Item>, focusedId: Long?, onButtons: State<Boolean>) {
     val actions = LocalAppActions.current
     when (val state = vm.episodes) {
         null -> return
@@ -243,14 +295,16 @@ private fun EpisodeStrip(vm: DetailsViewModel, episodes: List<Item>, focusedId: 
     }
     val strip = rememberLazyListState()
     val start = remember { FocusRequester() }
-    val startIndex = episodes.indexOfFirst { it.id == focusedId }.coerceAtLeast(0)
+    val lead = if (season == null) 0 else 1
+    val startIndex = if (focusedId == season?.id) 0 else episodes.indexOfFirst { it.id == focusedId }.coerceAtLeast(0) + lead
     // Opening the page, or another season: the strip starts on its episode. Focus
     // goes there only when the page opens; picking a season leaves it on the pill.
-    LaunchedEffect(vm.seasonId, episodes.size) {
-        strip.scrollToItem(startIndex)
-        if (!vm.stripTookFocus) {
+    LaunchedEffect(vm.seasonId, episodes.size, vm.stripAsked) {
+        // With the first episode the season's card beside it is in view too.
+        strip.scrollToItem(if (startIndex == lead) 0 else startIndex)
+        if (vm.stripAnswered != vm.stripAsked) {
             delay(50)
-            if (runCatching { start.requestFocus() }.isSuccess) vm.stripTookFocus = true
+            if (runCatching { start.requestFocus() }.isSuccess) vm.stripAnswered = vm.stripAsked
         }
     }
     LazyRow(
@@ -259,32 +313,34 @@ private fun EpisodeStrip(vm: DetailsViewModel, episodes: List<Item>, focusedId: 
         contentPadding = PaddingValues(horizontal = PAGE_EDGE, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
+        if (season != null) item(key = season.id) {
+            FrameCard(
+                onClick = { vm.nextOf(season)?.let { actions.play(it.id, playTitle(it), null) } },
+                modifier = Modifier.width(EPISODE_WIDTH).then(darkUnlessChosen(season.id, vm, onButtons))
+                    .then(if (startIndex == 0) Modifier.focusRequester(start) else Modifier)
+                    .onFocusChanged { if (it.isFocused) vm.focusedId = season.id },
+            ) {
+                Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f)) {
+                    val art = vm.show ?: page
+                    Artwork(art.id, "backdrop", art.hasBackdrop, page.showTitle ?: page.title, 480)
+                    Corner(season.title, Modifier.align(Alignment.TopEnd))
+                }
+            }
+        }
         itemsIndexed(episodes, key = { _, e -> e.id }) { index, ep ->
             FrameCard(
                 onClick = { actions.play(ep.id, playTitle(ep), null) },
-                modifier = Modifier.width(EPISODE_WIDTH)
-                    .then(if (index == startIndex) Modifier.focusRequester(start) else Modifier)
+                modifier = Modifier.width(EPISODE_WIDTH).then(darkUnlessChosen(ep.id, vm, onButtons))
+                    .then(if (index + lead == startIndex) Modifier.focusRequester(start) else Modifier)
                     .onFocusChanged { if (it.isFocused) vm.focusedId = ep.id },
             ) {
                 Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f)) {
                     Artwork(ep.id, if (ep.hasThumb) "thumb" else "backdrop", ep.hasThumb || ep.hasBackdrop, ep.title, 480)
                     ep.episodeNumber?.let { n ->
-                        Label(
-                            "E$n",
-                            Modifier.align(Alignment.TopEnd).padding(6.dp)
-                                .background(Color.Black.copy(alpha = 0.7f), RoundedCornerShape(6.dp)).padding(horizontal = 6.dp, vertical = 2.dp),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = White,
-                        )
+                        Corner("E$n", Modifier.align(Alignment.TopEnd))
                     }
                     if (ep.watch?.played == true) {
-                        Label(
-                            "✓",
-                            Modifier.align(Alignment.TopStart).padding(6.dp)
-                                .background(Color.Black.copy(alpha = 0.7f), RoundedCornerShape(6.dp)).padding(horizontal = 6.dp, vertical = 2.dp),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = Accent,
-                        )
+                        Corner("✓", Modifier.align(Alignment.TopStart), color = Accent)
                     }
                     episodeProgress(ep)?.let { fraction ->
                         Box(
@@ -300,6 +356,21 @@ private fun EpisodeStrip(vm: DetailsViewModel, episodes: List<Item>, focusedId: 
     }
 }
 
+/** Kept, and read only as it draws, so neither playback nor moving to the buttons composes every card again. */
+@Composable
+private fun darkUnlessChosen(id: Long, vm: DetailsViewModel, onButtons: State<Boolean>): Modifier = remember(id, vm, onButtons) {
+    Modifier.graphicsLayer { alpha = if (onButtons.value && vm.focusedId != null && vm.focusedId != id) 0.4f else 1f }
+}
+
+/** A word in a still's corner. */
+@Composable
+private fun Corner(text: String, modifier: Modifier, color: Color = White) = Label(
+    text,
+    modifier.padding(6.dp).background(Color.Black.copy(alpha = 0.7f), RoundedCornerShape(6.dp)).padding(horizontal = 6.dp, vertical = 2.dp),
+    style = MaterialTheme.typography.labelMedium,
+    color = color,
+)
+
 /** A quarter of the screen and a bit: three and a half stills across, as Plex. */
 private val EPISODE_WIDTH = 256.dp
 
@@ -310,23 +381,4 @@ internal fun episodeProgress(ep: Item): Float? {
     val total = w.durationMs ?: ep.runtimeMs ?: return null
     if (total <= 0) return null
     return (w.positionMs.toFloat() / total).coerceIn(0.02f, 1f)
-}
-
-/** Under the strip, for the focused episode: Play (or Resume), Mark watched, Remove from Continue Watching. */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun EpisodeActions(episode: Item, vm: DetailsViewModel) {
-    val primary = remember { FocusRequester() }
-    FlowRow(
-        Modifier.padding(horizontal = PAGE_EDGE).focusRestorer(primary).focusGroup(),
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        PlayButtons(episode, vm, primary)
-        WatchedButton(episode.watch?.played == true) { vm.toggleWatched(episode) }
-        if (resumeBar(episode) != null || episodeProgress(episode) != null) {
-            BrandIconButton(Icons.Filled.Close, contentDescription = "Remove from Continue Watching", onClick = { vm.forgetProgress(episode) })
-        }
-        vm.actionError?.let { Text(it, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.align(Alignment.CenterVertically)) }
-    }
 }

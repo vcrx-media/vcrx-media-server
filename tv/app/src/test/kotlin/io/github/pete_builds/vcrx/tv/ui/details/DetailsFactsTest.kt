@@ -195,15 +195,4 @@ class DetailsFactsTest {
         assertNull(releaseDate("2001"))
         assertNull(releaseDate("not a date"))
     }
-
-    @Test
-    fun backClosesTheDetailsOnlyWhileFocusIsInThem() {
-        val panel = TechnicalPanel()
-        panel.hasFocus = true
-        assertEquals("on the button, closed: Back leaves the page", false, panel.catchesBack)
-        panel.open = true
-        assertEquals(true, panel.catchesBack)
-        panel.hasFocus = false
-        assertEquals("focus up at Play: Back leaves the page", false, panel.catchesBack)
-    }
 }

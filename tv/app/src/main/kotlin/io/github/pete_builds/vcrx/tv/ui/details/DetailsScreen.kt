@@ -1,9 +1,6 @@
 package io.github.pete_builds.vcrx.tv.ui.details
 
 import android.os.SystemClock
-import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -29,11 +26,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -41,10 +35,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -68,7 +59,6 @@ import androidx.tv.material3.Text
 import coil3.compose.AsyncImage
 import io.github.pete_builds.vcrx.tv.AppGraph
 import io.github.pete_builds.vcrx.tv.graph
-import io.github.pete_builds.vcrx.details.Fact
 import io.github.pete_builds.vcrx.net.ApiException
 import io.github.pete_builds.vcrx.net.keeping
 import io.github.pete_builds.vcrx.net.relatedItems
@@ -76,10 +66,6 @@ import io.github.pete_builds.vcrx.net.Item
 import io.github.pete_builds.vcrx.net.Version
 import io.github.pete_builds.vcrx.picks.itemWithPick
 import io.github.pete_builds.vcrx.tv.settings.ResumeMode
-import io.github.pete_builds.vcrx.tv.ui.LocalAppActions
-import io.github.pete_builds.vcrx.tv.ui.components.BrandButton
-import io.github.pete_builds.vcrx.tv.ui.components.BrandIconButton
-import io.github.pete_builds.vcrx.tv.ui.components.FrameCard
 import io.github.pete_builds.vcrx.tv.ui.components.Label
 import io.github.pete_builds.vcrx.tv.ui.components.LoadState
 import io.github.pete_builds.vcrx.tv.ui.components.LoadStateContent
@@ -107,11 +93,34 @@ class DetailsViewModel(private val graph: AppGraph, private val itemId: Long, pr
     /** On a show, season or episode page: the episode the strip has focus on, whose facts the header shows. */
     var focusedId by mutableStateOf<Long?>(null)
 
-    /** Whether the strip has had its first focus: only opening the page moves focus there, not picking a season. */
-    var stripTookFocus = false
+    /** Counts the times focus was sent to the strip: on opening a page, not on picking a season's tab. */
+    var stripAsked by mutableStateOf(1)
+        private set
+    var stripAnswered = 0
 
-    /** Each episode's full details, fetched once it has had focus, for its date, directors and cast. */
-    val episodeDetails = mutableStateMapOf<Long, Item>()
+    /** Full details by id, of the show, the season and the episodes the page is about: each fetched once wanted. */
+    private val details = mutableStateMapOf<Long, Item>()
+
+    /** All that is known of [item], with its newest watched state. */
+    fun full(item: Item): Item = details[item.id]?.copy(watch = item.watch) ?: item
+
+    /** The show the page is about, once known. */
+    val show: Item? get() = (state as? LoadState.Ready)?.value?.let { page -> if (page.kind == "show") page else showIdOf(page)?.let { details[it] } }
+
+    /** The season whose episodes are in the strip. */
+    val season: Item? get() = seasons.firstOrNull { it.id == seasonId }
+
+    /** The show's own page is on, rather than one of its seasons. */
+    var onShow by mutableStateOf(false)
+        private set
+    private var placed = false
+
+    /** The season was opened from the show's page here, so Back returns to that. */
+    var cameFromShow by mutableStateOf(false)
+        private set
+
+    /** A tab was pressed, and its page has to put focus back on it. */
+    var tabTakesFocus = false
 
     /** The Related row, fetched after the page; empty is no row. */
     private val relatedState = RelatedState { graph.api.relatedItems(it) }
@@ -120,20 +129,72 @@ class DetailsViewModel(private val graph: AppGraph, private val itemId: Long, pr
     /** The related title opened from this page, whose card takes focus on the way back. */
     var openedRelated: Long? = null
 
-    var versionId by mutableStateOf<Long?>(null)
     var actionError by mutableStateOf<String?>(null)
         private set
     private var loadedAt = 0L
 
-    /** What the movie page's own buttons show and change. */
-    val movie = MovieState(
-        graph, viewModelScope, itemId,
-        update = { change -> (state as? LoadState.Ready)?.let { state = LoadState.Ready(change(it.value)) } },
-        reload = { load(quiet = true) },
-    )
+    private val states = HashMap<Long, TitleState>()
+
+    /** What the buttons of [item] show and change. */
+    fun mine(item: Item): TitleState = states.getOrPut(item.id) {
+        TitleState(graph, viewModelScope, item.id, showIdOf(item), update = ::change, reload = { load(quiet = true) })
+    }
+
+    private fun change(id: Long, change: (Item) -> Item) {
+        (state as? LoadState.Ready)?.value?.takeIf { it.id == id }?.let { state = LoadState.Ready(change(it)) }
+        details[id]?.let { details[id] = change(it) }
+    }
+
+    /** Whether [item], or the show it is of, is on the watchlist. */
+    fun watchlisted(item: Item): Boolean = (if (showIdOf(item) == null) item else show)?.watchlisted == true
 
     /** The file Play plays: the one picked, else the best. */
-    fun version(item: Item): Version? = item.versions.firstOrNull { it.id == versionId } ?: item.versions.firstOrNull()
+    fun version(item: Item): Version? = item.versions.firstOrNull { it.id == mine(item).versionId } ?: item.versions.firstOrNull()
+
+    /** The episode Watch plays on a show or season; null when the whole of a show has been watched. */
+    fun nextOf(item: Item): Item? = if (item.kind == "show") {
+        item.nextEpisode
+    } else {
+        (episodes as? LoadState.Ready)?.value?.let { all -> all.firstOrNull { it.watch?.played != true } ?: all.firstOrNull() }
+    }
+
+    /** What Play All plays: the season, or all of the show's but its specials. */
+    fun seasonsOf(item: Item): List<Long> =
+        if (item.kind == "season") listOf(item.id) else seasons.filter { it.seasonNumber != 0 }.ifEmpty { seasons }.map { it.id }
+
+    /** The show's own page. [byTab]: its tab was pressed, and keeps focus. */
+    fun openShow(byTab: Boolean = false) {
+        actionError = null
+        viewModelScope.launch {
+            if (show == null) (state as? LoadState.Ready)?.value?.let(::showIdOf)?.let { fetchDetails(it) }
+            if (show == null) {
+                actionError = "Could not open the show."
+                return@launch
+            }
+            tabTakesFocus = byTab
+            cameFromShow = false
+            onShow = true
+        }
+    }
+
+    /** A season's tab, or its poster on the show's page, which moves focus to the episodes. */
+    fun openSeason(id: Long, byTab: Boolean) {
+        if (onShow) {
+            tabTakesFocus = byTab
+            cameFromShow = !byTab
+        }
+        // On its tab, focus stays there.
+        if (byTab) stripAnswered = stripAsked else stripAsked++
+        if (id != seasonId || onShow) focusedId = null
+        onShow = false
+        selectSeason(id)
+    }
+
+    /** From an episode to the season's own card, first in the strip. */
+    fun goToSeason() {
+        focusedId = seasonId
+        stripAsked++
+    }
 
     init {
         load()
@@ -141,7 +202,7 @@ class DetailsViewModel(private val graph: AppGraph, private val itemId: Long, pr
 
     fun load(quiet: Boolean = false) {
         if (!quiet) state = LoadState.Loading
-        movie.recall()
+        states.values.forEach { it.recall() }
         viewModelScope.launch {
             try {
                 val item = graph.api.itemWithPick(itemId, episodeId)
@@ -164,10 +225,15 @@ class DetailsViewModel(private val graph: AppGraph, private val itemId: Long, pr
                         (seasonId ?: item.parentId)?.let { loadEpisodes(it, quiet) }
                     }
                 }
-                // Back from playing or after Mark watched: the focused episode's progress changed.
-                if (quiet) focusedId?.let { id -> runCatching { episodeDetails[id] = graph.api.item(id) } }
+                // Back from playing or after Mark watched: what the page shows in full may have changed.
+                if (quiet) setOfNotNull(focusedId, seasonId, showIdOf(item)).filter { it in details }.forEach { fetchDetails(it) }
+                if (!placed) {
+                    placed = true
+                    onShow = item.kind == "show" && episodeId == null
+                }
                 state = LoadState.Ready(item)
                 loadedAt = SystemClock.elapsedRealtime()
+                showIdOf(item)?.let(::loadDetails)
                 viewModelScope.launch { relatedState.load(item) }
             } catch (e: ApiException) {
                 if (!quiet || state !is LoadState.Ready) state = LoadState.Failed(e)
@@ -179,13 +245,20 @@ class DetailsViewModel(private val graph: AppGraph, private val itemId: Long, pr
         if (state is LoadState.Ready && SystemClock.elapsedRealtime() - loadedAt > 3_000) load(quiet = true)
     }
 
-    /** Fetches an episode's full details the first time it has focus. */
-    fun loadEpisodeDetail(id: Long) {
-        if (id in episodeDetails) return
-        viewModelScope.launch { runCatching { graph.api.item(id) }.onSuccess { episodeDetails[id] = it } }
+    /** Fetches the full details of an episode, season or show the first time they are wanted. */
+    fun loadDetails(id: Long) {
+        if (id !in details) viewModelScope.launch { fetchDetails(id) }
     }
 
-    fun selectSeason(id: Long) {
+    private suspend fun fetchDetails(id: Long) {
+        try {
+            details[id] = graph.api.item(id)
+        } catch (_: ApiException) {
+            // The page goes on with the short ones.
+        }
+    }
+
+    private fun selectSeason(id: Long) {
         if (id == seasonId) return
         viewModelScope.launch { loadEpisodes(id, quiet = false) }
     }
@@ -251,42 +324,15 @@ fun DetailsScreen(itemId: Long, fromContinue: Boolean = false, episodeId: Long? 
         val density = LocalDensity.current
         val reveal = remember(density) { revealWithMargin(with(density) { REVEAL_MARGIN.toPx() }) }
         CompositionLocalProvider(LocalBringIntoViewSpec provides reveal) {
-            // Shows, seasons and episodes get Plex's layout: season pills, the
-            // focused episode's facts, and a sideways strip of episodes.
-            if (item.kind in SHOW_KINDS) ShowDetails(item, vm, rowScroll) else MovieDetails(item, vm, rowScroll, fromContinue)
+            // As Plex: a show has a page of its own, and each season one with the
+            // focused episode's facts and a sideways strip of episodes.
+            val show = vm.show
+            when {
+                item.kind !in SHOW_KINDS -> TitleDetails(item, vm, rowScroll, fromContinue)
+                vm.onShow && show != null -> TitleDetails(show, vm, rowScroll, fromContinue = false)
+                else -> ShowDetails(item, vm, rowScroll)
+            }
         }
-    }
-}
-
-@Composable
-internal fun PlayButtons(item: Item, vm: DetailsViewModel, primaryFocus: FocusRequester) {
-    val actions = LocalAppActions.current
-    val watch = item.watch
-    val resumeMs = watch?.positionMs?.takeIf { it > 0 && !watch.played }
-    if (resumeMs != null && vm.resumeMode == ResumeMode.StartOver) {
-        // Settings say start over: that is the first button, and resuming is one step right.
-        BrandButton(
-            "Play from the start",
-            onClick = { actions.play(item.id, playTitle(item), vm.versionId, fromStart = true) },
-            primary = true,
-            modifier = Modifier.focusRequester(primaryFocus),
-        )
-        BrandButton("Resume from ${formatTime(resumeMs)}", onClick = { actions.play(item.id, playTitle(item), vm.versionId, resume = true) })
-    } else if (resumeMs != null) {
-        BrandButton(
-            "Resume from ${formatTime(resumeMs)}",
-            onClick = { actions.play(item.id, playTitle(item), vm.versionId, resume = true) },
-            primary = true,
-            modifier = Modifier.focusRequester(primaryFocus),
-        )
-        BrandButton("Play from the start", onClick = { actions.play(item.id, playTitle(item), vm.versionId, fromStart = true) })
-    } else {
-        BrandButton(
-            "Play",
-            onClick = { actions.play(item.id, playTitle(item), vm.versionId, fromStart = true) },
-            primary = true,
-            modifier = Modifier.focusRequester(primaryFocus),
-        )
     }
 }
 
@@ -307,95 +353,29 @@ internal fun HeroChipRow(chips: List<HeroChip>, style: TextStyle = MaterialTheme
     FlowRow(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         chips.forEach { c ->
             when (c.style) {
-                ChipStyle.Plain -> Label(c.text, Modifier.align(Alignment.CenterVertically), style = style, color = Gray)
+                ChipStyle.Plain -> Label(c.text, Modifier.align(Alignment.CenterVertically), style = style, color = Faded)
                 ChipStyle.Boxed -> Label(
                     c.text,
                     Modifier.align(Alignment.CenterVertically).border(1.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(4.dp))
                         .padding(horizontal = 8.dp, vertical = 2.dp),
                     style = MaterialTheme.typography.labelMedium,
-                    color = Gray,
+                    color = Faded,
                 )
                 ChipStyle.Score -> Row(Modifier.align(Alignment.CenterVertically), verticalAlignment = Alignment.CenterVertically) {
                     Text("★", style = style, color = ScoreStar)
                     Text(" ${c.text}", style = style, color = White)
-                    Text(" ${c.source.orEmpty()}", style = MaterialTheme.typography.labelSmall, color = Gray)
+                    Text(" ${c.source.orEmpty()}", style = MaterialTheme.typography.labelSmall, color = Faded)
                 }
             }
         }
     }
 }
+
+/** Small text over the wash, which takes the picture's colors: a fixed gray is lost on some of them. */
+internal val Faded = White.copy(alpha = 0.78f)
 
 /** The IMDb star's yellow, as on the web. */
 internal val ScoreStar = Color(0xFFF5C518)
-
-@Composable
-private fun FactRow(fact: Fact) {
-    Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-        Label(fact.label, Modifier.width(180.dp), style = MaterialTheme.typography.labelMedium, color = Gray)
-        Text(fact.value, style = MaterialTheme.typography.bodyMedium, color = White)
-    }
-}
-
-/** The technical details' place in the page's list. */
-internal const val TECHNICAL = "technical"
-
-/** Whether the technical details are open, and whether focus is in them or on their button. */
-internal class TechnicalPanel {
-    var open by mutableStateOf(false)
-    var hasFocus by mutableStateOf(false)
-
-    /** Back is theirs only while focus is in them: from further up the page, closing them would show nothing. */
-    val catchesBack: Boolean get() = open && hasFocus
-}
-
-/**
- * The credits, ratings and the file's own facts behind a small button at the
- * foot of the page, opening in place. Each fact takes focus, so the D-pad steps through a long list, and
- * opening puts focus on the first.
- */
-@Composable
-internal fun TechnicalDetails(facts: List<Fact>, panel: TechnicalPanel, button: FocusRequester) {
-    val first = remember { FocusRequester() }
-    var opening by remember { mutableStateOf(false) }
-    Column(
-        Modifier.padding(horizontal = PAGE_EDGE - 12.dp).onFocusChanged { panel.hasFocus = it.hasFocus },
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        BrandButton(
-            "Technical details",
-            onClick = {
-                panel.open = !panel.open
-                opening = panel.open
-            },
-            small = true,
-            modifier = Modifier.padding(start = 12.dp, bottom = 8.dp).focusRequester(button)
-                .semantics { stateDescription = if (panel.open) "Expanded" else "Collapsed" },
-        )
-        if (panel.open) {
-            facts.forEachIndexed { i, fact ->
-                FrameCard(onClick = {}, quiet = true, modifier = Modifier.fillMaxWidth().then(if (i == 0) Modifier.focusRequester(first) else Modifier)) {
-                    Box(Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) { FactRow(fact) }
-                }
-            }
-        }
-    }
-    LaunchedEffect(opening) {
-        if (opening) {
-            runCatching { first.requestFocus() }
-            opening = false
-        }
-    }
-}
-
-/** Back from inside open technical details closes them and lands on their button; from anywhere else it leaves the page. */
-@Composable
-internal fun CloseTechnicalOnBack(panel: TechnicalPanel, button: FocusRequester) {
-    BackHandler(enabled = panel.catchesBack) {
-        // Focus first: it must not be on a fact when the facts go.
-        runCatching { button.requestFocus() }
-        panel.open = false
-    }
-}
 
 /**
  * Cast & Crew as on Google TV: the cast in billing order, then the directors,
@@ -467,17 +447,6 @@ private fun CastPhoto(name: String, url: String?) {
 /** Up to two initials, from the first letters of the name's words. */
 internal fun castInitials(name: String): String =
     name.split(Regex("\\s+")).filter { it.isNotEmpty() }.take(2).joinToString("") { it.take(1) }.uppercase()
-
-/** Mark watched beside Play: a tick in a circle, green once watched. */
-@Composable
-internal fun WatchedButton(played: Boolean, onClick: () -> Unit) {
-    BrandIconButton(
-        Icons.Filled.Check,
-        contentDescription = if (played) "Mark unwatched" else "Mark watched",
-        onClick = onClick,
-        on = played,
-    )
-}
 
 /**
  * Behind the page, as on Google TV: a wash of the backdrop's own colours across

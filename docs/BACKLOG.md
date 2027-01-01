@@ -216,7 +216,11 @@ The rest of the scan's findings are tracked outside this repository until they a
 - **Manage:** refresh, Fix Match and delete from the TV. Fix Match is in the web app.
 - **The film's logo** in place of its title: the server would keep one more picture per title.
 - **Written reviews,** and the watchlist, ratings and lists in the web and phone apps.
-- **The same buttons on a show's page.**
+
+**A show's, season's and episode's pages.** Built on the TV the same way, with the season in the episode strip, Play All and Shuffle. What is missing on a movie's page is missing here too, and:
+
+- **Language options for one show:** Plex can keep a sound language for a show. VCRX keeps the subtitles chosen on one of its episodes, and has one sound language for everything.
+- **Playlists.** A list holds movies and shows, not episodes.
 
 Left out on purpose: More Ways to Watch (other streaming services) and the friends' activity line, which are Plex's own online service.
 

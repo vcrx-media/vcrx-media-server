@@ -19,6 +19,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.runtime.Composable
@@ -59,15 +60,16 @@ import io.github.pete_builds.vcrx.tv.ui.components.AppIcons
 import io.github.pete_builds.vcrx.tv.ui.components.BrandDialog
 import io.github.pete_builds.vcrx.tv.ui.components.Label
 import io.github.pete_builds.vcrx.tv.ui.components.TvTextField
+import io.github.pete_builds.vcrx.tv.ui.music.MusicIcons
 import io.github.pete_builds.vcrx.tv.ui.theme.Gray
 import io.github.pete_builds.vcrx.tv.ui.theme.Shapes
 import io.github.pete_builds.vcrx.tv.ui.theme.Surfaces
 import io.github.pete_builds.vcrx.tv.ui.theme.White
 
-/** What the panel at a movie page's right shows. */
+/** What the panel at a page's right shows. */
 enum class PanelPage(val title: String) {
     More("More Actions"), Audio("Audio"), Subtitles("Subtitles"), FindSubtitles("Find Subtitles"), Quality("Quality"), Version("Version"),
-    Lists("Choose a List"), NewList("New List"), DeleteList("Delete a List"), Rate("Rate"), FileInfo("File Info"),
+    Lists("Choose a List"), NewList("New List"), DeleteList("Delete a List"), Rate("Rate"), FileInfo("File Info"), Watched("Watched"),
 }
 
 /** The pages open, each over the one it was opened from. None: the panel is closed. */
@@ -121,9 +123,9 @@ private class PanelRow(
  * it. Back goes to the page before, and from the first one closes it.
  */
 @Composable
-internal fun MoviePanel(pages: PanelPages, item: Item, vm: DetailsViewModel, fromContinue: Boolean) {
+internal fun TitlePanel(pages: PanelPages, item: Item, vm: DetailsViewModel, fromContinue: Boolean) {
     val page = pages.page ?: return
-    val mine = vm.movie
+    val mine = vm.mine(item)
     val version = vm.version(item)
     BrandDialog(page.title, onDismiss = { mine.problem = null; pages.back() }, atSide = true) {
         key(page) {
@@ -139,17 +141,17 @@ internal fun MoviePanel(pages: PanelPages, item: Item, vm: DetailsViewModel, fro
                 })
                 PanelPage.Version -> Rows(pages, item.versions.map { v ->
                     PanelRow(versionLabel(v), detail = versionDetail(v), chosen = v == version) {
-                        if (v != version) mine.otherVersion()
-                        vm.versionId = v.id
+                        if (v != version) mine.playVersion(v.id)
                         pages.back()
                     }
                 })
-                PanelPage.Lists -> Lists(pages, item, mine)
+                PanelPage.Lists -> Lists(pages, vm.watchlisted(item), mine)
                 PanelPage.NewList -> NewList(pages, mine)
                 PanelPage.DeleteList -> Rows(pages, mine.lists.orEmpty().map { list ->
                     PanelRow("Delete ${list.name}", Icons.Filled.Delete, detail = titles(list.itemCount)) { mine.dropList(list) }
                 }, empty = "You have no lists.")
                 PanelPage.Rate -> Rate(pages, item, mine)
+                PanelPage.Watched -> Rows(pages, watchedRows(pages, item, vm))
                 PanelPage.FileInfo -> Rows(pages, webFacts(item).map { PanelRow(it.value, detail = it.label) }, factual = true)
             }
         }
@@ -161,7 +163,7 @@ internal fun MoviePanel(pages: PanelPages, item: Item, vm: DetailsViewModel, fro
 private fun moreRows(pages: PanelPages, item: Item, vm: DetailsViewModel, fromContinue: Boolean): List<PanelRow> {
     val context = LocalContext.current
     val actions = LocalAppActions.current
-    val mine = vm.movie
+    val mine = vm.mine(item)
     val version = vm.version(item)
     val trailer = trailerOf(context, item)
     val played = item.watch?.played == true
@@ -175,12 +177,32 @@ private fun moreRows(pages: PanelPages, item: Item, vm: DetailsViewModel, fromCo
             add(PanelRow("Quality", Icons.Filled.Build, Describe.quality(mine.shownQuality), opens = PanelPage.Quality))
             if (item.versions.size > 1) add(PanelRow("Version", AppIcons.Movie, versionLabel(version), opens = PanelPage.Version))
         }
-        add(PanelRow("Add to List", AppIcons.Bookmark, opens = PanelPage.Lists))
+        val ofShow = item.kind == "season" || item.kind == "episode"
+        add(PanelRow(if (ofShow) "Add Show to List" else "Add to List", AppIcons.Bookmark, opens = PanelPage.Lists))
+        if (ofShow) add(PanelRow("Go to Show", Icons.AutoMirrored.Filled.List) { pages.close(); vm.openShow() })
+        val season = vm.season
+        if (item.kind == "episode" && season != null) {
+            add(PanelRow("Go to ${season.title}", Icons.AutoMirrored.Filled.List) { pages.close(); vm.goToSeason() })
+        }
+        if (item.kind in CONTAINERS) {
+            val visit = pages.visit
+            fun play(shuffle: Boolean) = mine.playAll(vm.seasonsOf(item), shuffle) { episodes ->
+                // Not once the viewer has left the panel.
+                if (pages.visit == visit) {
+                    pages.close()
+                    actions.playInOrder(episodes, mine.quality)
+                }
+            }
+            add(PanelRow("Play All", Icons.Filled.PlayArrow) { play(shuffle = false) })
+            add(PanelRow(if (item.kind == "show") "Shuffle Show" else "Shuffle Season", MusicIcons.Shuffle) { play(shuffle = true) })
+            add(PanelRow("Quality", Icons.Filled.Build, Describe.quality(mine.shownQuality), opens = PanelPage.Quality))
+        }
         if (trailer != null) add(PanelRow("Watch Trailer", AppIcons.Movie) {
             mine.problem = playTrailer(context, actions, item, trailer)
             if (mine.problem == null) pages.close()
         })
-        add(PanelRow(if (played) "Mark as Unwatched" else "Mark as Watched", Icons.Filled.Check) { vm.toggleWatched(item); pages.close() })
+        val mark = if (played) "Mark as Unwatched" else "Mark as Watched"
+        add(if (item.kind in CONTAINERS) PanelRow(mark, Icons.Filled.Check, opens = PanelPage.Watched) else PanelRow(mark, Icons.Filled.Check) { vm.toggleWatched(item); pages.close() })
         if (removable) add(PanelRow("Remove from Continue Watching", Icons.Filled.Close) { vm.forgetProgress(item); pages.close() })
         item.collections.forEach { c ->
             add(PanelRow("More in ${c.name}", Icons.AutoMirrored.Filled.List) { pages.close(); actions.openCollection(c.id, c.name) })
@@ -189,7 +211,16 @@ private fun moreRows(pages: PanelPages, item: Item, vm: DetailsViewModel, fromCo
     }
 }
 
-private fun subtitleRows(pages: PanelPages, version: Version?, mine: MovieState): List<PanelRow> {
+/** Asks before every episode of a show or season is marked: the places kept in them go. */
+private fun watchedRows(pages: PanelPages, item: Item, vm: DetailsViewModel): List<PanelRow> = listOf(
+    PanelRow(
+        if (item.watch?.played == true) "Mark Every Episode Unwatched" else "Mark Every Episode Watched", Icons.Filled.Check,
+        detail = item.title,
+    ) { vm.toggleWatched(item); pages.close() },
+    PanelRow("Cancel", Icons.Filled.Close) { pages.back() },
+)
+
+private fun subtitleRows(pages: PanelPages, version: Version?, mine: TitleState): List<PanelRow> {
     if (version == null) return emptyList()
     val showing = mine.subtitleOf(version)
     val tracks = version.subtitleTracks.map { track ->
@@ -200,7 +231,7 @@ private fun subtitleRows(pages: PanelPages, version: Version?, mine: MovieState)
 }
 
 @Composable
-private fun FindSubtitles(pages: PanelPages, version: Version, mine: MovieState) {
+private fun FindSubtitles(pages: PanelPages, version: Version, mine: TitleState) {
     val visit = remember { pages.visit }
     LaunchedEffect(Unit) { mine.findSubtitles(version) }
     val found = mine.found
@@ -214,7 +245,7 @@ private fun FindSubtitles(pages: PanelPages, version: Version, mine: MovieState)
                 "for the hard of hearing".takeIf { hit.hearingImpaired },
             )
             PanelRow(hit.release.ifBlank { hit.fileName }, detail = about.joinToString(" · ")) { mine.download(version, hit, done = { pages.backFrom(visit) }) }
-        }, empty = "No subtitles were found for this film.")
+        }, empty = "No subtitles were found.")
     }
 }
 
@@ -222,12 +253,12 @@ private fun FindSubtitles(pages: PanelPages, version: Version, mine: MovieState)
 private const val MAX_HITS = 20
 
 @Composable
-private fun Lists(pages: PanelPages, item: Item, mine: MovieState) {
+private fun Lists(pages: PanelPages, watchlisted: Boolean, mine: TitleState) {
     LaunchedEffect(Unit) { mine.loadLists() }
     val lists = mine.lists.orEmpty()
     Rows(pages, buildList {
         add(PanelRow("Add New List", Icons.Filled.Add, opens = PanelPage.NewList))
-        add(PanelRow("Watchlist", chosen = item.watchlisted) { mine.toggleWatchlist(item) })
+        add(PanelRow("Watchlist", chosen = watchlisted) { mine.setWatchlisted(!watchlisted) })
         lists.forEach { list -> add(PanelRow(list.name, detail = titles(list.itemCount), chosen = list.hasItem) { mine.toggleList(list) }) }
         if (lists.isNotEmpty()) add(PanelRow("Delete a List", Icons.Filled.Delete, opens = PanelPage.DeleteList))
     })
@@ -236,7 +267,7 @@ private fun Lists(pages: PanelPages, item: Item, mine: MovieState) {
 private fun titles(n: Int) = if (n == 1) "1 title" else "$n titles"
 
 @Composable
-private fun NewList(pages: PanelPages, mine: MovieState) {
+private fun NewList(pages: PanelPages, mine: TitleState) {
     var name by remember { mutableStateOf("") }
     val field = remember { FocusRequester() }
     val visit = remember { pages.visit }
@@ -248,7 +279,7 @@ private fun NewList(pages: PanelPages, mine: MovieState) {
 
 /** Five stars in a line: the remote lights them up to where it is, and a press saves. */
 @Composable
-private fun Rate(pages: PanelPages, item: Item, mine: MovieState) {
+private fun Rate(pages: PanelPages, item: Item, mine: TitleState) {
     val saved = item.userRating?.let { (it + 1) / 2 }
     var at by remember { mutableStateOf<Int?>(null) }
     val first = remember { FocusRequester() }

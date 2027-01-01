@@ -553,7 +553,7 @@ paths:
   /api/v1/items/{item_id}/rating:
     put:
       operationId: rateItem
-      summary: Save the caller's own rating of a movie or show, out of ten.
+      summary: Save the caller's own rating of a movie, show, season or episode, out of ten.
       parameters: [{ $ref: "#/components/parameters/ItemID" }]
       requestBody:
         required: true

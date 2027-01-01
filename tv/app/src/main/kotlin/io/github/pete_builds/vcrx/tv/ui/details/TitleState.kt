@@ -28,20 +28,31 @@ import io.github.pete_builds.vcrx.tv.settings.QualityCap
 import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 
 /**
- * What a movie page's buttons and its More panel show and change: how the film will
- * play, and what this person keeps about it. [update] changes the title on the page,
- * and [reload] fetches it again.
+ * What the buttons and the More panel of a movie, show, season or episode show and
+ * change: how it will play, and what this person keeps about it. The watchlist and
+ * lists hold a season's or episode's show, [showId]. [update] changes a title on the
+ * page, by its id, and [reload] fetches them again.
  */
-class MovieState(
+class TitleState(
     private val graph: AppGraph,
     private val scope: CoroutineScope,
     private val itemId: Long,
-    private val update: ((Item) -> Item) -> Unit,
+    private val showId: Long?,
+    private val update: (Long, (Item) -> Item) -> Unit,
     private val reload: () -> Unit,
 ) {
+    /** What the watchlist and the lists hold. */
+    private val listed = showId ?: itemId
+
+    /** The file to play; null is the best. */
+    var versionId by mutableStateOf<Long?>(null)
+
     /** What went wrong with the last press; null when nothing did. */
     var problem by mutableStateOf<String?>(null)
 
@@ -70,6 +81,7 @@ class MovieState(
         private set
 
     private var search: Job? = null
+    private var gathering: Job? = null
     private var choicesSeen = 0
 
     /** Counts what is picked here, so a download that ends late does not undo it. */
@@ -81,7 +93,7 @@ class MovieState(
 
     /** Back from the player, which may have changed the subtitle choice. */
     fun recall() {
-        sticky = graph.preferences.stickySubtitle(itemId, null)
+        sticky = graph.preferences.stickySubtitle(itemId, showId)
         if (graph.preferences.choicesMade != choicesSeen) subtitleId = null
         choicesSeen = graph.preferences.choicesMade
     }
@@ -97,40 +109,55 @@ class MovieState(
         }
     }
 
-    /** Another file of the film is to play: its tracks are not these. */
-    fun otherVersion() {
+    /** Another file is to play: its tracks are not these. */
+    fun playVersion(id: Long) {
+        versionId = id
         picks++
         audio = null
         subtitleId = null
     }
 
-    fun toggleWatchlist(item: Item) = attempt {
-        graph.api.setWatchlisted(itemId, !item.watchlisted)
-        update { it.copy(watchlisted = !item.watchlisted) }
+    fun setWatchlisted(on: Boolean) = attempt {
+        graph.api.setWatchlisted(listed, on)
+        update(listed) { it.copy(watchlisted = on) }
     }
 
     /** One to five stars; null clears them. */
     fun rate(stars: Int?) = attempt {
         graph.api.setRating(itemId, stars?.let { it * 2 })
-        update { it.copy(userRating = stars?.let { s -> s * 2 }) }
+        update(itemId) { it.copy(userRating = stars?.let { s -> s * 2 }) }
     }
 
-    fun loadLists() = attempt { lists = graph.api.userLists(itemId) }
+    fun loadLists() = attempt { lists = graph.api.userLists(listed) }
 
     fun toggleList(list: UserList) = attempt {
-        graph.api.setInList(list.id, itemId, !list.hasItem)
-        lists = graph.api.userLists(itemId)
+        graph.api.setInList(list.id, listed, !list.hasItem)
+        lists = graph.api.userLists(listed)
     }
 
     fun makeList(name: String, made: () -> Unit) = attempt {
-        graph.api.createList(name, itemId)
-        lists = graph.api.userLists(itemId)
+        graph.api.createList(name, listed)
+        lists = graph.api.userLists(listed)
         made()
     }
 
     fun dropList(list: UserList) = attempt {
         graph.api.deleteList(list.id)
-        lists = graph.api.userLists(itemId)
+        lists = graph.api.userLists(listed)
+    }
+
+    /**
+     * Play All or Shuffle: every episode of [seasons], a few seasons at a time, handed to
+     * [start] in the order to play. One press at a time.
+     */
+    fun playAll(seasons: List<Long>, shuffle: Boolean, start: (List<Item>) -> Unit) {
+        if (gathering?.isActive == true) return
+        gathering = attempt {
+            val episodes = seasons.chunked(SEASONS_AT_ONCE).flatMap { some ->
+                coroutineScope { some.map { async { graph.api.children(it) } }.awaitAll() }.flatten()
+            }
+            if (episodes.isEmpty()) problem = "There are no episodes to play." else start(if (shuffle) episodes.shuffled() else episodes)
+        }
     }
 
     fun findSubtitles(version: Version) {
@@ -170,7 +197,7 @@ class MovieState(
 
     private fun remember(chosen: SubtitleCandidate?) {
         val choice = SubtitlePicker.sticky(chosen)
-        graph.preferences.rememberSubtitle(itemId, null, choice)
+        graph.preferences.rememberSubtitle(itemId, showId, choice)
         choicesSeen = graph.preferences.choicesMade
         picks++
         sticky = choice
@@ -178,4 +205,8 @@ class MovieState(
     }
 
     private fun candidate(t: Track) = SubtitleCandidate(t.id.toString(), t.language, t.isForced, t.isDefault, t.title)
+
+    private companion object {
+        const val SEASONS_AT_ONCE = 4
+    }
 }
