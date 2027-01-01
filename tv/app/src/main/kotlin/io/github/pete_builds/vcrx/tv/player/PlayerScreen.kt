@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -43,6 +44,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import androidx.media3.ui.SubtitleView
 import androidx.tv.material3.MaterialTheme
@@ -74,7 +76,9 @@ fun PlayerScreen(controller: PlaybackController, onExit: () -> Unit) {
         when (val phase = controller.phase) {
             Phase.Starting -> LoadingView(message = "Starting playback")
             is Phase.Refused -> BlackField {
-                MessageView("Cannot play this here", phase.message, primary = "Back" to onExit)
+                // The quality chosen in the player's menu may be what was refused.
+                val original = controller.settings.originalQuality?.let { "Play in original quality" to it }
+                MessageView("Cannot play this here", phase.message, primary = original ?: ("Back" to onExit), secondary = ("Back" to onExit).takeIf { original != null })
             }
             is Phase.Failed -> BlackField {
                 MessageView(
@@ -105,10 +109,14 @@ fun PlayerScreen(controller: PlaybackController, onExit: () -> Unit) {
                 LoadingCursor(Modifier.align(Alignment.TopStart), description = "Loading")
             }
         }
+        if (controller.settings.showsInfo && controller.phase == Phase.Playing) {
+            InfoPanel({ PlaybackInfo.of(controller.player, controller.streamLabel) }, Modifier.align(Alignment.TopStart).padding(start = 48.dp, top = 72.dp))
+        }
         if (controller.showsSkipButton) SkipButton(controller)
         // What a subtitle press did, or that subtitles are being prepared; above the controls.
         controller.notice.text?.let { Notice(it) }
         controller.controls.dialog?.let { TrackDialog(controller, it) }
+        controller.controls.menu?.let { SettingsMenu(controller.settings, controller.controls, it) }
     }
 }
 
@@ -219,6 +227,7 @@ private fun Video(controller: PlaybackController) {
                 player = controller.player
             }
         },
+        update = { it.resizeMode = resizeMode(controller.settings.choices.picture) },
     )
     // A converted stream carries no subtitles; the controller times the cues to the file
     // and they are drawn here, in the same style.
@@ -229,6 +238,13 @@ private fun Video(controller: PlaybackController) {
             update = { it.setCues(controller.subtitles.cues) },
         )
     }
+}
+
+@OptIn(UnstableApi::class)
+private fun resizeMode(picture: PictureMode): Int = when (picture) {
+    PictureMode.Fit -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+    PictureMode.Stretch -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+    PictureMode.Zoom -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
 }
 
 @Composable
@@ -255,17 +271,21 @@ private fun Chrome(controller: PlaybackController) {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Mark(height = 22.dp)
-                Text(
-                    controller.title,
-                    style = MaterialTheme.typography.titleLarge,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                controller.friend?.let { Label(Friends.source(it.name, null), style = MaterialTheme.typography.labelLarge, color = Accent) }
-                // Which kind of stream this is, as the web player's pill says it.
-                controller.streamLabel?.let { Label(it, style = MaterialTheme.typography.labelLarge, color = Accent) }
+                // The title gives way to the clock, and only to it.
+                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Mark(height = 22.dp)
+                    Text(
+                        controller.title,
+                        style = MaterialTheme.typography.titleLarge,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    controller.friend?.let { Label(Friends.source(it.name, null), style = MaterialTheme.typography.labelLarge, color = Accent) }
+                    // Which kind of stream this is, as the web player's pill says it.
+                    controller.streamLabel?.let { Label(it, style = MaterialTheme.typography.labelLarge, color = Accent) }
+                }
+                EndsAt(controller, controller.settings.choices.speed)
             }
         }
         Spacer(Modifier.weight(1f))
@@ -296,6 +316,7 @@ internal fun BottomBar(film: PlaybackRemote, bars: ControlsOverlay, skipBackMs: 
                 onSubtitles = film::toggleSubtitles,
                 onSkip = film::skip,
                 onTracks = { bars.dialog = it },
+                onSettings = { bars.openMenu(MenuPage.Main) },
             )
         }
     }
@@ -327,6 +348,7 @@ internal fun ControlButtons(
     onSubtitles: () -> Unit,
     onSkip: (Long) -> Unit,
     onTracks: (TrackKind) -> Unit,
+    onSettings: () -> Unit,
 ) {
     Row(
         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = CONTROLS_EDGE),
@@ -351,6 +373,7 @@ internal fun ControlButtons(
         BrandButton("Back ${seconds(skipBackMs)}", onClick = { onSkip(-skipBackMs) }, icon = AppIcons.Rewind)
         BrandButton("Forward ${seconds(skipForwardMs)}", onClick = { onSkip(skipForwardMs) }, icon = AppIcons.Forward)
         BrandButton("Audio", onClick = { onTracks(TrackKind.Audio) }, icon = AppIcons.Audio)
+        BrandButton("Settings", onClick = onSettings, icon = Icons.Filled.Settings)
     }
 }
 

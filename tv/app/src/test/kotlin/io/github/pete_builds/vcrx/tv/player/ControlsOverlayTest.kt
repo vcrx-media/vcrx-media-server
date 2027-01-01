@@ -66,6 +66,18 @@ class ControlsOverlayTest {
     }
 
     @Test
+    fun theOpenSettingsMenuKeepsTheControlsToo() = runTest {
+        val o = overlay()
+        o.showControls()
+        o.openMenu(MenuPage.Speed)
+        pass(60_000)
+        assertEquals(Overlay.Controls, o.overlay)
+        o.openMenu(null)
+        pass(6_000)
+        assertEquals(Overlay.Hidden, o.overlay)
+    }
+
+    @Test
     fun aHeldKeyMovesFasterAndOnlyTheReleaseSeeks() = runTest {
         val o = overlay()
         o.scrub(1, 0)

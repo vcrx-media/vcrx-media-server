@@ -151,9 +151,22 @@ The button on Home, below Continue Watching, opens it with focus on **Find somet
 | Player, controls hidden | Center, Play/Pause | Play or pause |
 | | Left, Right | Seek by the skip size (10 s unless changed in Settings); hold to go faster (30 s, then 60 s steps), applied on release |
 | | Captions or Menu | Subtitles on or off |
-| | Up, Down | Show the controls: play or pause, back and forward, subtitles on or off, subtitle track, audio |
+| | Up, Down | Show the controls: play or pause, back and forward, subtitles on or off, subtitle track, audio, settings |
 | | Back | Stop and return to Details |
 | Player, controls shown | Back | Hide the controls |
+
+**Settings in the player** is for the title on screen, and an episode that follows keeps it; the next title opened starts afresh.
+
+| Row | Does |
+|---|---|
+| Quality | The most the server sends, as in Settings, Playback. A change opens the title again at the same place. Not offered for trailers or Home network files |
+| Speed | 0.5x to 2x, with the pitch kept. Any speed but Normal decodes the sound on the TV, since a receiver cannot play passthrough sound faster |
+| Picture | Fit, Stretch or Zoom |
+| Sleep timer | Stops, and saves the place, after 15 or 30 minutes, 1 or 2 hours, or this title |
+| Repeat | Plays the title again from the start when it ends |
+| Playback info | What reaches the TV: direct or converted, the formats, how much is loaded ahead, dropped frames |
+
+The top bar shows the time and when the film ends at the chosen speed.
 
 Pressing Home during playback ends the session and saves the position. The final stop event is written to disk before it is sent and retried on the next launch if the network was down.
 

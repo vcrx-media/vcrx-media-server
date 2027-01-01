@@ -1,5 +1,6 @@
 package io.github.pete_builds.vcrx.tv.player
 
+import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -65,6 +66,8 @@ class PlaybackController(
     override val friend: Friend? = null,
     /** Nothing follows it: see [io.github.pete_builds.vcrx.tv.ui.AppActions.alone]. */
     private val alone: Boolean = false,
+    /** From the title before this one, or from this one when it is opened again. */
+    choices: PlayerChoices = PlayerChoices(),
 ) : PlaybackRemote {
     override val playbackId: String = UUID.randomUUID().toString()
     private val graph = activity.graph
@@ -107,11 +110,14 @@ class PlaybackController(
     override var nextEpisode by mutableStateOf<Item?>(null)
         private set
 
+    /** What comes after this title by itself: [nextEpisode], unless the viewer chose that nothing does. */
+    private val following: Item? get() = nextEpisode.takeUnless { settings.choices.endsHere }
+
     /** Whether the Skip button may show at all; [skipAction] says what it does. */
-    val showsSkipButton: Boolean get() = RemoteRules.skipButton(phase, released, controls.dialog)
+    val showsSkipButton: Boolean get() = RemoteRules.skipButton(phase, released, controls.listOpen)
 
     override val skipAction: SkipAction?
-        get() = if (showsSkipButton) SkipMarkers.actionAt(markers, positionMs, durationMs, nextEpisode != null, skipMode) else null
+        get() = if (showsSkipButton) SkipMarkers.actionAt(markers, positionMs, durationMs, following != null, skipMode) else null
 
     /** For a converted stream, what kind ("Audio converted"); null for direct play. */
     var streamLabel by mutableStateOf<String?>(null)
@@ -166,6 +172,16 @@ class PlaybackController(
     )
     override val subtitlesOn: Boolean get() = subtitles.on
 
+    val settings = FilmSettings(
+        scope,
+        choices,
+        savedQuality = prefs.playback.quality.takeIf { dlna == null && extraId == null },
+        now = SystemClock::elapsedRealtime,
+        setSpeed = ::setSpeed,
+        reopen = { reopen(if (session != null || dlna != null) seeker.shownPosition() else null, it) },
+        stop = ::stop,
+    )
+
     private val keys = RemoteKeys(this, controls)
     private val upNext = UpNextCountdown(
         scope,
@@ -202,7 +218,7 @@ class PlaybackController(
                 val probed = async(Dispatchers.Default) { tvCapabilities(activity) }
                 details = item.await()
                 nextEpisode = PlaybackPolicy.following(details, alone)
-                val capabilities = CapabilityPolicy.apply(probed.await(), prefs)
+                val capabilities = CapabilityPolicy.apply(probed.await(), prefs.withQuality(settings.choices.quality))
                 if (released) return@launch
                 val saved = details?.watch?.takeIf { !it.played }?.positionMs?.takeIf { it > 0 }
                 val start = startAtMs ?: when (PlaybackPolicy.start(request, prefs.playback.resume, saved)) {
@@ -498,6 +514,7 @@ class PlaybackController(
         ticker?.cancel()
         controls.close()
         upNext.cancel()
+        settings.close()
         notice.close()
         subtitles.close()
         player.release()
@@ -545,8 +562,12 @@ class PlaybackController(
                     }
                     burn?.close()
                     reporter?.stop(seeker.duration() ?: seeker.position(), seeker.duration())
-                    val next = nextEpisode
-                    if (next != null) startUpNext(next) else activity.finish()
+                    val next = following
+                    when {
+                        settings.choices.repeat && settings.choices.sleep != SleepTimer.AfterThis -> reopen(0L, settings.choices)
+                        next != null -> startUpNext(next)
+                        else -> activity.finish()
+                    }
                 }
                 else -> Unit
             }
@@ -580,8 +601,21 @@ class PlaybackController(
         val next = RemoteRules.nextToPlay(phase, released, nextEpisode) ?: return
         // Before the next one opens, so this one's place is saved, its decoder is free and a second press does nothing.
         finishPlayback()
-        activity.startActivity(PlayerActivity.intent(activity, nextPlay(next, friend)))
+        activity.startActivity(settings.choices.forNext().putIn(PlayerActivity.intent(activity, nextPlay(next, friend))))
         activity.finish()
+    }
+
+    /** This title again in a fresh player, from [atMs], or from where this one was told to start. */
+    private fun reopen(atMs: Long?, choices: PlayerChoices) {
+        if (released) return
+        finishPlayback()
+        activity.startActivity(choices.putIn(PlayerActivity.again(activity, atMs)))
+        activity.finish()
+    }
+
+    private fun setSpeed(speed: Float) {
+        if (!films.setSpeed(speed) || phase != Phase.Playing) return
+        if (seeker.converted) seeker.seekTo(seeker.shownPosition()) else films.reopen()
     }
 
     /**

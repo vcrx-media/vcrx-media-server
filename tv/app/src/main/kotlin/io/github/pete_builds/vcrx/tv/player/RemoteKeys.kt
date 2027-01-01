@@ -23,7 +23,7 @@ class RemoteKeys(private val remote: PlaybackRemote, private val controls: Contr
         when (keyCode) {
             // The remote's captions or menu key: one press turns subtitles on or off.
             KeyEvent.KEYCODE_CAPTIONS, KeyEvent.KEYCODE_MENU -> {
-                if (down && repeatCount == 0 && controls.dialog == null) remote.toggleSubtitles()
+                if (down && repeatCount == 0 && !controls.listOpen) remote.toggleSubtitles()
                 return true
             }
             KeyEvent.KEYCODE_MEDIA_FAST_FORWARD, KeyEvent.KEYCODE_MEDIA_REWIND -> {
