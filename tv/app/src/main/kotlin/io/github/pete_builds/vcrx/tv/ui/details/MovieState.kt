@@ -70,6 +70,10 @@ class MovieState(
         private set
 
     private var search: Job? = null
+    private var choicesSeen = 0
+
+    /** Counts what is picked here, so a download that ends late does not undo it. */
+    private var picks = 0
 
     init {
         recall()
@@ -77,9 +81,9 @@ class MovieState(
 
     /** Back from the player, which may have changed the subtitle choice. */
     fun recall() {
-        val now = graph.preferences.stickySubtitle(itemId, null)
-        if (now != sticky) subtitleId = null
-        sticky = now
+        sticky = graph.preferences.stickySubtitle(itemId, null)
+        if (graph.preferences.choicesMade != choicesSeen) subtitleId = null
+        choicesSeen = graph.preferences.choicesMade
     }
 
     private fun attempt(act: suspend () -> Unit): Job {
@@ -95,6 +99,7 @@ class MovieState(
 
     /** Another file of the film is to play: its tracks are not these. */
     fun otherVersion() {
+        picks++
         audio = null
         subtitleId = null
     }
@@ -136,9 +141,10 @@ class MovieState(
     }
 
     fun download(version: Version, hit: SubtitleHit, done: () -> Unit) = attempt {
+        val before = picks
         val track = graph.api.downloadSubtitle(version.id, hit)
-        // It was asked for, so it is what shows.
-        remember(SubtitleCandidate(track.toString(), hit.language ?: hit.languageCode))
+        // It was asked for, so it is what shows, unless another was picked meanwhile.
+        if (picks == before) remember(SubtitleCandidate(track.toString(), hit.language ?: hit.languageCode))
         reload()
         done()
     }
@@ -165,6 +171,8 @@ class MovieState(
     private fun remember(chosen: SubtitleCandidate?) {
         val choice = SubtitlePicker.sticky(chosen)
         graph.preferences.rememberSubtitle(itemId, null, choice)
+        choicesSeen = graph.preferences.choicesMade
+        picks++
         sticky = choice
         subtitleId = chosen?.id?.toLong()
     }

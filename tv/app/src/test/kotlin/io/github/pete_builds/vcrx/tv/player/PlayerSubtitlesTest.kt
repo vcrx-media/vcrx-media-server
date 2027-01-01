@@ -199,4 +199,25 @@ class PlayerSubtitlesTest {
         assertFalse(s.on)
         assertEquals(listOf(6L, null), asked)
     }
+
+    /** A picture track beside a file that plays directly: the player never gets it, so the server draws it. */
+    @Test
+    fun aPictureTrackPickedOnThePageIsDrawnInOnce() = runTest {
+        val s = subtitles()
+        val asked = mutableListOf<Long?>()
+        s.burn = BurnSwitch(backgroundScope, {}, { asked += it; convertedSession(pictures) }, { it.burnedSubtitleId }, { true }, {}, {}, { _, _ -> })
+        val beside = listOf(Track(id = 5, language = "fre", isExternal = true, isImageBased = true))
+        tracks = file("en", "en")
+        s.reset()
+        s.offer(beside, pickedId = 5, draws = true)
+        repeat(2) { s.onTracks(tracks) }
+        runCurrent()
+        assertEquals(listOf<Long?>(5L), asked)
+        // A server that cannot: what Settings say.
+        s.reset()
+        s.offer(beside, pickedId = 5, draws = false)
+        s.onTracks(tracks)
+        runCurrent()
+        assertEquals(1, asked.size)
+    }
 }

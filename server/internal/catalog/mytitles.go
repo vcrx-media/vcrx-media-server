@@ -256,5 +256,12 @@ func (c *Catalog) SetInList(ctx context.Context, pol policy.Policy, userID, list
 		SELECT l.id, ?, ? FROM user_lists l WHERE l.id = ? AND l.user_id = ?
 			AND (SELECT COUNT(*) FROM user_list_items WHERE list_id = l.id) < ? ON CONFLICT DO NOTHING`,
 		itemID, c.now().UnixMilli(), listID, userID, maxSaved)
-	return c.added(ctx, res, err, `SELECT item_id FROM user_list_items WHERE list_id = ? AND item_id = ?`, listID, itemID)
+	err = c.added(ctx, res, err, `SELECT item_id FROM user_list_items WHERE list_id = ? AND item_id = ?`, listID, itemID)
+	if errors.Is(err, ErrListsFull) {
+		// Nothing goes into a list deleted meanwhile either.
+		if _, gone := c.listName(ctx, userID, listID); gone != nil {
+			return gone
+		}
+	}
+	return err
 }

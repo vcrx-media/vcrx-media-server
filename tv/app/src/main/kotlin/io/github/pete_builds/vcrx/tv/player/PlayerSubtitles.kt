@@ -71,6 +71,7 @@ class PlayerSubtitles(
     private var all: List<Track> = emptyList()
     private var picked: Track? = null
     private var pickedHere = false
+    private var drawn = false
 
     /** Direct play: the opening subtitle choice has been made for the current file. */
     private var decided = false
@@ -93,9 +94,10 @@ class PlayerSubtitles(
         on = direct.selectSubtitle(null)
     }
 
-    /** What the file about to play has, and the track picked on the title's page. */
-    fun offer(tracks: List<Track>, pickedId: Long?) {
+    /** What the file about to play has, the track picked on the title's page, and whether the server can draw in a picture one. */
+    fun offer(tracks: List<Track>, pickedId: Long?, draws: Boolean = false) {
         all = tracks
+        drawn = draws
         picked = tracks.firstOrNull { it.id == pickedId }.takeUnless { pickedHere }
     }
 
@@ -109,6 +111,12 @@ class PlayerSubtitles(
         if (!decided) {
             decided = true
             val asked = picked?.let { direct.subtitle(it, all, tracks) }
+            val picture = picked?.takeIf { asked == null && drawn && it.isImageBased }
+            if (picture != null) {
+                // A picture track beside the file: the player does not get those.
+                askPicture(picture.id)
+                return
+            }
             direct.selectSubtitle(asked ?: SubtitlePicker.choose(prefs, direct.subtitles(tracks), audioLanguage, memory.recall(), deviceLanguage))
         }
         on = tracks.groups.any { it.type == C.TRACK_TYPE_TEXT && it.isSelected }

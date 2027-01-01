@@ -36,6 +36,14 @@ func TestListsHideAndHoldAll(t *testing.T) {
 			t.Errorf("%s does not hold all %d: %v", row, len(films), err)
 		}
 	}
+	// More titles than SQLite takes arguments in one query.
+	many := make([]int64, 40000)
+	for i := range many {
+		many[i] = int64(i + 1)
+	}
+	if rows, err := f.c.newHomeQuery(ctx, f.friend, f.friendID, HomeRowSize).load([]builtRow{{HomeRow: HomeRow{Kind: "list"}, ids: many}}, true); err != nil || len(rows) != 1 || len(rows[0].Items) != len(films) {
+		t.Errorf("a Home of %d titles: %v", len(many), err)
+	}
 	// Full: one more is refused, one that is there already is not.
 	f.exec(`WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n WHERE x < ?)
 		INSERT INTO items (library_id, kind, group_key, title, sort_title, added_at, updated_at)

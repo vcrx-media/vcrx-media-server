@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -175,6 +176,9 @@ var chosen = map[string]bool{"continue_watching": true, "watchlist": true, "list
 // personal rows have no See all.
 var personal = map[string]bool{"continue_watching": true}
 
+// summaryChunk is how many titles load asks for at a time; every ordinary Home fits in one.
+const summaryChunk = 5000
+
 // load fills every row's items with one batched summary query, so a title in
 // several rows is loaded once.
 func (q *homeQuery) load(built []builtRow, dropShort bool) ([]HomeRow, error) {
@@ -188,13 +192,16 @@ func (q *homeQuery) load(built []builtRow, dropShort bool) ([]HomeRow, error) {
 			}
 		}
 	}
-	sums, err := q.c.Summaries(q.ctx, q.pol, q.user, all)
-	if err != nil {
-		return nil, err
-	}
-	byID := make(map[int64]ItemSummary, len(sums))
-	for _, s := range sums {
-		byID[s.ID] = s
+	byID := make(map[int64]ItemSummary, len(all))
+	// In parts, as a person's lists can hold more titles than SQLite takes arguments.
+	for ids := range slices.Chunk(all, summaryChunk) {
+		sums, err := q.c.Summaries(q.ctx, q.pol, q.user, ids)
+		if err != nil {
+			return nil, err
+		}
+		for _, s := range sums {
+			byID[s.ID] = s
+		}
 	}
 	out := []HomeRow{}
 	for _, r := range built {

@@ -388,7 +388,8 @@ class PlaybackController(
         markers = created.markers
         skipMode = created.skipMarkers
         subtitles.reset()
-        subtitles.offer(created.version.subtitleTracks, settings.choices.subtitleId)
+        // Once a stream takes the place of another, what shows was asked for here.
+        subtitles.offer(created.version.subtitleTracks, settings.choices.subtitleId.takeUnless { replaces }, created.subtitleBurn)
         if (!StreamKinds.isPlayable(created)) {
             phase = Phase.Failed("The server sent a kind of stream this app cannot play. Update the app.", false)
             return
