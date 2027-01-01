@@ -20,8 +20,12 @@ func (c *Catalog) Item(ctx context.Context, pol policy.Policy, userID, id int64)
 	d := ItemDetail{ItemSummary: sums[0], Genres: []string{}, Directors: []string{}, Writers: []string{}, Studios: []string{}, Countries: []string{},
 		Cast: []CastMember{}, Crew: []CastMember{}, Ratings: map[string]float64{}, RatingVotes: map[string]int64{}, Versions: []Version{}}
 	var overview, tagline, rating, premiere sql.NullString
-	if err := c.DB.QueryRowContext(ctx, `SELECT overview, tagline, content_rating, premiere_date FROM items WHERE id = ?`, id).
-		Scan(&overview, &tagline, &rating, &premiere); err != nil {
+	// With what the caller keeps about the title (mytitles.go).
+	if err := c.DB.QueryRowContext(ctx, `SELECT overview, tagline, content_rating, premiere_date,
+			EXISTS (SELECT 1 FROM watchlist w WHERE w.user_id = ? AND w.item_id = items.id),
+			(SELECT rating FROM user_ratings r WHERE r.user_id = ? AND r.item_id = items.id)
+		FROM items WHERE id = ?`, userID, userID, id).
+		Scan(&overview, &tagline, &rating, &premiere, &d.Watchlisted, &d.UserRating); err != nil {
 		return d, err
 	}
 	d.Overview, d.Tagline, d.ContentRating, d.PremiereDate = strPtr(overview), strPtr(tagline), strPtr(rating), strPtr(premiere)

@@ -206,17 +206,17 @@ The rest of the scan's findings are tracked outside this repository until they a
 
 **The player.** Everything behind Plex's gear is in the TV player's Settings menu: quality, speed, picture (Plex: Display Mode), sleep timer, repeat and playback info, and the top bar shows the time and when the film ends. Subtitles and audio tracks were there before. Not built:
 
-- **Find subtitles** from the player. The server can search and download already (`/versions/{id}/subtitles/search`); only the web app asks it.
+- **Find subtitles** from the player. A movie's page has it.
 - **Audio sync:** move the sound earlier or later.
 - **Boost dialog** and **normalize loudness.** Plex turns both off while sound passes through to a receiver, and so would VCRX.
 
-**A movie's page.** Resume, Play from the start, Mark watched, Trailer, versions and file details are there. Not built:
+**A movie's page.** Built on the TV, in Plex's layout: watchlist, your own rating, lists, sound track, subtitles and quality before playing, finding subtitles, and File Info. Not built:
 
-- **Watchlist,** Plex's bookmark button: needs a table on the server, and a row on Home.
-- **Your own rating,** Plex's Rate & Review: needs a table on the server.
-- **Add to a playlist or collection** from the TV.
-- **Subtitle and audio choice before playing.**
 - **Watch together:** the same film in step on two TVs. The largest of these.
+- **Manage:** refresh, Fix Match and delete from the TV. Fix Match is in the web app.
+- **The film's logo** in place of its title: the server would keep one more picture per title.
+- **Written reviews,** and the watchlist, ratings and lists in the web and phone apps.
+- **The same buttons on a show's page.**
 
 Left out on purpose: More Ways to Watch (other streaming services) and the friends' activity line, which are Plex's own online service.
 

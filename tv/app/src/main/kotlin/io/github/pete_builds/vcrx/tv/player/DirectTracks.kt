@@ -87,6 +87,16 @@ class DirectTracks(private val player: Player) {
         return audio.firstOrNull()?.takeIf { it.length > 0 }?.getTrackFormat(0)?.language
     }
 
+    /**
+     * Plays the sound track at [place] among the file's [count]. Left as it is when the player
+     * found another number of them, or cannot play that one.
+     */
+    fun chooseAudio(place: Int, count: Int) {
+        val found = player.currentTracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }.flatMap { group -> (0 until group.length).map { Found(group, it) } }
+        if (found.size != count) return
+        found.getOrNull(place)?.takeIf { it.group.isTrackSupported(it.index) }?.let { selectAudio(it.group, it.index) }
+    }
+
     private fun selectAudio(group: Tracks.Group, index: Int) {
         audioPicked = group.getTrackFormat(index)
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()

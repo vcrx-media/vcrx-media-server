@@ -4,6 +4,7 @@ import android.os.Looper
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.Window
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.Composable
@@ -24,6 +25,7 @@ import java.time.Duration
 import org.robolectric.Robolectric
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.shadows.ShadowDialog
 
 /**
  * One of the app's pages in a window, with the app's own requests, for a test that
@@ -51,7 +53,7 @@ class PageInWindow(answers: (path: String) -> String?, page: @Composable () -> U
     }
 
     fun press(key: Int, times: Int = 1) = repeat(times) {
-        for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) activity.get().dispatchKeyEvent(KeyEvent(action, key))
+        for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) window().decorView.dispatchKeyEvent(KeyEvent(action, key))
         repeat(5) { frame() }
     }
 
@@ -62,7 +64,10 @@ class PageInWindow(answers: (path: String) -> String?, page: @Composable () -> U
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(200))
     }
 
-    private fun root() = views(activity.get().window.decorView).filterIsInstance<RootForTest>().single()
+    /** The dialog that is open over the page, else the page. */
+    fun window(): Window = ShadowDialog.getLatestDialog()?.takeIf { it.isShowing }?.window ?: activity.get().window
+
+    private fun root() = views(window().decorView).filterIsInstance<RootForTest>().single()
 
     private fun views(v: View): List<View> = listOf(v) + if (v is ViewGroup) (0 until v.childCount).flatMap { views(v.getChildAt(it)) } else emptyList()
 

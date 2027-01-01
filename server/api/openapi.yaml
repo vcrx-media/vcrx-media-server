@@ -534,6 +534,126 @@ paths:
       responses:
         "204": { description: Not dismissed }
         "404": { $ref: "#/components/responses/Error" }
+  /api/v1/watchlist/{item_id}:
+    put:
+      operationId: addToWatchlist
+      summary: Put a movie or show on the caller's watchlist, which is the Home row "watchlist".
+      parameters: [{ $ref: "#/components/parameters/ItemID" }]
+      responses:
+        "204": { description: On the watchlist }
+        "404": { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: takeOffWatchlist
+      summary: Take a title off the caller's watchlist.
+      parameters: [{ $ref: "#/components/parameters/ItemID" }]
+      responses:
+        "204": { description: Not on the watchlist }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/v1/items/{item_id}/rating:
+    put:
+      operationId: rateItem
+      summary: Save the caller's own rating of a movie or show, out of ten.
+      parameters: [{ $ref: "#/components/parameters/ItemID" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [rating]
+              properties:
+                rating: { type: integer, minimum: 1, maximum: 10 }
+      responses:
+        "204": { description: Saved }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: unrateItem
+      summary: Clear the caller's own rating.
+      parameters: [{ $ref: "#/components/parameters/ItemID" }]
+      responses:
+        "204": { description: Not rated }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/v1/lists:
+    get:
+      operationId: listUserLists
+      summary: The lists the caller made, by name. Each is also a Home row, "list:<id>".
+      parameters:
+        - { name: item_id, in: query, schema: { type: integer }, description: The title has_item answers for. }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [lists]
+                properties:
+                  lists: { type: array, items: { $ref: "#/components/schemas/UserList" } }
+    post:
+      operationId: createUserList
+      summary: Make a list, with a movie or show in it when item_id is given.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, minLength: 1, maxLength: 60 }
+                item_id: { type: integer }
+      responses:
+        "201": { description: Made, content: { application/json: { schema: { $ref: "#/components/schemas/UserList" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409":
+          description: "list_exists: the caller has a list with that name. list_full: they have as many lists as fit."
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+  /api/v1/lists/{list_id}:
+    parameters:
+      - { name: list_id, in: path, required: true, schema: { type: integer } }
+    get:
+      operationId: getUserList
+      summary: One of the caller's lists with its titles, in the order they were added.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, name, items]
+                properties:
+                  id: { type: integer }
+                  name: { type: string }
+                  items: { type: array, items: { $ref: "#/components/schemas/ItemSummary" } }
+        "404": { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: deleteUserList
+      summary: Delete one of the caller's lists. Its titles stay in the library.
+      responses:
+        "204": { description: Deleted }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/v1/lists/{list_id}/items/{item_id}:
+    parameters:
+      - { name: list_id, in: path, required: true, schema: { type: integer } }
+      - { $ref: "#/components/parameters/ItemID" }
+    put:
+      operationId: addToUserList
+      summary: Add a movie or show to one of the caller's lists.
+      responses:
+        "204": { description: In the list }
+        "404": { $ref: "#/components/responses/Error" }
+        "409":
+          description: "list_full: the list holds as many titles as fit."
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+    delete:
+      operationId: takeOffUserList
+      summary: Take a title out of one of the caller's lists.
+      responses:
+        "204": { description: Not in the list }
+        "404": { $ref: "#/components/responses/Error" }
   /api/v1/me/shared-picks:
     put:
       operationId: setSharedPicks
@@ -5054,11 +5174,21 @@ components:
         hdr_type: { type: [string, "null"], enum: [hdr10, hdr10plus, hlg, dolby_vision, null] }
         audio_tracks: { type: array, items: { $ref: "#/components/schemas/Track" } }
         subtitle_tracks: { type: array, items: { $ref: "#/components/schemas/Track" } }
+    UserList:
+      type: object
+      required: [id, name, item_count, has_item]
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        item_count: { type: integer, description: The titles in it the caller may see. }
+        has_item: { type: boolean, description: Whether the title asked about is in it. }
     ItemDetail:
       allOf:
         - $ref: "#/components/schemas/ItemSummary"
         - type: object
           properties:
+            watchlisted: { type: boolean, description: On the caller's watchlist. }
+            user_rating: { type: [integer, "null"], description: "The caller's own rating, out of ten." }
             overview: { type: [string, "null"] }
             tagline: { type: [string, "null"] }
             content_rating: { type: [string, "null"] }

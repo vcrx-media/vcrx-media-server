@@ -181,6 +181,10 @@ func TestShowMergeKeepsExtrasAndMarkers(t *testing.T) {
 		WHERE ep.kind = 'episode' AND sh.year IS NULL`)
 	pete := e.user("pete")
 	e.exec(`INSERT INTO up_next_dismissed (user_id, show_id, dismissed_at) SELECT ?, id, 5 FROM items WHERE kind = 'show' AND year = 2003`, pete)
+	e.exec(`INSERT INTO watchlist (user_id, item_id, added_at) SELECT ?, id, 5 FROM items WHERE kind = 'show' AND year = 2003`, pete)
+	e.exec(`INSERT INTO user_ratings (user_id, item_id, rating, rated_at) SELECT ?, id, 8, 5 FROM items WHERE kind = 'show' AND year = 2003`, pete)
+	e.exec(`INSERT INTO user_lists (id, user_id, name, created_at) VALUES (1, ?, 'Friday', 5)`, pete)
+	e.exec(`INSERT INTO user_list_items (list_id, item_id, added_at) SELECT 1, id, 5 FROM items WHERE kind = 'show' AND year = 2003`)
 	e.exec(`INSERT INTO picks_dismissed (user_id, item_id, dismissed_at) SELECT ?, id, 5 FROM items WHERE kind = 'show' AND year = 2003`, pete)
 	if n := e.count(`SELECT COUNT(*) FROM item_markers`); n != 2 {
 		t.Fatalf("setup: %d markers", n)
@@ -188,7 +192,7 @@ func TestShowMergeKeepsExtrasAndMarkers(t *testing.T) {
 	if rep, err := MergeByTMDb(context.Background(), e.db, 0); err != nil || rep.Merged != 1 {
 		t.Fatalf("MergeByTMDb = %+v, %v", rep, err)
 	}
-	for _, table := range []string{"item_extras", "item_markers", "up_next_dismissed", "picks_dismissed"} {
+	for _, table := range []string{"item_extras", "item_markers", "up_next_dismissed", "picks_dismissed", "watchlist", "user_ratings", "user_list_items"} {
 		if n := e.count(`SELECT COUNT(*) FROM ` + table); n != 1 {
 			t.Errorf("%s rows after the merge = %d, want 1", table, n)
 		}

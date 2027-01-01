@@ -156,6 +156,9 @@ class PlaybackController(
     /** Converted: the audio track asked for by stream index, from the audio language setting; null lets the server choose. */
     private var convertedAudioIndex: Int? = null
 
+    /** The sound track picked on the title's page has been chosen; what the viewer picks after that stays. */
+    private var audioChosen = false
+
     private val seeker: StreamSeeker = StreamSeeker(scope, { player.currentPosition }, films::durationMs, streams())
 
     /** A converted stream is reopening at a new position. */
@@ -438,6 +441,7 @@ class PlaybackController(
     private fun playConverted(created: PlaybackSession, replaces: Boolean) {
         // A track picked while the file itself played goes before Settings.
         convertedAudioIndex = tracks.audioPicked?.let { PlaybackPolicy.sameAudioIndex(created.version.audioTracks, it.language, it.label, it.channelCount) }
+            ?: settings.choices.audioIndex?.takeIf { i -> created.version.audioTracks.any { it.index == i } }
             ?: PlaybackPolicy.convertedAudioIndex(created.version.audioTracks, prefs.audio, deviceLanguage)
         streamLabel = StreamKinds.label(created)
         report(created)
@@ -445,6 +449,14 @@ class PlaybackController(
         startReporting(created)
         val audioLanguage = PlaybackPolicy.convertedAudioLanguage(created.version.audioTracks, convertedAudioIndex)
         subtitles.startConverted(created, ConvertedSubtitles(graph.api, created.webVttSubtitles), audioLanguage, replaces)
+    }
+
+    /** Once the file's tracks are known: the sound track picked on the title's page. */
+    private fun chooseAudio() {
+        val index = settings.choices.audioIndex?.takeUnless { audioChosen } ?: return
+        audioChosen = true
+        val inFile = session?.version?.audioTracks.orEmpty().sortedBy { it.index }
+        tracks.chooseAudio(inFile.indexOfFirst { it.index == index }, inFile.size)
     }
 
     /** What a converted stream's seeks ask of the server and the player. */
@@ -598,7 +610,9 @@ class PlaybackController(
         }
 
         override fun onTracksChanged(tracks: Tracks) {
-            if (!seeker.converted && !tracks.groups.isEmpty()) subtitles.onTracks(tracks)
+            if (seeker.converted || tracks.groups.isEmpty()) return
+            chooseAudio()
+            subtitles.onTracks(tracks)
         }
 
         override fun onPositionDiscontinuity(old: Player.PositionInfo, new: Player.PositionInfo, reason: Int) {

@@ -60,6 +60,9 @@ class RequestContractTest {
         Body("post", "/api/v1/remote/devices/{pairing_id}/transfer", RemoteTransferRequest.serializer()),
         Body("put", "/api/v1/remote/tv/state", TvReport.serializer()),
         Body("post", "/api/v1/remote/tv/results", TvResultRequest.serializer()),
+        Body("put", "/api/v1/items/{item_id}/rating", RatingRequest.serializer()),
+        Body("post", "/api/v1/lists", CreateListRequest.serializer()),
+        Body("post", "/api/v1/versions/{version_id}/subtitles/download", DownloadSubtitleRequest.serializer()),
     )
 
     /** What an answer decodes into: the operation, its status, and the class read from it. */
@@ -98,12 +101,15 @@ class RequestContractTest {
         Answer("get", "/api/v1/remote/devices", "200", RemoteDevices.serializer(), shared = detailsOnly("RemoteDevices.devices[].playback.item")),
         Answer("post", "/api/v1/remote/pair", "201", RemotePairAnswer.serializer(), shared = detailsOnly("RemotePairAnswer.device.playback.item")),
         Answer("post", "/api/v1/remote/tv/code", "200", TvCode.serializer()),
+        Answer("get", "/api/v1/lists", "200", UserListsResponse.serializer()),
+        Answer("post", "/api/v1/lists", "201", UserList.serializer()),
+        Answer("get", "/api/v1/versions/{version_id}/subtitles/search", "200", SubtitleSearch.serializer()),
     )
 
     /** A title's page and a title in a list share Item; only the page carries these. */
     private fun detailsOnly(item: String): Set<String> = (
         "cast collections content_rating countries crew directors extras genres next_episode overview premiere_date " +
-            "rating_votes ratings studios tagline theme_music trailer versions writers"
+            "rating_votes ratings studios tagline theme_music trailer user_rating versions watchlisted writers"
         ).split(" ").map { "$item.$it" }.toSet()
 
     /** The OPML import goes up as the raw file; the type it is sent as must be one the route takes. */

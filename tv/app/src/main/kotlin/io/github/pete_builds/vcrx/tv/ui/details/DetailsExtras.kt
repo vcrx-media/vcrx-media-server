@@ -14,14 +14,8 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
@@ -42,14 +36,14 @@ import androidx.tv.material3.Text
 import io.github.pete_builds.vcrx.tv.graph
 import io.github.pete_builds.vcrx.net.Extra
 import io.github.pete_builds.vcrx.net.Item
+import io.github.pete_builds.vcrx.net.Trailer
 import io.github.pete_builds.vcrx.tv.trailers.LaunchResult
 import io.github.pete_builds.vcrx.tv.trailers.TrailerSettings
 import io.github.pete_builds.vcrx.tv.trailers.launchYouTube
 import io.github.pete_builds.vcrx.tv.trailers.offeredTrailer
 import io.github.pete_builds.vcrx.tv.trailers.trailerSource
+import io.github.pete_builds.vcrx.tv.ui.AppActions
 import io.github.pete_builds.vcrx.tv.ui.LocalAppActions
-import io.github.pete_builds.vcrx.tv.ui.components.BrandButton
-import io.github.pete_builds.vcrx.tv.ui.components.BrandDialog
 import io.github.pete_builds.vcrx.tv.ui.components.FrameCard
 import io.github.pete_builds.vcrx.tv.ui.components.Label
 import io.github.pete_builds.vcrx.tv.ui.components.SectionTitle
@@ -59,32 +53,21 @@ import io.github.pete_builds.vcrx.tv.ui.theme.Gray
 // extra plays in the app's own player; a YouTube trailer (only when the server
 // offers them and the viewer allows them) opens in the YouTube app.
 
-/** The Trailer button, beside Play. Nothing when there is no trailer to offer. */
-@Composable
-fun TrailerButton(item: Item) {
-    val context = LocalContext.current
-    val actions = LocalAppActions.current
+/** The trailer to offer; null when there is none. */
+internal fun trailerOf(context: Context, item: Item): Trailer? {
     // The server sends a YouTube trailer only when it offers them.
     val source = trailerSource(TrailerSettings.chosen(context.graph.preferences.current), serverOffersYouTube = item.trailer?.source == "youtube")
-    val trailer = offeredTrailer(item.trailer, source) ?: return
-    var problem by remember { mutableStateOf<String?>(null) }
-    BrandButton("Trailer", onClick = {
-        val extraId = trailer.extraId
-        if (trailer.source == "local" && extraId != null) {
-            actions.playExtra(item.id, extraId, "${item.title}  ${trailer.title}")
-        } else {
-            val result = launchYouTube(trailer.youtubeKey) { uri -> openView(context, uri) }
-            if (result is LaunchResult.Failed) problem = result.message
-        }
-    })
-    problem?.let { message ->
-        val ok = remember { FocusRequester() }
-        BrandDialog("Trailer", onDismiss = { problem = null }) {
-            Text(message, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(bottom = 16.dp))
-            BrandButton("OK", onClick = { problem = null }, primary = true, modifier = Modifier.focusRequester(ok))
-        }
-        LaunchedEffect(Unit) { runCatching { ok.requestFocus() } }
+    return offeredTrailer(item.trailer, source)
+}
+
+/** Plays [trailer]. Answers with what went wrong, or null. */
+internal fun playTrailer(context: Context, actions: AppActions, item: Item, trailer: Trailer): String? {
+    val extraId = trailer.extraId
+    if (trailer.source == "local" && extraId != null) {
+        actions.playExtra(item.id, extraId, "${item.title}  ${trailer.title}")
+        return null
     }
+    return (launchYouTube(trailer.youtubeKey) { uri -> openView(context, uri) } as? LaunchResult.Failed)?.message
 }
 
 /** Starts an ACTION_VIEW for [uri]; false when nothing on the TV handles it. */

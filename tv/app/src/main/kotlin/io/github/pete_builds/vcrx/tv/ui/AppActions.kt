@@ -7,6 +7,7 @@ import io.github.pete_builds.vcrx.tv.player.BeforeMovie
 import io.github.pete_builds.vcrx.tv.player.BeforeMovieActivity
 import io.github.pete_builds.vcrx.tv.player.Friend
 import io.github.pete_builds.vcrx.tv.player.PlayerActivity
+import io.github.pete_builds.vcrx.tv.player.PlayerChoices
 import io.github.pete_builds.vcrx.tv.player.StartRequest
 import kotlinx.serialization.Serializable
 
@@ -91,15 +92,16 @@ class AppActions(private val nav: NavController, private val activity: Activity,
 
     /**
      * Starts playback. [fromStart] ignores the saved position and [resume] uses it (the
-     * explicit buttons); a plain Play leaves it to Settings > Playback > Resume.
+     * explicit buttons); a plain Play leaves it to Settings > Playback > Resume. [choices] are
+     * those made on the title's page.
      */
-    fun play(itemId: Long, title: String, versionId: Long? = null, fromStart: Boolean = false, resume: Boolean = false) {
+    fun play(itemId: Long, title: String, versionId: Long? = null, fromStart: Boolean = false, resume: Boolean = false, choices: PlayerChoices = PlayerChoices()) {
         val start = when {
             fromStart -> StartRequest.Beginning
             resume -> StartRequest.Resume
             else -> StartRequest.Default
         }
-        val player = PlayerActivity.intent(activity, itemId, versionId, start, title, alone)
+        val player = choices.putIn(PlayerActivity.intent(activity, itemId, versionId, start, title, alone))
         // From the beginning: the profile's Before a movie clips first, if any.
         activity.startActivity(if (BeforeMovie.asks(start, null, alone)) BeforeMovieActivity.wrap(activity, player) else player)
     }

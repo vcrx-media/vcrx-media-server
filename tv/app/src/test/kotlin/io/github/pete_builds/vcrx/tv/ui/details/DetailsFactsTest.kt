@@ -91,10 +91,34 @@ class DetailsFactsTest {
     }
 
     @Test
+    fun aMoviesLineIsPlexs() {
+        val film = movie.copy(year = 1957, genres = listOf("Drama", "Crime", "Mystery", "War"))
+        assertEquals(listOf("1957", "1h 37m", "Drama, Crime, Mystery", "NR"), movieFacts(film).map { it.text })
+        assertEquals(listOf("2h", "59m", "1h", "2h 1m"), listOf(7_200_000L, 3_540_000L, 3_599_000L, 7_230_000L).map(::shortLength))
+    }
+
+    @Test
+    fun tracksAreNamedByLanguageAndFormat() {
+        val version = movie.versions.first()
+        assertEquals("1080p (H.264)", videoName(version))
+        assertEquals("4K (HEVC HDR10)", videoName(version.copy(resolution = "4K", videoCodec = "hevc", hdrType = "hdr10")))
+        assertNull(videoName(version.copy(resolution = null)))
+        assertEquals("English (EAC3 5.1)", audioName(version.audioTracks.first()))
+        val forced = version.subtitleTracks.first().copy(isForced = true, codec = "hdmv_pgs_subtitle")
+        assertEquals("English Forced (PGS)", subtitleName(forced))
+        assertEquals("a track that says nothing of itself", "Unknown", subtitleName(forced.copy(language = null, isForced = false, codec = null)))
+    }
+
+    @Test
+    fun aRatingReadsInStars() {
+        assertEquals(listOf("1 star", "3 stars", "3.5 stars", "5 stars"), listOf(2, 6, 7, 10).map(::starsText))
+    }
+
+    @Test
     fun theResumeBarShowsTimeLeftOnlyPartWayThrough() {
         val started = movie.copy(watch = WatchState(positionMs = 1_000_000, durationMs = 5_820_000))
         val bar = resumeBar(started)!!
-        assertEquals("1:20:20 left", bar.left)
+        assertEquals("1h 20m left", bar.left)
         assertEquals(1_000_000f / 5_820_000f, bar.fraction, 0.0001f)
         assertNull(resumeBar(movie))
         assertNull(resumeBar(started.copy(watch = started.watch!!.copy(played = true))))

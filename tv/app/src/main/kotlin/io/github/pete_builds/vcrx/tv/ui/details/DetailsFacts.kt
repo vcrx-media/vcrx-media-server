@@ -6,6 +6,9 @@ package io.github.pete_builds.vcrx.tv.ui.details
 import io.github.pete_builds.vcrx.details.Fact
 import io.github.pete_builds.vcrx.details.fileFacts
 import io.github.pete_builds.vcrx.net.Item
+import io.github.pete_builds.vcrx.net.Track
+import io.github.pete_builds.vcrx.net.Version
+import io.github.pete_builds.vcrx.tv.settings.Languages
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeParseException
@@ -39,21 +42,61 @@ fun heroChips(item: Item): List<HeroChip> = buildList {
     (v?.resolution ?: item.resolution)?.takeIf { it.isNotBlank() }?.let { add(HeroChip(it, ChipStyle.Boxed)) }
     v?.hdrType?.takeIf { it.isNotBlank() }?.let { add(HeroChip(HDR[it] ?: it.uppercase(), ChipStyle.Boxed)) }
     val audio = v?.audioTracks?.let { tracks -> tracks.firstOrNull { it.isDefault } ?: tracks.firstOrNull() }
-    audio?.codec?.takeIf { it.isNotBlank() }?.let { codec ->
-        val ch = when (audio.channels) {
-            8 -> "7.1"
-            6 -> "5.1"
-            2 -> "Stereo"
-            1 -> "Mono"
-            else -> null
-        }
-        add(HeroChip(listOfNotNull(AUDIO[codec] ?: codec.uppercase(), ch).joinToString(" "), ChipStyle.Boxed))
-    }
+    audio?.let(::soundName)?.let { add(HeroChip(it, ChipStyle.Boxed)) }
     item.ratings["imdb"]?.let { add(HeroChip(oneDecimal(it), ChipStyle.Score, "IMDb")) }
     item.ratings["tmdb"]?.let { add(HeroChip(oneDecimal(it), ChipStyle.Score, "TMDb")) }
 }
 
-/** How far in a movie or episode someone is: the bar's fill and "1:02:03 left"; null when not started or finished. */
+/** "Dolby Digital+ 5.1"; null for a track whose codec is not known. */
+private fun soundName(t: Track, names: Map<String, String> = AUDIO): String? = t.codec?.takeIf { it.isNotBlank() }?.let { codec ->
+    val ch = when (t.channels) {
+        8 -> "7.1"
+        6 -> "5.1"
+        2 -> "Stereo"
+        1 -> "Mono"
+        else -> null
+    }
+    listOfNotNull(names[codec] ?: codec.uppercase(), ch).joinToString(" ")
+}
+
+private val VIDEO = mapOf("h264" to "H.264", "hevc" to "HEVC", "av1" to "AV1", "mpeg2video" to "MPEG-2", "vc1" to "VC-1", "mpeg4" to "MPEG-4", "vp9" to "VP9")
+private val SUBTITLES = mapOf(
+    "hdmv_pgs_subtitle" to "PGS", "pgs" to "PGS", "dvd_subtitle" to "VobSub", "vobsub" to "VobSub", "subrip" to "SRT", "mov_text" to "Text", "webvtt" to "VTT",
+)
+
+private fun withFormat(name: String, format: String?) = if (format.isNullOrBlank()) name else "$name ($format)"
+
+private fun languageOf(t: Track) = t.language?.takeIf { Languages.base(it) != null }?.let(Languages::name) ?: "Unknown"
+
+/** "1080p (H.264)", or "4K (HEVC HDR10)"; null for a file that is not read yet. */
+internal fun videoName(v: Version): String? = v.resolution?.takeIf { it.isNotBlank() }?.let { size ->
+    val codec = v.videoCodec?.takeIf { it.isNotBlank() }?.let { VIDEO[it] ?: it.uppercase() }
+    val hdr = v.hdrType?.takeIf { it.isNotBlank() }?.let { HDR[it] ?: it.uppercase() }
+    withFormat(size, listOfNotNull(codec, hdr).joinToString(" "))
+}
+
+/** "English (AC3 5.1)": the short names, as the line beside the buttons has little room. */
+internal fun audioName(t: Track): String = withFormat(languageOf(t), soundName(t, AUDIO - setOf("ac3", "eac3")))
+
+/** "English Forced (PGS)". */
+internal fun subtitleName(t: Track): String =
+    withFormat(languageOf(t) + if (t.isForced) " Forced" else "", t.codec?.takeIf { it.isNotBlank() }?.let { SUBTITLES[it] ?: it.uppercase() })
+
+/** A movie's facts as Plex's line has them: year, length, up to three genres, then the rating in a box. */
+internal fun movieFacts(item: Item): List<HeroChip> = buildList {
+    item.year?.let { add(HeroChip(it.toString(), ChipStyle.Plain)) }
+    item.runtimeMs?.takeIf { it > 0 }?.let { add(HeroChip(shortLength(it), ChipStyle.Plain)) }
+    if (item.genres.isNotEmpty()) add(HeroChip(item.genres.take(3).joinToString(", "), ChipStyle.Plain))
+    item.contentRating?.takeIf { it.isNotBlank() }?.let { add(HeroChip(it, ChipStyle.Boxed)) }
+}
+
+/** "2h 29m", "2h" or "45m", to the nearest minute. */
+internal fun shortLength(ms: Long): String {
+    val minutes = Math.round(ms / 60_000.0)
+    return listOfNotNull("${minutes / 60}h".takeIf { minutes >= 60 }, "${minutes % 60}m".takeIf { minutes < 60 || minutes % 60 > 0 }).joinToString(" ")
+}
+
+/** How far in a movie or episode someone is: the part watched and "1h 2m left"; null when not started or finished. */
 data class ResumeBar(val fraction: Float, val left: String)
 
 fun resumeBar(item: Item): ResumeBar? {
@@ -62,7 +105,7 @@ fun resumeBar(item: Item): ResumeBar? {
     val total = w.durationMs ?: item.versions.firstOrNull()?.durationMs ?: return null
     if (total <= 0) return null
     val fraction = (w.positionMs.toFloat() / total).coerceIn(0f, 1f)
-    return ResumeBar(fraction, "${webClock((total - w.positionMs).coerceAtLeast(0))} left")
+    return ResumeBar(fraction, "${shortLength((total - w.positionMs).coerceAtLeast(0))} left")
 }
 
 /**

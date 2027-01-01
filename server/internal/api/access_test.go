@@ -160,7 +160,8 @@ var externalRoutes = map[string]string{
 // instead of a 404. Keep this narrow: a route whose parameter names a title,
 // file or stream must prove it answers 404 for a hidden one.
 var listParamRoutes = map[string]string{
-	"GET /api/v1/rows/{row_id}": "a Home row id (trending, genre:Drama); the row lists titles under the caller's policy",
+	"GET /api/v1/lists/{list_id}": "one of the caller's own lists, by its id; it lists titles under the caller's policy",
+	"GET /api/v1/rows/{row_id}":   "a Home row id (trending, genre:Drama); the row lists titles under the caller's policy",
 	// The id is one of Apple's podcast genres, not anything of this server's.
 	"GET /api/v1/podcasts/charts/{genre_id}": "an Apple podcast genre id; the row leaves out explicit shows under the caller's policy",
 }
@@ -805,6 +806,32 @@ func (w *walkFixture) dismissedHidden(t *testing.T) func() {
 	}
 }
 
+// walkList and adminsList are the friend's list and the admin's.
+const walkList, adminsList = 9000, 9001
+
+// keptHidden has the friend's watchlist and list hold the titles about to be
+// hidden, which the restricted friend could no longer add, and gives the admin
+// a list.
+func (w *walkFixture) keptHidden(t *testing.T) func() {
+	t.Helper()
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := w.db.Exec(q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO user_lists (id, user_id, name, created_at) VALUES (?, ?, 'Walk', 1), (?, (SELECT MIN(id) FROM users WHERE is_admin = 1), 'Walk', 1)`,
+		walkList, w.friendID, adminsList)
+	for _, id := range []int64{w.vaultMovie, w.horrorMovie, w.ratedMovie} {
+		exec(`INSERT OR IGNORE INTO watchlist (user_id, item_id, added_at) VALUES (?, ?, 1)`, w.friendID, id)
+		exec(`INSERT INTO user_list_items (list_id, item_id, added_at) VALUES (?, ?, 1)`, walkList, id)
+	}
+	return func() {
+		exec(`DELETE FROM user_lists`)
+		exec(`DELETE FROM watchlist`)
+	}
+}
+
 // podcastProbes cover podcasts, for accounts and profiles (invited devices and
 // linked servers are refused every podcast route, checked in the walk). The
 // restricted friend's ceiling is under R, which hides a show marked explicit:
@@ -961,7 +988,12 @@ func (w *walkFixture) videoProbes(sessions []string, adminSession string) []prob
 			at("DELETE /api/v1/items/{item_id}/progress", id))
 	}
 	for _, id := range []int64{w.vaultMovie, w.horrorMovie, w.ratedMovie, w.horrorShow} {
-		ps = append(ps, at("PUT /api/v1/picks/dismissed/{item_id}", id), at("DELETE /api/v1/picks/dismissed/{item_id}", id))
+		ps = append(ps, at("PUT /api/v1/picks/dismissed/{item_id}", id), at("DELETE /api/v1/picks/dismissed/{item_id}", id),
+			at("PUT /api/v1/watchlist/{item_id}", id), at("DELETE /api/v1/watchlist/{item_id}", id),
+			at("PUT /api/v1/items/{item_id}/rating", id).with(map[string]any{"rating": 8}), at("DELETE /api/v1/items/{item_id}/rating", id),
+			at("PUT /api/v1/lists/{list_id}/items/{item_id}", walkList, id).after(w.keptHidden),
+			at("DELETE /api/v1/lists/{list_id}/items/{item_id}", walkList, id).after(w.keptHidden),
+			at("POST /api/v1/lists").with(map[string]any{"name": "New", "item_id": id}).after(w.keptHidden))
 	}
 	for _, id := range []int64{w.horrorShow, w.horrorSeason, w.strictSeason} {
 		ps = append(ps, at("GET /api/v1/items/{item_id}/children", id))
@@ -1088,6 +1120,13 @@ func (w *walkFixture) videoProbes(sessions []string, adminSession string) []prob
 		// the hidden TV-MA one.
 		at("POST /api/v1/picks").with(map[string]any{"kind": "episode", "seen": "unwatched"}).after(w.finishedThePilot).hides("Zebra Special"),
 		at("GET /api/v1/picks/dismissed").after(w.dismissedHidden).hides("Zebra Vault", "Zebra Night", "Zebra Rated"),
+		// The friend's watchlist and list, and the admin's list, which is never theirs.
+		at("GET /api/v1/rows/{row_id}", "watchlist").after(w.keptHidden).hides("Zebra Vault", "Zebra Night", "Zebra Rated"),
+		at("GET /api/v1/rows/{row_id}", fmt.Sprintf("list:%d", walkList)).after(w.keptHidden).hides("Zebra Vault", "Zebra Night", "Zebra Rated"),
+		at("GET /api/v1/lists").after(w.keptHidden).hides(`"item_count":3`),
+		at("GET /api/v1/lists/{list_id}", walkList).after(w.keptHidden).hides("Zebra Vault", "Zebra Night", "Zebra Rated"),
+		at("GET /api/v1/lists/{list_id}", adminsList).after(w.keptHidden).ownedBy(f.adminTok),
+		at("DELETE /api/v1/lists/{list_id}", adminsList).after(w.keptHidden).ownedBy(f.adminTok),
 		// A collection's first members only, as the TV's collection rows ask.
 		at("GET /api/v1/collections/{collection_id}", w.mixedCollection).query("limit=20").hides("Zebra Night"),
 	)

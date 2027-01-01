@@ -309,6 +309,9 @@ func moveOnto(ctx context.Context, tx *sql.Tx, into, from, nowMs int64) error {
 				WHERE excluded.source = 'manual' AND item_markers.source <> 'manual'`,
 		`INSERT OR IGNORE INTO up_next_dismissed (user_id, show_id, dismissed_at) SELECT user_id, :into, dismissed_at FROM up_next_dismissed WHERE show_id = :from`,
 		`INSERT OR IGNORE INTO picks_dismissed (user_id, item_id, dismissed_at) SELECT user_id, :into, dismissed_at FROM picks_dismissed WHERE item_id = :from`,
+		`INSERT OR IGNORE INTO watchlist (user_id, item_id, added_at) SELECT user_id, :into, added_at FROM watchlist WHERE item_id = :from`,
+		`INSERT OR IGNORE INTO user_ratings (user_id, item_id, rating, rated_at) SELECT user_id, :into, rating, rated_at FROM user_ratings WHERE item_id = :from`,
+		`INSERT OR IGNORE INTO user_list_items (list_id, item_id, added_at) SELECT list_id, :into, added_at FROM user_list_items WHERE item_id = :from`,
 		`UPDATE items SET added_at = MIN(added_at, (SELECT added_at FROM items WHERE id = :from)) WHERE id = :into`,
 		`DELETE FROM items WHERE id = :from`,
 	}

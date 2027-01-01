@@ -313,8 +313,8 @@ func TestANewSlotJoinsASavedLayoutAfterItsNeighbour(t *testing.T) {
 		for _, r := range l.Rows {
 			keys = append(keys, r.Key)
 		}
-		want := []string{"recently_added_tv", "seasonal", "continue_watching", "recently_added_movies", "new_seasons"}
-		if !slices.Equal(keys[:5], want) || len(keys) != len(HomeSlots) || !l.Rows[3].Enabled {
+		want := []string{"watchlist", "my_lists", "recently_added_movies", "continue_watching", "recently_added_tv"}
+		if !slices.Equal(keys[:5], want) || len(keys) != len(HomeSlots) || !l.Rows[2].Enabled {
 			t.Errorf("user %d's layout (%s) = %v", user, l.Source, keys)
 		}
 	}
@@ -336,7 +336,7 @@ func TestANewSlotJoinsASavedLayoutAfterItsNeighbour(t *testing.T) {
 	for _, r := range l.Rows {
 		keys = append(keys, r.Key)
 	}
-	if want := []string{"seasonal", "continue_watching", "recently_added_movies", "recently_added_tv", "new_seasons"}; !slices.Equal(keys[:5], want) || len(keys) != len(HomeSlots) {
+	if want := []string{"watchlist", "continue_watching", "my_lists", "recently_added_movies", "recently_added_tv"}; !slices.Equal(keys[:5], want) || len(keys) != len(HomeSlots) {
 		t.Errorf("two new slots: %v", keys)
 	}
 }

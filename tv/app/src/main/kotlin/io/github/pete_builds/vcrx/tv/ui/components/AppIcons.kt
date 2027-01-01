@@ -7,6 +7,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathBuilder
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.unit.dp
+import kotlin.math.cos
+import kotlin.math.sin
 
 /**
  * The few icons material-icons-core lacks, drawn on its 24 unit grid. Kept here
@@ -40,6 +42,19 @@ object AppIcons {
         moveTo(3f, 9f); lineTo(7f, 9f); lineTo(12f, 4f); lineTo(12f, 20f); lineTo(7f, 15f); lineTo(3f, 15f); close()
         rect(14.5f, 8.5f, 2f, 7f)
         rect(18.5f, 5.5f, 2f, 13f)
+    }
+
+    /** Watchlist: a ribbon, hollow until the title is on it. */
+    val Bookmark: ImageVector = icon("Bookmark", evenOdd = true) {
+        ribbon(0f)
+        ribbon(1.8f)
+    }
+    val BookmarkOn: ImageVector = icon("BookmarkOn") { ribbon(0f) }
+
+    /** A star not given: the outline of the filled one. */
+    val StarOutline: ImageVector = icon("StarOutline", evenOdd = true) {
+        star(10f, 4.1f)
+        star(7.2f, 2.95f)
     }
 
     val Movie: ImageVector = icon("Movie", evenOdd = true) {
@@ -112,6 +127,23 @@ object AppIcons {
                 pathBuilder = block,
             )
             .build()
+
+    /** [inset] units inside the full ribbon. */
+    private fun PathBuilder.ribbon(inset: Float) {
+        moveTo(5f + inset, 3f + inset); lineTo(19f - inset, 3f + inset); lineTo(19f - inset, 21f - inset * 1.6f)
+        lineTo(12f, 17f - inset * 0.6f); lineTo(5f + inset, 21f - inset * 1.6f); close()
+    }
+
+    private fun PathBuilder.star(outer: Float, inner: Float) {
+        for (i in 0 until 10) {
+            val r = if (i % 2 == 0) outer else inner
+            val turn = Math.PI * i / 5
+            val x = 12f + (r * sin(turn)).toFloat()
+            val y = 12.6f - (r * cos(turn)).toFloat()
+            if (i == 0) moveTo(x, y) else lineTo(x, y)
+        }
+        close()
+    }
 
     private fun PathBuilder.rect(x: Float, y: Float, w: Float, h: Float) {
         moveTo(x, y); lineTo(x + w, y); lineTo(x + w, y + h); lineTo(x, y + h); close()

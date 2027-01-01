@@ -168,8 +168,11 @@ func (c *Catalog) HomeRowItems(ctx context.Context, pol policy.Policy, userID in
 	return rows[0], nil
 }
 
-// personal rows show on Home with even one title: each card is something the
-// caller is in the middle of, worth a line on its own. They have no See all.
+// chosen rows show on Home with even one title: each card is something the
+// caller is in the middle of or put there themselves.
+var chosen = map[string]bool{"continue_watching": true, "watchlist": true, "list": true}
+
+// personal rows have no See all.
 var personal = map[string]bool{"continue_watching": true}
 
 // load fills every row's items with one batched summary query, so a title in
@@ -207,7 +210,7 @@ func (q *homeQuery) load(built []builtRow, dropShort bool) ([]HomeRow, error) {
 			}
 			row.Items = append(row.Items, s)
 		}
-		if dropShort && len(row.Items) < MinRowItems && !personal[row.ID] {
+		if dropShort && len(row.Items) < MinRowItems && !chosen[row.Kind] {
 			continue
 		}
 		// Home leaves out empty rows; See all answers with an empty one.
@@ -292,6 +295,16 @@ func (q *homeQuery) slot(key string) ([]builtRow, error) {
 				return nil, err
 			}
 		}
+	case "my_lists":
+		lists, err := q.c.UserLists(q.ctx, q.pol, q.user, 0)
+		if err != nil {
+			return nil, err
+		}
+		for _, l := range lists {
+			if err := add("list", strconv.FormatInt(l.ID, 10)); err != nil {
+				return nil, err
+			}
+		}
 	case "collections":
 		ids, err := q.homeCollections()
 		if err != nil {
@@ -340,6 +353,16 @@ func (q *homeQuery) build(kind, arg string, forHome bool) (*builtRow, error) {
 		}
 		ids, err := q.continueWatching(lib, kindOf != "show")
 		return row("Continue Watching", ids, err)
+	case "watchlist":
+		ids, err := q.watchlist()
+		return row("Watchlist", ids, err)
+	case "list":
+		id, err := strconv.ParseInt(arg, 10, 64)
+		if err != nil {
+			return nil, ErrNotFound
+		}
+		name, ids, err := q.userList(id)
+		return row(name, ids, err)
 	case "recently_added_movies", "recently_added_tv":
 		return q.recentlyAdded(kind, arg)
 	case "seasonal":
