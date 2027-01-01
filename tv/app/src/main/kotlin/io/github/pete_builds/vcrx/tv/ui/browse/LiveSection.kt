@@ -44,7 +44,6 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -62,26 +61,26 @@ import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import coil3.compose.AsyncImage
+import io.github.pete_builds.vcrx.net.ApiException
+import io.github.pete_builds.vcrx.net.LiveChannel
 import io.github.pete_builds.vcrx.tv.AppGraph
 import io.github.pete_builds.vcrx.tv.graph
 import io.github.pete_builds.vcrx.tv.live.LivePlayerActivity
 import io.github.pete_builds.vcrx.tv.live.LiveTv
 import io.github.pete_builds.vcrx.tv.ui.LocalAppActions
 import io.github.pete_builds.vcrx.tv.ui.components.BrandButton
-import io.github.pete_builds.vcrx.net.ApiException
-import io.github.pete_builds.vcrx.net.LiveChannel
 import io.github.pete_builds.vcrx.tv.ui.components.EmptyView
 import io.github.pete_builds.vcrx.tv.ui.components.FrameCard
 import io.github.pete_builds.vcrx.tv.ui.components.Label
 import io.github.pete_builds.vcrx.tv.ui.components.LoadState
 import io.github.pete_builds.vcrx.tv.ui.components.LoadStateContent
-import io.github.pete_builds.vcrx.tv.ui.components.SectionTitle
 import io.github.pete_builds.vcrx.tv.ui.graphViewModel
 import io.github.pete_builds.vcrx.tv.ui.theme.Accent
 import io.github.pete_builds.vcrx.tv.ui.theme.Black
 import io.github.pete_builds.vcrx.tv.ui.theme.CornerRadius
 import io.github.pete_builds.vcrx.tv.ui.theme.Gray
 import io.github.pete_builds.vcrx.tv.ui.theme.Shapes
+import io.github.pete_builds.vcrx.tv.ui.theme.Space
 import io.github.pete_builds.vcrx.tv.ui.theme.White
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -229,7 +228,7 @@ fun LiveSection(focus: BrowseFocus) {
         vm.load(quiet = true)
         onPauseOrDispose { }
     }
-    LoadStateContent(vm.state, onRetry = { vm.load() }) { channels ->
+    LoadStateContent(vm.state, onRetry = { vm.load() }, Modifier.padding(top = PAGE_TOP, start = 24.dp)) { channels ->
         if (channels.isEmpty()) {
             EmptyView("No channels", "An admin lists playlists under live_tv on the server, and grants IPTV in Settings.")
             return@LoadStateContent
@@ -300,7 +299,7 @@ fun LiveSection(focus: BrowseFocus) {
                 BrandButton(
                     "Guide",
                     onClick = { openGuide(true) },
-                    modifier = Modifier.align(Alignment.TopEnd).padding(top = 16.dp, end = 24.dp)
+                    modifier = Modifier.align(Alignment.TopEnd).padding(top = PAGE_TOP, end = Space.Page)
                         .focusRequester(guideButton)
                         .then(itemFocus(focus, GUIDE_BUTTON, first = false, rowId = GUIDE_ROW)),
                 )
@@ -314,22 +313,23 @@ fun LiveSection(focus: BrowseFocus) {
                     verticalArrangement = Arrangement.spacedBy(20.dp),
                 ) {
                     itemsIndexed(rows, key = { _, row -> row.id }) { index, row ->
+                        val place = remember { RowPlace() }
                         Column(
-                            Modifier.onFocusChanged { if (it.hasFocus) scope.launch { list.animateScrollToItem(index) } },
+                            place.watch.onFocusChanged { if (it.hasFocus) scope.launch { list.animateScrollToItem(index) } },
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            SectionTitle(row.title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = 24.dp))
+                            RowTitle(row.title) { place.text(row.channels) { it.id } }
                             CompositionLocalProvider(LocalBringIntoViewSpec provides rowScroll) {
                                 LazyRow(
                                     state = rowStates.getOrPut(row.id) { LazyListState() },
                                     modifier = Modifier.focusRestorer(),
-                                    contentPadding = PaddingValues(horizontal = 24.dp),
+                                    contentPadding = PaddingValues(horizontal = Space.Page),
                                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                                 ) {
                                     itemsIndexed(row.channels, key = { _, c -> c.id }) { i, c ->
                                         LiveCard(
                                             row.id, c, now, favourite = c.id in vm.favourites, first = index == 0 && i == 0, focus,
-                                            onFocused = tookFocus,
+                                            onFocused = { id, channel -> place.card = channel; tookFocus(id, channel) },
                                             onHold = toggle,
                                             // Up from the first row reaches the Guide button, wherever the card is.
                                             above = if (index == 0) guideButton else null,
@@ -499,27 +499,21 @@ private fun LiveHero(c: LiveChannel, favourite: Boolean, now: Long) {
     val context = LocalContext.current
     val api = context.graph.api
     val time = remember(context) { DateFormat.getTimeFormat(context) }
-    var artFor by remember { mutableStateOf<Long?>(null) }
-    LaunchedEffect(c.id) {
-        artFor = null
-        delay(HERO_ART_DELAY_MS)
-        artFor = c.id
-    }
     val p = c.now
-    Box(Modifier.fillMaxWidth().height(HERO_HEIGHT)) {
-        val art = if (p != null && p.hasArt && artFor == c.id) api.liveArtUrl(c.id, p.start) else null
-        if (art != null) {
-            AsyncImage(model = art, contentDescription = null, contentScale = ContentScale.Crop, alignment = HERO_ART_ALIGNMENT, modifier = Modifier.fillMaxSize())
-            Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Black, 0.55f to Black.copy(alpha = 0.8f), 1f to Color.Transparent)))
-            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.55f to Color.Transparent, 1f to Black)))
-        }
+    // The picture before stays while focus rests, and the new one fades in over it.
+    val art by produceState<String?>(null, c.id, p?.start) {
+        delay(HERO_ART_DELAY_MS)
+        value = if (p != null && p.hasArt) api.liveArtUrl(c.id, p.start) else null
+    }
+    HeroFrame(art) {
         Row(
-            Modifier.align(Alignment.CenterStart).padding(start = 24.dp, top = 16.dp),
+            Modifier.align(Alignment.CenterStart).padding(start = Space.Page, top = HERO_TEXT_TOP),
             horizontalArrangement = Arrangement.spacedBy(24.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            ChannelTile(c, Modifier.width(260.dp), logoPadding = 28.dp)
-            Column(Modifier.width(520.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            ChannelTile(c, Modifier.width(220.dp), logoPadding = 24.dp)
+            // Ends short of the Guide button.
+            Column(Modifier.width(470.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Label(LiveTv.label(c), style = MaterialTheme.typography.labelMedium, color = Accent, caps = true)
                     if (favourite) Icon(Icons.Filled.Star, contentDescription = "Favorite", tint = Accent, modifier = Modifier.size(16.dp))
