@@ -25,13 +25,24 @@ sub main()
     same("then the details", m.hero.item.overview, "A harbour.")
     same("and the note stays", heroAbove(m.hero.item), "3 new episodes")
 
+    ' The same show in two rows, and the first answer comes last.
+    m.known = {}
+    first = m.questions.count()
+    onRest()
+    cards[0] = { id: 1, kind: "show", title: "Low Tide", note: "Season 2 added" }
+    onRest()
+    answer(first + 1, { id: 1, kind: "show", title: "Low Tide" })
+    answer(first, { id: 1, kind: "show", title: "Low Tide" })
+    same("the note is the row's own", heroAbove(m.hero.item), "Season 2 added")
+
+    film = m.questions.count()
     m.rows.rowItemFocused = [0, 1]
     onRest()
     load() ' the film was watched on
     asked = m.questions.count()
     cards[1].watch.position_ms = 9000
     onRest()
-    answer(1, { id: 2, kind: "movie", title: "Paper Trail", watch: { position_ms: 5000 } })
+    answer(film, { id: 2, kind: "movie", title: "Paper Trail", watch: { position_ms: 5000 } })
     same("an answer from before is dropped", m.hero.item.watch.position_ms, 9000)
     same("and not kept", m.known.doesExist("2"), false)
     answer(asked, { id: 2, kind: "movie", title: "Paper Trail", watch: { position_ms: 9000 }, overview: "A clerk." })

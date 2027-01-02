@@ -99,6 +99,7 @@ sub onRest()
     ' "See all" is no title: the one before stays.
     if item.kind = "more" then return
     m.resting = item.id.toStr()
+    m.card = item
     known = m.known[m.resting]
     if known <> invalid
         m.hero.item = heroItem(known, item)
@@ -116,7 +117,7 @@ sub onDetails(event as object)
     ' Asked before Home was read again: the place on the tape in it may be the old one.
     if answer.tag.load <> m.loads or not succeeded(answer) then return
     m.known[card.id.toStr()] = answer.json
-    if card.id.toStr() = m.resting then m.hero.item = heroItem(answer.json, card)
+    if card.id.toStr() = m.resting then m.hero.item = heroItem(answer.json, m.card) ' the same show may stand in two rows, each with its note
 end sub
 
 sub onCard()

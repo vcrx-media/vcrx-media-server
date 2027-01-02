@@ -138,6 +138,11 @@ class DetailsFactsTest {
         val film = movie.copy(watch = WatchState(positionMs = 2_130_878, durationMs = 8_297_748))
         assertEquals("1h 42m left", resumeBar(film)!!.left)
         assertEquals("1 h 42 min left", TapeTime.left(film))
+        for ((at, left) in listOf(59_000L to "1m left", 61_000L to "Ending")) {
+            val short = movie.copy(watch = WatchState(positionMs = at, durationMs = 120_000))
+            assertEquals(left, resumeBar(short)!!.left)
+            assertEquals(left == "Ending", TapeTime.left(short) == "Ending")
+        }
         assertNull(resumeBar(movie))
         assertNull(resumeBar(started.copy(watch = started.watch!!.copy(played = true))))
         assertNull(resumeBar(started.copy(kind = "show")))
