@@ -6,11 +6,16 @@ A first version. It has been run in a simulator against a real VCRX server, and 
 
 - You enter the address of your server once.
 - Signs in with a phone (QR code or short code), a profile, or a name and password.
+- The Google TV app's layout: one menu pill across the top (Home, films, shows, Settings and a magnifier for Search) with the time beside it, and a Home that opens on the picture of the title the remote is on, with a VCR's counter on a half-watched one, when a film would end, and the time left on Continue Watching.
 - Home rows, movie and show libraries, search, details, seasons and episodes, trailers from the library.
 - Plays the file as it is when the Roku can, and a converted stream when it cannot. The server decides, from what the Roku says it can decode.
 - Resume, jump, text and picture subtitles, audio tracks, Skip Intro and Skip Credits, Up Next.
 
 Not in this version: music, audiobooks, podcasts, live TV, titles from friends' servers.
+
+## The remote in the menus
+
+Up from the top row, or Back, leads to the menu; Back from there goes to Home, and from Home leaves the app. Star on the Search page asks for other words.
 
 ## The remote while a film plays
 
@@ -36,6 +41,7 @@ A Roku takes one app of your own at a time, in developer mode.
 - Playback itself: direct play of MP4 and MKV, and converted (HLS) streams, where they start and how a jump behaves.
 - That the Roku sends the sign-in header with every part of a converted stream.
 - What each model says it can decode.
+- How smoothly Home's picture changes, and how the menu's round shapes are drawn on an older model.
 - The QR code: the simulator draws it skewed. The code under it works without it.
 
 ## Working on it

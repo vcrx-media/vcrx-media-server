@@ -107,7 +107,7 @@ def nine_patch(size, radius, fill=None, line=None, width=0):
     return out
 
 
-def roku(word):
+def roku(word, v):
     """Roku asks for exact sizes: channel icons 540x405 and 290x218, splash screens the size of the picture."""
     out = ("..", "roku", "app", "images")
     for name, w, h, share in (("icon_fhd", 540, 405, 0.74), ("icon_hd", 290, 218, 0.74), ("splash_fhd", 1920, 1080, 0.36), ("splash_hd", 1280, 720, 0.36)):
@@ -122,6 +122,26 @@ def roku(word):
     knob = Image.new("RGBA", (144, 144), (0, 0, 0, 0))
     ImageDraw.Draw(knob).ellipse((0, 0, 143, 143), fill=green)
     save(knob.resize((36, 36), Image.LANCZOS), *out, "knob.png")
+    # The menu: the split V, the pill (84 high), the capsule in it (68 high) with its ring, the clock's pill (48 high).
+    save(fit(v, 200, 42), *out, "brand_mark.png")
+    save(nine_patch(84, 41, fill=(26, 26, 28, 224), line=(70, 70, 74, 255), width=2), *out, "bar.9.png")
+    save(nine_patch(68, 33, fill=white), *out, "capsule.9.png")
+    save(nine_patch(68, 33, line=green, width=4), *out, "capsule_ring.9.png")
+    save(nine_patch(48, 23, fill=BLACK + (165,)), *out, "clock.9.png")
+    glass = Image.new("RGBA", (160, 160), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(glass)
+    draw.ellipse((18, 18, 106, 106), outline=white, width=15)
+    draw.line((94, 94, 140, 140), fill=white, width=18)
+    save(glass.resize((40, 40), Image.LANCZOS), *out, "search.png")
+    # Over Home's picture: dark at the left for the words, at the bottom for the rows, a little at the top for the menu.
+    fade = Image.new("RGBA", (480, 145), (0, 0, 0, 0))
+    for y in range(145):
+        for x in range(480):
+            left = max(0, 1 - x / 345) ** 0.55 * 0.94
+            low = max(0, (y - 62) / 82) ** 1.6
+            top = max(0, 1 - y / 41) * 0.5
+            fade.putpixel((x, y), BLACK + (round(255 * (1 - (1 - left) * (1 - low) * (1 - top))),))
+    save(fade, *out, "hero_fade.png")
 
 
 def main():
@@ -198,7 +218,7 @@ def main():
     # at three times that for sharp phone screens.
     save(fit(word, 660, 660), *web, "wordmark.png")
 
-    roku(word)
+    roku(word, v)
 
     readme = Image.new("RGBA", (1400, 400), BLACK + (255,))
     save(centered(readme, fit(word, 1100, 240)).convert("RGB"), "generated", "vcrx-wordmark-on-black.png")

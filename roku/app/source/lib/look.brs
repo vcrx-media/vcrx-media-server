@@ -25,3 +25,14 @@ sub showPicture(poster as object, address as string)
     end if
     poster.uri = address
 end sub
+
+' The Roku's own time, as the seconds since midnight.
+function secondsToday() as integer
+    now = CreateObject("roDateTime")
+    now.toLocalTime()
+    return now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds()
+end function
+
+function clock24() as boolean
+    return CreateObject("roDeviceInfo").getClockFormat() = "24h"
+end function

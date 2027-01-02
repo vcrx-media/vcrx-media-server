@@ -10,6 +10,7 @@ sub init()
     m.grid.observeField("itemSelected", "onCard")
     m.grid.observeField("itemFocused", "onFocused")
     m.top.observeField("active", "onActive")
+    m.top.observeField("again", "onAgain")
     m.global.reports.observeField("saved", "onSaved")
     m.stale = {}
     m.count = 0
@@ -27,6 +28,13 @@ sub onActive()
     if m.started then return
     m.started = true
     m.title.text = m.top.args.title
+    if m.top.place <> ""
+        ' The menu is over this page: what is on it starts lower.
+        m.grid.translation = [72, 250]
+        m.top.findNode("cover").height = 230
+        m.title.translation = [72, 140]
+        m.total.translation = [1148, 158]
+    end if
     if m.top.args.search = true then askSearch() else more()
 end sub
 
@@ -77,6 +85,10 @@ function listAddress(offset as integer) as string
     return "/api/v1/rows/" + m.top.args.row.EncodeUriComponent()
 end function
 
+sub onAgain()
+    if m.top.args.search = true then askSearch()
+end sub
+
 sub askSearch()
     askWords("StandardKeyboardDialog", "Search", "A film, a show or an episode", "onSearch", false, m.words)
 end sub
@@ -121,7 +133,7 @@ sub onItems(event as object)
     if m.count = 0
         if items.count() = 0
             m.message.text = "Nothing here."
-            if m.top.args.search = true then m.message.text = "Nothing found. Press up to search again."
+            if m.top.args.search = true then m.message.text = "Nothing found. Press * to search again."
             return
         end if
         m.grid.content = CreateObject("roSGNode", "ContentNode")
@@ -140,7 +152,8 @@ sub onItems(event as object)
     if m.first
         m.grid.visible = true
         m.grid.jumpToItem = 0
-        if m.top.active and m.dialog = invalid then m.grid.setFocus(true)
+        ' The remote may be in the menu, or a dialog, by now.
+        if m.top.isInFocusChain() then m.grid.setFocus(true)
     end if
 end sub
 
@@ -154,9 +167,13 @@ sub onCard()
 end sub
 
 function onKeyEvent(key as string, press as boolean) as boolean
-    ' Up from the first row searches again. Not OK: the press that closes the keyboard comes here too.
-    if press and m.top.args.search = true and (key = "up" or key = "options")
+    if not press then return false
+    ' Not OK: the press that closes the keyboard comes here too.
+    if key = "options" and m.top.args.search = true
         askSearch()
+        return true
+    else if m.top.place <> "" and (key = "up" or key = "back")
+        m.top.toMenu = true
         return true
     end if
     return false

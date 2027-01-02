@@ -5,7 +5,7 @@
     <script type="text/brightscript" uri="GridScreen.brs" />
     <children>
         <MarkupGrid id="grid" translation="[72, 180]" itemComponentName="Card" itemSize="[220, 406]" itemSpacing="[91, 30]" numColumns="6" numRows="3" drawFocusFeedback="false" vertFocusAnimationStyle="fixedFocus" visible="false" />
-        <Rectangle color="0x000000FF" width="1920" height="160" />
+        <Rectangle id="cover" color="0x000000FF" width="1920" height="160" />
         <Label id="title" translation="[72, 48]" width="1000" />
         <Label id="total" translation="[1148, 66]" width="700" horizAlign="right" color="0xA3A3A3FF" />
         <Label id="message" width="1200" translation="[360, 480]" horizAlign="center" wrap="true" color="0xA3A3A3FF" />

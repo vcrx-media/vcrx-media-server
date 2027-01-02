@@ -1,10 +1,11 @@
 sub init()
-    for each id in ["ground", "missing", "art", "track", "seen", "badge", "badgeText", "ring", "first", "second"]
+    for each id in ["ground", "missing", "art", "track", "seen", "leftGround", "left", "badge", "badgeText", "ring", "first", "second"]
         m[id] = m.top.findNode(id)
     end for
     m.first.font = inter(24, true)
     m.second.font = inter(22)
     m.missing.font = inter(26, true)
+    m.left.font = inter(20, true)
     m.badgeText.font = inter(20)
 end sub
 
@@ -20,10 +21,16 @@ sub onContent()
     onSize()
 end sub
 
-' The two lines of words take the last 76 of the height; the picture has the rest.
+' The two lines of words take the last 76 of the height; the picture has the rest. On Home the
+' hero says them, and the picture has all of it.
 sub onSize()
     w = m.top.width
-    h = m.top.height - 76
+    content = m.top.itemContent
+    if content = invalid then return
+    h = m.top.height
+    if content.words then h = h - 76
+    m.first.visible = content.words
+    m.second.visible = content.words
     if w <= 0 or h <= 0 then return
     for each node in [m.ground, m.art]
         node.width = w
@@ -43,8 +50,12 @@ sub onSize()
     m.second.translation = [0, h + 44]
     m.badge.translation = [w - 112, 0]
     m.badgeText.translation = [w - 112, 0]
-    part = 0
-    if m.top.itemContent <> invalid then part = m.top.itemContent.part
+    part = content.part
+    m.left.text = content.left
+    m.leftGround.visible = content.left <> ""
+    m.left.translation = [22, h - 54]
+    m.leftGround.translation = [12, h - 54]
+    m.leftGround.width = m.left.boundingRect().width + 20
     m.track.visible = part > 0
     m.seen.visible = part > 0
     m.track.width = w

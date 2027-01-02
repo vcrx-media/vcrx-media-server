@@ -10,5 +10,6 @@
     <children>
         <Rectangle color="0x000000FF" width="1920" height="1080" />
         <Group id="pages" />
+        <TopBar id="bar" visible="false" />
     </children>
 </component>

@@ -1,5 +1,7 @@
 sub init()
     m.pages = m.top.findNode("pages")
+    m.bar = m.top.findNode("bar")
+    m.bar.observeField("chosen", "onPlace")
     m.top.backgroundColor = "0x000000FF"
     m.top.backgroundUri = ""
     palette = CreateObject("roSGNode", "RSGPalette")
@@ -10,7 +12,9 @@ sub init()
     }
     m.top.palette = palette
 
-    m.global.addFields({ server: stored("server"), token: stored("token"), userName: stored("user") })
+    m.global.addFields({ server: stored("server"), token: stored("token"), userName: stored("user"), libraries: [] })
+    m.global.observeField("libraries", "onLibraries")
+    onLibraries()
     m.global.addField("refused", "assocarray", true)
     m.reports = CreateObject("roSGNode", "ReportTask")
     m.reports.control = "RUN"
@@ -43,8 +47,57 @@ sub push(name as string, args as object)
     end if
     page = m.pages.createChild(name)
     page.observeField("go", "onGo")
+    page.observeField("toMenu", "onToMenu")
     page.args = args
+    if name = "HomeScreen"
+        page.place = "home"
+    else if args.place <> invalid
+        page.place = args.place
+    end if
+    showBar(page)
     page.active = true
+end sub
+
+' The menu lies over the pages that are places in it.
+sub showBar(page as object)
+    m.bar.visible = page.place <> ""
+    if page.place <> "" then m.bar.here = page.place
+end sub
+
+sub onLibraries()
+    m.bar.places = menuPlaces(m.global.libraries)
+end sub
+
+sub onToMenu()
+    if m.bar.visible then m.bar.setFocus(true)
+end sub
+
+' A place chosen in the menu. Every place lies right on top of Home, so Back leads there.
+sub onPlace()
+    chosen = m.bar.chosen
+    page = m.pages.getChild(m.pages.getChildCount() - 1)
+    if page.place = chosen
+        page.active = true
+        page.again = true
+        return
+    end if
+    if chosen = "home"
+        pop()
+        return
+    end if
+    if m.pages.getChildCount() > 1
+        page.active = false
+        m.pages.removeChild(page)
+    end if
+    if chosen = "settings"
+        push("SettingsScreen", { place: chosen })
+    else if chosen = "search"
+        push("GridScreen", { place: chosen, title: "Search", search: true })
+    else
+        for each place in m.bar.places
+            if place.id = chosen then push("GridScreen", { place: chosen, title: place.label, library: chosen })
+        end for
+    end if
 end sub
 
 sub pop()
@@ -54,6 +107,7 @@ sub pop()
     m.pages.removeChild(page)
     under = m.pages.getChild(count - 2)
     under.visible = true
+    showBar(under)
     under.active = true
 end sub
 
@@ -81,6 +135,8 @@ sub onGo(event as object)
         store("user", go.userName)
         m.global.userName = go.userName
         m.global.token = go.token
+        ' Another profile may have other libraries.
+        m.global.libraries = []
         openFirst("")
     else if go.action = "signOut"
         signOut()
@@ -98,6 +154,7 @@ sub signOut()
     store("user", "")
     m.global.token = ""
     m.global.userName = ""
+    m.global.libraries = []
 end sub
 
 ' An answer to a request made before a new sign-in does not end the new one.
@@ -109,6 +166,10 @@ sub onRefused(event as object)
 end sub
 
 function onKeyEvent(key as string, press as boolean) as boolean
+    if key = "down" and press and m.bar.isInFocusChain()
+        m.pages.getChild(m.pages.getChildCount() - 1).active = true
+        return true
+    end if
     if key = "back" and press and m.pages.getChildCount() > 1
         pop()
         return true

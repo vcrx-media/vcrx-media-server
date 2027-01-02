@@ -32,7 +32,8 @@ sub onMe(event as object)
     if not m.known
         m.known = true
         showButtons(false)
-        if m.top.active then m.buttons.setFocus(true)
+        ' The remote may be in the menu by now.
+        if m.top.isInFocusChain() then m.buttons.setFocus(true)
     end if
     warning = "If it signs out, or goes to another server, an admin has to approve it again."
     if not succeeded(answer)
@@ -68,3 +69,11 @@ sub onSignedOut()
         m.top.go = { action: "signOut" }
     end if
 end sub
+
+function onKeyEvent(key as string, press as boolean) as boolean
+    if press and (key = "up" or key = "back")
+        m.top.toMenu = true
+        return true
+    end if
+    return false
+end function

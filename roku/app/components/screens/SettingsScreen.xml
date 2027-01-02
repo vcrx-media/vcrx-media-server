@@ -3,9 +3,9 @@
     <script type="text/brightscript" uri="pkg:/source/lib/store.brs" />
     <script type="text/brightscript" uri="SettingsScreen.brs" />
     <children>
-        <Label id="title" text="Settings" translation="[72, 48]" />
-        <Label id="facts" translation="[72, 180]" width="1600" lineSpacing="18" wrap="true" color="0xA3A3A3FF" />
-        <ButtonRow id="buttons" translation="[72, 480]" />
-        <Label id="note" translation="[72, 590]" width="1500" wrap="true" color="0xA3A3A3FF" />
+        <Label id="title" text="Settings" translation="[72, 140]" />
+        <Label id="facts" translation="[72, 250]" width="1600" lineSpacing="18" wrap="true" color="0xA3A3A3FF" />
+        <ButtonRow id="buttons" translation="[72, 530]" />
+        <Label id="note" translation="[72, 640]" width="1500" wrap="true" color="0xA3A3A3FF" />
     </children>
 </component>

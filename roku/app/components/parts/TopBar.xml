@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- Across the top of Home, the libraries, Search and Settings: the V, one pill in the middle, the time. The open page's place has a quiet fill. -->
+<component name="TopBar" extends="Group">
+    <interface>
+        <!-- [{ id, label, icon }], from menuPlaces(). -->
+        <field id="places" type="array" onChange="draw" />
+        <!-- The id of the place that is open. -->
+        <field id="here" type="string" onChange="draw" />
+        <field id="chosen" type="string" alwaysNotify="true" />
+    </interface>
+    <script type="text/brightscript" uri="pkg:/source/lib/text.brs" />
+    <script type="text/brightscript" uri="pkg:/source/lib/look.brs" />
+    <script type="text/brightscript" uri="TopBar.brs" />
+    <children>
+        <Poster uri="pkg:/images/brand_mark.png" translation="[72, 49]" width="62" height="42" />
+        <Poster id="pill" uri="pkg:/images/bar.9.png" height="84" />
+        <ButtonRow id="menu" look="menu" room="1300" />
+        <Poster id="clockGround" uri="pkg:/images/clock.9.png" height="48" />
+        <Label id="clock" height="48" vertAlign="center" />
+        <Timer id="tick" duration="5" repeat="true" />
+    </children>
+</component>
