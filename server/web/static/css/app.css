@@ -120,6 +120,8 @@ body.over-hero:not(.scrolled) .topbar::before { opacity: .55; }
   border: 1px solid var(--wash); border-radius: var(--r-pill); background: rgba(26, 26, 28, .78);
   -webkit-backdrop-filter: saturate(150%) blur(14px); backdrop-filter: saturate(150%) blur(14px);
 }
+/* Back, in the installed app, and the wordmark share the first column. */
+.bar-start { grid-column: 1; display: flex; align-items: center; gap: 10px; }
 .topbar .nav-profile { grid-column: 3; justify-self: end; }
 /* Small on purpose; the link round it stays tall enough to press. */
 .brand { flex: none; display: flex; align-items: center; height: 40px; }
@@ -739,6 +741,7 @@ kbd {
      search box takes the wordmark's place. */
   :root { --topbar-h: 56px; --feature-h: 52vh; }
   .topbar { display: flex; gap: 10px; }
+  .bar-start { display: contents; }
   .pill-bar { display: contents; }
   .nav, .nav-more { display: none; }
   .search { display: none; position: static; flex: 1; min-width: 0; margin-left: 0; }

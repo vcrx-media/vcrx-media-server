@@ -834,6 +834,12 @@ async function main() {
     ${wait(`document.querySelector("#search input").offsetWidth > 150`)}
     const open = input.offsetWidth;
     input.blur();
+    // The installed app shows Back beside the wordmark: the menu stays in the bar, in the middle.
+    const back = document.getElementById("back-btn");
+    back.hidden = false; back.style.display = "inline-flex";
+    const b = box(".pill-bar"), bar = box("#topbar");
+    const withBack = { off: Math.abs(b.left + b.width / 2 - document.documentElement.clientWidth / 2), out: b.bottom > bar.bottom || back.offsetWidth === 0 };
+    back.hidden = true; back.style.display = "";
     const { menuPlaces } = await import("/js/places.js");
     const lib = (id, kind, name) => ({ id, kind, name });
     const said = (me, libs) => { const m = menuPlaces(me, libs); return [m.bar, m.more].map((l) => l.map((p) => p.label).join(" ")).join(" / "); };
@@ -841,7 +847,7 @@ async function main() {
     const film = (watch) => ({ kind: "movie", runtime_ms: 6000000, watch });
     const first = document.querySelector("#view .row .strip > .card:nth-child(2)");
     first.focus();
-    return { off: Math.abs(r.left + r.width / 2 - document.documentElement.clientWidth / 2), rest, open,
+    return { withBack, off: Math.abs(r.left + r.width / 2 - document.documentElement.clientWidth / 2), rest, open,
       bar: [...document.querySelectorAll("#nav a")].map((a) => a.textContent).join(" "),
       full: said({ live_tv: true, podcasts: true, is_admin: true }, [lib(1, "music", "Music"), lib(2, "show", "TV"), lib(3, "movie", "Movies"), lib(4, "audiobook", "Books")]),
       guest: said({}, [lib(1, "movie", "Movies")]),
@@ -849,6 +855,7 @@ async function main() {
       left: [t.left(film({ position_ms: 3480000 })), t.left(film({ position_ms: 3480000, played: true })), t.left({ kind: "movie", runtime_ms: 14400000, watch: { position_ms: 60000 } })].join("|"),
       counter: t.counter(2530000), ends: t.ends(film({ position_ms: 3000000 }), new Date(2027, 0, 1, 20, 0).getTime(), "en-US").replace(/\\s/g, " "),
       place: first.closest(".row").querySelector(".row-place").textContent };`);
+  if (pill.withBack.out) fail("menu pill", "with the Back button shown, the menu drops out of the bar");
   if (pill.off > 2) fail("menu pill", `its middle is ${pill.off}px from the window's`);
   if (pill.rest > 44 || pill.open < 150) fail("menu pill", `the search box is ${pill.rest}px wide, and ${pill.open}px with the focus in it`);
   for (const [what, want] of Object.entries({ bar: "Home Movies Shows Music", full: "Home Movies Shows IPTV Music / Podcasts Books Activity Settings",
