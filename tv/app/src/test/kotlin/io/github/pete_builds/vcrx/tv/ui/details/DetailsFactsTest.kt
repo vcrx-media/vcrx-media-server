@@ -4,6 +4,7 @@ import io.github.pete_builds.vcrx.details.Fact
 import io.github.pete_builds.vcrx.net.ApiJson
 import io.github.pete_builds.vcrx.net.Item
 import io.github.pete_builds.vcrx.net.WatchState
+import io.github.pete_builds.vcrx.tv.ui.browse.TapeTime
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -133,6 +134,15 @@ class DetailsFactsTest {
         val bar = resumeBar(started)!!
         assertEquals("1h 20m left", bar.left)
         assertEquals(1_000_000f / 5_820_000f, bar.fraction, 0.0001f)
+        // The same minutes as the film's card on Home: 1:42:46 left is 42, not 43.
+        val film = movie.copy(watch = WatchState(positionMs = 2_130_878, durationMs = 8_297_748))
+        assertEquals("1h 42m left", resumeBar(film)!!.left)
+        assertEquals("1 h 42 min left", TapeTime.left(film))
+        for ((at, left) in listOf(59_000L to "1m left", 61_000L to "Ending")) {
+            val short = movie.copy(watch = WatchState(positionMs = at, durationMs = 120_000))
+            assertEquals(left, resumeBar(short)!!.left)
+            assertEquals(left == "Ending", TapeTime.left(short) == "Ending")
+        }
         assertNull(resumeBar(movie))
         assertNull(resumeBar(started.copy(watch = started.watch!!.copy(played = true))))
         assertNull(resumeBar(started.copy(kind = "show")))

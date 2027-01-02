@@ -78,8 +78,8 @@ object TopBarPlaces {
         else -> Kind.Movies
     }
 
-    /** The library's own name, except that a lone show library with a stock name reads Shows, which is short. */
-    private fun label(library: Library, all: List<Library>): String =
+    /** The library's own name, except that a lone show library with a stock name reads Shows, which is short. Its page has the same name. */
+    fun label(library: Library, all: List<Library>): String =
         if (library.kind == "show" && library.name.lowercase() in STOCK_SHOWS && all.count { it.kind == "show" } == 1) "Shows" else library.name
 
     private val STOCK_SHOWS = setOf("tv", "tv shows", "television", "series")

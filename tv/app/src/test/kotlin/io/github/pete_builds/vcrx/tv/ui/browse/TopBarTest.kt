@@ -9,8 +9,10 @@ import io.github.pete_builds.vcrx.tv.TvApplication
 import io.github.pete_builds.vcrx.tv.graph
 import io.github.pete_builds.vcrx.tv.remote.RemoteWant
 import io.github.pete_builds.vcrx.tv.ui.PageInWindow
+import io.github.pete_builds.vcrx.tv.ui.text
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -92,6 +94,25 @@ class TopBarTest {
         page.press(KeyEvent.KEYCODE_DPAD_CENTER)
         page.settle()
         assertEquals("Activity", page.focused())
+        // Nothing stands to its right: the menu above is not it.
+        page.press(KeyEvent.KEYCODE_DPAD_RIGHT)
+        assertEquals("Activity", page.focused())
+        page.press(KeyEvent.KEYCODE_DPAD_LEFT)
+        assertEquals("Activity", page.focused())
+        page.press(KeyEvent.KEYCODE_DPAD_UP)
+        assertEquals("More", page.focused())
+    }
+
+    /** The shows' page is called what its tab is, not the library's own "TV Shows". */
+    @Test
+    fun aLibraryPageHasItsTabsName() {
+        page.press(KeyEvent.KEYCODE_DPAD_UP)
+        page.press(KeyEvent.KEYCODE_DPAD_RIGHT, 2)
+        page.press(KeyEvent.KEYCODE_DPAD_CENTER)
+        page.settle()
+        val words = page.nodes().map { it.text() }
+        assertEquals(words.toString(), 2, words.count { it == "Shows" })
+        assertFalse(words.toString(), "TV Shows" in words)
     }
 
     /** From a lower row, Back is the short way up, and the bar is on screen. */

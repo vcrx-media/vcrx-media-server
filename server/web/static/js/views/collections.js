@@ -1,6 +1,7 @@
 import { api, artUrl } from "../api.js";
 import { h, card } from "../dom.js";
 import { state } from "../app.js";
+import { libraryLabel } from "../places.js";
 
 // A library's collections, such as film series, as a grid.
 export async function libraryCollectionsView({ match }) {
@@ -9,12 +10,12 @@ export async function libraryCollectionsView({ match }) {
   const data = await api(`/libraries/${id}/collections`);
   const el = h("div", {},
     h("div", { class: "toolbar" },
-      h("h1", {}, `${lib ? lib.name : "Library"} collections`),
+      h("h1", {}, `${lib ? libraryLabel(lib, state.libraries) : "Library"} collections`),
       h("span", { class: "count" }, `${data.collections.length}`),
       h("a", { class: "btn btn-small", href: `#/library/${id}?view=all` }, "All titles")),
     data.collections.length ? h("div", { class: "grid" }, data.collections.map(collectionCard))
       : h("div", { class: "empty" }, "No collections yet. Film series appear here once two or more of their films are in the library."));
-  return { el, title: `${lib ? lib.name : "Library"} collections` };
+  return { el, title: `${lib ? libraryLabel(lib, state.libraries) : "Library"} collections` };
 }
 
 function collectionCard(c) {
@@ -38,7 +39,7 @@ export async function collectionView({ match }) {
   const c = data.collection;
   const lib = state.libraries.find((l) => l.id === c.library_id);
   const el = h("div", {},
-    h("div", { class: "crumbs" }, h("a", { href: `#/library/${c.library_id}/collections` }, `${lib ? lib.name : "Library"} collections`)),
+    h("div", { class: "crumbs" }, h("a", { href: `#/library/${c.library_id}/collections` }, `${lib ? libraryLabel(lib, state.libraries) : "Library"} collections`)),
     h("div", { class: "toolbar" }, h("h1", {}, c.name), h("span", { class: "count" }, `${data.items.length} titles`)),
     h("div", { class: "grid" }, data.items.map((i) => card(i))));
   return { el, title: c.name };

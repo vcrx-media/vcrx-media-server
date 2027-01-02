@@ -360,12 +360,14 @@ async function main() {
       const all = [...document.querySelectorAll("#view .library-rows .card")].map((c) => c.getAttribute("href").split("/").pop());
       const kinds = await Promise.all([...new Set(all)].map(async (id) => { const i = await (await fetch("/api/v1/items/" + id)).json(); return i.kind + i.library_id; }));
       return { titles: rows.map((r) => r.querySelector("h2").textContent), kinds: [...new Set(kinds)],
+        name: document.querySelector("#view h1").textContent, menu: document.querySelector("#nav a.active")?.textContent,
         links: rows.map((r) => r.querySelector(".row-head a")?.getAttribute("href")).filter(Boolean),
         added: rows.find((r) => r.dataset.row.startsWith("recently_added"))?.querySelector(".row-head a")?.getAttribute("href"),
         tabs: [...document.querySelectorAll("#view .library-tabs a")].map((a) => a.textContent + (a.getAttribute("aria-current") ? "*" : "")) };`);
     const want = kind === "movie" ? ["Continue Watching", "Recently Added", "Halloween Picks", "Recently Released"] : ["Continue Watching", "Recently Added", "Top Rated Shows"];
     if (want.some((t, i) => got.titles[i] !== t)) fail("library rows", `${kind}: ${got.titles.join(", ")} (want ${want.join(", ")} first)`);
     if (kind === "movie" && !got.titles.includes("Drama")) fail("library rows", `no Drama row: ${got.titles.join(", ")}`);
+    if (got.name !== got.menu) fail("library rows", `the page is called ${got.name}, the menu says ${got.menu}`);
     if (got.kinds.join() !== kind + lib) fail("library rows", `${kind}: cards of ${got.kinds.join(", ")}`);
     if (got.added !== `#/library/${lib}?sort=added`) fail("library rows", `See all goes to ${got.added}`);
     // A row's page of its own would mix in the other libraries.
@@ -847,7 +849,19 @@ async function main() {
     const film = (watch) => ({ kind: "movie", runtime_ms: 6000000, watch });
     const first = document.querySelector("#view .row .strip > .card:nth-child(2)");
     first.focus();
-    return { withBack, off: Math.abs(r.left + r.width / 2 - document.documentElement.clientWidth / 2), rest, open,
+    // Twenty more libraries: every place in More can still be reached.
+    const menu = document.querySelector(".nav-more-menu"), was = menu.hidden, added = [];
+    menu.hidden = false;
+    for (let n = 0; n < 20; n++) {
+      const a = document.createElement("a");
+      a.className = "nav-more-link"; a.textContent = "Films " + n;
+      menu.append(a); added.push(a);
+    }
+    menu.scrollTop = menu.scrollHeight;
+    const moreOver = Math.round(Math.max(menu.getBoundingClientRect().bottom, added.at(-1).getBoundingClientRect().bottom) - innerHeight);
+    added.forEach((a) => a.remove());
+    menu.hidden = was;
+    return { withBack, moreOver, off: Math.abs(r.left + r.width / 2 - document.documentElement.clientWidth / 2), rest, open,
       bar: [...document.querySelectorAll("#nav a")].map((a) => a.textContent).join(" "),
       full: said({ live_tv: true, podcasts: true, is_admin: true }, [lib(1, "music", "Music"), lib(2, "show", "TV"), lib(3, "movie", "Movies"), lib(4, "audiobook", "Books")]),
       guest: said({}, [lib(1, "movie", "Movies")]),
@@ -856,6 +870,7 @@ async function main() {
       counter: t.counter(2530000), ends: t.ends(film({ position_ms: 3000000 }), new Date(2027, 0, 1, 20, 0).getTime(), "en-US").replace(/\\s/g, " "),
       place: first.closest(".row").querySelector(".row-place").textContent };`);
   if (pill.withBack.out) fail("menu pill", "with the Back button shown, the menu drops out of the bar");
+  if (pill.moreOver > 0) fail("menu pill", `with many libraries the end of More is ${pill.moreOver}px below the window`);
   if (pill.off > 2) fail("menu pill", `its middle is ${pill.off}px from the window's`);
   if (pill.rest > 44 || pill.open < 150) fail("menu pill", `the search box is ${pill.rest}px wide, and ${pill.open}px with the focus in it`);
   for (const [what, want] of Object.entries({ bar: "Home Movies Shows Music", full: "Home Movies Shows IPTV Music / Podcasts Books Activity Settings",
@@ -876,11 +891,24 @@ async function main() {
     if (!b) return { title: f ? f.querySelector("h1")?.innerText : null, text: f ? f.innerText : "" };
     const r = b.getBoundingClientRect();
     const x = r.left + r.width / 2, y = r.top + r.height / 2;
-    return { title: f.querySelector("h1")?.innerText || "", text: f.innerText, label: b.innerText, x, y,
+    // The words above the title stand on the picture: white, or on a dark plate.
+    const art = f.querySelector(".feature-body");
+    const lost = ["eyebrow", "tape-counter"].filter((cls) => {
+      const p = document.createElement("p");
+      p.className = cls;
+      art.append(p);
+      const c = getComputedStyle(p), rgb = (v) => v.match(/[\\d.]+/g).map(Number);
+      const white = Math.min(...rgb(c.color).slice(0, 3)) > 200, bg = rgb(c.backgroundColor);
+      const plate = Math.max(...bg.slice(0, 3)) < 40 && (bg[3] ?? 1) >= 0.75;
+      p.remove();
+      return !white && !plate;
+    });
+    return { title: f.querySelector("h1")?.innerText || "", text: f.innerText, label: b.innerText, x, y, lost,
       hit: document.elementFromPoint(x, y)?.closest("button") === b };`);
   if (!feat.title) fail("home feature", "no featured title at the top of Home");
   const featJunk = (feat.text || "").match(/\b(null|undefined|NaN)\b|\[object \w+\]/);
   if (featJunk) fail("home feature", `shows "${featJunk[0]}"`);
+  if (feat.lost?.length) fail("home feature", `over a bright picture these cannot be read: ${feat.lost.join(", ")}`);
   if (!feat.label) fail("home feature", "no Play button");
   else {
     if (!feat.hit) fail("home feature", "the Play button is covered by something else");
@@ -2051,6 +2079,13 @@ async function audiobooks(s, evaluate, ids, ex) {
   await s("Page.navigate", { url: `${base}/#/` });
   const row = await evaluate(`${wait(`document.querySelector('[data-row="continue_listening"] .book-card')`)}
     return [...document.querySelectorAll('[data-row="continue_listening"] .book-card')].map((a) => a.getAttribute("href"));`);
+  // Its row counter: the sample library has one book here, and a row of one shows no number.
+  const counted = await evaluate(`
+    const row = document.querySelector('[data-row="continue_listening"]'), strip = row.querySelector(".strip");
+    strip.append(strip.firstElementChild.cloneNode(true));
+    strip.lastElementChild.dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
+    return row.querySelector(".row-place")?.textContent || "";`);
+  if (!/^(\d\d) \/ \1$/.test(counted)) fail("audiobooks", `Continue listening's row counter says ${JSON.stringify(counted)}`);
   if (!row.includes(`#/audiobooks/book/${ids.m4b}`)) fail("audiobooks", `Continue listening on Home lists ${JSON.stringify(row)}`);
 
   // The two-file book, from 14 s: 2 s into its second 12 s file.

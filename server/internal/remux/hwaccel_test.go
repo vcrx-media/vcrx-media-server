@@ -117,7 +117,7 @@ func TestHardwareArgs(t *testing.T) {
 		" -c:v h264_vaapi -profile:v high -rc_mode VBR -b:v 6000000 -maxrate 10000000 -bufsize 20000000" +
 		" -force_key_frames expr:gte(t,n_forced*2) -g 48 -copypriorss 0 -c:a copy" +
 		" -sn -dn -map_metadata -1 -map_chapters -1 -avoid_negative_ts make_zero" +
-		" -f mp4 -movflags frag_keyframe+empty_moov+default_base_moof -frag_duration 2000000 pipe:1"
+		" -f mp4 -movflags frag_keyframe+empty_moov+default_base_moof+delay_moov -frag_duration 2000000 pipe:1"
 	const head = "-nostdin -hide_banner -loglevel error " + onChipDevice
 	for _, c := range []struct {
 		codec  string

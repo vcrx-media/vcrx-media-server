@@ -45,7 +45,9 @@ async function continueListening(rowsEl) {
   const title = "Continue listening";
   const section = h("section", { class: "row listening-row", "data-row": "continue_listening", "aria-label": title },
     h("div", { class: "row-head" }, h("h2", {}, title)));
-  section.append(scroller(h("div", { class: "strip books-strip" }, books.map(bookCard)), title));
+  const strip = h("div", { class: "strip books-strip" }, books.map(bookCard));
+  section.append(scroller(strip, title));
+  countPlaces(section, strip);
   afterContinueWatching(rowsEl, section);
 }
 
@@ -105,6 +107,7 @@ async function friendsRow(rowsEl, onShown) {
     const strip = h("div", { class: "strip" }, items.map((i) => card(i, { href: `#/peer/${i.peer_id}/item/${i.id}`,
       base: `/peers/${i.peer_id}`, badge: sourceBadge(i.peer_name, i.resolution) })));
     section.append(scroller(strip, title));
+    countPlaces(section, strip);
   } else {
     section.append(h("p", { class: "muted" }, "Nothing from friends' servers right now."));
   }

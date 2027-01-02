@@ -8,6 +8,7 @@ sub init()
     m.rows.numRows = 2
     m.rows.showRowCounter = [true]
     m.known = {}
+    m.loads = 0
     m.resting = ""
     m.old = true
     m.top.focusable = true
@@ -34,6 +35,7 @@ end sub
 sub load()
     m.old = false
     m.known = {}
+    m.loads = m.loads + 1
     if not m.rows.visible then m.message.text = "Loading"
     ask("GET", "/api/v1/home", invalid, "onHome")
     ask("GET", "/api/v1/libraries", invalid, "onLibraries")
@@ -97,23 +99,25 @@ sub onRest()
     ' "See all" is no title: the one before stays.
     if item.kind = "more" then return
     m.resting = item.id.toStr()
+    m.card = item
     known = m.known[m.resting]
     if known <> invalid
-        m.hero.item = known
+        m.hero.item = heroItem(known, item)
     else
-        ' The card knows the name and the year; the plot and the cast are on the title itself.
-        ask("GET", "/api/v1/items/" + m.resting, invalid, "onDetails", item)
+        ' The card knows the name and the year, and a slow server leaves no other title's here;
+        ' the plot and the cast are on the title itself.
+        m.hero.item = item
+        ask("GET", "/api/v1/items/" + m.resting, invalid, "onDetails", { card: item, load: m.loads })
     end if
 end sub
 
 sub onDetails(event as object)
     answer = event.getData()
-    item = answer.tag
-    if succeeded(answer)
-        item = answer.json
-        m.known[item.id.toStr()] = item
-    end if
-    if item.id.toStr() = m.resting then m.hero.item = item
+    card = answer.tag.card
+    ' Asked before Home was read again: the place on the tape in it may be the old one.
+    if answer.tag.load <> m.loads or not succeeded(answer) then return
+    m.known[card.id.toStr()] = answer.json
+    if card.id.toStr() = m.resting then m.hero.item = heroItem(answer.json, m.card) ' the same show may stand in two rows, each with its note
 end sub
 
 sub onCard()

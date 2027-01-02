@@ -18,7 +18,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
@@ -201,7 +203,17 @@ fun BrowseScreen() {
     Box(Modifier.fillMaxSize().onFocusChanged { anyFocus = it.hasFocus }) {
         // Home and IPTV open on a picture that runs up behind the bar; every other page starts below it.
         val top = if (vm.section == HOME || vm.section == LIVE) 0.dp else TOP_BAR_CLEAR
-        Box(Modifier.fillMaxSize().padding(top = top).focusRequester(page).focusRestorer().focusGroup()) {
+        Box(
+            Modifier.fillMaxSize().padding(top = top)
+                // The bar is above the page, never beside it: Right from a page's last button went up into the menu.
+                .focusProperties {
+                    onExit = {
+                        if (requestedFocusDirection == FocusDirection.Left || requestedFocusDirection == FocusDirection.Right) cancelFocusChange()
+                    }
+                }
+                .focusGroup()
+                .focusRequester(page).focusRestorer().focusGroup(),
+        ) {
             val section = vm.section
             when {
                 section == HOME -> HomeSection(vm.focus, onRetry = vm::loadLibraries)
@@ -229,7 +241,8 @@ fun BrowseScreen() {
                     when {
                         library != null && library.kind == "music" -> MusicSection(library, vm.focus)
                         library != null && library.kind == "audiobook" -> AudiobookSection(library, vm.focus)
-                        library != null && (library.kind == "show" || library.kind == "movie") -> LibraryRowsSection(library, vm.focus)
+                        library != null && (library.kind == "show" || library.kind == "movie") ->
+                            LibraryRowsSection(library, TopBarPlaces.label(library, libraries), vm.focus)
                         library != null -> LibrarySection(library, vm.focus)
                         vm.libraries is LoadState.Loading -> LoadingView()
                         else -> LaunchedEffect(section) { vm.section = HOME }

@@ -160,6 +160,32 @@ func TestKeyframeAndStreamStartTogether(t *testing.T) {
 	}
 }
 
+// Dolby sound copied into the stream: without delay_moov ffmpeg wrote a broken
+// header and nothing else, and the TV said "Playback stopped".
+func TestStreamCopiesDolbySound(t *testing.T) {
+	ff, fp := tools(t)
+	for _, codec := range []string{"ac3", "eac3"} {
+		t.Run(codec, func(t *testing.T) {
+			in := filepath.Join(t.TempDir(), "in.mkv")
+			if msg, err := exec.Command(ff, "-nostdin", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=24:duration=10",
+				"-f", "lavfi", "-i", "sine=duration=10:sample_rate=48000", "-c:v", "libx264", "-g", "48", "-keyint_min", "48", "-sc_threshold", "0",
+				"-pix_fmt", "yuv420p", "-c:a", codec, in).CombinedOutput(); err != nil {
+				t.Skipf("cannot make the clip: %v: %s", err, msg)
+			}
+			s := New(ff, fp, 2, nil)
+			for name, video := range map[string]*Video{"copied picture": nil, "converted picture": {SrcWidth: 320, SrcHeight: 180, MaxHeight: 90}} {
+				t.Run(name, func(t *testing.T) {
+					if video != nil {
+						needX264(t, s)
+					}
+					streamLasts(t, s, fp, Options{Path: in, AudioIndex: 1, AudioCodec: codec, Video: video}, 10)
+					streamLasts(t, s, fp, Options{Path: in, StartMs: 4000, AudioIndex: 1, AudioCodec: codec, Video: video}, 6)
+				})
+			}
+		})
+	}
+}
+
 func TestStreamLimit(t *testing.T) {
 	s := New("ffmpeg", "ffprobe", 1, nil)
 	s.sem <- struct{}{}
