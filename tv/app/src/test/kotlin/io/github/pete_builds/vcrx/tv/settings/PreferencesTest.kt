@@ -5,6 +5,8 @@ import io.github.pete_builds.vcrx.caps.CodecNames
 import io.github.pete_builds.vcrx.net.AudioCodecCapability
 import io.github.pete_builds.vcrx.net.Capabilities
 import io.github.pete_builds.vcrx.net.VideoCodecCapability
+import io.github.pete_builds.vcrx.tv.ui.settings.SettingsPage
+import io.github.pete_builds.vcrx.tv.ui.settings.summary
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -149,6 +151,8 @@ class PreferencesTest {
         assertEquals("15 s", Describe.seconds(15))
         assertEquals("Same as the TV (English)", Describe.languages(emptyList(), "en"))
         assertEquals("French, English", Describe.languages(listOf("fr", "en"), "en"))
+        // Settings' own line keeps the capitals: it read "Same as the tv (english)".
+        assertEquals("On, same as the TV (${Languages.name(java.util.Locale.getDefault().language)})", summary(SettingsPage.Subtitles, Preferences()))
         assertEquals("50% black", Describe.background(SubtitleBackground.Medium))
         for (mode in SubtitleMode.entries) assertTrue(Describe.modeHelp(mode).isNotBlank())
     }

@@ -31,7 +31,7 @@ class LibraryStartsOverTest {
             "/api/v1/libraries/7/items" -> ApiJson.encodeToString(rows.flatMap { it.items }.let { ItemPage(it, it.size) })
             else -> null
         }
-    }) { LibraryRowsSection(Library(7, "Movies", "movie"), focus) }
+    }) { LibraryRowsSection(Library(7, "Movies", "movie"), "Movies", focus) }
 
     @After
     fun close() = page.close()

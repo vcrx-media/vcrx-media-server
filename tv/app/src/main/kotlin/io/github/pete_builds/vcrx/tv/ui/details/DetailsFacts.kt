@@ -105,7 +105,9 @@ fun resumeBar(item: Item): ResumeBar? {
     val total = w.durationMs ?: item.versions.firstOrNull()?.durationMs ?: return null
     if (total <= 0) return null
     val fraction = (w.positionMs.toFloat() / total).coerceIn(0f, 1f)
-    return ResumeBar(fraction, "${shortLength((total - w.positionMs).coerceAtLeast(0))} left")
+    // Whole minutes, as Home's cards count them: rounded, the same film had a minute more here.
+    val minutes = ((total - w.positionMs) / 60_000).coerceAtLeast(1)
+    return ResumeBar(fraction, "${shortLength(minutes * 60_000)} left")
 }
 
 /**

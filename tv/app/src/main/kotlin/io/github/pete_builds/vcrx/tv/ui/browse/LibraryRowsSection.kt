@@ -153,7 +153,7 @@ class LibraryRowsViewModel(private val graph: AppGraph, private val library: Lib
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun LibraryRowsSection(library: Library, focus: BrowseFocus) {
+fun LibraryRowsSection(library: Library, name: String, focus: BrowseFocus) {
     val vm = graphViewModel(key = "libraryrows:${library.id}") { LibraryRowsViewModel(it, library) }
     LifecycleResumeEffect(vm) {
         vm.refreshIfStale()
@@ -185,7 +185,7 @@ fun LibraryRowsSection(library: Library, focus: BrowseFocus) {
     val films = library.kind == "movie"
     Column(Modifier.padding(top = Space.S).onFocusChanged { hasFocus = it.hasFocus }) {
         val grid = if (vm.recommended) null else libraryGridModel(library)
-        LibraryHeader(library.name) {
+        LibraryHeader(name) {
             BrandButton(
                 "Recommended", onClick = { vm.recommended = true }, primary = vm.recommended,
                 modifier = Modifier.focusRequester(recommendedButton),

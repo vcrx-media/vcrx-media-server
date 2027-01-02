@@ -605,7 +605,7 @@ private fun AccountSettings() {
 /** One line per category for the Settings section: what each page is set to now. */
 fun summary(page: SettingsPage, prefs: Preferences): String = when (page) {
     SettingsPage.Subtitles -> if (!prefs.subtitles.enabled) "Off" else
-        "On, ${Describe.languages(prefs.subtitles.languages, deviceLanguage).lowercase(Locale.ROOT).replaceFirstChar { it.uppercase() }}"
+        "On, ${Describe.languages(prefs.subtitles.languages, deviceLanguage).replace("Same as", "same as")}"
     SettingsPage.Playback -> listOf(
         if (prefs.playback.autoPlayNext) "Next episode plays" else "Next episode waits",
         Describe.resume(prefs.playback.resume),
