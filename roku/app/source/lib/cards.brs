@@ -1,10 +1,11 @@
 ' Items from the server as the nodes that lists show. The item itself rides along in "item".
-function cardNode(item as object, wide as boolean) as object
+function cardNode(item as object, wide as boolean, words = true as boolean) as object
     node = CreateObject("roSGNode", "ContentNode")
     lines = cardLines(item)
     art = artworkPath(item, wide)
     if art <> "" then art = m.global.server + art
-    node.addFields({ item: item, first: lines[0], second: lines[1], art: art, part: watchedPart(item), played: isPlayed(item) })
+    node.addFields({ item: item, first: lines[0], second: lines[1], art: art, part: watchedPart(item), played: isPlayed(item), words: words, left: "" })
+    if wide then node.left = timeLeft(item)
     return node
 end function
 
@@ -14,14 +15,16 @@ function isWide(row as object) as boolean
     return row.items.count() > 0 and row.items[0].kind = "episode"
 end function
 
-' Sizes are for the picture and the 76 of words under it.
-function cardSize(wide as boolean) as object
-    if wide then return [400, 301]
-    return [220, 406]
+' The picture, and the 76 of words under it where a card has them.
+function cardSize(wide as boolean, words = true as boolean) as object
+    size = [220, 330]
+    if wide then size = [400, 225]
+    if words then size[1] = size[1] + 76
+    return size
 end function
 
 ' Fills a RowList from [{ id, title, items, see_all }]. The last card of a row with more is "See all".
-sub showRows(list as object, rows as object)
+sub showRows(list as object, rows as object, words = true as boolean)
     root = CreateObject("roSGNode", "ContentNode")
     sizes = []
     heights = []
@@ -30,13 +33,13 @@ sub showRows(list as object, rows as object)
         node = root.createChild("ContentNode")
         node.title = row.title
         for each item in row.items
-            node.appendChild(cardNode(item, wide))
+            node.appendChild(cardNode(item, wide, words))
         end for
         if row.see_all = true
             seeAll = node.createChild("ContentNode")
-            seeAll.addFields({ item: { kind: "more", row: row.id, title: row.title }, first: "See all", second: "", art: "", part: 0, played: false })
+            seeAll.addFields({ item: { kind: "more", row: row.id, title: row.title }, first: "See all", second: "", art: "", part: 0, played: false, words: words, left: "" })
         end if
-        size = cardSize(wide)
+        size = cardSize(wide, words)
         sizes.push(size)
         heights.push(size[1] + 56)
     end for

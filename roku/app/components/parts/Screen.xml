@@ -4,6 +4,12 @@
     <interface>
         <field id="args" type="assocarray" />
         <field id="active" type="boolean" value="false" alwaysNotify="true" />
+        <!-- This page's place in the menu; "" for a page without the menu over it. -->
+        <field id="place" type="string" />
+        <!-- The remote went up, or Back, and the menu takes the focus. -->
+        <field id="toMenu" type="boolean" alwaysNotify="true" />
+        <!-- Its place was chosen while it is open: Home loads anew, Search asks for other words. -->
+        <field id="again" type="boolean" alwaysNotify="true" />
         <field id="go" type="assocarray" alwaysNotify="true" />
     </interface>
     <script type="text/brightscript" uri="pkg:/source/lib/text.brs" />

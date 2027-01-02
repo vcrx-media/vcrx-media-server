@@ -18,6 +18,8 @@
         <Poster id="art" loadDisplayMode="scaleToZoom" />
         <Rectangle id="track" color="0x000000B3" height="8" />
         <Rectangle id="seen" color="0x008F11FF" height="8" />
+        <Rectangle id="leftGround" color="0x000000A8" height="34" visible="false" />
+        <Label id="left" height="34" vertAlign="center" />
         <Rectangle id="badge" color="0x000000CC" width="112" height="36" />
         <Label id="badgeText" text="Watched" width="112" height="36" horizAlign="center" vertAlign="center" />
         <Poster id="ring" uri="pkg:/images/frame.9.png" visible="false" />

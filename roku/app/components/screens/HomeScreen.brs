@@ -1,31 +1,27 @@
 sub init()
-    m.menu = m.top.findNode("menu")
     m.rows = m.top.findNode("rows")
     m.message = m.top.findNode("message")
+    m.hero = m.top.findNode("hero")
+    m.rest = m.top.findNode("rest")
     m.message.font = inter(30)
     setUpRows(m.rows)
-    m.libraries = []
+    m.rows.numRows = 2
+    m.rows.showRowCounter = [true]
+    m.known = {}
+    m.resting = ""
     m.old = true
-    showMenu()
-    m.menu.observeField("selected", "onMenu")
+    m.top.focusable = true
+    m.rest.observeField("fire", "onRest")
+    m.rows.observeField("rowItemFocused", "onRow")
+    m.top.observeField("again", "load")
     m.rows.observeField("rowItemSelected", "onCard")
     m.top.observeField("active", "onActive")
     m.global.reports.observeField("saved", "onSaved")
 end sub
 
-sub showMenu()
-    buttons = [{ id: "home", label: "Home", on: true }]
-    for each library in m.libraries
-        buttons.push({ id: library.id.toStr(), label: library.name })
-    end for
-    buttons.push({ id: "search", label: "Search" })
-    buttons.push({ id: "settings", label: "Settings" })
-    m.menu.buttons = buttons
-end sub
-
 sub onActive()
     if not m.top.active then return
-    if m.rows.visible then m.rows.setFocus(true) else m.menu.setFocus(true)
+    if m.rows.visible then m.rows.setFocus(true) else m.top.setFocus(true)
     if m.old then load()
 end sub
 
@@ -37,6 +33,7 @@ end sub
 
 sub load()
     m.old = false
+    m.known = {}
     if not m.rows.visible then m.message.text = "Loading"
     ask("GET", "/api/v1/home", invalid, "onHome")
     ask("GET", "/api/v1/libraries", invalid, "onLibraries")
@@ -50,9 +47,7 @@ sub onLibraries(event as object)
         ' Music and audiobooks wait for a later version of this app.
         if library.kind = "movie" or library.kind = "show" then found.push(library)
     end for
-    if FormatJson(found) = FormatJson(m.libraries) then return
-    m.libraries = found
-    showMenu()
+    if FormatJson(found) <> FormatJson(m.global.libraries) then m.global.libraries = found
 end sub
 
 sub onHome(event as object)
@@ -68,34 +63,56 @@ sub onHome(event as object)
     end for
     if rows.count() = 0
         m.rows.visible = false
+        m.hero.visible = false
         m.message.text = "Nothing here yet. Films and shows come up as the server finds them."
         return
     end if
     m.message.text = ""
+    m.hero.visible = true
     at = m.rows.rowItemFocused
     first = not m.rows.visible
-    showRows(m.rows, rows)
+    showRows(m.rows, rows, false)
     m.rows.visible = true
     if first
         if m.top.active then m.rows.setFocus(true)
     else if at <> invalid and at.count() = 2 and at[0] < rows.count() and at[1] < rows[at[0]].items.count()
         m.rows.jumpToRowItem = at
     end if
+    onRow()
 end sub
 
-sub onMenu()
-    pressed = m.menu.selected
-    if pressed = "home"
-        load()
-    else if pressed = "search"
-        m.top.go = { page: "GridScreen", args: { title: "Search", search: true } }
-    else if pressed = "settings"
-        m.top.go = { page: "SettingsScreen" }
+' The hero shows the card the remote rests on; a run along a row asks for nothing.
+sub onRow()
+    m.rest.control = "stop"
+    m.rest.control = "start"
+end sub
+
+sub onRest()
+    at = m.rows.rowItemFocused
+    if at = invalid or at.count() <> 2 or m.rows.content = invalid then return
+    row = m.rows.content.getChild(at[0])
+    if row = invalid or row.getChild(at[1]) = invalid then return
+    item = row.getChild(at[1]).item
+    ' "See all" is no title: the one before stays.
+    if item.kind = "more" then return
+    m.resting = item.id.toStr()
+    known = m.known[m.resting]
+    if known <> invalid
+        m.hero.item = known
     else
-        for each library in m.libraries
-            if library.id.toStr() = pressed then m.top.go = { page: "GridScreen", args: { title: library.name, library: library.id } }
-        end for
+        ' The card knows the name and the year; the plot and the cast are on the title itself.
+        ask("GET", "/api/v1/items/" + m.resting, invalid, "onDetails", item)
     end if
+end sub
+
+sub onDetails(event as object)
+    answer = event.getData()
+    item = answer.tag
+    if succeeded(answer)
+        item = answer.json
+        m.known[item.id.toStr()] = item
+    end if
+    if item.id.toStr() = m.resting then m.hero.item = item
 end sub
 
 sub onCard()
@@ -104,15 +121,9 @@ sub onCard()
 end sub
 
 function onKeyEvent(key as string, press as boolean) as boolean
-    if not press then return false
-    if key = "up" and m.rows.isInFocusChain()
-        m.menu.setFocus(true)
-        return true
-    else if key = "down" and m.menu.isInFocusChain() and m.rows.visible
-        m.rows.setFocus(true)
-        return true
-    else if key = "back" and m.rows.isInFocusChain()
-        m.menu.setFocus(true)
+    ' Up from the first row, and Back from any, lead to the menu; Back in the menu leaves the app.
+    if press and (key = "up" or key = "back")
+        m.top.toMenu = true
         return true
     end if
     return false

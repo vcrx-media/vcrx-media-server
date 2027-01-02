@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- The top of Home: the picture of the title the remote is on, out to the screen's edges, and what it is. It covers the rows that scroll up behind it. -->
+<component name="HomeHero" extends="Group">
+    <interface>
+        <field id="item" type="assocarray" onChange="onItem" />
+    </interface>
+    <script type="text/brightscript" uri="pkg:/source/lib/text.brs" />
+    <script type="text/brightscript" uri="pkg:/source/lib/look.brs" />
+    <script type="text/brightscript" uri="HomeHero.brs" />
+    <children>
+        <Rectangle color="0x000000FF" width="1920" height="580" />
+        <Poster id="under" width="1920" height="580" loadWidth="1280" loadHeight="720" loadDisplayMode="scaleToZoom" />
+        <Poster id="over" width="1920" height="580" loadWidth="1280" loadHeight="720" loadDisplayMode="scaleToZoom" opacity="0" />
+        <Poster uri="pkg:/images/hero_fade.png" width="1920" height="580" />
+        <Group id="words">
+            <Group id="tape">
+                <Rectangle color="0x008F11FF" width="8" height="26" translation="[0, 12]" />
+                <Rectangle color="0x008F11FF" width="8" height="26" translation="[14, 12]" />
+                <Label id="counter" color="0x008F11FF" translation="[34, 0]" />
+            </Group>
+            <Label id="above" width="900" color="0xA3A3A3FF" />
+            <Label id="title" width="900" wrap="true" maxLines="2" />
+            <Label id="facts" width="1000" color="0xA3A3A3FF" />
+            <Label id="overview" width="880" wrap="true" lineSpacing="6" />
+            <Label id="cast" width="880" color="0xA3A3A3FF" />
+        </Group>
+        <Timer id="tick" duration="20" repeat="true" />
+        <Animation id="fade" duration="0.32" easeFunction="outCubic">
+            <FloatFieldInterpolator key="[0, 1]" keyValue="[0, 1]" fieldToInterp="over.opacity" />
+        </Animation>
+    </children>
+</component>

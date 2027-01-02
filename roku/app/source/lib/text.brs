@@ -43,6 +43,12 @@ function twoDigits(n as integer) as string
     return n.toStr()
 end function
 
+' 7 as "7.0", as scores are written.
+function oneDecimal(n as dynamic) as string
+    tenths = Int(n * 10 + 0.5)
+    return Int(tenths / 10).toStr() + "." + (tenths mod 10).toStr()
+end function
+
 ' 4500000 as "1:15:00".
 function clock(ms as dynamic) as string
     s = Int(num(ms) / 1000)
@@ -120,6 +126,93 @@ end function
 
 function isPlayed(item as object) as boolean
     return item.watch <> invalid and item.watch.played = true
+end function
+
+' What Home says about time and place on the tape, by the same rules as the TV app's TapeTime.kt.
+
+' Where a half-watched film or episode stopped; 0 when it is not half-watched.
+function stoppedAt(item as object) as dynamic
+    if not isPlayable(item) or isPlayed(item) or item.watch = invalid then return 0
+    if num(item.watch.position_ms) <= 0 then return 0
+    return item.watch.position_ms
+end function
+
+function isPlayable(item as object) as boolean
+    return item.kind = "movie" or item.kind = "episode"
+end function
+
+' A VCR's counter: "0:42:10".
+function counter(ms as dynamic) as string
+    s = Int(num(ms) / 1000)
+    return Int(s / 3600).toStr() + ":" + twoDigits(Int(s / 60) mod 60) + ":" + twoDigits(s mod 60)
+end function
+
+' What is left to play, from where it stopped; -1 for a show, or with no length known.
+function leftMs(item as object) as dynamic
+    length = 0
+    if item.watch <> invalid then length = num(item.watch.duration_ms)
+    if length <= 0 then length = num(item.runtime_ms)
+    if not isPlayable(item) or length <= 0 then return -1
+    left = length - stoppedAt(item)
+    if left < 0 then return 0
+    return left
+end function
+
+' "42 min left" on a half-watched title, else "".
+function timeLeft(item as object) as string
+    left = leftMs(item)
+    if stoppedAt(item) = 0 or left < 0 then return ""
+    minutes = Int(left / 60000)
+    if minutes = 0 then return "Ending"
+    h = Int(minutes / 60)
+    hours = ""
+    if h > 0 then hours = h.toStr() + " h"
+    rest = ""
+    if minutes mod 60 > 0 then rest = (minutes mod 60).toStr() + " min"
+    return joined([hours, rest], " ") + " left"
+end function
+
+' A time of day, from the seconds since midnight: "9:42 PM", or "21:42".
+function timeOfDay(seconds as integer, hours24 as boolean) as string
+    minutes = Int(seconds / 60) mod 1440
+    h = Int(minutes / 60)
+    if hours24 then return twoDigits(h) + ":" + twoDigits(minutes mod 60)
+    half = " AM"
+    if h >= 12 then half = " PM"
+    h = h mod 12
+    if h = 0 then h = 12
+    return h.toStr() + ":" + twoDigits(minutes mod 60) + half
+end function
+
+' "Ends 9:42 PM" if play were pressed now, [seconds] after midnight.
+function endsAt(item as object, seconds as integer, hours24 as boolean) as string
+    left = leftMs(item)
+    if left < 0 then return ""
+    return "Ends " + timeOfDay(seconds + Int(left / 1000), hours24)
+end function
+
+' The menu, in the TV app's order: Home, the films, the shows, Settings, and Search at the end.
+' The TV app's other places (IPTV, music, More) wait until this app has them.
+function menuPlaces(libraries as object) as object
+    places = [{ id: "home", label: "Home" }]
+    shows = 0
+    for each library in libraries
+        if library.kind = "show" then shows = shows + 1
+    end for
+    for each kind in ["movie", "show"]
+        for each library in libraries
+            if library.kind = kind
+                name = library.name
+                ' A lone show library with a stock name reads Shows.
+                stock = { "tv": true, "tv shows": true, "television": true, "series": true }
+                if kind = "show" and shows = 1 and stock.doesExist(LCase(name)) then name = "Shows"
+                places.push({ id: library.id.toStr(), label: name })
+            end if
+        end for
+    end for
+    places.push({ id: "settings", label: "Settings" })
+    places.push({ id: "search", label: "Search", icon: "pkg:/images/search.png" })
+    return places
 end function
 
 ' The picture for a card: [path, isWide].

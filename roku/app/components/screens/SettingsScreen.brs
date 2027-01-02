@@ -68,3 +68,11 @@ sub onSignedOut()
         m.top.go = { action: "signOut" }
     end if
 end sub
+
+function onKeyEvent(key as string, press as boolean) as boolean
+    if press and (key = "up" or key = "back")
+        m.top.toMenu = true
+        return true
+    end if
+    return false
+end function

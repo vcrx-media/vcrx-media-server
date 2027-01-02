@@ -11,33 +11,53 @@ sub onButtons()
     kept = m.top.focusedId
     m.strip.removeChildrenIndex(m.strip.getChildCount(), 0)
     m.nodes = []
+    menu = m.top.look = "menu"
+    high = 72
+    shape = "button"
+    edge = "ring"
+    side = 32
+    gap = 20
+    if menu
+        high = 68
+        shape = "capsule"
+        edge = "capsule_ring"
+        side = 30
+        gap = 4
+    end if
+    m.high = high
     x = 0
     for each button in m.top.buttons
         node = m.strip.createChild("Group")
         node.translation = [x, 0]
         fill = node.createChild("Poster")
-        fill.uri = "pkg:/images/button.9.png"
+        fill.uri = "pkg:/images/" + shape + ".9.png"
         ring = node.createChild("Poster")
-        ring.uri = "pkg:/images/ring.9.png"
-        label = node.createChild("Label")
-        label.font = m.font
-        label.text = button.label
-        label.height = 72
-        label.vertAlign = "center"
-        width = Int(label.boundingRect().width) + 64
-        label.translation = [32, 0]
-        for each shape in [fill, ring]
-            shape.width = width
-            shape.height = 72
+        ring.uri = "pkg:/images/" + edge + ".9.png"
+        if has(button.icon)
+            label = node.createChild("Poster")
+            label.uri = button.icon
+            label.width = 40
+            label.height = 40
+            label.translation = [20, (high - 40) / 2]
+            width = 80
+        else
+            label = node.createChild("Label")
+            label.font = m.font
+            label.text = button.label
+            label.height = high
+            label.vertAlign = "center"
+            width = Int(label.boundingRect().width) + 2 * side
+            label.translation = [side, 0]
+        end if
+        for each part in [fill, ring]
+            part.width = width
+            part.height = high
         end for
-        under = node.createChild("Rectangle")
-        under.translation = [32, 64]
-        under.width = width - 64
-        under.height = 4
-        under.color = "0x008F11FF"
-        m.nodes.push({ fill: fill, ring: ring, label: label, under: under, x: x, width: width })
-        x = x + width + 20
+        m.nodes.push({ fill: fill, ring: ring, label: label, x: x, width: width })
+        x = x + width + gap
     end for
+    m.top.span = x - gap
+    if m.top.span > m.top.room then m.top.span = m.top.room
     m.at = 0
     focusOn(kept)
     draw()
@@ -64,7 +84,7 @@ sub roll()
         m.top.clippingRect = [0, 0, 0, 0]
         return
     end if
-    m.top.clippingRect = [0, 0, m.top.room, 72]
+    m.top.clippingRect = [0, 0, m.top.room, m.high]
     shift = -m.strip.translation[0]
     here = m.nodes[m.at]
     if here.x < shift then shift = here.x
@@ -75,22 +95,27 @@ end sub
 sub draw()
     roll()
     focused = m.top.isInFocusChain()
+    if m.nodes.count() > 0 then m.top.at = m.top.buttons[m.at].id
     for i = 0 to m.nodes.count() - 1
         button = m.top.buttons[i]
         node = m.nodes[i]
         here = focused and i = m.at
+        menu = m.top.look = "menu"
         node.ring.visible = here
-        node.under.visible = m.top.look = "menu" and button.on = true and not here
-        node.fill.visible = here or m.top.look <> "menu"
-        node.fill.blendColor = "0x292929FF"
-        node.label.color = "0xFFFFFFFF"
+        node.fill.visible = here or not menu or button.on = true
+        fill = "0x292929FF"
+        ink = "0xFFFFFFFF"
         if here
-            node.fill.blendColor = "0x002B05FF"
+            fill = "0x002B05FF"
+        else if menu and button.on = true
+            fill = "0xFFFFFF33"
+        else if menu
+            ink = "0xA3A3A3FF"
         else if button.primary = true
-            node.label.color = "0x008F11FF"
-        else if m.top.look = "menu" and button.on <> true
-            node.label.color = "0xA3A3A3FF"
+            ink = "0x008F11FF"
         end if
+        node.fill.blendColor = fill
+        if has(button.icon) then node.label.blendColor = ink else node.label.color = ink
     end for
 end sub
 

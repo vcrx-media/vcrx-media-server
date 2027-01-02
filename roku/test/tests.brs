@@ -4,6 +4,8 @@ sub main()
     m.good = 0
     addresses()
     words()
+    tape()
+    menu()
     capabilities()
     subtitles()
     playing()
@@ -36,6 +38,7 @@ sub words()
     same("clock of nothing", clock(invalid), "0:00")
     same("runtime", runtime(6900000), "1 hr 55 min")
     same("whole hours", runtime(7200000), "2 hr")
+    same("scores", [oneDecimal(7), oneDecimal(8.35), oneDecimal(6.3)], ["7.0", "8.4", "6.3"])
     same("no runtime", runtime(invalid), "")
     episode = ParseJson("{" + Chr(34) + "kind" + Chr(34) + ":" + Chr(34) + "episode" + Chr(34) + "}")
     episode.title = "Low Tide"
@@ -56,6 +59,38 @@ sub words()
     same("frame of an episode", artworkPath({ id: 7, kind: "episode" }, true), "/api/v1/items/7/artwork/thumb?width=480")
     same("language", languageName("ger"), "German")
     same("unknown language", languageName("xyz"), "XYZ")
+end sub
+
+sub tape()
+    film = { kind: "movie", runtime_ms: 6000000, watch: { position_ms: 3480000 } }
+    eight = 20 * 3600
+    same("stopped", [stoppedAt(film), counter(2530000)], [3480000, "0:42:10"])
+    same("left", timeLeft(film), "42 min left")
+    same("hours left", timeLeft({ kind: "episode", runtime_ms: 14400000, watch: { position_ms: 60000 } }), "3 h 59 min left")
+    same("whole hours left", timeLeft({ kind: "movie", runtime_ms: 7260000, watch: { position_ms: 60000 } }), "2 h left")
+    same("nearly over", timeLeft({ kind: "movie", runtime_ms: 100000, watch: { position_ms: 90000 } }), "Ending")
+    same("ends", [endsAt(film, eight, false), endsAt(film, eight, true)], ["Ends 8:42 PM", "Ends 20:42"])
+    film.watch.played = true
+    same("watched to the end: it starts over", [stoppedAt(film), timeLeft(film), endsAt(film, eight, false)], [0, "", "Ends 9:40 PM"])
+    same("a show has no end", endsAt({ kind: "show", runtime_ms: 1000 }, eight, false), "")
+    same("no length known", endsAt({ kind: "movie" }, eight, false), "")
+    same("midnight and noon", [timeOfDay(0, false), timeOfDay(86400 + 300, true), timeOfDay(12 * 3600, false)], ["12:00 AM", "00:05", "12:00 PM"])
+end sub
+
+function placeNames(libraries as object) as string
+    names = []
+    for each place in menuPlaces(libraries)
+        names.push(place.label)
+    end for
+    return names.join(" ")
+end function
+
+sub menu()
+    tv = { id: 1, kind: "show", name: "TV" }
+    films = { id: 2, kind: "movie", name: "Movies" }
+    same("films before shows", placeNames([tv, films]), "Home Movies Shows Settings Search")
+    same("two show libraries keep their names", placeNames([tv, { id: 3, kind: "show", name: "Kids" }]), "Home TV Kids Settings Search")
+    same("before the libraries are known", placeNames([]), "Home Settings Search")
 end sub
 
 function codecNames(list as object) as string
