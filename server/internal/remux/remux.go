@@ -447,7 +447,13 @@ func rateAndKeyframeArgs(v Video, rate int64) []string {
 
 // args runs the conversion into fragmented MP4 on stdout.
 func (s *Service) args(o Options) []string {
-	a := append(s.convertArgs(o), "-f", "mp4", "-movflags", "frag_keyframe+empty_moov+default_base_moof", "-frag_duration", "2000000", "pipe:1")
+	flags := "frag_keyframe+empty_moov+default_base_moof"
+	if o.AudioIndex >= 0 && !o.TranscodeAudio && (o.AudioCodec == "ac3" || o.AudioCodec == "eac3") {
+		// The header describes Dolby sound from its first packets. Written before
+		// them, as the others are, it is broken and ffmpeg stops there.
+		flags += "+delay_moov"
+	}
+	a := append(s.convertArgs(o), "-f", "mp4", "-movflags", flags, "-frag_duration", "2000000", "pipe:1")
 	return append(a, heartbeatArgs(o)...)
 }
 

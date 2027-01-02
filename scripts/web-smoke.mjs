@@ -360,12 +360,14 @@ async function main() {
       const all = [...document.querySelectorAll("#view .library-rows .card")].map((c) => c.getAttribute("href").split("/").pop());
       const kinds = await Promise.all([...new Set(all)].map(async (id) => { const i = await (await fetch("/api/v1/items/" + id)).json(); return i.kind + i.library_id; }));
       return { titles: rows.map((r) => r.querySelector("h2").textContent), kinds: [...new Set(kinds)],
+        name: document.querySelector("#view h1").textContent, menu: document.querySelector("#nav a.active")?.textContent,
         links: rows.map((r) => r.querySelector(".row-head a")?.getAttribute("href")).filter(Boolean),
         added: rows.find((r) => r.dataset.row.startsWith("recently_added"))?.querySelector(".row-head a")?.getAttribute("href"),
         tabs: [...document.querySelectorAll("#view .library-tabs a")].map((a) => a.textContent + (a.getAttribute("aria-current") ? "*" : "")) };`);
     const want = kind === "movie" ? ["Continue Watching", "Recently Added", "Halloween Picks", "Recently Released"] : ["Continue Watching", "Recently Added", "Top Rated Shows"];
     if (want.some((t, i) => got.titles[i] !== t)) fail("library rows", `${kind}: ${got.titles.join(", ")} (want ${want.join(", ")} first)`);
     if (kind === "movie" && !got.titles.includes("Drama")) fail("library rows", `no Drama row: ${got.titles.join(", ")}`);
+    if (got.name !== got.menu) fail("library rows", `the page is called ${got.name}, the menu says ${got.menu}`);
     if (got.kinds.join() !== kind + lib) fail("library rows", `${kind}: cards of ${got.kinds.join(", ")}`);
     if (got.added !== `#/library/${lib}?sort=added`) fail("library rows", `See all goes to ${got.added}`);
     // A row's page of its own would mix in the other libraries.
@@ -876,11 +878,24 @@ async function main() {
     if (!b) return { title: f ? f.querySelector("h1")?.innerText : null, text: f ? f.innerText : "" };
     const r = b.getBoundingClientRect();
     const x = r.left + r.width / 2, y = r.top + r.height / 2;
-    return { title: f.querySelector("h1")?.innerText || "", text: f.innerText, label: b.innerText, x, y,
+    // The words above the title stand on the picture: white, or on a dark plate.
+    const art = f.querySelector(".feature-body");
+    const lost = ["eyebrow", "tape-counter"].filter((cls) => {
+      const p = document.createElement("p");
+      p.className = cls;
+      art.append(p);
+      const c = getComputedStyle(p), rgb = (v) => v.match(/[\\d.]+/g).map(Number);
+      const white = Math.min(...rgb(c.color).slice(0, 3)) > 200, bg = rgb(c.backgroundColor);
+      const plate = Math.max(...bg.slice(0, 3)) < 40 && (bg[3] ?? 1) >= 0.75;
+      p.remove();
+      return !white && !plate;
+    });
+    return { title: f.querySelector("h1")?.innerText || "", text: f.innerText, label: b.innerText, x, y, lost,
       hit: document.elementFromPoint(x, y)?.closest("button") === b };`);
   if (!feat.title) fail("home feature", "no featured title at the top of Home");
   const featJunk = (feat.text || "").match(/\b(null|undefined|NaN)\b|\[object \w+\]/);
   if (featJunk) fail("home feature", `shows "${featJunk[0]}"`);
+  if (feat.lost?.length) fail("home feature", `over a bright picture these cannot be read: ${feat.lost.join(", ")}`);
   if (!feat.label) fail("home feature", "no Play button");
   else {
     if (!feat.hit) fail("home feature", "the Play button is covered by something else");

@@ -1,6 +1,7 @@
 import { api } from "../api.js";
 import { h, card } from "../dom.js";
 import { state, go } from "../app.js";
+import { libraryLabel } from "../places.js";
 import { loadRows } from "../libraryrows.js";
 import { rowSection } from "./home.js";
 import { musicLibraryView } from "./music.js";
@@ -11,7 +12,7 @@ const PAGE = 120;
 // tabs switch a movie or TV library between its rows and every title, as on the TV app.
 function tabs(lib, all) {
   const tab = (label, href, on) => h("a", { class: "toggle-chip", href, "aria-current": on ? "true" : null }, label);
-  return h("nav", { class: "library-tabs", "aria-label": `${lib.name} pages` },
+  return h("nav", { class: "library-tabs", "aria-label": `${libraryLabel(lib, state.libraries)} pages` },
     tab("Recommended", `#/library/${lib.id}`, !all),
     tab(lib.kind === "movie" ? "All movies" : "All shows", `#/library/${lib.id}?view=all`, all));
 }
@@ -22,9 +23,9 @@ async function recommended(lib) {
   const rows = await loadRows(api, lib);
   if (!rows.length) return null;
   const el = h("div", {},
-    h("div", { class: "toolbar" }, h("h1", {}, lib.name), tabs(lib, false)),
+    h("div", { class: "toolbar" }, h("h1", {}, libraryLabel(lib, state.libraries)), tabs(lib, false)),
     h("div", { class: "rows library-rows" }, rows.map((row) => rowSection(row, rowLink(lib, row)))));
-  return { el, title: lib.name };
+  return { el, title: libraryLabel(lib, state.libraries) };
 }
 
 // rowLink is where a row's See all goes: a page of this library that lists the
@@ -124,7 +125,7 @@ export async function libraryView({ match, params }) {
   // The filters sit in the toolbar's line on a wide screen and scroll in one
   // row of their own on a phone, so the posters start near the top.
   const el = h("div", {},
-    h("div", { class: "toolbar" }, h("h1", {}, lib ? lib.name : "Library"), rowed ? tabs(lib, true) : null, count, colLink,
+    h("div", { class: "toolbar" }, h("h1", {}, lib ? libraryLabel(lib, state.libraries) : "Library"), rowed ? tabs(lib, true) : null, count, colLink,
       h("div", { class: "filters" }, sortSel, genreSel, decadeSel, resSel, unwatchedBox)),
     first.total ? grid : h("div", { class: "empty" }, "No titles match these filters."),
     more);
@@ -137,5 +138,5 @@ export async function libraryView({ match, params }) {
     }, { rootMargin: "800px 0px" });
     watcher.observe(more);
   }
-  return { el, title: lib ? lib.name : "Library", cleanup: () => watcher && watcher.disconnect() };
+  return { el, title: lib ? libraryLabel(lib, state.libraries) : "Library", cleanup: () => watcher && watcher.disconnect() };
 }
