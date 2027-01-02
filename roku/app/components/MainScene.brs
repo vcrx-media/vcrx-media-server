@@ -135,6 +135,8 @@ sub onGo(event as object)
         store("user", go.userName)
         m.global.userName = go.userName
         m.global.token = go.token
+        ' Another profile may have other libraries.
+        m.global.libraries = []
         openFirst("")
     else if go.action = "signOut"
         signOut()

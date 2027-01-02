@@ -5,7 +5,7 @@
         <!-- [{ id, label, primary, on, icon }]: with an icon, the label is not shown -->
         <field id="buttons" type="array" onChange="onButtons" />
         <field id="selected" type="string" alwaysNotify="true" />
-        <field id="focusedId" type="string" onChange="onWanted" />
+        <field id="focusedId" type="string" alwaysNotify="true" onChange="onWanted" />
         <!-- The id of the button the remote is on, or was. -->
         <field id="at" type="string" />
         <!-- False lets a sideways press at either end go on to the page. -->

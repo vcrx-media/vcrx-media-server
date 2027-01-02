@@ -152,7 +152,8 @@ sub onItems(event as object)
     if m.first
         m.grid.visible = true
         m.grid.jumpToItem = 0
-        if m.top.active and m.dialog = invalid then m.grid.setFocus(true)
+        ' The remote may be in the menu, or a dialog, by now.
+        if m.top.isInFocusChain() then m.grid.setFocus(true)
     end if
 end sub
 

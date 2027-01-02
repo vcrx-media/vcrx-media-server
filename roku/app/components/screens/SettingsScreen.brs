@@ -32,7 +32,8 @@ sub onMe(event as object)
     if not m.known
         m.known = true
         showButtons(false)
-        if m.top.active then m.buttons.setFocus(true)
+        ' The remote may be in the menu by now.
+        if m.top.isInFocusChain() then m.buttons.setFocus(true)
     end if
     warning = "If it signs out, or goes to another server, an admin has to approve it again."
     if not succeeded(answer)

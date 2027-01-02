@@ -74,7 +74,8 @@ sub onHome(event as object)
     showRows(m.rows, rows, false)
     m.rows.visible = true
     if first
-        if m.top.active then m.rows.setFocus(true)
+        ' The remote may be in the menu by now.
+        if m.top.isInFocusChain() then m.rows.setFocus(true)
     else if at <> invalid and at.count() = 2 and at[0] < rows.count() and at[1] < rows[at[0]].items.count()
         m.rows.jumpToRowItem = at
     end if
