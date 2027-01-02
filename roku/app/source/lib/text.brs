@@ -95,6 +95,21 @@ function cardLines(item as object) as object
     return [item.title, second]
 end function
 
+' What Home's hero shows: the title's details, with the row's own note ("3 new episodes"), which only the card has.
+function heroItem(details as object, card as object) as object
+    item = {}
+    item.append(details)
+    item.note = card.note
+    return item
+end function
+
+' The quiet line above the hero's title: an episode's show and number, and the row's note.
+function heroAbove(item as object) as string
+    show = ""
+    if item.kind = "episode" then show = joined([item.show_title, episodeCode(item)], "  ")
+    return joined([show, item.note], "   ")
+end function
+
 function plural(n as integer, word as string) as string
     if n = 1 then return "1 " + word
     return n.toStr() + " " + word + "s"

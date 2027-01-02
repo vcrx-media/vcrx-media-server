@@ -22,8 +22,7 @@ sub onItem()
     stopped = stoppedAt(item)
     m.tape.visible = stopped > 0
     m.counter.text = counter(stopped)
-    m.above.text = ""
-    if item.kind = "episode" then m.above.text = joined([item.show_title, episodeCode(item)], "  ")
+    m.above.text = heroAbove(item)
     m.title.text = item.title
     showFacts()
     m.overview.text = ""

@@ -849,7 +849,19 @@ async function main() {
     const film = (watch) => ({ kind: "movie", runtime_ms: 6000000, watch });
     const first = document.querySelector("#view .row .strip > .card:nth-child(2)");
     first.focus();
-    return { withBack, off: Math.abs(r.left + r.width / 2 - document.documentElement.clientWidth / 2), rest, open,
+    // Twenty more libraries: every place in More can still be reached.
+    const menu = document.querySelector(".nav-more-menu"), was = menu.hidden, added = [];
+    menu.hidden = false;
+    for (let n = 0; n < 20; n++) {
+      const a = document.createElement("a");
+      a.className = "nav-more-link"; a.textContent = "Films " + n;
+      menu.append(a); added.push(a);
+    }
+    menu.scrollTop = menu.scrollHeight;
+    const moreOver = Math.round(Math.max(menu.getBoundingClientRect().bottom, added.at(-1).getBoundingClientRect().bottom) - innerHeight);
+    added.forEach((a) => a.remove());
+    menu.hidden = was;
+    return { withBack, moreOver, off: Math.abs(r.left + r.width / 2 - document.documentElement.clientWidth / 2), rest, open,
       bar: [...document.querySelectorAll("#nav a")].map((a) => a.textContent).join(" "),
       full: said({ live_tv: true, podcasts: true, is_admin: true }, [lib(1, "music", "Music"), lib(2, "show", "TV"), lib(3, "movie", "Movies"), lib(4, "audiobook", "Books")]),
       guest: said({}, [lib(1, "movie", "Movies")]),
@@ -858,6 +870,7 @@ async function main() {
       counter: t.counter(2530000), ends: t.ends(film({ position_ms: 3000000 }), new Date(2027, 0, 1, 20, 0).getTime(), "en-US").replace(/\\s/g, " "),
       place: first.closest(".row").querySelector(".row-place").textContent };`);
   if (pill.withBack.out) fail("menu pill", "with the Back button shown, the menu drops out of the bar");
+  if (pill.moreOver > 0) fail("menu pill", `with many libraries the end of More is ${pill.moreOver}px below the window`);
   if (pill.off > 2) fail("menu pill", `its middle is ${pill.off}px from the window's`);
   if (pill.rest > 44 || pill.open < 150) fail("menu pill", `the search box is ${pill.rest}px wide, and ${pill.open}px with the focus in it`);
   for (const [what, want] of Object.entries({ bar: "Home Movies Shows Music", full: "Home Movies Shows IPTV Music / Podcasts Books Activity Settings",
@@ -2066,6 +2079,13 @@ async function audiobooks(s, evaluate, ids, ex) {
   await s("Page.navigate", { url: `${base}/#/` });
   const row = await evaluate(`${wait(`document.querySelector('[data-row="continue_listening"] .book-card')`)}
     return [...document.querySelectorAll('[data-row="continue_listening"] .book-card')].map((a) => a.getAttribute("href"));`);
+  // Its row counter: the sample library has one book here, and a row of one shows no number.
+  const counted = await evaluate(`
+    const row = document.querySelector('[data-row="continue_listening"]'), strip = row.querySelector(".strip");
+    strip.append(strip.firstElementChild.cloneNode(true));
+    strip.lastElementChild.dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
+    return row.querySelector(".row-place")?.textContent || "";`);
+  if (!/^(\d\d) \/ \1$/.test(counted)) fail("audiobooks", `Continue listening's row counter says ${JSON.stringify(counted)}`);
   if (!row.includes(`#/audiobooks/book/${ids.m4b}`)) fail("audiobooks", `Continue listening on Home lists ${JSON.stringify(row)}`);
 
   // The two-file book, from 14 s: 2 s into its second 12 s file.

@@ -153,6 +153,8 @@ body.over-hero:not(.scrolled) .topbar::before { opacity: .55; }
   position: absolute; top: calc(100% + 12px); right: 0; z-index: 30; min-width: 190px; padding: 6px;
   display: grid; gap: 2px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-panel);
   box-shadow: 0 12px 32px rgba(0,0,0,.5);
+  /* Many libraries, or a low window: the last places are a scroll away, not below the edge. */
+  max-height: calc(100vh - var(--topbar-h) - 24px); overflow-y: auto;
 }
 .nav-more-menu[hidden] { display: none; }
 .nav-more-link { padding: 9px 12px; border-radius: var(--r-control); color: var(--muted); white-space: nowrap; }
