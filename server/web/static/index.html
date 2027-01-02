@@ -35,9 +35,11 @@
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.4 7.4 14 6l-6 6 6 6 1.4-1.4-4.6-4.6z"/></svg>
   </button>
   <a class="brand" href="#/" aria-label="VCRX home"><img src="img/wordmark.png" alt="VCRX" width="79" height="16"></a>
-  <nav class="nav" id="nav" aria-label="Libraries"></nav>
-  <!-- Podcasts, audiobooks and the Live Music Archive, beside the nav rather
-       than in it: the nav scrolls sideways, which would clip a menu. -->
+  <!-- One pill in the middle, as in the TV app: the places, More and Search.
+       More stands beside the nav rather than in it: the nav scrolls sideways
+       in a narrow window, which would clip a menu. -->
+  <div class="pill-bar">
+  <nav class="nav" id="nav" aria-label="Main"></nav>
   <div class="nav-more" id="nav-more" hidden>
     <button class="nav-link nav-more-btn" id="nav-more-btn" type="button" aria-expanded="false" aria-controls="nav-more-menu">More</button>
     <div class="nav-more-menu" id="nav-more-menu" hidden></div>
@@ -45,11 +47,11 @@
   <form class="search" id="search" role="search">
     <input type="search" name="q" placeholder="Search" aria-label="Search titles" autocomplete="off">
   </form>
-  <a class="nav-link nav-settings" href="#/settings" id="nav-user" aria-label="Settings">Settings</a>
+  </div>
   <a class="nav-profile" href="#/profiles" id="nav-profile" aria-label="Switch profile" hidden></a>
 </header>
 <!-- On a phone, the main places sit along the bottom, in reach of a thumb. -->
-<nav class="tabbar" id="tabbar" aria-label="Main" hidden></nav>
+<nav class="tabbar" id="tabbar" aria-label="Main tabs" hidden></nav>
 <div class="more-sheet" id="more-sheet" hidden><nav aria-label="More"></nav></div>
 <main id="view" tabindex="-1"><div class="loading" role="status">Loading</div></main>
 <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>

@@ -1,6 +1,7 @@
 import { api, artUrl } from "../api.js";
 import { h, card, icon, toast, fadeImg, runtime, episodeCode } from "../dom.js";
 import { go } from "../app.js";
+import { counter, ends, left, place, stoppedAt } from "../tape.js";
 import { sourceBadge } from "./peer.js";
 import { bookCard, listeningRow } from "./audiobooks.js";
 
@@ -27,6 +28,7 @@ export async function homeView() {
     const strip = h("div", { class: "strip" + (landscape ? " wide" : "") },
       row.items.map((i) => (continuing ? removableCard(i, section) : card(i, { landscape }))));
     section.append(scroller(strip, row.title));
+    countPlaces(section, strip);
     return section;
   })), customize);
   friendsRow(el.querySelector(".rows"));
@@ -45,6 +47,21 @@ async function continueListening(rowsEl) {
     h("div", { class: "row-head" }, h("h2", {}, title)));
   section.append(scroller(h("div", { class: "strip books-strip" }, books.map(bookCard)), title));
   afterContinueWatching(rowsEl, section);
+}
+
+// countPlaces says which card of a row the mouse or the keyboard is on, 03 / 20,
+// beside the row's name. Only for the eye: a screen reader has its own.
+function countPlaces(section, strip) {
+  const at = h("span", { class: "row-place", "aria-hidden": "true" });
+  section.querySelector("h2").after(at);
+  const show = (e) => {
+    const cards = [...strip.children];
+    at.textContent = place(cards.findIndex((c) => c.contains(e.target)), cards.length);
+  };
+  strip.addEventListener("pointerover", show);
+  strip.addEventListener("focusin", show);
+  strip.addEventListener("pointerleave", () => { at.textContent = ""; });
+  strip.addEventListener("focusout", () => { at.textContent = ""; });
 }
 
 // picksEntry is the way to "What should we watch?", above the rows.
@@ -155,6 +172,13 @@ async function feature(rows) {
   const score = item.ratings && (item.ratings.imdb || item.ratings.tmdb);
   if (score) chips.push(h("span", { class: "score" }, icon("star"), score.toFixed(1)));
 
+  const over = h("span", {}, ends(item, Date.now()));
+  if (over.textContent) {
+    chips.push(over);
+    keepTime(over, item);
+  }
+
+  const stopped = stoppedAt(item);
   const buttons = h("div", { class: "actions" });
   const w = item.watch || {};
   if (item.kind === "movie") {
@@ -171,11 +195,27 @@ async function feature(rows) {
   const overview = item.overview || item.tagline;
   return h("section", { class: "feature", "aria-label": `Featured: ${item.title}` }, art,
     h("div", { class: "feature-body" },
-      h("p", { class: "eyebrow" }, item.kind === "show" ? "Featured show" : "Featured movie"),
+      stopped ? tapeCounter(stopped) : h("p", { class: "eyebrow" }, item.kind === "show" ? "Featured show" : "Featured movie"),
       h("h1", { class: "feature-title" }, item.title),
       chips.length ? h("div", { class: "chips" }, chips) : null,
       overview ? h("p", { class: "feature-overview" }, overview) : null,
       buttons));
+}
+
+// tapeCounter is a VCR's counter with its pause mark, where the tape stopped.
+// Rajdhani's digits differ in width, so each one has a cell of its own.
+function tapeCounter(ms) {
+  const text = counter(ms);
+  return h("p", { class: "tape-counter", role: "img", "aria-label": `Stopped at ${text}` },
+    icon("pause"), [...text].map((c) => h("span", { class: c === ":" ? "colon" : "" }, c)));
+}
+
+// keepTime moves "Ends 9:42 PM" on while the page sits open.
+function keepTime(el, item) {
+  const timer = setInterval(() => {
+    if (el.isConnected) el.textContent = ends(item, Date.now());
+    else clearInterval(timer);
+  }, 20000);
 }
 
 // scroller wraps a row's strip with Back and Next buttons for mouse users;
@@ -207,7 +247,7 @@ function removableCard(item, section) {
   const label = item.kind === "episode" && item.show_title ? `${item.show_title}: ${item.title}` : item.title;
   const remove = h("button", { class: "cw-remove", type: "button", title: "Remove from Continue Watching",
     "aria-label": `Remove ${label} from Continue Watching` }, icon("close"), h("span", {}, "Remove"));
-  const wrap = h("div", { class: "cw-card" }, card(item, { landscape: true }), remove);
+  const wrap = h("div", { class: "cw-card" }, card(item, { landscape: true, left: left(item) }), remove);
   remove.addEventListener("click", async () => {
     remove.disabled = true;
     try {

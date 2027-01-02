@@ -666,6 +666,9 @@ async function main() {
     if (!offered) fail("continue watching", "the details page has no Remove from Continue Watching button");
     await s("Page.navigate", { url: `${base}/#/` });
     const cardSel = `[data-row="continue_watching"] a.card[href="#/item/${seeded.id}"]`;
+    const cardLeft = await evaluate(`${wait(`document.querySelector(${JSON.stringify(cardSel)})`)}
+      return document.querySelector(${JSON.stringify(cardSel + " .time-left")})?.textContent || "";`);
+    if (!/^(\d.* left|Ending)$/.test(cardLeft)) fail("continue watching", `the card does not say the time left: ${JSON.stringify(cardLeft)}`);
     const at = await evaluate(`${wait(`document.querySelector(${JSON.stringify(cardSel)})`)}
       const c = document.querySelector(${JSON.stringify(cardSel)});
       const b = c && c.closest(".cw-card").querySelector("button.cw-remove");
@@ -814,6 +817,46 @@ async function main() {
     if (await evaluate(`return !document.getElementById("shortcuts").hidden;`)) fail("keyboard shortcuts", "Escape did not close the list");
   }
   if (exceptions.length) fail("keyboard shortcuts", `threw: ${exceptions[0]}`);
+
+  // The menu is one pill in the middle of the window: Home, films, shows, music, More,
+  // and a magnifier that opens into the search box. Its rules are the TV app's.
+  console.log("menu pill");
+  exceptions = [];
+  await s("Page.navigate", { url: `${base}/#/` });
+  const pill = await evaluate(`${wait(`document.querySelector("#view .row") && document.querySelector("#nav a")`)}
+    const box = (q) => document.querySelector(q).getBoundingClientRect();
+    const r = box(".pill-bar"), input = document.querySelector("#search input");
+    // The search before this one left the cursor in it, and its words must be gone.
+    input.blur();
+    ${wait(`document.querySelector("#search input").offsetWidth < 45`)}
+    const rest = input.offsetWidth;
+    input.focus();
+    ${wait(`document.querySelector("#search input").offsetWidth > 150`)}
+    const open = input.offsetWidth;
+    input.blur();
+    const { menuPlaces } = await import("/js/places.js");
+    const lib = (id, kind, name) => ({ id, kind, name });
+    const said = (me, libs) => { const m = menuPlaces(me, libs); return [m.bar, m.more].map((l) => l.map((p) => p.label).join(" ")).join(" / "); };
+    const t = await import("/js/tape.js");
+    const film = (watch) => ({ kind: "movie", runtime_ms: 6000000, watch });
+    const first = document.querySelector("#view .row .strip > .card:nth-child(2)");
+    first.focus();
+    return { off: Math.abs(r.left + r.width / 2 - document.documentElement.clientWidth / 2), rest, open,
+      bar: [...document.querySelectorAll("#nav a")].map((a) => a.textContent).join(" "),
+      full: said({ live_tv: true, podcasts: true, is_admin: true }, [lib(1, "music", "Music"), lib(2, "show", "TV"), lib(3, "movie", "Movies"), lib(4, "audiobook", "Books")]),
+      guest: said({}, [lib(1, "movie", "Movies")]),
+      many: said({}, [1, 2, 3, 4, 5].map((n) => lib(n, "movie", "F" + n)).concat(lib(6, "music", "Music"))),
+      left: [t.left(film({ position_ms: 3480000 })), t.left(film({ position_ms: 3480000, played: true })), t.left({ kind: "movie", runtime_ms: 14400000, watch: { position_ms: 60000 } })].join("|"),
+      counter: t.counter(2530000), ends: t.ends(film({ position_ms: 3000000 }), new Date(2027, 0, 1, 20, 0).getTime(), "en-US").replace(/\\s/g, " "),
+      place: first.closest(".row").querySelector(".row-place").textContent };`);
+  if (pill.off > 2) fail("menu pill", `its middle is ${pill.off}px from the window's`);
+  if (pill.rest > 44 || pill.open < 150) fail("menu pill", `the search box is ${pill.rest}px wide, and ${pill.open}px with the focus in it`);
+  for (const [what, want] of Object.entries({ bar: "Home Movies Shows Music", full: "Home Movies Shows IPTV Music / Podcasts Books Activity Settings",
+    guest: "Home Movies Settings / ", many: "Home F1 F2 F3 Music / F4 F5 Settings", left: "42 min left||3 h 59 min left", counter: "0:42:10", ends: "Ends 8:50 PM" })) {
+    if (pill[what] !== want) fail("menu pill", `${what}: ${JSON.stringify(pill[what])}, expected ${JSON.stringify(want)}`);
+  }
+  if (!/^02 \/ \d\d$/.test(pill.place)) fail("menu pill", `the row counter says ${JSON.stringify(pill.place)}`);
+  if (exceptions.length) fail("menu pill", `threw: ${exceptions[0]}`);
 
   // Home's featured title: a title, and a Play button that, clicked with a
   // real mouse, opens the player.
@@ -2603,7 +2646,7 @@ async function liveMusicArchive(s, evaluate, ids, ex) {
   const wait = (cond, n = 60) => `for (let i = 0; i < ${n} && !(${cond}); i++) await new Promise((r) => setTimeout(r, 150));`;
   console.log("lma: the top bar's More menu, search, open a band, open a show, play a track");
   ex.reset();
-  // Podcasts, Audiobooks and Live Music sit under More in the top bar, not in it:
+  // Podcasts, Audiobooks, Live Music, Activity and Settings sit under More in the top bar, not in it:
   // the button opens the menu, Escape closes it, a choice goes there and closes it.
   await s("Page.navigate", { url: `${base}/#/` });
   const more = await evaluate(`${wait(`document.querySelector("#nav-more:not([hidden]) #nav-more-btn")`)}
@@ -2629,8 +2672,8 @@ async function liveMusicArchive(s, evaluate, ids, ex) {
     fail("more", "the top bar has no More menu");
   } else {
     if (!more.opened || !more.escaped || !more.blurred || !more.closed) fail("more", `the menu does not open and close: ${JSON.stringify(more)}`);
-    if (more.labels.join("|") !== "Podcasts|Audiobooks|Live Music") fail("more", `More holds ${JSON.stringify(more.labels)}`);
-    if (more.bar.some((t) => ["Podcasts", "Audiobooks", "Live Music"].includes(t))) fail("more", `the bar itself still lists ${JSON.stringify(more.bar)}`);
+    if (more.labels.join("|") !== "Podcasts|Audiobooks|Live Music|Activity|Settings") fail("more", `More holds ${JSON.stringify(more.labels)}`);
+    if (more.bar.some((t) => ["Podcasts", "Audiobooks", "Live Music", "Activity", "Settings"].includes(t))) fail("more", `the bar itself still lists ${JSON.stringify(more.bar)}`);
     if (more.hash !== "#/lma" || !more.lit) fail("more", `choosing Live Music: ${JSON.stringify(more)}`);
   }
   await s("Page.navigate", { url: `${base}/#/lma` });
