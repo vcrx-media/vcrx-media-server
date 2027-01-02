@@ -24,6 +24,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -57,6 +58,7 @@ import io.github.pete_builds.vcrx.tv.ui.components.Label
 import io.github.pete_builds.vcrx.tv.ui.components.Mark
 import io.github.pete_builds.vcrx.tv.ui.theme.Accent
 import io.github.pete_builds.vcrx.tv.ui.theme.AccentTint
+import io.github.pete_builds.vcrx.tv.ui.theme.Black
 import io.github.pete_builds.vcrx.tv.ui.theme.FocusStroke
 import io.github.pete_builds.vcrx.tv.ui.theme.Gray
 import io.github.pete_builds.vcrx.tv.ui.theme.Motion
@@ -72,8 +74,10 @@ private val BAR_HEIGHT = 42.dp
 private val BAR_PAD = 4.dp
 private val TAB_HEIGHT = BAR_HEIGHT - BAR_PAD * 2
 
+private val CLOCK_PAD = 10.dp
+
 /** The longest name a tab shows: with every tab there and [TopBarPlaces.MAX_LIBRARIES] long names, the pill still ends short of the time. */
-private val TAB_LABEL = 80.dp
+private val TAB_LABEL = 70.dp
 
 /** Where a page without a picture of its own starts: below the bar. */
 val TOP_BAR_CLEAR = BAR_TOP + BAR_HEIGHT + Space.S
@@ -131,6 +135,9 @@ private fun Tabs(
             width.animateTo(target.width, tween(Motion.NORMAL, easing = Motion.Ease))
         }
     }
+    // The tab with the remote on it went (Settings, once there is a More to hold it): the open page's takes over.
+    val gone = focused?.let { f -> places.none { it.key == f } } ?: false
+    LaunchedEffect(places) { if (gone) runCatching { requester(selected).requestFocus() } }
     Row(
         modifier
             .background(Surfaces.Raised.copy(alpha = if (focused != null) 0.96f else 0.78f), Shapes.Pill)
@@ -154,17 +161,21 @@ private fun Tabs(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         places.forEach { place ->
-            Tab(
-                place,
-                selected = place.key == selected,
-                onClick = { onChoose(place.key) },
-                modifier = Modifier
-                    .onPlaced { spans[place.key] = Span(it.positionInParent().x, it.size.width.toFloat()) }
-                    .focusRequester(requester(place.key))
-                    // Said outright: a page that runs up behind the bar is not below it to the focus search.
-                    .focusProperties { down = page }
-                    .onFocusChanged { if (it.isFocused) focused = place.key },
-            )
+            // By its place and not its position: libraries arrive after the bar is first drawn,
+            // and the tab with the remote on it must not turn into another.
+            key(place.key) {
+                Tab(
+                    place,
+                    selected = place.key == selected,
+                    onClick = { onChoose(place.key) },
+                    modifier = Modifier
+                        .onPlaced { spans[place.key] = Span(it.positionInParent().x, it.size.width.toFloat()) }
+                        .focusRequester(requester(place.key))
+                        // Said outright: a page that runs up behind the bar is not below it to the focus search.
+                        .focusProperties { down = page }
+                        .onFocusChanged { if (it.isFocused) focused = place.key },
+                )
+            }
         }
     }
 }
@@ -215,7 +226,7 @@ private fun Tab(place: TopBarPlaces.Place, selected: Boolean, onClick: () -> Uni
     }
 }
 
-/** The time, in the TV's own 12 or 24 hour style. The system says when the minute changes. */
+/** The time, in the TV's own 12 or 24 hour style, on a pill of its own to read over any picture. The system says when the minute changes. */
 @Composable
 private fun Clock(modifier: Modifier) {
     val context = LocalContext.current
@@ -233,5 +244,10 @@ private fun Clock(modifier: Modifier) {
         context.registerReceiver(tick, changes)
         onDispose { context.unregisterReceiver(tick) }
     }
-    Label(DateFormat.getTimeFormat(context).format(now), modifier, style = MaterialTheme.typography.labelMedium, color = Gray)
+    Label(
+        DateFormat.getTimeFormat(context).format(now),
+        modifier.background(Black.copy(alpha = 0.6f), Shapes.Pill).padding(horizontal = CLOCK_PAD, vertical = Space.XS),
+        style = MaterialTheme.typography.labelMedium,
+        color = White,
+    )
 }

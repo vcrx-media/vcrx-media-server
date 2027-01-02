@@ -99,4 +99,12 @@ class FriendsTest {
         assertEquals(1, Friends.rowPosition(listOf("recent", "genres")))
         assertEquals(0, Friends.rowPosition(emptyList()))
     }
+
+    @Test
+    fun theOneLineSaysHowManyServersHaveAProblem() {
+        fun away(n: Int) = List(n) { Peer(it + 1L, "Harbor $it", "offline") }
+        assertEquals(null, Friends.problemLine(listOf(Peer(1, "Harbor", "online"))))
+        assertEquals("Harbor 0 is offline", Friends.problemLine(away(1)))
+        assertEquals("3 friends' servers have a problem: Harbor 0 is offline, and 2 more", Friends.problemLine(away(3)))
+    }
 }

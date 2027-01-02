@@ -21,19 +21,19 @@ object TapeTime {
     }
 
     /** What is left to play, from where it stopped; null for a show, or with no length known. */
-    fun leftMs(item: Item): Long? {
+    fun leftMs(item: Item, fromStart: Boolean = false): Long? {
         if (!playable(item)) return null
         val length = (item.watch?.durationMs ?: item.runtimeMs)?.takeIf { it > 0 } ?: return null
-        return (length - (stoppedAt(item) ?: 0)).coerceAtLeast(0)
+        return (length - (if (fromStart) 0 else stoppedAt(item) ?: 0)).coerceAtLeast(0)
     }
 
     /** "42 min left" on a half-watched card, in the words the IPTV page uses. */
     fun left(item: Item): String? =
         if (stoppedAt(item) == null) null else leftMs(item)?.let { LiveRows.timeLeft(it, 0) }
 
-    /** "Ends 9:42 PM", or "Ends 21:42" on a TV set to 24 hours, if play were pressed now. */
-    fun ends(item: Item, nowMs: Long, hours24: Boolean, zone: ZoneId = ZoneId.systemDefault()): String? {
-        val left = leftMs(item) ?: return null
+    /** "Ends 9:42 PM", or "Ends 21:42" on a TV set to 24 hours, if play were pressed now. [startOver]: Settings say Play begins again. */
+    fun ends(item: Item, nowMs: Long, hours24: Boolean, zone: ZoneId = ZoneId.systemDefault(), startOver: Boolean = false): String? {
+        val left = leftMs(item, startOver) ?: return null
         val at = Instant.ofEpochMilli(nowMs + left).atZone(zone)
         return "Ends " + DateTimeFormatter.ofPattern(if (hours24) "HH:mm" else "h:mm a", Locale.US).format(at)
     }
