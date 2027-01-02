@@ -103,18 +103,26 @@ h3 { font-size: var(--fs-h3); font-weight: 600; }
 .skip-link { position: absolute; left: 12px; top: -60px; z-index: 40; padding: 8px 14px; border-radius: var(--radius); background: var(--accent-tint); box-shadow: inset 0 0 0 1.5px var(--accent-soft); color: var(--text); font-weight: 600; }
 .skip-link:focus { top: 12px; }
 
-/* Top bar: solid once the page scrolls, see-through over a hero. */
+/* Top bar, as in the TV app: the V's wordmark, one pill in the middle, the
+   profile at the end. No band of its own; a page scrolled under it fades out. */
 .topbar {
-  position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 24px;
+  position: sticky; top: 0; z-index: 20; display: grid; align-items: center; gap: 16px;
+  grid-template-columns: minmax(max-content, 1fr) minmax(0, auto) minmax(max-content, 1fr);
   height: calc(var(--topbar-h) + var(--safe-top)); padding: var(--safe-top) var(--pad) 0;
-  background: rgba(8, 8, 10, .9); border-bottom: 1px solid rgba(255,255,255,.06);
+}
+.topbar::before {
+  content: ""; position: absolute; inset: 0 0 -20px; z-index: -1; pointer-events: none;
+  background: linear-gradient(rgba(0,0,0,.94) 40%, rgba(0,0,0,0)); transition: opacity .3s;
+}
+body.over-hero:not(.scrolled) .topbar::before { opacity: .55; }
+.pill-bar {
+  grid-column: 2; display: flex; align-items: center; min-width: 0; height: 44px; padding: 4px;
+  border: 1px solid var(--wash); border-radius: var(--r-pill); background: rgba(26, 26, 28, .78);
   -webkit-backdrop-filter: saturate(150%) blur(14px); backdrop-filter: saturate(150%) blur(14px);
-  transition: background-color .3s, border-color .3s;
 }
-body.over-hero:not(.scrolled) .topbar {
-  background: linear-gradient(rgba(0,0,0,.72), rgba(0,0,0,0)) border-box; border-bottom-color: transparent;
-  -webkit-backdrop-filter: none; backdrop-filter: none;
-}
+/* Back, in the installed app, and the wordmark share the first column. */
+.bar-start { grid-column: 1; display: flex; align-items: center; gap: 10px; }
+.topbar .nav-profile { grid-column: 3; justify-self: end; }
 /* Small on purpose; the link round it stays tall enough to press. */
 .brand { flex: none; display: flex; align-items: center; height: 40px; }
 .brand img { height: 16px; width: auto; }
@@ -124,46 +132,47 @@ body.over-hero:not(.scrolled) .topbar {
 }
 .menu-btn svg { width: 24px; height: 24px; fill: currentColor; }
 .menu-btn:hover { background: var(--wash); }
-.nav { display: flex; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.nav { display: flex; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; border-radius: var(--r-pill); }
 .nav::-webkit-scrollbar { display: none; }
-/* Sentence case and quiet: the page you are on reads white with a short green
-   mark under it, the rest gray until hovered. */
+/* The page you are on has the quiet capsule, as on the TV; green is for focus. */
 .nav-link {
-  position: relative; font-size: var(--fs-body); font-weight: 500;
-  padding: 8px 12px; border-radius: var(--r-control); color: var(--muted); white-space: nowrap;
+  flex: none; font-size: var(--fs-body); font-weight: 500; line-height: 20px;
+  padding: 7px 16px; border-radius: var(--r-pill); color: var(--muted); white-space: nowrap;
   transition: color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease);
 }
-.nav-link:hover { color: var(--text); }
-.nav-link.active { color: var(--text); }
-.nav-link.active::after {
-  content: ""; position: absolute; left: 50%; bottom: 1px; width: 16px; height: 2px; margin-left: -8px;
-  border-radius: var(--r-pill); background: var(--accent);
-}
-.nav-phone-only { display: none; }
-/* More: podcasts, audiobooks and Live Music, in a menu under its button. */
-.nav-more { position: relative; flex: none; margin-left: -22px; }
-.nav-more-btn { border: 0; background: none; cursor: pointer; font: inherit; font-size: var(--fs-body); }
-.nav-more-btn[aria-expanded="true"] { color: var(--text); }
+.nav-link:hover { color: var(--text); background: var(--wash); }
+.nav-link.active { color: var(--text); background: var(--wash-strong); }
+/* Inside the pill an outline would be cut off: a ring within the capsule. */
+.nav-link:focus-visible { outline: none; color: var(--text); background: var(--accent-tint); box-shadow: inset 0 0 0 2px var(--accent); }
+/* More: podcasts, audiobooks, Live Music, Activity and Settings, in a menu under its button. */
+.nav-more { position: relative; flex: none; margin-left: 2px; }
+.nav-more-btn { border: 0; background: none; cursor: pointer; }
+.nav-more-btn[aria-expanded="true"] { color: var(--text); background: var(--wash); }
 .nav-more-menu {
-  position: absolute; top: calc(100% + 6px); left: 0; z-index: 30; min-width: 190px; padding: 6px;
-  display: grid; gap: 2px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
+  position: absolute; top: calc(100% + 12px); right: 0; z-index: 30; min-width: 190px; padding: 6px;
+  display: grid; gap: 2px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-panel);
   box-shadow: 0 12px 32px rgba(0,0,0,.5);
 }
 .nav-more-menu[hidden] { display: none; }
 .nav-more-link { padding: 9px 12px; border-radius: var(--r-control); color: var(--muted); white-space: nowrap; }
 .nav-more-link:hover, .nav-more-link:focus-visible { color: var(--text); background: var(--wash); outline: none; }
 .nav-more-link.active { color: var(--text); box-shadow: inset 2px 0 0 var(--accent); }
-.search { margin-left: auto; position: relative; }
+/* The magnifier at the pill's end opens into the search box, and stays open
+   while there are words in it. */
+.search { position: relative; flex: none; margin-left: 2px; }
 .search input {
-  width: clamp(160px, 22vw, 300px); height: 36px; border: 1px solid transparent; border-radius: var(--r-pill); padding: 0 14px 0 36px;
-  background: var(--surface) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%23a3a3ad' d='M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z'/%3E%3C/svg%3E") no-repeat 12px center / 17px;
-  transition: border-color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease);
+  display: block; width: 40px; height: 34px; border: 0; border-radius: var(--r-pill); padding: 0 0 0 38px; cursor: pointer;
+  background: transparent url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%23a3a3ad' d='M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z'/%3E%3C/svg%3E") no-repeat 11px center / 18px;
+  transition: width var(--t) var(--ease), background-color var(--t-fast) var(--ease);
 }
-body.over-hero:not(.scrolled) .search input { background-color: rgba(20,20,24,.55); border-color: rgba(255,255,255,.12); }
-.search input:focus { border-color: var(--accent); outline: none; background-color: var(--surface); }
+.search input::placeholder { color: transparent; }
+.search input:hover { background-color: var(--wash); }
+.search input:focus, .search input:not(:placeholder-shown) { width: clamp(160px, 18vw, 240px); padding-right: 12px; cursor: text; background-color: rgba(0,0,0,.45); }
+.search input:focus { outline: none; box-shadow: inset 0 0 0 2px var(--accent); }
+.search input:focus::placeholder { color: var(--muted); }
 /* Search as you type */
 .suggest {
-  position: absolute; top: calc(100% + 6px); right: 0; z-index: 30; width: 380px; max-width: calc(100vw - 2 * var(--pad));
+  position: absolute; top: calc(100% + 12px); right: 0; z-index: 30; width: 380px; max-width: calc(100vw - 2 * var(--pad));
   max-height: min(70vh, 560px); overflow-y: auto; margin: 0; padding: 6px; list-style: none;
   background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-panel); box-shadow: 0 12px 32px rgba(0,0,0,.6);
 }
@@ -273,7 +282,12 @@ main:focus-visible { outline: none; }
 /* With only a poster, it becomes a blurred wash of its colours. */
 .from-poster img { filter: blur(48px) saturate(1.4); transform: scale(1.4); opacity: .65; }
 .feature-body { position: relative; z-index: 1; width: 100%; max-width: 820px; padding: calc(var(--topbar-h) + var(--safe-top) + 12px) var(--pad) 72px; }
-.eyebrow { margin: 0 0 8px; font-size: var(--fs-caption); font-weight: 600; line-height: 1.2; letter-spacing: .14em; text-transform: uppercase; color: var(--accent); }
+.eyebrow { margin: 0 0 8px; font-size: var(--fs-caption); font-weight: 600; line-height: 1.2; letter-spacing: .14em; text-transform: uppercase; color: var(--accent); text-shadow: 0 0 6px #000, 0 0 2px #000; }
+/* A half-watched title: the tape's counter, stopped where it is. */
+.tape-counter { display: flex; align-items: center; margin: 0 0 8px; color: var(--accent); font: 700 26px/1 Rajdhani, Inter, sans-serif; }
+.tape-counter svg { width: 24px; height: 24px; margin: 0 4px 0 -5px; fill: currentColor; }
+.tape-counter span { width: .58em; text-align: center; }
+.tape-counter .colon { width: .3em; }
 .feature-title { font-size: clamp(32px, 4vw, 52px); line-height: .98; text-shadow: 0 2px 30px rgba(0,0,0,.5); }
 .feature-overview {
   margin: 0 0 16px; max-width: 60ch; font-size: 15px; color: #e2e2e6;
@@ -292,6 +306,8 @@ main:focus-visible { outline: none; }
 .row { margin-bottom: var(--s-6); }
 .row-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 2px; }
 .row-head h2 { font-size: 19px; }
+/* Which card of the row you are on. */
+.row-place { margin-right: auto; color: var(--muted); font-size: var(--fs-meta); line-height: 1; font-variant-numeric: tabular-nums; }
 .row-head a { color: var(--muted); font-size: var(--fs-meta); white-space: nowrap; transition: color var(--t-fast) var(--ease); }
 .row-head a:hover { color: var(--text); }
 /* A row runs to the window's edges and scrolls inside them; the padding keeps
@@ -356,6 +372,7 @@ a.card:focus-visible .title { color: var(--text); }
 /* How far in: a slim rounded track floating inside the artwork's bottom edge. */
 .progress { position: absolute; left: 8px; right: 8px; bottom: 8px; height: 3px; border-radius: var(--r-pill); overflow: hidden; background: rgba(255,255,255,.28); box-shadow: 0 0 6px rgba(0,0,0,.5); }
 .progress > i { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
+.time-left { position: absolute; left: 8px; bottom: 18px; padding: 1px 7px; border-radius: var(--r-chip); background: rgba(0,0,0,.66); font-size: var(--fs-caption); font-weight: 500; }
 /* Continue Watching: the Remove button sits over the card's art, outside its link. */
 .cw-card { position: relative; min-width: 0; }
 .cw-card:hover .card .art { transform: scale(1.04); box-shadow: var(--lift), var(--ring-hover); }
@@ -723,12 +740,15 @@ kbd {
      Search and More sit in the tab bar along the bottom. On the Search page the
      search box takes the wordmark's place. */
   :root { --topbar-h: 56px; --feature-h: 52vh; }
-  .topbar { gap: 10px; }
-  .nav, .nav-settings, .nav-more { display: none; }
+  .topbar { display: flex; gap: 10px; }
+  .bar-start { display: contents; }
+  .pill-bar { display: contents; }
+  .nav, .nav-more { display: none; }
   .search { display: none; position: static; flex: 1; min-width: 0; margin-left: 0; }
   body.route-search .search { display: block; }
   body.route-search .brand { display: none; }
-  .search input { width: 100%; height: 40px; font-size: 16px; }
+  .search input, .search input:focus, .search input:not(:placeholder-shown) { width: 100%; height: 40px; padding-right: 14px; font-size: 16px; background-color: var(--surface); cursor: text; }
+  .search input::placeholder { color: var(--muted); }
   /* The suggestions hang from the whole bar, not the narrow box. */
   .suggest { left: 8px; right: 8px; width: auto; max-width: none; }
   .session { grid-template-columns: 72px minmax(0, 1fr); }
@@ -980,27 +1000,30 @@ body.over-hero:not(.scrolled) .back-btn { background: rgba(0,0,0,.35); }
 .tabbar, .more-sheet { display: none; }
 
 @media (max-width: 720px) {
-  body.has-tabbar { --tabbar-h: 56px; --tabbar-safe: var(--safe-bottom); --music-safe: 0px; }
+  body.has-tabbar { --tabbar-h: 68px; --tabbar-safe: var(--safe-bottom); --music-safe: 0px; }
   main { padding-bottom: calc(64px + var(--tabbar-h) + var(--safe-bottom)); }
   .back-btn { display: inline-flex; }
   .nav-profile { margin-left: auto; }
 
+  /* The pill again, floating over the page in reach of a thumb. */
   .tabbar {
-    position: fixed; left: 0; right: 0; bottom: 0; z-index: 31; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr;
-    height: calc(var(--tabbar-h) + var(--safe-bottom)); padding: 0 env(safe-area-inset-right) var(--safe-bottom) env(safe-area-inset-left);
-    background: rgba(8, 8, 10, .94); border-top: 1px solid rgba(255,255,255,.06);
-    -webkit-backdrop-filter: saturate(150%) blur(14px); backdrop-filter: saturate(150%) blur(14px);
+    position: fixed; left: max(12px, env(safe-area-inset-left)); right: max(12px, env(safe-area-inset-right));
+    bottom: calc(var(--safe-bottom) + 6px); z-index: 31; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr;
+    height: 58px; padding: 5px; border: 1px solid var(--wash); border-radius: var(--r-pill); background: rgba(20, 20, 22, .88);
+    -webkit-backdrop-filter: saturate(150%) blur(18px); backdrop-filter: saturate(150%) blur(18px);
+    box-shadow: 0 8px 30px rgba(0,0,0,.6);
   }
   .tab {
-    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-width: 0; padding: 4px 2px;
-    border: 0; background: none; color: var(--muted); font-size: 11px; font-weight: 500; line-height: 1.2; cursor: pointer;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-width: 0; padding: 2px;
+    border: 0; border-radius: var(--r-pill); background: none; color: var(--muted); font-size: 11px; font-weight: 500; line-height: 1.2; cursor: pointer;
     -webkit-tap-highlight-color: transparent; transition: color var(--t-fast) var(--ease);
   }
   .tab span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .tab svg { width: 24px; height: 24px; fill: currentColor; }
   .tab.active, .tab[aria-expanded="true"] { color: var(--text); }
+  .tab.active { background: var(--wash-strong); }
   .tab.active svg { fill: var(--accent); }
-  .tab:focus-visible { outline-offset: -4px; border-radius: var(--r-control); }
+  .tab:focus-visible { outline-offset: -2px; }
 
   .more-sheet {
     position: fixed; left: max(8px, env(safe-area-inset-left)); right: max(8px, env(safe-area-inset-right));

@@ -4,6 +4,7 @@
 
 import { api, autoSignIn, whenSignedOut, whenRewound, ApiError } from "./api.js";
 import { h, icon, errorBox, skeleton, loadBar } from "./dom.js";
+import { menuPlaces, libraryHref, libraryLabel } from "./places.js";
 import { homeView } from "./views/home.js";
 import { libraryView } from "./views/library.js";
 import { libraryCollectionsView, collectionView } from "./views/collections.js";
@@ -117,6 +118,8 @@ async function render() {
   document.getElementById("tabbar").hidden = !chrome;
   document.body.classList.toggle("has-tabbar", chrome);
   document.body.classList.toggle("route-search", path === "/search");
+  // Off the search page the box is a magnifier again, without the old words.
+  if (path !== "/search") document.querySelector("#search input").value = "";
   document.getElementById("back-btn").hidden = path === "/";
   markNav(path);
   setMenu(false);
@@ -160,7 +163,7 @@ async function render() {
 }
 
 function markNav(path) {
-  for (const a of document.querySelectorAll("#nav a, #nav-user, #nav-more-menu a, #tabbar a, #more-sheet a")) {
+  for (const a of document.querySelectorAll("#nav a, #nav-more-menu a, #tabbar a, #more-sheet a")) {
     const target = a.getAttribute("href").slice(1);
     const on = target === "/" ? path === "/" : path === target || path.startsWith(target + "/") || path.startsWith(target + "?");
     a.classList.toggle("active", on);
@@ -176,29 +179,11 @@ function markNav(path) {
   if (barMore) barMore.classList.toggle("active", !!document.querySelector("#nav-more-menu a.active"));
 }
 
-// moreLinks are the places the top bar keeps under More: podcasts, the
-// audiobook libraries and the Live Music Archive, each when the user has it.
-export function moreLinks(me, libraries) {
-  const out = [];
-  if (me && me.podcasts) out.push({ href: "#/podcasts", label: "Podcasts" });
-  for (const lib of libraries) if (lib.kind === "audiobook") out.push({ href: libraryHref(lib), label: lib.name });
-  if (me && me.live_music_archive) out.push({ href: "#/lma", label: "Live Music" });
-  return out;
-}
-
+// drawNav fills the menu pill, its More menu and the phone's tabs.
 export function drawNav() {
-  const nav = document.getElementById("nav");
-  const links = [h("a", { class: "nav-link", href: "#/" }, "Home")];
-  for (const lib of state.libraries) if (lib.kind !== "audiobook") links.push(h("a", { class: "nav-link", href: libraryHref(lib) }, lib.name));
-  if (state.me && state.me.live_tv) links.push(h("a", { class: "nav-link", href: "#/live" }, "IPTV"));
-  // Under More when there are two or more; a lone one stays a plain link.
-  const more = moreLinks(state.me, state.libraries);
-  if (more.length === 1) links.push(h("a", { class: "nav-link", href: more[0].href }, more[0].label));
-  drawMore(more.length > 1 ? more : []);
-  if (state.me && state.me.is_admin) links.push(h("a", { class: "nav-link", href: "#/activity" }, "Activity"));
-  // On a phone the top bar has no room for Settings, so the menu carries it.
-  links.push(h("a", { class: "nav-link nav-phone-only", href: "#/settings" }, "Settings"));
-  nav.replaceChildren(...links);
+  const { bar, more } = menuPlaces(state.me, state.libraries);
+  document.getElementById("nav").replaceChildren(...bar.map((p) => h("a", { class: "nav-link", href: p.href }, p.label)));
+  drawMore(more);
   drawTabs();
 }
 
@@ -230,8 +215,8 @@ function drawTabs() {
     icon("more"), h("span", {}, "More"));
   more.addEventListener("click", () => setSheet(document.getElementById("more-sheet").hidden));
   document.getElementById("tabbar").replaceChildren(tab("#/", icon("home"), "Home"),
-    ...picked.map((l) => tab(libraryHref(l), libIcon(l), l.name)), search, more);
-  const rest = libs.filter((l) => !picked.includes(l)).map((l) => h("a", { class: "sheet-link", href: libraryHref(l) }, libIcon(l), l.name));
+    ...picked.map((l) => tab(libraryHref(l), libIcon(l), libraryLabel(l, libs))), search, more);
+  const rest = libs.filter((l) => !picked.includes(l)).map((l) => h("a", { class: "sheet-link", href: libraryHref(l) }, libIcon(l), libraryLabel(l, libs)));
   if (state.me && state.me.live_tv) rest.push(h("a", { class: "sheet-link", href: "#/live" }, icon("tv"), "IPTV"));
   if (state.me && state.me.podcasts) rest.push(h("a", { class: "sheet-link", href: "#/podcasts" }, icon("podcast"), "Podcasts"));
   if (state.me && state.me.live_music_archive) rest.push(h("a", { class: "sheet-link", href: "#/lma" }, icon("music"), "Live Music Archive"));
@@ -293,13 +278,6 @@ function setSheet(open) {
     const first = sheet.querySelector("a");
     if (first) first.focus();
   }
-}
-
-// A music or audiobook library has its own pages.
-export function libraryHref(lib) {
-  if (lib.kind === "music") return `#/music/${lib.id}`;
-  if (lib.kind === "audiobook") return `#/audiobooks/${lib.id}`;
-  return `#/library/${lib.id}`;
 }
 
 // The top bar is see-through over a page's hero art until the page scrolls.

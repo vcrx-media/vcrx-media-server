@@ -179,9 +179,10 @@ export function cardArt(item, { landscape = false, base = "" } = {}) {
 
 // card draws a poster (or, landscape, a thumbnail) linking to the item page.
 // A friend's title passes base (its server's API path) and badge, which says
-// where it lives.
-export function card(item, { landscape = false, href, base = "", badge = "" } = {}) {
+// where it lives. left is the time left on a half-watched one.
+export function card(item, { landscape = false, href, base = "", badge = "", left = "" } = {}) {
   const art = cardArt(item, { landscape, base });
+  if (left) art.append(h("span", { class: "time-left" }, left));
   if (badge) art.append(h("span", { class: "source-badge" }, badge));
   const title = item.kind === "episode" && landscape ? `${episodeCode(item)} ${item.title}`.trim() : item.title;
   const sub = item.kind === "episode" && landscape ? item.show_title || "" : subtitle(item);
